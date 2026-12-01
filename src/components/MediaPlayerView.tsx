@@ -53,7 +53,7 @@ const STARTER_PRESETS: Record<'spotify' | 'youtube', MediaPreset[]> = {
       id: 'starter-sp-lofi',
       kind: 'spotify',
       title: 'Lofi Beats',
-      subtitle: 'Spotify Focus Playlist',
+      subtitle: 'Spotify Focus & Entspannung',
       url: 'https://open.spotify.com/playlist/37i9dQZF1DWWQRwui0ExPn',
     },
     {
@@ -62,6 +62,34 @@ const STARTER_PRESETS: Record<'spotify' | 'youtube', MediaPreset[]> = {
       title: 'Top Hits Deutschland',
       subtitle: 'Spotify Charts DE',
       url: 'https://open.spotify.com/playlist/37i9dQZF1DX4jP4eebSWR9',
+    },
+    {
+      id: 'starter-sp-chill',
+      kind: 'spotify',
+      title: 'Chill Hits',
+      subtitle: 'Spotify Entspannt durch den Tag',
+      url: 'https://open.spotify.com/playlist/37i9dQZF1DX4WYpdgoIcn6',
+    },
+    {
+      id: 'starter-sp-cooking',
+      kind: 'spotify',
+      title: 'Jazz in the Background',
+      subtitle: 'Küche, Abendessen & Lounge',
+      url: 'https://open.spotify.com/playlist/37i9dQZF1DWV7EzJMK2FUI',
+    },
+    {
+      id: 'starter-sp-deutschrap',
+      kind: 'spotify',
+      title: 'Deutschrap Brandneu',
+      subtitle: 'Spotify Hip-Hop DE',
+      url: 'https://open.spotify.com/playlist/37i9dQZF1DX36edUJpD76c',
+    },
+    {
+      id: 'starter-sp-workout',
+      kind: 'spotify',
+      title: 'Power Workout',
+      subtitle: 'Energie & Sport',
+      url: 'https://open.spotify.com/playlist/37i9dQZF1DX76Wlfdnj7AP',
     },
   ],
   youtube: [
@@ -76,8 +104,22 @@ const STARTER_PRESETS: Record<'spotify' | 'youtube', MediaPreset[]> = {
       id: 'starter-yt-jazz',
       kind: 'youtube',
       title: 'Relaxing Jazz & Fireplace',
-      subtitle: 'YouTube Ambient',
+      subtitle: 'YouTube Ambient & Kamin',
       url: 'https://www.youtube.com/watch?v=Dx5qFachd3A',
+    },
+    {
+      id: 'starter-yt-synth',
+      kind: 'youtube',
+      title: 'Synthwave Radio — Chill / Gaming',
+      subtitle: 'YouTube 24/7 Live Stream',
+      url: 'https://www.youtube.com/watch?v=4xDzrJKXOOY',
+    },
+    {
+      id: 'starter-yt-nature',
+      kind: 'youtube',
+      title: '4K Nature & Relaxing Music',
+      subtitle: 'YouTube Wohnzimmer-Ambiente',
+      url: 'https://www.youtube.com/watch?v=BHACKCNDMW8',
     },
   ],
 };
@@ -161,6 +203,7 @@ export function MediaPlayerView({
   const [searching, setSearching] = useState(false);
   const [searchResults, setSearchResults] = useState<MediaSearchResult[]>([]);
   const [searchWarnings, setSearchWarnings] = useState<string[]>([]);
+  const [libraryFilter, setLibraryFilter] = useState('');
 
   // Account Libraries (loaded automatically if backend has synced library)
   const [spotifyLib, setSpotifyLib] = useState<MediaLibraryResponse | null>(null);
@@ -292,13 +335,14 @@ export function MediaPlayerView({
     }
   };
 
-  const handleSearch = async () => {
+  const handleSearch = async (overrideScope?: 'all' | 'radio' | 'spotify' | 'youtube') => {
+    const scopeToUse = overrideScope ?? searchScope;
     if (!searchQuery.trim()) return;
     setSearching(true);
     setSearchWarnings([]);
     setPlayerError(null);
     try {
-      const res = await searchMediaApi(searchQuery, searchScope);
+      const res = await searchMediaApi(searchQuery, scopeToUse);
       setSearchResults(res.results);
       setSearchWarnings(res.warnings);
       if (res.results.length === 0 && res.warnings.length === 0) {
@@ -314,6 +358,19 @@ export function MediaPlayerView({
       setSearching(false);
     }
   };
+
+  const handleScopeChange = (nextScope: 'all' | 'radio' | 'spotify' | 'youtube') => {
+    setSearchScope(nextScope);
+    if (nextScope !== 'all') setActiveTab(nextScope);
+    if (searchQuery.trim()) {
+      void handleSearch(nextScope);
+    }
+  };
+
+  const filteredSearchResults = useMemo(() => {
+    if (searchScope === 'all') return searchResults;
+    return searchResults.filter((r) => r.kind === searchScope);
+  }, [searchResults, searchScope]);
 
   const handleQuickPlayUrl = async () => {
     if (!quickUrl.trim()) return;
@@ -536,16 +593,29 @@ export function MediaPlayerView({
               )}
             </div>
 
-            <select
-              value={searchScope}
-              onChange={(e) => setSearchScope(e.target.value as 'all' | 'radio' | 'spotify' | 'youtube')}
-              className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-200"
-            >
-              <option value="all">{lang === 'de' ? 'Alle Quellen' : 'All Sources'}</option>
-              <option value="spotify">{t('media.spotify')}</option>
-              <option value="youtube">{t('media.youtube')}</option>
-              <option value="radio">{t('media.radio')}</option>
-            </select>
+            <div className="flex items-center rounded-xl border border-slate-800 bg-slate-950 p-0.5 text-[11px]">
+              {(
+                [
+                  { id: 'all', label: lang === 'de' ? 'Alle' : 'All' },
+                  { id: 'spotify', label: 'Spotify' },
+                  { id: 'youtube', label: 'YouTube' },
+                  { id: 'radio', label: 'Radio' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => handleScopeChange(opt.id)}
+                  className={`rounded-lg px-2.5 py-1.5 font-semibold transition ${
+                    searchScope === opt.id
+                      ? 'bg-cyan-500/20 text-cyan-200'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
 
             <button
               type="button"
@@ -589,18 +659,18 @@ export function MediaPlayerView({
           </div>
         )}
 
-        {searchResults.length > 0 && (
+        {filteredSearchResults.length > 0 && (
           <div className="space-y-2 border-t border-slate-800 pt-3">
             <div className="flex items-center justify-between text-[11px] text-slate-400">
               <span>
-                {lang === 'de' ? 'Suchergebnisse' : 'Search Results'} ({searchResults.length})
+                {lang === 'de' ? 'Suchergebnisse' : 'Search Results'} ({filteredSearchResults.length})
               </span>
               <button type="button" onClick={() => setSearchResults([])} className="text-slate-400 hover:text-white">
                 {t('action.close')}
               </button>
             </div>
             <div className="grid max-h-60 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
-              {searchResults.map((res) => (
+              {filteredSearchResults.map((res) => (
                 <div
                   key={res.id}
                   className="flex items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-950/70 p-2.5"
@@ -875,131 +945,140 @@ export function MediaPlayerView({
           </div>
 
           {activeTab !== 'radio' && rightPanelTab === 'library' ? (
-            <div className="max-h-[430px] space-y-4 overflow-y-auto pr-1">
-              {activeLibrary?.connected && activeLibrary.sections.length > 0 ? (
-                activeLibrary.sections.map((section) => (
-                  <div key={section.id} className="space-y-2">
-                    <div className="text-[11px] font-semibold tracking-wider text-cyan-300 uppercase">
-                      {section.title}
+            <div className="max-h-[430px] space-y-3 overflow-y-auto pr-1">
+              {/* Live Library Filter Input */}
+              <div className="relative">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                <input
+                  type="text"
+                  value={libraryFilter}
+                  onChange={(e) => setLibraryFilter(e.target.value)}
+                  placeholder={lang === 'de' ? 'Bibliothek filtern…' : 'Filter library…'}
+                  className="w-full rounded-xl border border-slate-800 bg-slate-950 py-1.5 pr-3 pl-8 text-xs text-slate-200 placeholder-slate-500"
+                />
+              </div>
+
+              {activeLibrary?.connected && activeLibrary.sections.length > 0 &&
+                activeLibrary.sections.map((section) => {
+                  const lf = libraryFilter.trim().toLowerCase();
+                  const visibleItems = lf
+                    ? section.items.filter((it) => `${it.title} ${it.subtitle ?? ''}`.toLowerCase().includes(lf))
+                    : section.items;
+                  if (visibleItems.length === 0) return null;
+                  return (
+                    <div key={section.id} className="space-y-2">
+                      <div className="text-[11px] font-semibold tracking-wider text-cyan-300 uppercase">
+                        {section.title}
+                      </div>
+                      <div className="space-y-1.5">
+                        {visibleItems.map((item) => (
+                          <div
+                            key={item.id}
+                            onClick={() =>
+                              playPreset({
+                                id: item.id,
+                                kind: item.kind,
+                                title: item.title,
+                                subtitle: item.subtitle,
+                                url: item.url,
+                              })
+                            }
+                            className={`flex cursor-pointer items-center justify-between gap-2 rounded-2xl border p-2.5 transition ${
+                              currentMedia?.url === item.url
+                                ? 'border-cyan-500/50 bg-cyan-500/10'
+                                : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
+                            }`}
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              {item.artwork && (
+                                <img src={item.artwork} alt={item.title} className="h-9 w-9 shrink-0 rounded-lg object-cover" loading="lazy" />
+                              )}
+                              <div className="min-w-0">
+                                <div className="truncate text-xs font-semibold text-white">{item.title}</div>
+                                {item.subtitle && <div className="truncate text-[10px] text-slate-400">{item.subtitle}</div>}
+                              </div>
+                            </div>
+                            <Play className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
+                          </div>
+                        ))}
+                      </div>
                     </div>
-                    <div className="space-y-1.5">
-                      {section.items.map((item) => (
-                        <div
-                          key={item.id}
-                          onClick={() =>
-                            playPreset({
-                              id: item.id,
-                              kind: item.kind,
-                              title: item.title,
-                              subtitle: item.subtitle,
-                              url: item.url,
-                            })
-                          }
-                          className={`flex cursor-pointer items-center justify-between gap-2 rounded-2xl border p-2.5 transition ${
-                            currentMedia?.url === item.url
-                              ? 'border-cyan-500/50 bg-cyan-500/10'
-                              : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
-                          }`}
-                        >
-                          <div className="flex min-w-0 items-center gap-2.5">
-                            {item.artwork && (
-                              <img src={item.artwork} alt={item.title} className="h-9 w-9 shrink-0 rounded-lg object-cover" loading="lazy" />
-                            )}
+                  );
+                })}
+
+              {/* Personal Saved Playlists & Favorites (always available & filterable) */}
+              {(() => {
+                const lf = libraryFilter.trim().toLowerCase();
+                const savedFiltered = lf
+                  ? savedForTab.filter((it) => `${it.title} ${it.subtitle ?? ''}`.toLowerCase().includes(lf))
+                  : savedForTab;
+                const starterFiltered = lf
+                  ? STARTER_PRESETS[activeTab].filter((it) => `${it.title} ${it.subtitle ?? ''}`.toLowerCase().includes(lf))
+                  : STARTER_PRESETS[activeTab];
+                return (
+                  <div className="space-y-3">
+                    {savedFiltered.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-semibold tracking-wider text-cyan-300 uppercase">
+                          {lang === 'de' ? 'Meine gespeicherten Playlists & Titel' : 'My Saved Playlists & Tracks'}
+                        </div>
+                        {savedFiltered.map((item) => (
+                          <div
+                            key={item.id}
+                            onClick={() => playPreset(item)}
+                            className={`flex cursor-pointer items-center justify-between gap-2 rounded-2xl border p-2.5 transition ${
+                              currentMedia?.id === item.id
+                                ? 'border-cyan-500/50 bg-cyan-500/10'
+                                : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
+                            }`}
+                          >
                             <div className="min-w-0">
                               <div className="truncate text-xs font-semibold text-white">{item.title}</div>
+                              <div className="truncate text-[10px] text-slate-400">{item.subtitle || item.url}</div>
+                            </div>
+                            <Play className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {starterFiltered.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center gap-1 text-[10px] font-semibold text-slate-400 uppercase">
+                          <Sparkles className="h-3 w-3 text-cyan-400" />
+                          <span>
+                            {activeTab === 'spotify'
+                              ? lang === 'de'
+                                ? 'Spotify Playlists & Mixe'
+                                : 'Spotify Playlists & Mixes'
+                              : lang === 'de'
+                                ? 'YouTube Live-Streams & Empfehlungen'
+                                : 'YouTube Live Streams & Picks'}
+                          </span>
+                        </div>
+                        {starterFiltered.map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => playPreset(item)}
+                            className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 text-left text-xs transition ${
+                              currentMedia?.url === item.url
+                                ? 'border-cyan-500/50 bg-cyan-500/10 text-white'
+                                : 'border-slate-800 bg-slate-900/70 text-slate-200 hover:border-cyan-500/40'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="truncate font-medium">{item.title}</div>
                               {item.subtitle && <div className="truncate text-[10px] text-slate-400">{item.subtitle}</div>}
                             </div>
-                          </div>
-                          <Play className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ))
-              ) : (
-                <div className="space-y-3">
-                  {/* Personal Saved Playlists / Favorites for this service */}
-                  {savedForTab.length > 0 && (
-                    <div className="space-y-1.5">
-                      <div className="text-[11px] font-semibold tracking-wider text-cyan-300 uppercase">
-                        {lang === 'de' ? 'Meine Playlists & Favoriten' : 'My Playlists & Favorites'}
+                            <Play className="h-3 w-3 shrink-0 text-cyan-400" />
+                          </button>
+                        ))}
                       </div>
-                      {savedForTab.map((item) => (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => playPreset(item)}
-                          className={`flex w-full items-center justify-between gap-2 rounded-2xl border p-2.5 text-left transition ${
-                            currentMedia?.id === item.id
-                              ? 'border-cyan-500/50 bg-cyan-500/10'
-                              : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
-                          }`}
-                        >
-                          <div className="min-w-0">
-                            <div className="truncate text-xs font-semibold text-white">{item.title}</div>
-                            <div className="truncate text-[10px] text-slate-400">{item.subtitle || item.url}</div>
-                          </div>
-                          <Play className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
-                        </button>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Quick Consumer Sign-In Card */}
-                  {!(activeTab === 'spotify' ? spotifySignedIn : youtubeSignedIn) && (
-                    <div className="rounded-2xl border border-slate-800 bg-slate-950/70 p-4 text-center">
-                      <p className="mb-3 text-xs text-slate-300">
-                        {activeTab === 'spotify'
-                          ? lang === 'de'
-                            ? 'Melde dich mit Google, Apple-ID, Facebook oder Spotify an, um volle Titel direkt hier abzuspielen.'
-                            : 'Sign in with Google, Apple ID, Facebook, or Spotify to play full tracks right here.'
-                          : lang === 'de'
-                            ? 'Melde dich mit deinem Google-Konto an, um YouTube mit deinem Account im selben Fenster zu nutzen.'
-                            : 'Sign in with your Google account to use YouTube with your account in this window.'}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => setLoginModal(activeTab)}
-                        className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold ${
-                          activeTab === 'spotify'
-                            ? 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
-                            : 'bg-rose-500 text-white hover:bg-rose-400'
-                        }`}
-                      >
-                        <LogIn className="h-3.5 w-3.5" />
-                        <span>
-                          {activeTab === 'spotify'
-                            ? lang === 'de'
-                              ? 'Bei Spotify anmelden'
-                              : 'Sign in to Spotify'
-                            : lang === 'de'
-                              ? 'Mit Google bei YouTube anmelden'
-                              : 'Sign in to YouTube'}
-                        </span>
-                      </button>
-                    </div>
-                  )}
-
-                  {/* Starter Picks */}
-                  <div className="space-y-1.5">
-                    <div className="flex items-center gap-1 text-[10px] font-semibold text-slate-400 uppercase">
-                      <Sparkles className="h-3 w-3 text-cyan-400" />
-                      <span>{lang === 'de' ? 'Empfohlene Playlists & Streams' : 'Featured Playlists & Streams'}</span>
-                    </div>
-                    {STARTER_PRESETS[activeTab].map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => playPreset(item)}
-                        className="flex w-full items-center justify-between rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-2 text-left text-xs text-slate-200 hover:border-cyan-500/40"
-                      >
-                        <span className="truncate font-medium">{item.title}</span>
-                        <Play className="h-3 w-3 text-cyan-400" />
-                      </button>
-                    ))}
+                    )}
                   </div>
-                </div>
-              )}
+                );
+              })()}
             </div>
           ) : (
             /* Saved Presets & Add New */

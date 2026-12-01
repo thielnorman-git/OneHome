@@ -171,8 +171,6 @@ export async function resolveMediaUrlMetadata(
   return { ok: false, error: 'Unsupported URL. Enter a Spotify, YouTube, or HTTP audio stream URL.' };
 }
 
-let cachedAnonToken: { token: string; expiresAt: number } | null = null;
-
 async function getSpotifySearchToken(cfg: SpotifySettings): Promise<string | null> {
   if (cfg.accessToken && (!cfg.tokenExpiry || cfg.tokenExpiry > Date.now() + 30_000)) {
     return cfg.accessToken;
@@ -202,35 +200,6 @@ async function getSpotifySearchToken(cfg: SpotifySettings): Promise<string | nul
     } catch {
       // Fall through
     }
-  }
-
-  // 2) Public anonymous Spotify web token
-  if (cachedAnonToken && cachedAnonToken.expiresAt > Date.now() + 30_000) {
-    return cachedAnonToken.token;
-  }
-  try {
-    const res = await fetch(
-      'https://open.spotify.com/get_access_token?reason=transport&productType=web_player',
-      {
-        headers: { 'User-Agent': BROWSER_UA, Accept: 'application/json' },
-        signal: AbortSignal.timeout(4500),
-      }
-    );
-    if (res.ok) {
-      const json = (await res.json()) as {
-        accessToken?: string;
-        accessTokenExpirationTimestampMs?: number;
-      };
-      if (json.accessToken) {
-        cachedAnonToken = {
-          token: json.accessToken,
-          expiresAt: json.accessTokenExpirationTimestampMs ?? Date.now() + 20 * 60_000,
-        };
-        return json.accessToken;
-      }
-    }
-  } catch {
-    // Fall through
   }
 
   return null;
@@ -309,63 +278,292 @@ async function searchSpotifyViaApi(query: string, token: string): Promise<MediaS
   return results;
 }
 
-/** Keyless Spotify search fallback via iTunes + Odesli (Songlink) resolving exact open.spotify.com/track URLs. */
-async function searchSpotifyKeylessFallback(query: string): Promise<MediaSearchResult[]> {
-  try {
-    const itunesRes = await fetch(
-      `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&entity=song&country=DE&limit=6`,
-      { headers: { 'User-Agent': BROWSER_UA }, signal: AbortSignal.timeout(5000) }
-    );
-    if (!itunesRes.ok) return [];
-    const data = (await itunesRes.json()) as {
-      results?: Array<{
-        trackId?: number;
-        trackName?: string;
-        artistName?: string;
-        collectionName?: string;
-        trackViewUrl?: string;
-        artworkUrl100?: string;
-      }>;
-    };
+const MB_UA = 'OneHome/2.0 (https://github.com/thielnorman-git/OneHome)';
 
-    const tracks = (data.results ?? []).filter((t) => t.trackName && t.trackViewUrl).slice(0, 6);
-    const resolved = await Promise.all(
-      tracks.map(async (tr): Promise<MediaSearchResult | null> => {
-        try {
-          const slRes = await fetch(
-            `https://api.song.link/v1-alpha.1/links?url=${encodeURIComponent(tr.trackViewUrl!)}&userCountry=DE`,
-            { headers: { 'User-Agent': BROWSER_UA }, signal: AbortSignal.timeout(4500) }
-          );
-          if (!slRes.ok) return null;
-          const sl = (await slRes.json()) as {
-            linksByPlatform?: { spotify?: { url?: string } };
+interface SpotifyEmbedTrack {
+  title?: string;
+  subtitle?: string;
+  uri?: string;
+}
+
+/** Extract official Spotify metadata & tracks from Spotify's public embed page (__NEXT_DATA__). */
+async function fetchSpotifyEmbedTracks(spotifyUrl: string): Promise<{
+  name?: string;
+  artwork?: string;
+  tracks: MediaSearchResult[];
+}> {
+  try {
+    const clean = spotifyUrl.replace(/^https?:\/\/open\.spotify\.com\/(?:intl-[a-z-]+\/)?/i, 'https://open.spotify.com/embed/');
+    const embedUrl = clean.includes('/embed/') ? clean : spotifyUrl;
+    const res = await fetch(embedUrl, {
+      headers: { 'User-Agent': BROWSER_UA },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return { tracks: [] };
+    const html = await res.text();
+    const match = html.match(/id=.?__NEXT_DATA__.?[^>]*>([\s\S]*?)<\/script>/);
+    if (!match) return { tracks: [] };
+    const data = JSON.parse(match[1]) as {
+      props?: {
+        pageProps?: {
+          state?: {
+            data?: {
+              entity?: {
+                name?: string;
+                title?: string;
+                visualIdentity?: { image?: Array<{ url?: string }> };
+                coverArt?: { sources?: Array<{ url?: string }> };
+                trackList?: SpotifyEmbedTrack[];
+              };
+            };
           };
-          const spotifyUrl = sl.linksByPlatform?.spotify?.url;
-          if (!spotifyUrl) return null;
-          return {
-            id: `sp-sl-${tr.trackId ?? Math.random().toString(36).slice(2)}`,
-            kind: 'spotify',
-            title: tr.trackName!,
-            subtitle: `Track · ${tr.artistName ?? ''}${tr.collectionName ? ` (${tr.collectionName})` : ''}`,
-            url: spotifyUrl,
-            artwork: tr.artworkUrl100,
-          };
-        } catch {
-          return null;
-        }
-      })
-    );
-    return resolved.filter((r): r is MediaSearchResult => r !== null);
+        };
+      };
+    };
+    const entity = data.props?.pageProps?.state?.data?.entity;
+    const artwork =
+      entity?.visualIdentity?.image?.[0]?.url ?? entity?.coverArt?.sources?.[0]?.url;
+    const name = entity?.name ?? entity?.title;
+    const tracks: MediaSearchResult[] = [];
+    for (const tr of (entity?.trackList ?? []).slice(0, 10)) {
+      if (!tr.uri || !tr.title) continue;
+      const m = tr.uri.match(/^spotify:(track|episode):([a-zA-Z0-9]+)$/);
+      if (!m) continue;
+      tracks.push({
+        id: `sp-emb-${m[2]}`,
+        kind: 'spotify',
+        title: tr.title,
+        subtitle: tr.subtitle ? `Spotify · ${tr.subtitle.replace(/\u00a0/g, ' ')}` : 'Spotify Track',
+        url: `https://open.spotify.com/${m[1]}/${m[2]}`,
+        artwork,
+      });
+    }
+    return { name, artwork, tracks };
   } catch {
-    return [];
+    return { tracks: [] };
   }
 }
 
-/** Keyless live YouTube search with direct YouTube HTML parser + multi-instance Invidious/Piped fallbacks. */
+/**
+ * Keyless live Spotify search (zero API keys, zero MusicBrainz rate-limit errors!):
+ * 1) Primary: Wikidata wbsearchentities + claims P1902 (Spotify Artist), P2205 (Album), P2207 (Track)
+ * 2) Fallback: single sequential MusicBrainz artist -> url-rels lookup
+ * 3) Enriches every Spotify URL with official artwork + Top Tracks from open.spotify.com/embed/... (__NEXT_DATA__).
+ */
+async function searchSpotifyKeylessFallback(query: string): Promise<MediaSearchResult[]> {
+  const results: MediaSearchResult[] = [];
+  const seenUrls = new Set<string>();
+  const spotifyEntityUrls: string[] = [];
+
+  // 1) Fast, reliable Wikidata Spotify ID resolution (P1902 artist, P2205 album, P2207 track)
+  try {
+    const wdSearchRes = await fetch(
+      `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(query)}&language=de&uselang=de&format=json&limit=6`,
+      { headers: { 'User-Agent': MB_UA }, signal: AbortSignal.timeout(4500) }
+    );
+    if (wdSearchRes.ok) {
+      const wdSearch = (await wdSearchRes.json()) as { search?: Array<{ id: string }> };
+      const ids = (wdSearch.search ?? []).map((x) => x.id).filter(Boolean);
+      if (ids.length > 0) {
+        const wdEntRes = await fetch(
+          `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(ids.join('|'))}&props=claims&format=json`,
+          { headers: { 'User-Agent': MB_UA }, signal: AbortSignal.timeout(4500) }
+        );
+        if (wdEntRes.ok) {
+          const wdEnt = (await wdEntRes.json()) as {
+            entities?: Record<
+              string,
+              {
+                claims?: Record<
+                  string,
+                  Array<{ mainsnak?: { datavalue?: { value?: string } } }>
+                >;
+              }
+            >;
+          };
+          for (const id of ids) {
+            const claims = wdEnt.entities?.[id]?.claims;
+            if (!claims) continue;
+            for (const c of claims.P1902 ?? []) {
+              const v = c.mainsnak?.datavalue?.value;
+              if (v) spotifyEntityUrls.push(`https://open.spotify.com/artist/${v}`);
+            }
+            for (const c of claims.P2205 ?? []) {
+              const v = c.mainsnak?.datavalue?.value;
+              if (v) spotifyEntityUrls.push(`https://open.spotify.com/album/${v}`);
+            }
+            for (const c of claims.P2207 ?? []) {
+              const v = c.mainsnak?.datavalue?.value;
+              if (v) spotifyEntityUrls.push(`https://open.spotify.com/track/${v}`);
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // Fall through to MusicBrainz
+  }
+
+  // 2) Sequential MusicBrainz fallback (only if Wikidata returned nothing)
+  if (spotifyEntityUrls.length === 0) {
+    try {
+      const artistRes = await fetch(
+        `https://musicbrainz.org/ws/2/artist?query=${encodeURIComponent(query)}&fmt=json&limit=2`,
+        { headers: { 'User-Agent': MB_UA, Accept: 'application/json' }, signal: AbortSignal.timeout(4500) }
+      );
+      if (artistRes.ok) {
+        const aJson = (await artistRes.json()) as { artists?: Array<{ id?: string }> };
+        const firstId = aJson.artists?.[0]?.id;
+        if (firstId) {
+          await new Promise((r) => setTimeout(r, 1050)); // respect MusicBrainz 1 req/sec rule
+          const relRes = await fetch(
+            `https://musicbrainz.org/ws/2/artist/${encodeURIComponent(firstId)}?inc=url-rels&fmt=json`,
+            { headers: { 'User-Agent': MB_UA, Accept: 'application/json' }, signal: AbortSignal.timeout(4500) }
+          );
+          if (relRes.ok) {
+            const relJson = (await relRes.json()) as {
+              relations?: Array<{ url?: { resource?: string } }>;
+            };
+            for (const rel of relJson.relations ?? []) {
+              const resUrl = rel.url?.resource;
+              if (resUrl && /open\.spotify\.com\/(artist|album|track)\/[a-zA-Z0-9]+/.test(resUrl)) {
+                spotifyEntityUrls.push(resUrl);
+              }
+            }
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const uniqueUrls = Array.from(new Set(spotifyEntityUrls)).slice(0, 3);
+  if (uniqueUrls.length === 0) return results;
+
+  try {
+    const embedResults = await Promise.all(
+      uniqueUrls.map(async (entityUrl) => ({
+        entityUrl,
+        embed: await fetchSpotifyEmbedTracks(entityUrl),
+      }))
+    );
+
+    const qLower = query.toLowerCase();
+    for (const { entityUrl, embed } of embedResults) {
+      if (embed.name && !seenUrls.has(entityUrl)) {
+        seenUrls.add(entityUrl);
+        const typeLabel = entityUrl.includes('/album/')
+          ? 'Spotify Album'
+          : entityUrl.includes('/track/')
+            ? 'Spotify Track'
+            : 'Spotify Artist · Top Tracks';
+        results.push({
+          id: `sp-ent-${entityUrl.split('/').pop()}`,
+          kind: 'spotify',
+          title: embed.name,
+          subtitle: typeLabel,
+          url: entityUrl,
+          artwork: embed.artwork,
+        });
+      }
+      const sortedTracks = [...embed.tracks].sort((a, b) => {
+        const aMatch = a.title.toLowerCase().includes(qLower) ? 1 : 0;
+        const bMatch = b.title.toLowerCase().includes(qLower) ? 1 : 0;
+        return bMatch - aMatch;
+      });
+      for (const tr of sortedTracks.slice(0, 8)) {
+        if (seenUrls.has(tr.url)) continue;
+        seenUrls.add(tr.url);
+        results.push(tr);
+      }
+    }
+  } catch (err) {
+    logEvent('warn', 'spotify', 'Keyless Spotify search failed', err instanceof Error ? err.message : String(err));
+  }
+
+  return results;
+}
+
+/** Keyless live YouTube search using YouTube InnerTube JSON API (immune to EU consent wall) + fallbacks. */
 async function searchYouTubePublic(query: string): Promise<MediaSearchResult[]> {
   const results: MediaSearchResult[] = [];
+  const seen = new Set<string>();
 
-  // 1) Direct YouTube ytInitialData scrape
+  const extractVideosFromTree = (root: unknown) => {
+    const walk = (node: unknown) => {
+      if (!node || typeof node !== 'object' || results.length >= 10) return;
+      if (Array.isArray(node)) {
+        for (const item of node) walk(item);
+        return;
+      }
+      const rec = node as Record<string, unknown>;
+      const vr = (rec.videoRenderer ?? rec.compactVideoRenderer) as
+        | {
+            videoId?: string;
+            title?: { runs?: Array<{ text?: string }>; simpleText?: string };
+            ownerText?: { runs?: Array<{ text?: string }> };
+            longBylineText?: { runs?: Array<{ text?: string }> };
+            lengthText?: { simpleText?: string };
+            thumbnail?: { thumbnails?: Array<{ url?: string }> };
+          }
+        | undefined;
+      if (vr && typeof vr === 'object' && vr.videoId && !seen.has(vr.videoId)) {
+        seen.add(vr.videoId);
+        const title =
+          vr.title?.runs?.map((r) => r.text ?? '').join('') || vr.title?.simpleText || 'YouTube Video';
+        const channel =
+          vr.ownerText?.runs?.map((r) => r.text ?? '').join('') ||
+          vr.longBylineText?.runs?.map((r) => r.text ?? '').join('') ||
+          '';
+        const dur = vr.lengthText?.simpleText || '';
+        results.push({
+          id: `yt-${vr.videoId}`,
+          kind: 'youtube',
+          title,
+          subtitle: [channel, dur].filter(Boolean).join(' · '),
+          url: `https://www.youtube.com/watch?v=${vr.videoId}`,
+          artwork: vr.thumbnail?.thumbnails?.[0]?.url,
+        });
+        return;
+      }
+      for (const val of Object.values(rec)) walk(val);
+    };
+    walk(root);
+  };
+
+  // 1) Primary: YouTube InnerTube JSON Search API (no API key, no consent wall)
+  try {
+    const res = await fetch('https://www.youtube.com/youtubei/v1/search?prettyPrint=false', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': BROWSER_UA,
+      },
+      body: JSON.stringify({
+        context: {
+          client: {
+            hl: 'de',
+            gl: 'DE',
+            clientName: 'WEB',
+            clientVersion: '2.20240726.00.00',
+          },
+        },
+        query,
+      }),
+      signal: AbortSignal.timeout(6000),
+    });
+    if (res.ok) {
+      const json = (await res.json()) as Record<string, unknown>;
+      extractVideosFromTree(json);
+    }
+  } catch (err) {
+    logEvent('warn', 'media', 'YouTube InnerTube search failed', err instanceof Error ? err.message : String(err));
+  }
+
+  if (results.length > 0) return results;
+
+  // 2) Fallback: Direct YouTube HTML ytInitialData scrape
   try {
     const res = await fetch(
       `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}&hl=de`,
@@ -373,7 +571,7 @@ async function searchYouTubePublic(query: string): Promise<MediaSearchResult[]> 
         headers: {
           'User-Agent': BROWSER_UA,
           'Accept-Language': 'de-DE,de;q=0.9,en;q=0.8',
-          Cookie: 'SOCS=CAESEwgDEgk0ODE3Nzk3MjQaAmRlIAEaBgiA_LyaBg; CONSENT=YES+cb.20210328-17-p0.en+FX+999',
+          Cookie: 'CONSENT=YES+cb.20210328-17-p0.en+FX+999',
         },
         signal: AbortSignal.timeout(5500),
       }
@@ -384,51 +582,11 @@ async function searchYouTubePublic(query: string): Promise<MediaSearchResult[]> 
         html.match(/var ytInitialData\s*=\s*(\{[\s\S]*?\});\s*<\/script>/) ??
         html.match(/window\["ytInitialData"\]\s*=\s*(\{[\s\S]*?\});/);
       if (match) {
-        const json = JSON.parse(match[1]) as Record<string, unknown>;
-        const seen = new Set<string>();
-        const walk = (node: unknown) => {
-          if (!node || typeof node !== 'object' || results.length >= 8) return;
-          if (Array.isArray(node)) {
-            for (const item of node) walk(item);
-            return;
-          }
-          const rec = node as Record<string, unknown>;
-          const vr = (rec.videoRenderer ?? rec.compactVideoRenderer) as
-            | {
-                videoId?: string;
-                title?: { runs?: Array<{ text?: string }>; simpleText?: string };
-                ownerText?: { runs?: Array<{ text?: string }> };
-                longBylineText?: { runs?: Array<{ text?: string }> };
-                lengthText?: { simpleText?: string };
-                thumbnail?: { thumbnails?: Array<{ url?: string }> };
-              }
-            | undefined;
-          if (vr && typeof vr === 'object' && vr.videoId && !seen.has(vr.videoId)) {
-            seen.add(vr.videoId);
-            const title =
-              vr.title?.runs?.map((r) => r.text ?? '').join('') || vr.title?.simpleText || 'YouTube Video';
-            const channel =
-              vr.ownerText?.runs?.map((r) => r.text ?? '').join('') ||
-              vr.longBylineText?.runs?.map((r) => r.text ?? '').join('') ||
-              '';
-            const dur = vr.lengthText?.simpleText || '';
-            results.push({
-              id: `yt-${vr.videoId}`,
-              kind: 'youtube',
-              title,
-              subtitle: [channel, dur].filter(Boolean).join(' · '),
-              url: `https://www.youtube.com/watch?v=${vr.videoId}`,
-              artwork: vr.thumbnail?.thumbnails?.[0]?.url,
-            });
-            return;
-          }
-          for (const val of Object.values(rec)) walk(val);
-        };
-        walk(json);
+        extractVideosFromTree(JSON.parse(match[1]));
       }
     }
-  } catch (err) {
-    logEvent('warn', 'media', 'YouTube direct search failed', err instanceof Error ? err.message : String(err));
+  } catch {
+    // fall through
   }
 
   if (results.length > 0) return results;
