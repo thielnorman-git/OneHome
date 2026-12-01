@@ -517,8 +517,8 @@ export default function App() {
             </div>
             <div className="min-w-0">
               <div className="text-base font-bold tracking-tight text-white">OneHome</div>
-              <div className="truncate text-[10px] text-slate-400" title="OneHome ... just another Smart Home Central">
-                {isAdmin ? t('nav.section.admin') : '… just another Smart Home Central'}
+              <div className="truncate text-[10px] text-slate-400" title="OneHome .. just another Familiy Hub">
+                {isAdmin ? t('nav.section.admin') : '.. just another Familiy Hub'}
               </div>
             </div>
           </div>
@@ -855,9 +855,15 @@ export default function App() {
                 {tab === 'media' && (
                   <MediaPlayerView
                     presets={hub.mediaPresets}
+                    spotify={settings?.spotify}
+                    youtube={settings?.youtube}
                     mediaAccounts={settings?.dashboardPrefs?.mediaAccounts}
                     onSavePresets={(mediaPresets) => handleSaveHub({ mediaPresets })}
                     onUpdateMediaAccounts={handleUpdateMediaAccounts}
+                    onSettingsUpdated={(updated) => {
+                      if (updated) setSettings(updated);
+                      else void fetchSettings().then(setSettings);
+                    }}
                   />
                 )}
                 {tab === 'meals' && (

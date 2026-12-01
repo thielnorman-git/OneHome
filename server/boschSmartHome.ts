@@ -599,6 +599,49 @@ export async function fetchBoschEntities(settings: IntegrationSettings): Promise
       const offsetSvc = svcs.find((s) => s.id === 'TemperatureOffset');
       const valveSvc = svcs.find((s) => s.id === 'ValveTappet');
       const tempSvc = svcs.find((s) => s.id === 'TemperatureLevel');
+      const battSvc = svcs.find((s) => s.id === 'BatteryLevel');
+      const commSvc = svcs.find((s) => s.id === 'CommunicationQuality');
+      const powerSvc = svcs.find((s) => s.id === 'PowerMeter');
+
+      // Extract device-level health, battery, and energy attributes
+      const devAttrs: Record<string, string | number | boolean | null> = {};
+      if (dev.status === 'UNAVAILABLE' || dev.status === 'UNDEFINED') {
+        devAttrs.reachable = false;
+      } else {
+        devAttrs.reachable = true;
+      }
+      if (commSvc?.state && typeof commSvc.state.quality === 'string') {
+        devAttrs.communicationQuality = commSvc.state.quality;
+        if (commSvc.state.quality === 'BAD' || commSvc.state.quality === 'UNKNOWN') {
+          devAttrs.reachable = false;
+        }
+      }
+      if (battSvc?.state) {
+        const bs = battSvc.state as Record<string, unknown>;
+        if (typeof bs.percentage === 'number') devAttrs.batteryLevel = Math.round(bs.percentage);
+        else if (typeof bs.batteryLevel === 'number') devAttrs.batteryLevel = Math.round(bs.batteryLevel);
+        else if (typeof bs.level === 'number') devAttrs.batteryLevel = Math.round(bs.level);
+        const faults = (bs.faults as { entries?: Array<{ type?: string }> } | undefined)?.entries ?? [];
+        const hasCrit = faults.some((f) => String(f.type ?? '').includes('CRITICAL'));
+        const hasLow = faults.some((f) => String(f.type ?? '').includes('LOW_BATTERY'));
+        if (hasCrit) {
+          devAttrs.lowBattery = true;
+          if (devAttrs.batteryLevel === undefined) devAttrs.batteryLevel = 5;
+        } else if (hasLow) {
+          devAttrs.lowBattery = true;
+          if (devAttrs.batteryLevel === undefined) devAttrs.batteryLevel = 15;
+        } else if (devAttrs.batteryLevel === undefined && bs['@type'] === 'batteryLevelState') {
+          devAttrs.batteryLevel = 100;
+        }
+      }
+      if (powerSvc?.state) {
+        if (typeof powerSvc.state.powerConsumption === 'number') {
+          devAttrs.powerW = Number(powerSvc.state.powerConsumption.toFixed(1));
+        }
+        if (typeof powerSvc.state.energyConsumption === 'number') {
+          devAttrs.energyKwh = Number((powerSvc.state.energyConsumption / 1000).toFixed(2));
+        }
+      }
 
       for (const svc of svcs) {
         const st = svc.state ?? {};
@@ -647,6 +690,7 @@ export async function fetchBoschEntities(settings: IntegrationSettings): Promise
             extraAttrs.valve = `${Math.round(valveSvc.state.position)}%`;
           }
           if (typeof tempSvc?.state?.temperature === 'number') {
+            extraAttrs.currentTemperature = Number(tempSvc.state.temperature.toFixed(1));
             extraAttrs.currentTemp = `${Number(tempSvc.state.temperature).toFixed(1)}°C`;
           }
         } else if (svc.id === 'ShutterControl') {
@@ -666,11 +710,15 @@ export async function fetchBoschEntities(settings: IntegrationSettings): Promise
           numericValue = Math.round(st.humidity);
           stateStr = String(numericValue);
           unit = '%';
-        } else if (svc.id === 'PowerMeter' && typeof st.powerConsumption === 'number') {
+        } else if (svc.id === 'PowerMeter') {
           domain = 'energy';
-          numericValue = Math.round(st.powerConsumption);
-          stateStr = String(numericValue);
+          const pW = typeof st.powerConsumption === 'number' ? Number(st.powerConsumption.toFixed(1)) : 0;
+          numericValue = pW;
+          stateStr = String(pW);
           unit = 'W';
+          if (typeof st.energyConsumption === 'number') {
+            extraAttrs.energyKwh = Number((st.energyConsumption / 1000).toFixed(2));
+          }
         } else if (svc.id === 'EnergyConsumption' && typeof st.energyConsumption === 'number') {
           domain = 'energy';
           numericValue = Number((st.energyConsumption / 1000).toFixed(2));
@@ -701,13 +749,14 @@ export async function fetchBoschEntities(settings: IntegrationSettings): Promise
           source: 'bosch',
           domain,
           room,
-          state: stateStr,
+          state: devAttrs.reachable === false ? 'unavailable' : stateStr,
           unit,
           numericValue,
           attributes: {
             model: dev.deviceModel ?? null,
             service: svc.id,
             status: dev.status ?? 'AVAILABLE',
+            ...devAttrs,
             ...extraAttrs,
           },
           deviceIp: ip,

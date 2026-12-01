@@ -6,6 +6,7 @@ import type {
   DiscoveredHueBridge,
   HubData,
   IntegrationSettings,
+  MediaLibraryResponse,
   MediaSearchResult,
   NetworkSnapshot,
   SmartHomeActionRequest,
@@ -268,6 +269,31 @@ export async function getSpotifyAuthUrlApi(payload: {
     body: JSON.stringify(payload),
   });
   return (await res.json()) as { ok: boolean; authUrl?: string; error?: string };
+}
+
+export async function fetchSpotifyLibraryApi(): Promise<MediaLibraryResponse> {
+  const res = await fetch('/api/spotify/library');
+  if (!res.ok) return { ok: false, connected: false, sections: [], error: `HTTP ${res.status}` };
+  return (await res.json()) as MediaLibraryResponse;
+}
+
+export async function getYouTubeAuthUrlApi(payload: {
+  clientId?: string;
+  clientSecret?: string;
+  redirectUri: string;
+}): Promise<{ ok: boolean; authUrl?: string; error?: string }> {
+  const res = await fetch('/api/youtube/auth-url', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return (await res.json()) as { ok: boolean; authUrl?: string; error?: string };
+}
+
+export async function fetchYouTubeLibraryApi(): Promise<MediaLibraryResponse> {
+  const res = await fetch('/api/youtube/library');
+  if (!res.ok) return { ok: false, connected: false, sections: [], error: `HTTP ${res.status}` };
+  return (await res.json()) as MediaLibraryResponse;
 }
 
 export async function searchMediaApi(

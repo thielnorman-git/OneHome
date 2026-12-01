@@ -1,6 +1,7 @@
-# OneHome ... just another Smart Home Central
+# OneHome
+### `.. just another Familiy Hub`
 
-> Eine moderne, selbst gehostete Smart-Home-Zentrale für Smart-Home-Steuerung, Wetter, Multi-Kalender, WebUntis-Stundenpläne, Essenskalender (Chefkoch + Bring!), To-Do-Listen, Media Player (Spotify, YouTube, Radio), LAN-Dashboards und modularen Kiosk-Modus.
+> Eine moderne, selbst gehostete Smart-Home- und Familienzentrale für Smart-Home-Steuerung, Energiestände & Wartung, Wetter, Multi-Kalender, WebUntis-Stundenpläne, Essenskalender mit Rezepten & Kochanleitungen (Chefkoch + Bring!), To-Do-Listen, Media Player (Spotify & YouTube inkl. Suche & Account-Bibliotheken), LAN-Dashboards und modularen Kiosk-Modus.
 
 ---
 
@@ -10,17 +11,23 @@
 - **Smart Home**:
   - Gruppierung nach System (**Philips Hue**, **Bosch Smart Home** über mTLS, **Home Assistant**, Shelly, Tasmota, ESPHome, Zigbee2MQTT) + dedizierte Raum- & Geräteansichten.
   - **Moderner Thermostat-Bogenregler** mit Soll-/Ist-Temperatur (`°C`), Status (`Heizen` / `Leerlauf` / `Aus`), `−`/`+`-Buttons, Modus-Leiste (`Auto` / `Heizen` / `Aus`), Boost-Zeitplan & Temperatur-Kalibrierung.
-  - **Wartungstab**: **Energiestände & Stromverbrauch** (`W`, `kWh`, Solar, Netto-Bilanz nach Raum), niedrige **Batteriestände in `%`** und **nicht erreichbare Geräte** nach Raum sortiert.
+  - **Wartungstab**:
+    - **Energiestände & Stromverbrauch**: Aktueller Verbrauch (`W`), Solar/Einspeisung (`W`), Netto-Bilanz, erfasste Energie (`kWh`), Tageskosten-Hochrechnung (einstellbarer `ct/kWh`-Tarif), Live-Leistungs-Sparkline, Top-Verbraucher-Balken und Raum-Aufschlüsselung.
+    - **Batteriestände in `%`** (inkl. Bosch `BatteryLevel` & Hue `/sensors`) nach Raum gruppiert & sortiert (Umschalter für alle Batterien vs. niedrige ≤ 30 %).
+    - **Nicht erreichbare / Offline-Geräte** nach Raum sortiert.
 - **Kalender & eigene View „Stundenpläne“**:
   - Mehrere Kalender (Google OAuth / ICS / CalDAV) gleichzeitig mit Sichtbarkeits-Toggles & Termin-Detailansicht.
   - Eigene **Stundenpläne**-Ansicht (WebUntis) im Mo–Fr-Raster inkl. Entfall-/Vertretungs-Markierung und In-App Untis-Live-Ansicht.
-- **Essenskalender, Chefkoch & Bring!**:
+- **Essenskalender, Rezepte, Kochanleitung, Chefkoch & Bring!**:
   - Kalenderansicht (KW-Navigation) & Wochenvorlage für **Morgens**, **Mittags**, **Abends** — editier- und löschbar.
+  - **Rezepte & Kochanleitungen**: Klick auf einen beliebigen Essensplan-Eintrag öffnet das Rezept-Modal mit Zutaten-Checkliste, direkter Übernahme in die Einkaufsliste oder **Bring!**, und vollständiger **Kochanleitung** (automatisch aus Chefkoch.de importiert oder manuell pflegbar).
   - **Chefkoch.de**-Suche & URL-Import mit Auswahl-Dialog für **Datum / Wochentag** und **Tageszeit**.
   - Auswählbare Einkaufsliste mit direktem **Bring!**-Sync.
 - **To-Do-Listen**: Mehrere Listen anlegen, abhaken, inline bearbeiten, priorisieren, Fälligkeitsdatum setzen & sortieren.
-- **Media Player (In-App, kein Tab-Wechsel)**:
-  - **Spotify**, **YouTube** und **Internetradio** mit Live-Suche ohne Developer-Keys, direktem URL-Resolver (oEmbed), Standard-Kontoanbindung und eingebetteter Wiedergabe im selben Fenster.
+- **Media Player (Spotify, YouTube & Radio — im selben Fenster)**:
+  - **Spotify**: Account-Anbindung (OAuth), Live-Suche und persönliche **Bibliothek** (Meine Playlists, Lieblingssongs, Gespeicherte Alben) + eingebetteter In-App-Player.
+  - **YouTube**: Account-Anbindung (Google/YouTube OAuth — nutzt vorhandene Google-OAuth-Daten automatisch), Live-Suche und persönliche **Bibliothek** (Meine Playlists, Videos mit „Mag ich“, Meine Abos) + eingebetteter In-App-Player.
+  - **Internetradio**: Radio-Browser-Live-Suche & HTML5-Stream-Player.
 - **Alles im selben Fenster**: Alle Dashboards, Dienste, Spotify, YouTube und Untis öffnen direkt innerhalb der Hauptansicht.
 - **Modularer Kiosk-Modus**: Vollbild-API, Auto-Hide-Steuerung, vollständiges Wetter und konfigurierbare Module (Sichtbarkeit, Reihenfolge, 1/2-Spalten-Breite).
 - **Sicherheit & Sprache**: Passwortgeschützter Admin-Bereich (SHA-256), Debug-Log-Viewer und vollständige **DE / EN**-Lokalisierung.

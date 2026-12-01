@@ -21,9 +21,15 @@ import { fetchWeatherForecast, searchWeatherLocations } from './weather.js';
 import {
   buildSpotifyAuthUrl,
   exchangeSpotifyCode,
+  fetchSpotifyLibrary,
   resolveMediaUrlMetadata,
   searchAllMedia,
 } from './spotify.js';
+import {
+  buildYouTubeAuthUrl,
+  exchangeYouTubeCode,
+  fetchYouTubeLibrary,
+} from './youtube.js';
 import {
   importChefkochRecipe,
   listBringLists,
@@ -987,6 +993,122 @@ app.get('/api/spotify/oauth/callback', async (req, res) => {
   renderPopup({ ...exchanged, settings: currentSettings });
 });
 
+app.get('/api/spotify/library', async (_req, res) => {
+  const { response, refreshed } = await fetchSpotifyLibrary(currentSettings.spotify);
+  if (refreshed) {
+    currentSettings = await saveSettings({
+      ...currentSettings,
+      spotify: { ...currentSettings.spotify, ...refreshed },
+    });
+  }
+  res.json(response);
+});
+
+// ── YouTube OAuth & Personal Library ─────────────────────────────────────────
+const pendingYouTubeOAuth = new Map<
+  string,
+  { clientId: string; clientSecret: string; redirectUri: string; createdAt: number }
+>();
+
+app.post('/api/youtube/auth-url', (req, res) => {
+  const body = (req.body ?? {}) as {
+    clientId?: string;
+    clientSecret?: string;
+    redirectUri?: string;
+  };
+  // Automatically reuse existing Google Calendar OAuth app credentials if user didn't re-enter them
+  const existingGoogleCal = currentSettings.calendars.find((c) => c.clientId && c.clientSecret);
+  const clientId = (body.clientId || currentSettings.youtube.clientId || existingGoogleCal?.clientId || '').trim();
+  const clientSecret = (body.clientSecret || currentSettings.youtube.clientSecret || existingGoogleCal?.clientSecret || '').trim();
+  const redirectUri = (body.redirectUri || '').trim();
+
+  if (!clientId || !clientSecret || !redirectUri) {
+    res.status(400).json({
+      ok: false,
+      error: 'Google OAuth Client ID und Client Secret werden für den YouTube-Bibliothekszugriff benötigt.',
+    });
+    return;
+  }
+
+  const state = `yt_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+  pendingYouTubeOAuth.set(state, { clientId, clientSecret, redirectUri, createdAt: Date.now() });
+  const authUrl = buildYouTubeAuthUrl({ clientId, redirectUri, state });
+  res.json({ ok: true, authUrl, state });
+});
+
+app.get('/api/youtube/oauth/callback', async (req, res) => {
+  const code = typeof req.query.code === 'string' ? req.query.code : '';
+  const state = typeof req.query.state === 'string' ? req.query.state : '';
+  const errParam = typeof req.query.error === 'string' ? req.query.error : '';
+
+  const renderPopup = (payload: Record<string, unknown>) => {
+    const json = JSON.stringify({ type: 'onehome-youtube-oauth', ...payload });
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.send(`<!doctype html><html><body style="background:#020617;color:#e2e8f0;font-family:sans-serif;padding:24px">
+      <h3>${payload.ok ? 'YouTube-Konto verbunden' : 'YouTube-Anmeldung fehlgeschlagen'}</h3>
+      <p>${payload.ok ? 'Du kannst dieses Fenster schließen.' : String(payload.error || 'Fehler')}</p>
+      <script>
+        if (window.opener) window.opener.postMessage(${json}, '*');
+        setTimeout(() => window.close(), 900);
+      </script>
+    </body></html>`);
+  };
+
+  if (errParam) {
+    renderPopup({ ok: false, error: errParam });
+    return;
+  }
+  const pending = pendingYouTubeOAuth.get(state);
+  pendingYouTubeOAuth.delete(state);
+  if (!pending || !code) {
+    renderPopup({ ok: false, error: 'YouTube OAuth Status/Code fehlt oder abgelaufen.' });
+    return;
+  }
+
+  const exchanged = await exchangeYouTubeCode({
+    code,
+    clientId: pending.clientId,
+    clientSecret: pending.clientSecret,
+    redirectUri: pending.redirectUri,
+  });
+
+  if (exchanged.ok && exchanged.accessToken) {
+    currentSettings = await saveSettings({
+      ...currentSettings,
+      youtube: {
+        enabled: true,
+        clientId: pending.clientId,
+        clientSecret: pending.clientSecret,
+        accessToken: exchanged.accessToken,
+        refreshToken: exchanged.refreshToken ?? currentSettings.youtube.refreshToken,
+        tokenExpiry: exchanged.tokenExpiry,
+        channelTitle: exchanged.channelTitle,
+      },
+      dashboardPrefs: {
+        ...currentSettings.dashboardPrefs,
+        mediaAccounts: {
+          ...currentSettings.dashboardPrefs.mediaAccounts,
+          youtubeConnected: true,
+        },
+      },
+    });
+    logEvent('info', 'youtube', `Linked YouTube account (${exchanged.channelTitle ?? 'user'})`);
+  }
+
+  renderPopup({ ...exchanged, settings: currentSettings });
+});
+
+app.get('/api/youtube/library', async (_req, res) => {
+  const { response, refreshed } = await fetchYouTubeLibrary(currentSettings.youtube);
+  if (refreshed) {
+    currentSettings = await saveSettings({
+      ...currentSettings,
+      youtube: { ...currentSettings.youtube, ...refreshed },
+    });
+  }
+  res.json(response);
+});
+
 app.get('/api/media/search', async (req, res) => {
   const q = typeof req.query.q === 'string' ? req.query.q : '';
   const srcRaw = typeof req.query.source === 'string' ? req.query.source : 'all';
@@ -997,6 +1119,7 @@ app.get('/api/media/search', async (req, res) => {
     query: q,
     source,
     spotify: currentSettings.spotify,
+    youtube: currentSettings.youtube,
     savedPresets: currentHubData.mediaPresets,
   });
   res.json(out);
@@ -1105,6 +1228,7 @@ app.put('/api/settings', async (req, res) => {
       },
     },
     spotify: { ...currentSettings.spotify, ...body.spotify },
+    youtube: { ...currentSettings.youtube, ...body.youtube },
     bring: { ...currentSettings.bring, ...body.bring },
     automations: body.automations ?? currentSettings.automations,
     trustedMacs: body.trustedMacs ?? currentSettings.trustedMacs,

@@ -324,6 +324,16 @@ export interface DashboardPrefs {
   };
 }
 
+export interface MealRecipe {
+  title: string;
+  ingredients: string[];
+  instructions: string;
+  servings?: string;
+  prepTime?: string;
+  url?: string;
+  imageUrl?: string;
+}
+
 export interface MealDayPlan {
   id?: string;
   day: string;
@@ -332,6 +342,7 @@ export interface MealDayPlan {
   dinner: string;
   ingredients: string[];
   recipeUrl?: string;
+  recipes?: Partial<Record<'breakfast' | 'lunch' | 'dinner', MealRecipe>>;
 }
 
 export interface ChefkochRecipe {
@@ -344,6 +355,7 @@ export interface ChefkochRecipe {
   prepTime?: string;
   rating?: number;
   ingredients: string[];
+  instructions?: string;
 }
 
 export interface BringSettings {
@@ -394,6 +406,7 @@ export interface MealCalendarEntry {
   dinner: string;
   ingredients: string[];
   recipeUrl?: string;
+  recipes?: Partial<Record<'breakfast' | 'lunch' | 'dinner', MealRecipe>>;
 }
 
 export interface HubData {
@@ -425,6 +438,16 @@ export interface SpotifySettings {
   displayName?: string;
 }
 
+export interface YouTubeSettings {
+  enabled: boolean;
+  clientId: string;
+  clientSecret: string;
+  accessToken?: string;
+  refreshToken?: string;
+  tokenExpiry?: number;
+  channelTitle?: string;
+}
+
 export interface MediaSearchResult {
   id: string;
   kind: 'radio' | 'spotify' | 'youtube';
@@ -432,6 +455,21 @@ export interface MediaSearchResult {
   subtitle?: string;
   url: string;
   artwork?: string;
+}
+
+export interface MediaLibrarySection {
+  id: string;
+  title: string;
+  items: MediaSearchResult[];
+}
+
+export interface MediaLibraryResponse {
+  ok: boolean;
+  connected: boolean;
+  accountName?: string;
+  sections: MediaLibrarySection[];
+  notice?: string;
+  error?: string;
 }
 
 export interface IntegrationSettings {
@@ -445,6 +483,7 @@ export interface IntegrationSettings {
   weather: WeatherSettings;
   dashboardPrefs: DashboardPrefs;
   spotify: SpotifySettings;
+  youtube: YouTubeSettings;
   bring: BringSettings;
   homeAssistant: {
     enabled: boolean;

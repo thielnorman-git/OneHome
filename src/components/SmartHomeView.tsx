@@ -106,6 +106,9 @@ export function SmartHomeView({
   const [search, setSearch] = useState('');
   const [selectedDomain, setSelectedDomain] = useState<string>('ALL');
   const [showHuePair, setShowHuePair] = useState(false);
+  const [maintSection, setMaintSection] = useState<'all' | 'energy' | 'battery' | 'offline'>('all');
+  const [showAllBatteries, setShowAllBatteries] = useState(true);
+  const [kwhPriceCents, setKwhPriceCents] = useState(34);
 
   useEffect(() => {
     if (initialDrill) setDrill(initialDrill);
@@ -140,26 +143,30 @@ export function SmartHomeView({
       string,
       {
         room: string;
-        lowBattery: Array<{ entity: SmartHomeEntity; batteryPct: number }>;
+        batteries: Array<{ entity: SmartHomeEntity; batteryPct: number; isLow: boolean }>;
         unreachable: SmartHomeEntity[];
       }
     >();
 
     let totalIssues = 0;
+    let totalBatteryCount = 0;
+    let totalOfflineCount = 0;
     for (const e of entities) {
       const batteryPct = getBatteryPct(e);
       const offline = isUnreachable(e);
-      const lowBatt = batteryPct !== null && batteryPct <= 30;
-      if (!lowBatt && !offline) continue;
+      const isLow = batteryPct !== null && batteryPct <= 30;
+      if (batteryPct === null && !offline) continue;
 
       const room = e.room || (lang === 'de' ? 'Allgemein' : 'General');
-      const bucket = byRoom.get(room) ?? { room, lowBattery: [], unreachable: [] };
-      if (lowBatt && batteryPct !== null) {
-        bucket.lowBattery.push({ entity: e, batteryPct });
-        totalIssues += 1;
+      const bucket = byRoom.get(room) ?? { room, batteries: [], unreachable: [] };
+      if (batteryPct !== null) {
+        bucket.batteries.push({ entity: e, batteryPct, isLow });
+        totalBatteryCount += 1;
+        if (isLow) totalIssues += 1;
       }
       if (offline) {
         bucket.unreachable.push(e);
+        totalOfflineCount += 1;
         totalIssues += 1;
       }
       byRoom.set(room, bucket);
@@ -169,11 +176,11 @@ export function SmartHomeView({
       .sort((a, b) => a.room.localeCompare(b.room))
       .map((r) => ({
         ...r,
-        lowBattery: r.lowBattery.sort((a, b) => a.batteryPct - b.batteryPct),
+        batteries: r.batteries.sort((a, b) => a.batteryPct - b.batteryPct),
         unreachable: r.unreachable.sort((a, b) => a.name.localeCompare(b.name)),
       }));
 
-    return { rooms, totalIssues };
+    return { rooms, totalIssues, totalBatteryCount, totalOfflineCount };
   }, [entities, lang]);
 
   // Energy & power overview for Maintenance tab
@@ -184,6 +191,7 @@ export function SmartHomeView({
       energyKwh?: number;
       voltageV?: number;
       currentA?: number;
+      isSolar: boolean;
     }
 
     const items: EnergyItem[] = [];
@@ -211,16 +219,17 @@ export function SmartHomeView({
       if (typeof e.attributes.voltage === 'number') voltageV ??= e.attributes.voltage;
       if (typeof e.attributes.current === 'number') currentA ??= e.attributes.current;
 
+      const isSolar = /solar|pv|inverter|balkon|einspeis/i.test(`${e.name} ${e.entityId ?? ''}`);
+
       if (
         e.domain === 'energy' ||
         powerW !== undefined ||
         energyKwh !== undefined ||
         voltageV !== undefined
       ) {
-        items.push({ entity: e, powerW, energyKwh, voltageV, currentA });
+        items.push({ entity: e, powerW, energyKwh, voltageV, currentA, isSolar });
         if (powerW !== undefined) {
-          if (e.domain === 'energy' && /solar|pv|gen/i.test(e.name)) totalSolarW += powerW;
-          else if (e.domain === 'energy') totalSolarW += powerW;
+          if (isSolar) totalSolarW += powerW;
           else totalDrawW += powerW;
         }
         if (energyKwh !== undefined) totalKwh += energyKwh;
@@ -239,16 +248,23 @@ export function SmartHomeView({
       .map(([room, list]) => ({
         room,
         items: list.sort((a, b) => (b.powerW ?? 0) - (a.powerW ?? 0)),
-        roomPowerW: Math.round(list.reduce((s, x) => s + (x.powerW ?? 0), 0)),
+        roomPowerW: Number(list.reduce((s, x) => s + (x.isSolar ? 0 : (x.powerW ?? 0)), 0).toFixed(1)),
+        roomKwh: Number(list.reduce((s, x) => s + (x.energyKwh ?? 0), 0).toFixed(2)),
       }));
 
+    const topConsumers = items
+      .filter((x) => !x.isSolar && (x.powerW ?? 0) > 0)
+      .sort((a, b) => (b.powerW ?? 0) - (a.powerW ?? 0))
+      .slice(0, 6);
+
     return {
-      totalDrawW: Math.round(totalDrawW),
-      totalSolarW: Math.round(totalSolarW),
-      netW: Math.round(totalSolarW - totalDrawW),
+      totalDrawW: Number(totalDrawW.toFixed(1)),
+      totalSolarW: Number(totalSolarW.toFixed(1)),
+      netW: Number((totalSolarW - totalDrawW).toFixed(1)),
       totalKwh: Number(totalKwh.toFixed(2)),
       count: items.length,
       grouped,
+      topConsumers,
     };
   }, [entities, lang]);
 
@@ -353,7 +369,47 @@ export function SmartHomeView({
           </span>
         </div>
 
+        {/* Maintenance Sub-Filter Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-1.5">
+            {(
+              [
+                { id: 'all', label: lang === 'de' ? 'Gesamtübersicht' : 'All' },
+                { id: 'energy', label: `${lang === 'de' ? 'Energiestände' : 'Energy'} (${energyData.count})` },
+                { id: 'battery', label: `${lang === 'de' ? 'Batterien' : 'Batteries'} (${maintenanceData.totalBatteryCount})` },
+                { id: 'offline', label: `${lang === 'de' ? 'Nicht erreichbar' : 'Offline'} (${maintenanceData.totalOfflineCount})` },
+              ] as const
+            ).map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setMaintSection(f.id)}
+                className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                  maintSection === f.id
+                    ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                    : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
+          {(maintSection === 'all' || maintSection === 'battery') && (
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-300">
+              <input
+                type="checkbox"
+                checked={showAllBatteries}
+                onChange={(e) => setShowAllBatteries(e.target.checked)}
+                className="accent-cyan-400"
+              />
+              <span>{lang === 'de' ? 'Alle Batteriestände anzeigen' : 'Show all battery levels'}</span>
+            </label>
+          )}
+        </div>
+
         {/* Energy & Power Levels Section (Energiestände) */}
+        {(maintSection === 'all' || maintSection === 'energy') && (
         <section className="np-card space-y-4 rounded-3xl p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -362,12 +418,21 @@ export function SmartHomeView({
                 {lang === 'de' ? 'Energiestände & Stromverbrauch' : 'Energy & Power Levels'}
               </h3>
             </div>
-            <span className="font-mono text-xs text-slate-400">
-              {energyData.count} {lang === 'de' ? 'Energie-Sensoren / Messgeräte' : 'energy meters'}
-            </span>
+            <div className="flex items-center gap-2 text-xs text-slate-400">
+              <span>{lang === 'de' ? 'Strompreis:' : 'Rate:'}</span>
+              <input
+                type="number"
+                min={5}
+                max={120}
+                value={kwhPriceCents}
+                onChange={(e) => setKwhPriceCents(Math.max(1, Number(e.target.value) || 34))}
+                className="w-16 rounded-lg border border-slate-700 bg-slate-950 px-2 py-0.5 font-mono text-xs text-white"
+              />
+              <span>ct/kWh</span>
+            </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
             <div className="rounded-2xl border border-slate-800 bg-slate-950/70 p-3.5">
               <div className="text-[11px] text-slate-400">{lang === 'de' ? 'Aktueller Verbrauch' : 'Live Power Draw'}</div>
               <div className="mt-1 font-mono text-2xl font-bold text-amber-300 tabular-nums">
@@ -397,7 +462,51 @@ export function SmartHomeView({
                 {energyData.totalKwh} <span className="text-xs font-normal text-slate-400">kWh</span>
               </div>
             </div>
+            <div className="rounded-2xl border border-slate-800 bg-slate-950/70 p-3.5">
+              <div className="text-[11px] text-slate-400">{lang === 'de' ? 'Hochrechnung / Tag' : 'Est. Daily Cost'}</div>
+              <div className="mt-1 font-mono text-2xl font-bold text-cyan-300 tabular-nums">
+                {((energyData.totalDrawW / 1000) * 24 * (kwhPriceCents / 100)).toFixed(2)}{' '}
+                <span className="text-xs font-normal text-slate-400">€</span>
+              </div>
+            </div>
           </div>
+
+          {powerSeries.length > 1 && (
+            <div className="rounded-2xl border border-slate-800/80 bg-slate-950/60 p-3.5">
+              <Sparkline
+                values={powerSeries}
+                stroke="#f59e0b"
+                unit="W"
+                label={lang === 'de' ? 'Leistungsverlauf (Verbrauch)' : 'Live Power Draw History'}
+              />
+            </div>
+          )}
+
+          {energyData.topConsumers.length > 0 && (
+            <div className="space-y-2 rounded-2xl border border-slate-800/80 bg-slate-950/60 p-4">
+              <div className="text-[11px] font-semibold tracking-wider text-amber-300 uppercase">
+                {lang === 'de' ? 'Top-Verbraucher aktuell' : 'Top Live Consumers'}
+              </div>
+              {energyData.topConsumers.map((it) => {
+                const maxW = Math.max(1, energyData.topConsumers[0].powerW ?? 1);
+                const pct = Math.min(100, Math.round(((it.powerW ?? 0) / maxW) * 100));
+                return (
+                  <div key={`top-${it.entity.id}`} className="space-y-1 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="truncate font-medium text-slate-200">
+                        {it.entity.name}{' '}
+                        <span className="text-[10px] text-slate-500">· {it.entity.room}</span>
+                      </span>
+                      <span className="font-mono font-semibold text-amber-300 tabular-nums">{it.powerW} W</span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                      <div className="h-full rounded-full bg-gradient-to-r from-amber-500 to-orange-400" style={{ width: `${pct}%` }} />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
           {energyData.grouped.length > 0 ? (
             <div className="space-y-3">
@@ -405,7 +514,9 @@ export function SmartHomeView({
                 <div key={`en-${grp.room}`} className="rounded-2xl border border-slate-800/80 bg-slate-950/50 p-3.5">
                   <div className="mb-2 flex items-center justify-between text-xs">
                     <span className="font-semibold text-cyan-300">{grp.room}</span>
-                    <span className="font-mono text-slate-300 tabular-nums">{grp.roomPowerW} W</span>
+                    <span className="font-mono text-slate-300 tabular-nums">
+                      {grp.roomPowerW} W{grp.roomKwh > 0 ? ` · ${grp.roomKwh} kWh` : ''}
+                    </span>
                   </div>
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
                     {grp.items.map((it) => (
@@ -421,7 +532,9 @@ export function SmartHomeView({
                         </div>
                         <div className="shrink-0 text-right font-mono tabular-nums">
                           {it.powerW !== undefined && (
-                            <div className="font-semibold text-amber-300">{it.powerW} W</div>
+                            <div className={`font-semibold ${it.isSolar ? 'text-emerald-400' : 'text-amber-300'}`}>
+                              {it.powerW} W
+                            </div>
                           )}
                           {it.energyKwh !== undefined && (
                             <div className="text-[10px] text-emerald-300">{it.energyKwh} kWh</div>
@@ -444,8 +557,11 @@ export function SmartHomeView({
             </p>
           )}
         </section>
+        )}
 
-        {maintenanceData.rooms.length === 0 ? (
+        {/* Batteries (%) & Unreachable Devices Grouped by Room */}
+        {(maintSection === 'all' || maintSection === 'battery' || maintSection === 'offline') && (
+        maintenanceData.rooms.length === 0 ? (
           <div className="np-card rounded-3xl p-10 text-center">
             <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-400">
               <Wrench className="h-6 w-6" />
@@ -461,76 +577,104 @@ export function SmartHomeView({
           </div>
         ) : (
           <div className="space-y-4">
-            {maintenanceData.rooms.map((rm) => (
-              <section key={rm.room} className="np-card space-y-3 rounded-3xl p-5">
-                <div className="flex items-center justify-between border-b border-slate-800/80 pb-2.5">
-                  <div className="flex items-center gap-2">
-                    <Home className="h-4 w-4 text-cyan-400" />
-                    <h3 className="text-sm font-semibold text-white">{rm.room}</h3>
-                  </div>
-                  <div className="flex items-center gap-2 text-[11px]">
-                    {rm.lowBattery.length > 0 && (
-                      <span className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 px-2 py-0.5 text-amber-300">
-                        <BatteryLow className="h-3 w-3" /> {rm.lowBattery.length}
-                      </span>
-                    )}
-                    {rm.unreachable.length > 0 && (
-                      <span className="inline-flex items-center gap-1 rounded-lg bg-rose-500/15 px-2 py-0.5 text-rose-300">
-                        <WifiOff className="h-3 w-3" /> {rm.unreachable.length}
-                      </span>
-                    )}
-                  </div>
-                </div>
+            {maintenanceData.rooms.map((rm) => {
+              const shownBatts =
+                maintSection === 'offline'
+                  ? []
+                  : showAllBatteries
+                    ? rm.batteries
+                    : rm.batteries.filter((b) => b.isLow);
+              const shownOffline = maintSection === 'battery' ? [] : rm.unreachable;
+              if (shownBatts.length === 0 && shownOffline.length === 0) return null;
 
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  {rm.lowBattery.map(({ entity, batteryPct }) => (
-                    <div
-                      key={`batt-${entity.id}`}
-                      className="rounded-2xl border border-amber-500/30 bg-amber-500/[0.06] p-3.5"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-xs font-semibold text-white">{entity.name}</span>
-                        <span
-                          className={`inline-flex items-center gap-1 font-mono text-xs font-bold tabular-nums ${
-                            batteryPct <= 15 ? 'text-rose-400' : 'text-amber-300'
-                          }`}
-                        >
-                          <BatteryLow className="h-3.5 w-3.5" /> {batteryPct}%
-                        </span>
-                      </div>
-                      <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-                        <div
-                          className={`h-full rounded-full ${batteryPct <= 15 ? 'bg-rose-500' : 'bg-amber-400'}`}
-                          style={{ width: `${Math.max(4, Math.min(100, batteryPct))}%` }}
-                        />
-                      </div>
-                      <div className="mt-1.5 text-[10px] text-slate-400 uppercase">
-                        {SYSTEM_LABELS[entity.source] ?? entity.source}
-                      </div>
+              return (
+                <section key={rm.room} className="np-card space-y-3 rounded-3xl p-5">
+                  <div className="flex items-center justify-between border-b border-slate-800/80 pb-2.5">
+                    <div className="flex items-center gap-2">
+                      <Home className="h-4 w-4 text-cyan-400" />
+                      <h3 className="text-sm font-semibold text-white">{rm.room}</h3>
                     </div>
-                  ))}
+                    <div className="flex items-center gap-2 text-[11px]">
+                      {shownBatts.length > 0 && (
+                        <span className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 px-2 py-0.5 text-amber-300">
+                          <BatteryLow className="h-3 w-3" /> {shownBatts.length}
+                        </span>
+                      )}
+                      {shownOffline.length > 0 && (
+                        <span className="inline-flex items-center gap-1 rounded-lg bg-rose-500/15 px-2 py-0.5 text-rose-300">
+                          <WifiOff className="h-3 w-3" /> {shownOffline.length}
+                        </span>
+                      )}
+                    </div>
+                  </div>
 
-                  {rm.unreachable.map((entity) => (
-                    <div
-                      key={`off-${entity.id}`}
-                      className="rounded-2xl border border-rose-500/30 bg-rose-500/[0.06] p-3.5"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-xs font-semibold text-white">{entity.name}</span>
-                        <span className="inline-flex items-center gap-1 rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300">
-                          <WifiOff className="h-3 w-3" /> {lang === 'de' ? 'Nicht erreichbar' : 'Unreachable'}
-                        </span>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    {shownBatts.map(({ entity, batteryPct, isLow }) => (
+                      <div
+                        key={`batt-${entity.id}`}
+                        className={`rounded-2xl border p-3.5 ${
+                          batteryPct <= 15
+                            ? 'border-rose-500/35 bg-rose-500/[0.06]'
+                            : isLow
+                              ? 'border-amber-500/30 bg-amber-500/[0.06]'
+                              : 'border-slate-800 bg-slate-950/60'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-xs font-semibold text-white">{entity.name}</span>
+                          <span
+                            className={`inline-flex items-center gap-1 font-mono text-xs font-bold tabular-nums ${
+                              batteryPct <= 15
+                                ? 'text-rose-400'
+                                : isLow
+                                  ? 'text-amber-300'
+                                  : 'text-emerald-400'
+                            }`}
+                          >
+                            <BatteryLow className="h-3.5 w-3.5" /> {batteryPct}%
+                          </span>
+                        </div>
+                        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                          <div
+                            className={`h-full rounded-full ${
+                              batteryPct <= 15
+                                ? 'bg-rose-500'
+                                : isLow
+                                  ? 'bg-amber-400'
+                                  : 'bg-emerald-400'
+                            }`}
+                            style={{ width: `${Math.max(4, Math.min(100, batteryPct))}%` }}
+                          />
+                        </div>
+                        <div className="mt-1.5 text-[10px] text-slate-400 uppercase">
+                          {SYSTEM_LABELS[entity.source] ?? entity.source}
+                        </div>
                       </div>
-                      <div className="mt-2 flex items-center justify-between text-[10px] text-slate-400">
-                        <span className="uppercase">{SYSTEM_LABELS[entity.source] ?? entity.source}</span>
-                        <span className="font-mono">{entity.state}</span>
+                    ))}
+
+                    {shownOffline.map((entity) => (
+                      <div
+                        key={`off-${entity.id}`}
+                        className="rounded-2xl border border-rose-500/30 bg-rose-500/[0.06] p-3.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-xs font-semibold text-white">{entity.name}</span>
+                          <span className="inline-flex items-center gap-1 rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300">
+                            <WifiOff className="h-3 w-3" /> {lang === 'de' ? 'Nicht erreichbar' : 'Unreachable'}
+                          </span>
+                        </div>
+                        <div className="mt-2 flex items-center justify-between text-[10px] text-slate-400">
+                          <span className="uppercase">{SYSTEM_LABELS[entity.source] ?? entity.source}</span>
+                          <span className="font-mono">{entity.state}</span>
+                        </div>
                       </div>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            ))}
+                    ))}
+                  </div>
+                </section>
+              );
+            })}
           </div>
+        )
         )}
       </div>
     );

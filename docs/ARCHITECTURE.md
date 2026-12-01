@@ -1,4 +1,4 @@
-# OneHome ... just another Smart Home Central — Architektur & Konfiguration
+# OneHome (`.. just another Familiy Hub`) — Architektur & Konfiguration
 
 ## 1. Systemarchitektur
 
@@ -23,8 +23,9 @@ flowchart LR
 | `server/boschSmartHome.ts` | RSA-2048 X.509 mTLS Client-Zertifikate, SHC-Discovery & Klimasteuerung |
 | `server/integrations.ts` | Philips Hue (xy-Farben, Farbtemperatur, Szenen), Home Assistant & Service-Probing |
 | `server/calendars.ts` / `server/googleCalendar.ts` | Google OAuth/ICS, CalDAV, RRULE-Expansion & WebUntis-Sync |
-| `server/spotify.ts` | Keyless Spotify/YouTube/Radio-Suche & oEmbed-URL-Auflösung |
-| `server/recipesBring.ts` | Chefkoch-Suche/JSON-LD-Import & Bring!-REST-API-Sync |
+| `server/spotify.ts` | Spotify OAuth, Account-Bibliothek (Playlists/Lieblingssongs/Alben), Live-Suche & oEmbed-Resolver |
+| `server/youtube.ts` | YouTube OAuth, Account-Bibliothek (Playlists/Abos/Liked Videos) & authentifizierte Suche |
+| `server/recipesBring.ts` | Chefkoch-Suche/JSON-LD-Import (inkl. Zutaten & Kochanleitung) & Bring!-REST-API-Sync |
 | `server/weather.ts` | Open-Meteo Wetter & 6-Tage-Vorhersage inkl. Ortssuche |
 | `src/App.tsx` | Haupt-Shell, DE/EN-Kontext, Passwort-Admin-Flow, In-App EmbeddedWebViewer |
 | `src/components/` | Modulare Ansichten (`OverviewView`, `SmartHomeView`, `ThermostatDial`, `CalendarsView`, `TimetablesView`, `MealsShoppingView`, `TodoListsView`, `MediaPlayerView`, `KioskView`, `SettingsView`) |
@@ -43,6 +44,8 @@ Alle Laufzeitdaten liegen im Verzeichnis `data/` (bzw. Docker-Volume `/app/data`
 - `GET/PUT /api/settings`, `GET/PUT /api/hub`: Persistente Konfiguration & Hub-Daten
 - `POST /api/smarthome/:id/action`, `POST /api/hue/scenes/:id/activate`: Smart-Home-Steuerung
 - `GET /api/media/search`, `POST /api/media/resolve`: Spotify, YouTube & Radio Suche/Resolver
-- `GET /api/recipes/chefkoch/search`, `POST /api/recipes/chefkoch/import`: Chefkoch-Import
+- `GET /api/spotify/library`, `POST /api/spotify/auth-url`, `GET /api/spotify/oauth/callback`: Spotify Account & Bibliothek
+- `GET /api/youtube/library`, `POST /api/youtube/auth-url`, `GET /api/youtube/oauth/callback`: YouTube Account & Bibliothek
+- `GET /api/recipes/chefkoch/search`, `POST /api/recipes/chefkoch/import`: Chefkoch-Suche & Import inkl. Kochanleitung
 - `POST /api/bring/lists`, `POST /api/bring/sync`: Bring!-Listen & Artikel-Sync
 - `GET /api/weather`, `GET /api/weather/search`: Wetter & Vorhersage

@@ -55,7 +55,7 @@ export function validateImport(
   }
 
   // Check for recognised top-level keys
-  const known = ['schemaVersion', 'customSubnet', 'autoScanIntervalSec', 'automationCooldownMin', 'scanPorts', 'trustedMacs', 'weather', 'dashboardPrefs', 'spotify', 'bring', 'homeAssistant', 'hue', 'boschSmartHome', 'fritzBox', 'zigbee2mqtt', 'customServices', 'calendars', 'automations'];
+  const known = ['schemaVersion', 'customSubnet', 'autoScanIntervalSec', 'automationCooldownMin', 'scanPorts', 'trustedMacs', 'weather', 'dashboardPrefs', 'spotify', 'youtube', 'bring', 'homeAssistant', 'hue', 'boschSmartHome', 'fritzBox', 'zigbee2mqtt', 'customServices', 'calendars', 'automations'];
   const unknown = Object.keys(data).filter((k) => !known.includes(k));
   if (unknown.length) warnings.push(`Unknown keys will be ignored: ${unknown.join(', ')}`);
 
@@ -87,6 +87,9 @@ export function validateImport(
     spotify: typeof data['spotify'] === 'object' && data['spotify'] !== null
       ? { ...currentDefaults.spotify, ...(data['spotify'] as object) }
       : currentDefaults.spotify,
+    youtube: typeof data['youtube'] === 'object' && data['youtube'] !== null
+      ? { ...currentDefaults.youtube, ...(data['youtube'] as object) }
+      : currentDefaults.youtube,
     bring: typeof data['bring'] === 'object' && data['bring'] !== null
       ? { ...currentDefaults.bring, ...(data['bring'] as object) }
       : currentDefaults.bring,

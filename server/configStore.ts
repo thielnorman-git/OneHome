@@ -85,6 +85,11 @@ export const DEFAULT_SETTINGS: IntegrationSettings = {
     clientId: '',
     clientSecret: '',
   },
+  youtube: {
+    enabled: false,
+    clientId: '',
+    clientSecret: '',
+  },
   bring: {
     enabled: false,
     email: '',
@@ -148,6 +153,7 @@ export async function loadSettings(): Promise<IntegrationSettings> {
         },
       },
       spotify: { ...DEFAULT_SETTINGS.spotify, ...parsed.spotify },
+      youtube: { ...DEFAULT_SETTINGS.youtube, ...parsed.youtube },
       bring: { ...DEFAULT_SETTINGS.bring, ...parsed.bring },
       scanPorts: parsed.scanPorts?.length ? parsed.scanPorts : DEFAULT_SCAN_PORTS,
       autoScanIntervalSec:

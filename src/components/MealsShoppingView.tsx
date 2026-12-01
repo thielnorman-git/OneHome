@@ -1,10 +1,13 @@
 import { useMemo, useState } from 'react';
 import {
+  BookOpen,
   Calendar,
   Check,
   ChefHat,
   ChevronLeft,
   ChevronRight,
+  Clock,
+  Edit3,
   ExternalLink,
   List,
   Loader2,
@@ -13,6 +16,7 @@ import {
   Send,
   ShoppingCart,
   Trash2,
+  Users,
   UtensilsCrossed,
   X,
 } from 'lucide-react';
@@ -22,6 +26,7 @@ import type {
   HubData,
   MealCalendarEntry,
   MealDayPlan,
+  MealRecipe,
   ShoppingItem,
 } from '@shared/types';
 import { importChefkochApi, searchChefkochApi, syncBringItemsApi } from '../api';
@@ -78,6 +83,21 @@ export function MealsShoppingView({ hub, bring, onSaveHub }: MealsShoppingViewPr
   const [pendingChefkochRecipe, setPendingChefkochRecipe] = useState<ChefkochRecipe | null>(null);
   const [ckFeedback, setCkFeedback] = useState<string | null>(null);
 
+  // Recipe & Cooking Instructions Modal state (opened on clicking any meal entry)
+  const [activeRecipeModal, setActiveRecipeModal] = useState<{
+    mode: 'calendar' | 'template';
+    dateKey?: string;
+    dayIndex?: number;
+    dayLabel: string;
+    slot: 'breakfast' | 'lunch' | 'dinner';
+    recipe: MealRecipe;
+  } | null>(null);
+  const [editingRecipeInModal, setEditingRecipeInModal] = useState(false);
+  const [recipeDraft, setRecipeDraft] = useState<MealRecipe | null>(null);
+  const [recipeSelectedIngs, setRecipeSelectedIngs] = useState<Set<string>>(() => new Set());
+  const [recipeBringMsg, setRecipeBringMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [recipeBringSending, setRecipeBringSending] = useState(false);
+
   // Shopping list & Bring! sync state
   const [newItemName, setNewItemName] = useState('');
   const [newItemQty, setNewItemQty] = useState('');
@@ -106,9 +126,108 @@ export function MealsShoppingView({ hub, bring, onSaveHub }: MealsShoppingViewPr
         dinner: tpl.dinner,
         ingredients: tpl.ingredients,
         recipeUrl: tpl.recipeUrl,
+        recipes: tpl.recipes,
       };
     }
     return EMPTY_MEAL;
+  };
+
+  const openMealRecipeModal = (params: {
+    mode: 'calendar' | 'template';
+    dateKey?: string;
+    dayIndex?: number;
+    dayLabel: string;
+    slot: 'breakfast' | 'lunch' | 'dinner';
+    title: string;
+    existingRecipe?: MealRecipe;
+    fallbackIngredients: string[];
+    fallbackUrl?: string;
+  }) => {
+    const recipe: MealRecipe = params.existingRecipe
+      ? {
+          ...params.existingRecipe,
+          title: params.existingRecipe.title || params.title,
+          ingredients: [...params.existingRecipe.ingredients],
+        }
+      : {
+          title: params.title,
+          ingredients: [...params.fallbackIngredients],
+          instructions: '',
+          url: params.fallbackUrl,
+        };
+    setActiveRecipeModal({
+      mode: params.mode,
+      dateKey: params.dateKey,
+      dayIndex: params.dayIndex,
+      dayLabel: params.dayLabel,
+      slot: params.slot,
+      recipe,
+    });
+    setRecipeDraft(recipe);
+    setEditingRecipeInModal(!recipe.instructions && !recipe.title);
+    setRecipeSelectedIngs(new Set(recipe.ingredients));
+    setRecipeBringMsg(null);
+  };
+
+  const saveActiveRecipeModal = async (nextRecipe: MealRecipe) => {
+    if (!activeRecipeModal) return;
+    if (activeRecipeModal.mode === 'calendar' && activeRecipeModal.dateKey) {
+      const parsed = new Date(`${activeRecipeModal.dateKey}T12:00:00`);
+      const cur = getMealForDate(parsed);
+      const mergedIngs = Array.from(new Set([...cur.ingredients, ...nextRecipe.ingredients]));
+      await saveMealForDate(activeRecipeModal.dateKey, {
+        ...cur,
+        [activeRecipeModal.slot]: nextRecipe.title,
+        ingredients: mergedIngs,
+        recipeUrl: nextRecipe.url || cur.recipeUrl,
+        recipes: {
+          ...(cur.recipes ?? {}),
+          [activeRecipeModal.slot]: nextRecipe,
+        },
+      });
+    } else if (activeRecipeModal.mode === 'template' && activeRecipeModal.dayIndex !== undefined) {
+      const nextPlan = hub.mealPlan.map((m, i) => {
+        if (i !== activeRecipeModal.dayIndex) return m;
+        return {
+          ...m,
+          [activeRecipeModal.slot]: nextRecipe.title,
+          ingredients: Array.from(new Set([...m.ingredients, ...nextRecipe.ingredients])),
+          recipeUrl: nextRecipe.url || m.recipeUrl,
+          recipes: {
+            ...(m.recipes ?? {}),
+            [activeRecipeModal.slot]: nextRecipe,
+          },
+        };
+      });
+      await onSaveHub({ mealPlan: nextPlan });
+    }
+    setActiveRecipeModal({ ...activeRecipeModal, recipe: nextRecipe });
+    setRecipeDraft(nextRecipe);
+    setRecipeSelectedIngs(new Set(nextRecipe.ingredients));
+    setEditingRecipeInModal(false);
+  };
+
+  const handleSendRecipeIngredientsToBring = async () => {
+    const items = Array.from(recipeSelectedIngs)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((name) => ({ name }));
+    if (!items.length) return;
+    setRecipeBringSending(true);
+    setRecipeBringMsg(null);
+    try {
+      const res = await syncBringItemsApi(items);
+      setRecipeBringMsg({
+        ok: res.ok,
+        text: res.ok
+          ? lang === 'de'
+            ? `${res.sentCount} Zutaten direkt an Bring! gesendet.`
+            : `Sent ${res.sentCount} ingredients to Bring!`
+          : res.error || 'Bring! sync failed',
+      });
+    } finally {
+      setRecipeBringSending(false);
+    }
   };
 
   const saveMealForDate = async (dateKey: string, entry: MealCalendarEntry) => {
@@ -253,11 +372,25 @@ export function MealsShoppingView({ hub, bring, onSaveHub }: MealsShoppingViewPr
     const existing = getMealForDate(parsedDate);
     const mergedIngredients = Array.from(new Set([...existing.ingredients, ...recipe.ingredients]));
 
+    const slotRecipe: MealRecipe = {
+      title: recipe.title,
+      ingredients: [...recipe.ingredients],
+      instructions: recipe.instructions || '',
+      servings: recipe.servings,
+      prepTime: recipe.prepTime,
+      url: recipe.url,
+      imageUrl: recipe.imageUrl,
+    };
+
     await saveMealForDate(dateKey, {
       ...existing,
       [slot]: recipe.title,
       ingredients: mergedIngredients,
       recipeUrl: recipe.url,
+      recipes: {
+        ...(existing.recipes ?? {}),
+        [slot]: slotRecipe,
+      },
     });
 
     if (alsoAddToShopping && recipe.ingredients.length > 0) {
@@ -727,10 +860,31 @@ export function MealsShoppingView({ hub, bring, onSaveHub }: MealsShoppingViewPr
                           ).map(({ slot, label }) => (
                             <div
                               key={slot}
-                              className="group flex items-start justify-between gap-1 rounded-xl bg-slate-900/60 px-2.5 py-2"
+                              className="group flex items-start justify-between gap-1 rounded-xl border border-transparent bg-slate-900/60 px-2.5 py-2 transition hover:border-emerald-500/40"
                             >
-                              <div className="min-w-0">
-                                <span className="text-[10px] text-slate-500 uppercase">{label}</span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openMealRecipeModal({
+                                    mode: 'calendar',
+                                    dateKey,
+                                    dayLabel: dayTitle,
+                                    slot,
+                                    title: entry[slot] || '',
+                                    existingRecipe: entry.recipes?.[slot],
+                                    fallbackIngredients: entry.ingredients,
+                                    fallbackUrl: entry.recipeUrl,
+                                  })
+                                }
+                                className="min-w-0 flex-1 text-left"
+                                title={lang === 'de' ? 'Klicken für Rezept & Kochanleitung' : 'Click for recipe & instructions'}
+                              >
+                                <div className="flex items-center gap-1">
+                                  <span className="text-[10px] text-slate-500 uppercase">{label}</span>
+                                  {entry.recipes?.[slot]?.instructions && (
+                                    <BookOpen className="h-2.5 w-2.5 text-emerald-400" />
+                                  )}
+                                </div>
                                 <div
                                   className={`truncate font-medium ${
                                     slot === 'dinner' ? 'text-white' : 'text-slate-200'
@@ -738,7 +892,7 @@ export function MealsShoppingView({ hub, bring, onSaveHub }: MealsShoppingViewPr
                                 >
                                   {entry[slot] || '—'}
                                 </div>
-                              </div>
+                              </button>
                               {entry[slot] && (
                                 <button
                                   type="button"
@@ -905,13 +1059,33 @@ export function MealsShoppingView({ hub, bring, onSaveHub }: MealsShoppingViewPr
                       ) : (
                         <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-3">
                           {(['breakfast', 'lunch', 'dinner'] as const).map((slot) => (
-                            <div key={slot} className="group flex items-start justify-between gap-1 rounded-xl bg-slate-900/60 px-2.5 py-2">
-                              <div className="min-w-0">
-                                <span className="text-[10px] text-slate-500 uppercase">{t(`meals.${slot}`)}</span>
+                            <div key={slot} className="group flex items-start justify-between gap-1 rounded-xl border border-transparent bg-slate-900/60 px-2.5 py-2 hover:border-emerald-500/40">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openMealRecipeModal({
+                                    mode: 'template',
+                                    dayIndex: idx,
+                                    dayLabel: plan.day,
+                                    slot,
+                                    title: plan[slot] || '',
+                                    existingRecipe: plan.recipes?.[slot],
+                                    fallbackIngredients: plan.ingredients,
+                                    fallbackUrl: plan.recipeUrl,
+                                  })
+                                }
+                                className="min-w-0 flex-1 text-left"
+                              >
+                                <div className="flex items-center gap-1">
+                                  <span className="text-[10px] text-slate-500 uppercase">{t(`meals.${slot}`)}</span>
+                                  {plan.recipes?.[slot]?.instructions && (
+                                    <BookOpen className="h-2.5 w-2.5 text-emerald-400" />
+                                  )}
+                                </div>
                                 <div className={`truncate font-medium ${slot === 'dinner' ? 'text-white' : 'text-slate-200'}`}>
                                   {plan[slot] || '—'}
                                 </div>
-                              </div>
+                              </button>
                               {plan[slot] && (
                                 <button
                                   type="button"
@@ -1104,6 +1278,280 @@ export function MealsShoppingView({ hub, bring, onSaveHub }: MealsShoppingViewPr
           </div>
         </section>
       </div>
+
+      {/* Recipe & Cooking Instructions Modal (opens on clicking any meal entry) */}
+      {activeRecipeModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          onClick={() => setActiveRecipeModal(null)}
+        >
+          <div
+            className="max-h-[88vh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-slate-700 bg-slate-900 p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-400">
+                  <BookOpen className="h-5 w-5" />
+                </div>
+                <div>
+                  <div className="text-[11px] font-semibold tracking-wider text-cyan-300 uppercase">
+                    {activeRecipeModal.dayLabel} ·{' '}
+                    {activeRecipeModal.slot === 'breakfast'
+                      ? lang === 'de'
+                        ? 'Morgens'
+                        : 'Morning'
+                      : activeRecipeModal.slot === 'lunch'
+                        ? lang === 'de'
+                          ? 'Mittags'
+                          : 'Noon'
+                        : lang === 'de'
+                          ? 'Abends'
+                          : 'Evening'}
+                  </div>
+                  <h3 className="text-lg font-bold text-white">
+                    {activeRecipeModal.recipe.title || (lang === 'de' ? 'Neues Rezept' : 'New Recipe')}
+                  </h3>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingRecipeInModal((v) => !v);
+                    setRecipeDraft({
+                      ...activeRecipeModal.recipe,
+                      ingredients: [...activeRecipeModal.recipe.ingredients],
+                    });
+                  }}
+                  className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-700"
+                >
+                  <Edit3 className="h-3.5 w-3.5" />
+                  <span>{editingRecipeInModal ? t('action.cancel') : t('action.edit')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveRecipeModal(null)}
+                  className="rounded-lg p-1.5 text-slate-400 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            {editingRecipeInModal && recipeDraft ? (
+              <div className="mt-4 space-y-3">
+                <div>
+                  <label className="mb-1 block text-[11px] text-slate-400 uppercase">
+                    {lang === 'de' ? 'Gericht / Rezeptname' : 'Dish / Recipe Title'}
+                  </label>
+                  <input
+                    type="text"
+                    value={recipeDraft.title}
+                    onChange={(e) => setRecipeDraft({ ...recipeDraft, title: e.target.value })}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={recipeDraft.prepTime ?? ''}
+                    onChange={(e) => setRecipeDraft({ ...recipeDraft, prepTime: e.target.value })}
+                    placeholder={lang === 'de' ? 'Zubereitungszeit (z. B. 30 min)' : 'Prep time (e.g. 30 min)'}
+                    className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200"
+                  />
+                  <input
+                    type="text"
+                    value={recipeDraft.servings ?? ''}
+                    onChange={(e) => setRecipeDraft({ ...recipeDraft, servings: e.target.value })}
+                    placeholder={lang === 'de' ? 'Portionen (z. B. 4)' : 'Servings (e.g. 4)'}
+                    className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-slate-400 uppercase">
+                    {lang === 'de' ? 'Zutaten (eine pro Zeile oder kommagetrennt)' : 'Ingredients (one per line)'}
+                  </label>
+                  <textarea
+                    rows={4}
+                    value={recipeDraft.ingredients.join('\n')}
+                    onChange={(e) =>
+                      setRecipeDraft({
+                        ...recipeDraft,
+                        ingredients: e.target.value
+                          .split(/\r?\n|,/)
+                          .map((s) => s.trim())
+                          .filter(Boolean),
+                      })
+                    }
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-slate-400 uppercase">
+                    {lang === 'de' ? 'Kochanleitung / Zubereitung' : 'Cooking Instructions'}
+                  </label>
+                  <textarea
+                    rows={7}
+                    value={recipeDraft.instructions}
+                    onChange={(e) => setRecipeDraft({ ...recipeDraft, instructions: e.target.value })}
+                    placeholder={
+                      lang === 'de'
+                        ? 'Schritt-für-Schritt-Zubereitung eingeben…'
+                        : 'Enter step-by-step cooking instructions…'
+                    }
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs leading-relaxed text-slate-100"
+                  />
+                </div>
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingRecipeInModal(false)}
+                    className="rounded-xl border border-slate-700 px-3.5 py-2 text-xs text-slate-300"
+                  >
+                    {t('action.cancel')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void saveActiveRecipeModal(recipeDraft)}
+                    className="rounded-xl bg-cyan-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400"
+                  >
+                    {t('action.save')}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-4 space-y-5">
+                {activeRecipeModal.recipe.imageUrl && (
+                  <img
+                    src={activeRecipeModal.recipe.imageUrl}
+                    alt={activeRecipeModal.recipe.title}
+                    className="h-48 w-full rounded-2xl object-cover"
+                  />
+                )}
+
+                <div className="flex flex-wrap items-center gap-3 text-xs text-slate-300">
+                  {activeRecipeModal.recipe.prepTime && (
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1">
+                      <Clock className="h-3.5 w-3.5 text-cyan-400" /> {activeRecipeModal.recipe.prepTime}
+                    </span>
+                  )}
+                  {activeRecipeModal.recipe.servings && (
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1">
+                      <Users className="h-3.5 w-3.5 text-amber-400" /> {activeRecipeModal.recipe.servings}{' '}
+                      {lang === 'de' ? 'Portionen' : 'servings'}
+                    </span>
+                  )}
+                  {activeRecipeModal.recipe.url && (
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 px-2.5 py-1 text-emerald-300">
+                      Chefkoch · {activeRecipeModal.recipe.url}
+                    </span>
+                  )}
+                </div>
+
+                {/* Ingredients with selection & direct Shopping List / Bring! sync */}
+                <div className="space-y-2.5 rounded-2xl border border-slate-800 bg-slate-950/70 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-xs font-bold tracking-wider text-emerald-300 uppercase">
+                      {lang === 'de' ? 'Zutaten' : 'Ingredients'} ({activeRecipeModal.recipe.ingredients.length})
+                    </h4>
+                    {activeRecipeModal.recipe.ingredients.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void addIngredientsToList(Array.from(recipeSelectedIngs))}
+                          disabled={recipeSelectedIngs.size === 0}
+                          className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-40"
+                        >
+                          <ShoppingCart className="h-3 w-3" /> {lang === 'de' ? 'Auf Einkaufsliste' : 'To Shopping List'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleSendRecipeIngredientsToBring()}
+                          disabled={recipeSelectedIngs.size === 0 || recipeBringSending}
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
+                        >
+                          {recipeBringSending ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />}
+                          <span>{lang === 'de' ? 'An Bring! senden' : 'Send to Bring!'}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {recipeBringMsg && (
+                    <div
+                      className={`rounded-lg px-2.5 py-1.5 text-[11px] ${
+                        recipeBringMsg.ok ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'
+                      }`}
+                    >
+                      {recipeBringMsg.text}
+                    </div>
+                  )}
+
+                  {activeRecipeModal.recipe.ingredients.length === 0 ? (
+                    <p className="text-xs text-slate-500">
+                      {lang === 'de'
+                        ? 'Noch keine Zutaten hinterlegt. Klicke oben auf „Bearbeiten“.'
+                        : 'No ingredients saved yet. Click Edit above.'}
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                      {activeRecipeModal.recipe.ingredients.map((ing) => (
+                        <label
+                          key={ing}
+                          className="flex cursor-pointer items-center gap-2 rounded-xl bg-slate-900/70 px-2.5 py-1.5 text-xs text-slate-200"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={recipeSelectedIngs.has(ing)}
+                            onChange={() =>
+                              setRecipeSelectedIngs((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(ing)) next.delete(ing);
+                                else next.add(ing);
+                                return next;
+                              })
+                            }
+                            className="accent-emerald-500"
+                          />
+                          <span>{ing}</span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Cooking Instructions */}
+                <div className="space-y-2 rounded-2xl border border-slate-800 bg-slate-950/70 p-4">
+                  <h4 className="text-xs font-bold tracking-wider text-amber-300 uppercase">
+                    {lang === 'de' ? 'Kochanleitung / Zubereitung' : 'Cooking Instructions'}
+                  </h4>
+                  {activeRecipeModal.recipe.instructions ? (
+                    <div className="whitespace-pre-line text-sm leading-relaxed text-slate-200">
+                      {activeRecipeModal.recipe.instructions}
+                    </div>
+                  ) : (
+                    <div className="space-y-2 text-xs text-slate-400">
+                      <p>
+                        {lang === 'de'
+                          ? 'Für dieses Gericht wurde noch keine Kochanleitung gespeichert. Du kannst sie über „Bearbeiten“ manuell ergänzen oder direkt von Chefkoch importieren.'
+                          : 'No cooking instructions stored yet. Click Edit to add them manually or import from Chefkoch.'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setEditingRecipeInModal(true)}
+                        className="rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-cyan-300 hover:bg-slate-700"
+                      >
+                        + {lang === 'de' ? 'Kochanleitung hinzufügen' : 'Add Instructions'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Chefkoch Calendar Date + Meal Slot Assignment Dialog */}
       {pendingChefkochRecipe && (

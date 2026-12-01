@@ -112,6 +112,7 @@ export async function importChefkochRecipe(
           previewImageUrlTemplate?: string;
           servings?: number;
           preparationTime?: number;
+          instructions?: string;
           rating?: { rating?: number };
           ingredientGroups?: Array<{
             ingredients?: Array<{ amount?: number | null; unit?: string | null; name?: string | null }>;
@@ -141,6 +142,7 @@ export async function importChefkochRecipe(
               prepTime: typeof r.preparationTime === 'number' ? `${r.preparationTime} min` : undefined,
               rating: typeof r.rating?.rating === 'number' ? Number(r.rating.rating.toFixed(1)) : undefined,
               ingredients,
+              instructions: typeof r.instructions === 'string' ? r.instructions.trim() : undefined,
             },
           };
         }
@@ -197,6 +199,23 @@ export async function importChefkochRecipe(
                 ? node.image[0]
                 : undefined;
 
+          let instructions: string | undefined;
+          const rawInst = node.recipeInstructions;
+          if (typeof rawInst === 'string') {
+            instructions = rawInst.trim();
+          } else if (Array.isArray(rawInst)) {
+            instructions = rawInst
+              .map((step) => {
+                if (typeof step === 'string') return step.trim();
+                if (step && typeof step === 'object' && typeof (step as { text?: unknown }).text === 'string') {
+                  return String((step as { text: string }).text).trim();
+                }
+                return '';
+              })
+              .filter(Boolean)
+              .join('\n\n');
+          }
+
           if (title) {
             return {
               ok: true,
@@ -207,6 +226,7 @@ export async function importChefkochRecipe(
                 imageUrl: image,
                 servings: node.recipeYield ? String(node.recipeYield) : undefined,
                 ingredients,
+                instructions,
               },
             };
           }

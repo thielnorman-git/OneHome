@@ -178,10 +178,11 @@ export async function fetchHueEntities(settings: IntegrationSettings): Promise<{
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 3000);
-    const [lightsRes, groupsRes, scenesRes] = await Promise.all([
+    const [lightsRes, groupsRes, scenesRes, sensorsRes] = await Promise.all([
       fetch(`${base}/lights`, { signal: controller.signal }),
       fetch(`${base}/groups`, { signal: controller.signal }).catch(() => null),
       fetch(`${base}/scenes`, { signal: controller.signal }).catch(() => null),
+      fetch(`${base}/sensors`, { signal: controller.signal }).catch(() => null),
     ]);
     clearTimeout(timer);
     if (!lightsRes.ok) {
@@ -295,6 +296,48 @@ export async function fetchHueEntities(settings: IntegrationSettings): Promise<{
         lastUpdated: now,
       };
     });
+
+    // Also include battery-powered Hue switches & sensors for Maintenance / Battery tracking
+    if (sensorsRes?.ok) {
+      const rawSensors = (await sensorsRes.json()) as Record<
+        string,
+        {
+          name?: string;
+          type?: string;
+          modelid?: string;
+          uniqueid?: string;
+          config?: { battery?: number; reachable?: boolean; on?: boolean };
+        }
+      >;
+      const seenUniquePrefix = new Set<string>();
+      for (const [sid, sensor] of Object.entries(rawSensors ?? {})) {
+        if (!sensor?.name || typeof sensor.config?.battery !== 'number') continue;
+        const macPrefix = sensor.uniqueid ? sensor.uniqueid.split('-')[0] : sid;
+        if (seenUniquePrefix.has(macPrefix)) continue;
+        seenUniquePrefix.add(macPrefix);
+        entities.push({
+          id: `hue-sensor-${sid}`,
+          entityId: `sensor-${sid}`,
+          name: sensor.name,
+          source: 'hue',
+          domain: 'sensor',
+          room: 'Philips Hue',
+          state: sensor.config.reachable === false ? 'unavailable' : `${sensor.config.battery}%`,
+          numericValue: sensor.config.battery,
+          unit: '%',
+          attributes: {
+            model: sensor.modelid ?? null,
+            type: sensor.type ?? 'Hue Sensor',
+            batteryLevel: sensor.config.battery,
+            reachable: sensor.config.reachable ?? true,
+          },
+          deviceIp: settings.hue.bridgeIp.trim(),
+          controllable: false,
+          lastUpdated: now,
+        });
+      }
+    }
+
     return { entities, scenes: scenes.slice(0, 40) };
   } catch (err) {
     return {

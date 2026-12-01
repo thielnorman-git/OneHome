@@ -1,5 +1,13 @@
-import type { MediaPreset, MediaSearchResult, SpotifySettings } from '../shared/types.js';
+import type {
+  MediaLibraryResponse,
+  MediaLibrarySection,
+  MediaPreset,
+  MediaSearchResult,
+  SpotifySettings,
+  YouTubeSettings,
+} from '../shared/types.js';
 import { logEvent } from './logger.js';
+import { searchYouTubeAuthenticated } from './youtube.js';
 
 const SPOTIFY_AUTH_URL = 'https://accounts.spotify.com/authorize';
 const SPOTIFY_TOKEN_URL = 'https://accounts.spotify.com/api/token';
@@ -15,7 +23,10 @@ export function buildSpotifyAuthUrl(params: {
   const u = new URL(SPOTIFY_AUTH_URL);
   u.searchParams.set('response_type', 'code');
   u.searchParams.set('client_id', params.clientId.trim());
-  u.searchParams.set('scope', 'user-read-private playlist-read-private playlist-read-collaborative');
+  u.searchParams.set(
+    'scope',
+    'user-read-private user-library-read playlist-read-private playlist-read-collaborative user-top-read user-read-recently-played'
+  );
   u.searchParams.set('redirect_uri', params.redirectUri.trim());
   u.searchParams.set('state', params.state);
   return u.toString();
@@ -500,10 +511,172 @@ async function searchYouTubePublic(query: string): Promise<MediaSearchResult[]> 
   return results;
 }
 
+/** Fetch authenticated Spotify user's playlists, saved tracks, and saved albums. */
+export async function fetchSpotifyLibrary(
+  cfg: SpotifySettings
+): Promise<{ response: MediaLibraryResponse; refreshed?: { accessToken: string; tokenExpiry?: number } }> {
+  let token = cfg.accessToken && (!cfg.tokenExpiry || cfg.tokenExpiry > Date.now() + 60_000)
+    ? cfg.accessToken
+    : null;
+  let refreshed: { accessToken: string; tokenExpiry?: number } | undefined;
+
+  if (!token && cfg.refreshToken && cfg.clientId?.trim() && cfg.clientSecret?.trim()) {
+    try {
+      const basic = Buffer.from(`${cfg.clientId.trim()}:${cfg.clientSecret.trim()}`).toString('base64');
+      const res = await fetch(SPOTIFY_TOKEN_URL, {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${basic}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({
+          grant_type: 'refresh_token',
+          refresh_token: cfg.refreshToken,
+        }).toString(),
+        signal: AbortSignal.timeout(5000),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as { access_token?: string; expires_in?: number };
+        if (json.access_token) {
+          token = json.access_token;
+          refreshed = {
+            accessToken: json.access_token,
+            tokenExpiry: json.expires_in ? Date.now() + json.expires_in * 1000 : undefined,
+          };
+        }
+      }
+    } catch {
+      // ignore refresh error
+    }
+  }
+
+  if (!token) {
+    return {
+      response: {
+        ok: true,
+        connected: false,
+        accountName: cfg.displayName,
+        sections: [],
+        notice:
+          'Verbinde dein Spotify-Konto per OAuth, um deine Playlists, Lieblingssongs und gespeicherten Alben direkt hier anzuzeigen.',
+      },
+    };
+  }
+
+  const headers = { Authorization: `Bearer ${token}` };
+  const sections: MediaLibrarySection[] = [];
+
+  try {
+    const [plRes, tracksRes, albumsRes] = await Promise.all([
+      fetch(`${SPOTIFY_API}/me/playlists?limit=15`, { headers, signal: AbortSignal.timeout(6000) }).catch(() => null),
+      fetch(`${SPOTIFY_API}/me/tracks?limit=15`, { headers, signal: AbortSignal.timeout(6000) }).catch(() => null),
+      fetch(`${SPOTIFY_API}/me/albums?limit=12`, { headers, signal: AbortSignal.timeout(6000) }).catch(() => null),
+    ]);
+
+    if (plRes?.ok) {
+      const data = (await plRes.json()) as {
+        items?: Array<{
+          id: string;
+          name: string;
+          owner?: { display_name?: string };
+          tracks?: { total?: number };
+          external_urls?: { spotify?: string };
+          images?: Array<{ url?: string }>;
+        }>;
+      };
+      const items: MediaSearchResult[] = (data.items ?? [])
+        .filter((p) => p?.external_urls?.spotify)
+        .map((p) => ({
+          id: `sp-lib-pl-${p.id}`,
+          kind: 'spotify',
+          title: p.name,
+          subtitle: `${p.tracks?.total ?? 0} Tracks · ${p.owner?.display_name ?? 'Spotify'}`,
+          url: p.external_urls!.spotify!,
+          artwork: p.images?.[0]?.url,
+        }));
+      if (items.length > 0) sections.push({ id: 'sp-playlists', title: 'Meine Playlists', items });
+    }
+
+    if (tracksRes?.ok) {
+      const data = (await tracksRes.json()) as {
+        items?: Array<{
+          track?: {
+            id: string;
+            name: string;
+            artists?: Array<{ name: string }>;
+            external_urls?: { spotify?: string };
+            album?: { images?: Array<{ url?: string }> };
+          };
+        }>;
+      };
+      const items: MediaSearchResult[] = (data.items ?? [])
+        .filter((x) => x.track?.external_urls?.spotify)
+        .map((x) => ({
+          id: `sp-lib-tr-${x.track!.id}`,
+          kind: 'spotify',
+          title: x.track!.name,
+          subtitle: (x.track!.artists ?? []).map((a) => a.name).join(', '),
+          url: x.track!.external_urls!.spotify!,
+          artwork: x.track!.album?.images?.[0]?.url,
+        }));
+      if (items.length > 0) sections.push({ id: 'sp-liked', title: 'Lieblingssongs', items });
+    }
+
+    if (albumsRes?.ok) {
+      const data = (await albumsRes.json()) as {
+        items?: Array<{
+          album?: {
+            id: string;
+            name: string;
+            artists?: Array<{ name: string }>;
+            external_urls?: { spotify?: string };
+            images?: Array<{ url?: string }>;
+          };
+        }>;
+      };
+      const items: MediaSearchResult[] = (data.items ?? [])
+        .filter((x) => x.album?.external_urls?.spotify)
+        .map((x) => ({
+          id: `sp-lib-alb-${x.album!.id}`,
+          kind: 'spotify',
+          title: x.album!.name,
+          subtitle: `Album · ${(x.album!.artists ?? []).map((a) => a.name).join(', ')}`,
+          url: x.album!.external_urls!.spotify!,
+          artwork: x.album!.images?.[0]?.url,
+        }));
+      if (items.length > 0) sections.push({ id: 'sp-albums', title: 'Gespeicherte Alben', items });
+    }
+
+    return {
+      response: {
+        ok: true,
+        connected: true,
+        accountName: cfg.displayName,
+        sections,
+      },
+      refreshed,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Spotify library error';
+    logEvent('warn', 'spotify', 'Library load failed', msg);
+    return {
+      response: {
+        ok: false,
+        connected: true,
+        accountName: cfg.displayName,
+        sections,
+        error: msg,
+      },
+      refreshed,
+    };
+  }
+}
+
 export async function searchAllMedia(params: {
   query: string;
   source: 'all' | 'radio' | 'spotify' | 'youtube';
   spotify: SpotifySettings;
+  youtube?: YouTubeSettings;
   savedPresets: MediaPreset[];
 }): Promise<{ results: MediaSearchResult[]; warnings: string[] }> {
   const q = params.query.trim();
@@ -613,11 +786,17 @@ export async function searchAllMedia(params: {
     );
   }
 
-  // 5. YouTube live search
+  // 5. YouTube live search (authenticated YouTube API first, then keyless fallback)
   if (params.source === 'all' || params.source === 'youtube') {
     tasks.push(
       (async () => {
-        const ytItems = await searchYouTubePublic(q);
+        let ytItems: MediaSearchResult[] = [];
+        if (params.youtube?.accessToken || params.youtube?.refreshToken) {
+          ytItems = await searchYouTubeAuthenticated(q, params.youtube);
+        }
+        if (ytItems.length === 0) {
+          ytItems = await searchYouTubePublic(q);
+        }
         if (ytItems.length > 0) {
           results.push(...ytItems);
         } else if (params.source === 'youtube') {

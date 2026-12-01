@@ -1,8 +1,11 @@
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  Copy,
   Disc3,
+  KeyRound,
+  Library,
   Link2,
   Loader2,
   LogOut,
@@ -10,6 +13,7 @@ import {
   Play,
   Plus,
   Radio,
+  RefreshCw,
   Search,
   Sparkles,
   Trash2,
@@ -19,15 +23,33 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import type { DashboardPrefs, MediaPreset, MediaSearchResult } from '@shared/types';
-import { resolveMediaUrlApi, searchMediaApi } from '../api';
+import type {
+  DashboardPrefs,
+  IntegrationSettings,
+  MediaLibraryResponse,
+  MediaPreset,
+  MediaSearchResult,
+  SpotifySettings,
+  YouTubeSettings,
+} from '@shared/types';
+import {
+  fetchSpotifyLibraryApi,
+  fetchYouTubeLibraryApi,
+  getSpotifyAuthUrlApi,
+  getYouTubeAuthUrlApi,
+  resolveMediaUrlApi,
+  searchMediaApi,
+} from '../api';
 import { useI18n } from '../i18n';
 
 interface MediaPlayerViewProps {
   presets: MediaPreset[];
+  spotify?: SpotifySettings;
+  youtube?: YouTubeSettings;
   mediaAccounts?: DashboardPrefs['mediaAccounts'];
   onSavePresets: (next: MediaPreset[]) => Promise<void>;
   onUpdateMediaAccounts?: (next: NonNullable<DashboardPrefs['mediaAccounts']>) => Promise<void>;
+  onSettingsUpdated?: (settings?: IntegrationSettings) => void;
 }
 
 const STARTER_PRESETS: Record<'spotify' | 'youtube', MediaPreset[]> = {
@@ -113,12 +135,16 @@ function toYouTubeEmbedUrl(raw: string): string | null {
 
 export function MediaPlayerView({
   presets,
+  spotify,
+  youtube,
   mediaAccounts,
   onSavePresets,
   onUpdateMediaAccounts,
+  onSettingsUpdated,
 }: MediaPlayerViewProps) {
   const { t, lang } = useI18n();
   const [activeTab, setActiveTab] = useState<'radio' | 'spotify' | 'youtube'>('spotify');
+  const [rightPanelTab, setRightPanelTab] = useState<'library' | 'presets'>('library');
   const [activePreset, setActivePreset] = useState<MediaPreset | null>(
     () => presets.find((p) => p.kind === 'spotify') ?? STARTER_PRESETS.spotify[0]
   );
@@ -135,6 +161,19 @@ export function MediaPlayerView({
   const [searchResults, setSearchResults] = useState<MediaSearchResult[]>([]);
   const [searchWarnings, setSearchWarnings] = useState<string[]>([]);
 
+  // Account Libraries state (Spotify & YouTube)
+  const [spotifyLib, setSpotifyLib] = useState<MediaLibraryResponse | null>(null);
+  const [youtubeLib, setYoutubeLib] = useState<MediaLibraryResponse | null>(null);
+  const [loadingLib, setLoadingLib] = useState(false);
+
+  // Account OAuth Connect Modal
+  const [authModal, setAuthModal] = useState<'spotify' | 'youtube' | null>(null);
+  const [oauthClientId, setOauthClientId] = useState('');
+  const [oauthClientSecret, setOauthClientSecret] = useState('');
+  const [oauthBusy, setOauthBusy] = useState(false);
+  const [oauthFeedback, setOauthFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [copiedUri, setCopiedUri] = useState(false);
+
   // Quick Direct URL Play & Preset form
   const [quickUrl, setQuickUrl] = useState('');
   const [resolvingUrl, setResolvingUrl] = useState(false);
@@ -142,11 +181,72 @@ export function MediaPlayerView({
   const [newUrl, setNewUrl] = useState('');
   const [newSubtitle, setNewSubtitle] = useState('');
 
-  // Account auth banner state
-  const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const spotifyOAuthLinked = Boolean(spotify?.accessToken || spotify?.refreshToken);
+  const youtubeOAuthLinked = Boolean(youtube?.accessToken || youtube?.refreshToken);
+  const spotifySignedIn = spotifyOAuthLinked || Boolean(mediaAccounts?.spotifyConnected);
+  const youtubeSignedIn = youtubeOAuthLinked || Boolean(mediaAccounts?.youtubeConnected);
 
-  const spotifySignedIn = Boolean(mediaAccounts?.spotifyConnected);
-  const youtubeSignedIn = Boolean(mediaAccounts?.youtubeConnected);
+  const loadLibraries = useCallback(async () => {
+    setLoadingLib(true);
+    try {
+      const [sp, yt] = await Promise.all([
+        fetchSpotifyLibraryApi().catch(() => null),
+        fetchYouTubeLibraryApi().catch(() => null),
+      ]);
+      if (sp) setSpotifyLib(sp);
+      if (yt) setYoutubeLib(yt);
+    } finally {
+      setLoadingLib(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadLibraries();
+  }, [loadLibraries, spotifyOAuthLinked, youtubeOAuthLinked]);
+
+  // Listen for OAuth popup completion (Spotify & YouTube)
+  useEffect(() => {
+    const onMsg = (ev: MessageEvent) => {
+      const data = ev.data as
+        | {
+            type?: string;
+            ok?: boolean;
+            error?: string;
+            displayName?: string;
+            channelTitle?: string;
+            settings?: IntegrationSettings;
+          }
+        | undefined;
+      if (!data) return;
+      if (data.type === 'np-spotify-oauth') {
+        setOauthBusy(false);
+        if (!data.ok) {
+          setOauthFeedback({ ok: false, text: data.error || 'Spotify OAuth fehlgeschlagen.' });
+          return;
+        }
+        setOauthFeedback({
+          ok: true,
+          text: `Spotify-Konto verbunden${data.displayName ? ` (${data.displayName})` : ''}!`,
+        });
+        onSettingsUpdated?.(data.settings);
+        void loadLibraries();
+      } else if (data.type === 'onehome-youtube-oauth') {
+        setOauthBusy(false);
+        if (!data.ok) {
+          setOauthFeedback({ ok: false, text: data.error || 'YouTube OAuth fehlgeschlagen.' });
+          return;
+        }
+        setOauthFeedback({
+          ok: true,
+          text: `YouTube-Konto verbunden${data.channelTitle ? ` (${data.channelTitle})` : ''}!`,
+        });
+        onSettingsUpdated?.(data.settings);
+        void loadLibraries();
+      }
+    };
+    window.addEventListener('message', onMsg);
+    return () => window.removeEventListener('message', onMsg);
+  }, [loadLibraries, onSettingsUpdated]);
 
   const savedForTab = useMemo(() => presets.filter((p) => p.kind === activeTab), [presets, activeTab]);
   const currentMedia = useMemo(() => {
@@ -157,28 +257,46 @@ export function MediaPlayerView({
     return null;
   }, [activePreset, activeTab, savedForTab]);
 
-  const handleConnectAccount = (service: 'spotify' | 'youtube') => {
+  const openAuthModal = (service: 'spotify' | 'youtube') => {
+    setAuthModal(service);
+    setOauthFeedback(null);
     if (service === 'spotify') {
-      setAuthNotice(
-        lang === 'de'
-          ? 'Spotify-Konto verbunden. Hinweis: Melde dich im Browser bei open.spotify.com (Google, Apple, Facebook oder E-Mail) an, damit der eingebettete Player volle Titel statt 30s-Vorschauen spielt.'
-          : 'Spotify account marked connected. Sign in once in your browser at open.spotify.com (Google, Apple, Facebook, or email) so the embedded player plays full tracks.'
-      );
-      void onUpdateMediaAccounts?.({
-        ...mediaAccounts,
-        spotifyConnected: true,
-        spotifyProvider: 'spotify',
-      });
+      setOauthClientId(spotify?.clientId ?? '');
+      setOauthClientSecret(spotify?.clientSecret ?? '');
     } else {
-      setAuthNotice(
-        lang === 'de'
-          ? 'YouTube-Konto verbunden. Die Wiedergabe nutzt automatisch deine aktive Google/YouTube-Browsersitzung direkt in diesem Fenster.'
-          : 'YouTube account marked connected. Embedded playback automatically inherits your active Google/YouTube browser session in this window.'
-      );
-      void onUpdateMediaAccounts?.({
-        ...mediaAccounts,
-        youtubeConnected: true,
-      });
+      setOauthClientId(youtube?.clientId ?? '');
+      setOauthClientSecret(youtube?.clientSecret ?? '');
+    }
+  };
+
+  const handleStartOAuth = async () => {
+    if (!authModal) return;
+    setOauthBusy(true);
+    setOauthFeedback(null);
+    const redirectUri = `${window.location.origin}/api/${authModal}/oauth/callback`;
+    const res =
+      authModal === 'spotify'
+        ? await getSpotifyAuthUrlApi({
+            clientId: oauthClientId.trim(),
+            clientSecret: oauthClientSecret.trim(),
+            redirectUri,
+          })
+        : await getYouTubeAuthUrlApi({
+            clientId: oauthClientId.trim() || undefined,
+            clientSecret: oauthClientSecret.trim() || undefined,
+            redirectUri,
+          });
+
+    if (!res.ok || !res.authUrl) {
+      setOauthBusy(false);
+      setOauthFeedback({ ok: false, text: res.error || 'OAuth-Start fehlgeschlagen.' });
+      return;
+    }
+
+    const popup = window.open(res.authUrl, `onehome-${authModal}-oauth`, 'width=520,height=680');
+    if (!popup) {
+      setOauthBusy(false);
+      setOauthFeedback({ ok: false, text: 'Popup blockiert — bitte Popups für localhost erlauben.' });
     }
   };
 
@@ -325,94 +443,102 @@ export function MediaPlayerView({
 
   const spotifyEmbed = currentMedia?.kind === 'spotify' ? toSpotifyEmbedUrl(currentMedia.url) : null;
   const youtubeEmbed = currentMedia?.kind === 'youtube' ? toYouTubeEmbedUrl(currentMedia.url) : null;
+  const activeLibrary = activeTab === 'spotify' ? spotifyLib : activeTab === 'youtube' ? youtubeLib : null;
 
   return (
     <div className="space-y-5">
-      {/* Connected Accounts Bar (Spotify & YouTube — Same-Window Session, No Developer Keys) */}
-      <div className="np-card space-y-2.5 rounded-3xl p-4">
+      {/* Connected Accounts Bar (Spotify & YouTube — Library + Playback) */}
+      <div className="np-card rounded-3xl p-4">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <div className="flex items-center gap-2 text-xs font-semibold text-white">
               <UserCheck className="h-4 w-4 text-cyan-400" />
               <span>{t('media.accounts')}</span>
             </div>
-            <p className="mt-0.5 text-[11px] text-slate-400">{t('media.signInHint')}</p>
+            <p className="mt-0.5 text-[11px] text-slate-400">
+              {lang === 'de'
+                ? 'Verbinde Spotify & YouTube für deine persönlichen Playlists, Lieblingssongs, Abos & Live-Suche.'
+                : 'Connect Spotify & YouTube for personal playlists, liked tracks, subscriptions & live search.'}
+            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {/* Spotify Account Chip */}
             <div className="flex items-center gap-1.5 rounded-2xl border border-slate-800 bg-slate-950/80 px-2.5 py-1.5">
               <Disc3 className={`h-4 w-4 ${spotifySignedIn ? 'text-emerald-400' : 'text-slate-400'}`} />
-              <span className="text-xs font-medium text-slate-200">Spotify</span>
-              {spotifySignedIn ? (
-                <>
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-                    <CheckCircle2 className="h-3 w-3" /> {t('media.connected')}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void onUpdateMediaAccounts?.({ ...mediaAccounts, spotifyConnected: false })
-                    }
-                    className="rounded-lg p-1 text-slate-500 hover:text-rose-400"
-                    title={t('media.disconnect')}
-                  >
-                    <LogOut className="h-3 w-3" />
-                  </button>
-                </>
-              ) : (
+              <span className="text-xs font-medium text-slate-200">
+                Spotify{spotify?.displayName ? ` (${spotify.displayName})` : ''}
+              </span>
+              {spotifyOAuthLinked ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                  <CheckCircle2 className="h-3 w-3" /> {lang === 'de' ? 'Bibliothek aktiv' : 'Library Linked'}
+                </span>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => openAuthModal('spotify')}
+                className="rounded-xl bg-emerald-500/20 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/30"
+              >
+                {spotifyOAuthLinked
+                  ? lang === 'de'
+                    ? 'Verwalten'
+                    : 'Manage'
+                  : lang === 'de'
+                    ? 'Konto & Bibliothek verbinden'
+                    : 'Connect Account'}
+              </button>
+              {spotifySignedIn && (
                 <button
                   type="button"
-                  onClick={() => handleConnectAccount('spotify')}
-                  className="rounded-xl bg-emerald-500 px-3 py-1 text-[11px] font-semibold text-slate-950 hover:bg-emerald-400"
+                  onClick={() => void onUpdateMediaAccounts?.({ ...mediaAccounts, spotifyConnected: false })}
+                  className="rounded-lg p-1 text-slate-500 hover:text-rose-400"
+                  title={t('media.disconnect')}
                 >
-                  {t('media.spotifyLogin')}
+                  <LogOut className="h-3 w-3" />
                 </button>
               )}
             </div>
 
+            {/* YouTube Account Chip */}
             <div className="flex items-center gap-1.5 rounded-2xl border border-slate-800 bg-slate-950/80 px-2.5 py-1.5">
               <Tv className={`h-4 w-4 ${youtubeSignedIn ? 'text-rose-400' : 'text-slate-400'}`} />
-              <span className="text-xs font-medium text-slate-200">YouTube</span>
-              {youtubeSignedIn ? (
-                <>
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-                    <CheckCircle2 className="h-3 w-3" /> {t('media.connected')}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void onUpdateMediaAccounts?.({ ...mediaAccounts, youtubeConnected: false })
-                    }
-                    className="rounded-lg p-1 text-slate-500 hover:text-rose-400"
-                    title={t('media.disconnect')}
-                  >
-                    <LogOut className="h-3 w-3" />
-                  </button>
-                </>
-              ) : (
+              <span className="text-xs font-medium text-slate-200">
+                YouTube{youtube?.channelTitle ? ` (${youtube.channelTitle})` : ''}
+              </span>
+              {youtubeOAuthLinked ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                  <CheckCircle2 className="h-3 w-3" /> {lang === 'de' ? 'Bibliothek aktiv' : 'Library Linked'}
+                </span>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => openAuthModal('youtube')}
+                className="rounded-xl bg-rose-500/20 px-2.5 py-1 text-[11px] font-semibold text-rose-300 hover:bg-rose-500/30"
+              >
+                {youtubeOAuthLinked
+                  ? lang === 'de'
+                    ? 'Verwalten'
+                    : 'Manage'
+                  : lang === 'de'
+                    ? 'Konto & Bibliothek verbinden'
+                    : 'Connect Account'}
+              </button>
+              {youtubeSignedIn && (
                 <button
                   type="button"
-                  onClick={() => handleConnectAccount('youtube')}
-                  className="rounded-xl bg-rose-500 px-3 py-1 text-[11px] font-semibold text-white hover:bg-rose-400"
+                  onClick={() => void onUpdateMediaAccounts?.({ ...mediaAccounts, youtubeConnected: false })}
+                  className="rounded-lg p-1 text-slate-500 hover:text-rose-400"
+                  title={t('media.disconnect')}
                 >
-                  {t('media.youtubeLogin')}
+                  <LogOut className="h-3 w-3" />
                 </button>
               )}
             </div>
           </div>
         </div>
-
-        {authNotice && (
-          <div className="flex items-center justify-between gap-2 rounded-2xl border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-xs text-cyan-200">
-            <span>{authNotice}</span>
-            <button type="button" onClick={() => setAuthNotice(null)} className="text-cyan-300 hover:text-white">
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        )}
       </div>
 
-      {/* Unified Search + Direct Link Quick-Play Bar */}
+      {/* Unified Live Search + Quick Direct URL Bar */}
       <div className="np-card space-y-3 rounded-3xl p-4">
         <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-12">
           <div className="flex flex-wrap items-center gap-2 lg:col-span-8">
@@ -512,12 +638,7 @@ export function MediaPlayerView({
                 >
                   <div className="flex min-w-0 flex-1 items-center gap-2.5">
                     {res.artwork && (
-                      <img
-                        src={res.artwork}
-                        alt={res.title}
-                        className="h-10 w-10 shrink-0 rounded-xl object-cover"
-                        loading="lazy"
-                      />
+                      <img src={res.artwork} alt={res.title} className="h-10 w-10 shrink-0 rounded-xl object-cover" loading="lazy" />
                     )}
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
@@ -534,9 +655,7 @@ export function MediaPlayerView({
                         </span>
                         <span className="truncate text-xs font-semibold text-white">{res.title}</span>
                       </div>
-                      {res.subtitle && (
-                        <div className="mt-0.5 truncate text-[11px] text-slate-400">{res.subtitle}</div>
-                      )}
+                      {res.subtitle && <div className="mt-0.5 truncate text-[11px] text-slate-400">{res.subtitle}</div>}
                     </div>
                   </div>
                   <div className="flex shrink-0 gap-1">
@@ -559,7 +678,6 @@ export function MediaPlayerView({
                       type="button"
                       onClick={() => void handleSaveSearchItem(res)}
                       className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
-                      title={lang === 'de' ? 'Als Favorit speichern' : 'Save preset'}
                     >
                       +
                     </button>
@@ -609,7 +727,7 @@ export function MediaPlayerView({
         </div>
       )}
 
-      {/* Main Split: Embedded In-App Player + Library & Starter Picks */}
+      {/* Main Split: Embedded In-App Player (Left) + Personal Account Library / Favorites (Right) */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <div className="np-card flex flex-col justify-between rounded-3xl p-5 lg:col-span-7">
           {activeTab === 'radio' && (
@@ -660,7 +778,6 @@ export function MediaPlayerView({
                   {playingRadio ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
                   <span>{playingRadio ? 'Pause' : 'Play'}</span>
                 </button>
-
                 <div className="flex flex-1 items-center gap-2">
                   <button
                     type="button"
@@ -705,23 +822,17 @@ export function MediaPlayerView({
                   In-App Player
                 </span>
               </div>
-              {spotifyEmbed ? (
+              {spotifyEmbed && (
                 <iframe
                   key={spotifyEmbed}
                   title={currentMedia?.title ?? 'Spotify'}
                   src={spotifyEmbed}
                   width="100%"
-                  height="420"
+                  height="430"
                   allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
                   loading="lazy"
                   className="rounded-2xl border border-slate-800 bg-slate-950"
                 />
-              ) : (
-                <div className="rounded-2xl border border-dashed border-slate-800 p-8 text-center text-xs text-slate-400">
-                  {lang === 'de'
-                    ? 'Suche oben nach Künstlern/Songs oder füge einen open.spotify.com-Link ein.'
-                    : 'Search artists/songs above or paste an open.spotify.com link.'}
-                </div>
               )}
             </div>
           )}
@@ -736,7 +847,7 @@ export function MediaPlayerView({
                   In-App Player
                 </span>
               </div>
-              {youtubeEmbed ? (
+              {youtubeEmbed && (
                 <div className="aspect-video w-full overflow-hidden rounded-2xl border border-slate-800 bg-black">
                   <iframe
                     key={youtubeEmbed}
@@ -747,123 +858,343 @@ export function MediaPlayerView({
                     allowFullScreen
                   />
                 </div>
-              ) : (
-                <div className="rounded-2xl border border-dashed border-slate-800 p-8 text-center text-xs text-slate-400">
-                  {lang === 'de'
-                    ? 'Suche oben nach Videos oder füge einen youtube.com-Link ein.'
-                    : 'Search videos above or paste a youtube.com link.'}
-                </div>
               )}
             </div>
           )}
         </div>
 
-        {/* Right: Saved Favorites + Starter Suggestions + Add Preset */}
+        {/* Right: Account Library (Playlists / Likes / Subscriptions) & Saved Presets */}
         <div className="np-card space-y-4 rounded-3xl p-5 lg:col-span-5">
-          <h3 className="text-sm font-semibold text-white">{t('media.presets')}</h3>
-
-          {savedForTab.length > 0 ? (
-            <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
-              {savedForTab.map((item) => {
-                const selected = currentMedia?.id === item.id;
-                return (
-                  <div
-                    key={item.id}
-                    onClick={() => playPreset(item)}
-                    className={`flex cursor-pointer items-center justify-between gap-2 rounded-2xl border p-3 transition ${
-                      selected
-                        ? 'border-cyan-500/50 bg-cyan-500/10'
-                        : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="truncate text-xs font-semibold text-white">{item.title}</div>
-                      <div className="truncate text-[11px] text-slate-400">{item.subtitle || item.url}</div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void handleRemove(item.id);
-                      }}
-                      className="rounded-lg p-1.5 text-slate-500 hover:bg-rose-500/10 hover:text-rose-400"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            activeTab !== 'radio' && (
-              <div className="space-y-2">
-                <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
-                  <Sparkles className="h-3.5 w-3.5 text-cyan-400" />
-                  <span>{lang === 'de' ? 'Schnellstart-Empfehlungen' : 'Quick Starter Picks'}</span>
-                </div>
-                {STARTER_PRESETS[activeTab].map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => playPreset(item)}
-                    className={`flex w-full items-center justify-between gap-2 rounded-2xl border p-3 text-left transition ${
-                      currentMedia?.id === item.id
-                        ? 'border-cyan-500/50 bg-cyan-500/10'
-                        : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="truncate text-xs font-semibold text-white">{item.title}</div>
-                      <div className="truncate text-[11px] text-slate-400">{item.subtitle}</div>
-                    </div>
-                    <Play className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
-                  </button>
-                ))}
-              </div>
-            )
-          )}
-
-          <div className="space-y-2 border-t border-slate-800 pt-4">
-            <div className="text-xs font-semibold text-slate-300">{t('media.addPreset')}</div>
-            <input
-              type="text"
-              value={newUrl}
-              onChange={(e) => setNewUrl(e.target.value)}
-              placeholder={
-                activeTab === 'radio'
-                  ? 'https://stream.example.com/radio.mp3'
-                  : activeTab === 'spotify'
-                    ? 'https://open.spotify.com/playlist/...'
-                    : 'https://www.youtube.com/watch?v=...'
-              }
-              className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100"
-            />
-            <input
-              type="text"
-              value={newTitle}
-              onChange={(e) => setNewTitle(e.target.value)}
-              placeholder={lang === 'de' ? 'Titel (optional – wird automatisch erkannt)' : 'Title (optional – auto-detected)'}
-              className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100"
-            />
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={newSubtitle}
-                onChange={(e) => setNewSubtitle(e.target.value)}
-                placeholder={lang === 'de' ? 'Notiz / Genre (optional)' : 'Genre / note (optional)'}
-                className="flex-1 rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100"
-              />
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex rounded-xl border border-slate-800 bg-slate-950 p-0.5 text-xs">
+              {activeTab !== 'radio' && (
+                <button
+                  type="button"
+                  onClick={() => setRightPanelTab('library')}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-semibold ${
+                    rightPanelTab === 'library' ? 'bg-cyan-500/20 text-cyan-200' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <Library className="h-3.5 w-3.5" />
+                  <span>{lang === 'de' ? 'Bibliothek' : 'My Library'}</span>
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => void handleAddPreset()}
-                className="inline-flex items-center gap-1 rounded-xl bg-cyan-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400"
+                onClick={() => setRightPanelTab('presets')}
+                className={`rounded-lg px-2.5 py-1 font-semibold ${
+                  rightPanelTab === 'presets' || activeTab === 'radio'
+                    ? 'bg-cyan-500/20 text-cyan-200'
+                    : 'text-slate-400 hover:text-white'
+                }`}
               >
-                <Plus className="h-3.5 w-3.5" /> {t('action.add')}
+                {t('media.presets')}
+              </button>
+            </div>
+
+            {activeTab !== 'radio' && rightPanelTab === 'library' && (
+              <button
+                type="button"
+                onClick={() => void loadLibraries()}
+                disabled={loadingLib}
+                className="rounded-lg border border-slate-800 bg-slate-950 p-1.5 text-slate-400 hover:text-cyan-300"
+                title={t('action.refresh')}
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${loadingLib ? 'animate-spin' : ''}`} />
+              </button>
+            )}
+          </div>
+
+          {/* Account Library Panel */}
+          {activeTab !== 'radio' && rightPanelTab === 'library' ? (
+            <div className="max-h-[430px] space-y-4 overflow-y-auto pr-1">
+              {activeLibrary?.connected && activeLibrary.sections.length > 0 ? (
+                activeLibrary.sections.map((section) => (
+                  <div key={section.id} className="space-y-2">
+                    <div className="text-[11px] font-semibold tracking-wider text-cyan-300 uppercase">
+                      {section.title}
+                    </div>
+                    <div className="space-y-1.5">
+                      {section.items.map((item) => (
+                        <div
+                          key={item.id}
+                          onClick={() =>
+                            playPreset({
+                              id: item.id,
+                              kind: item.kind,
+                              title: item.title,
+                              subtitle: item.subtitle,
+                              url: item.url,
+                            })
+                          }
+                          className={`flex cursor-pointer items-center justify-between gap-2 rounded-2xl border p-2.5 transition ${
+                            currentMedia?.url === item.url
+                              ? 'border-cyan-500/50 bg-cyan-500/10'
+                              : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
+                          }`}
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            {item.artwork && (
+                              <img
+                                src={item.artwork}
+                                alt={item.title}
+                                className="h-9 w-9 shrink-0 rounded-lg object-cover"
+                                loading="lazy"
+                              />
+                            )}
+                            <div className="min-w-0">
+                              <div className="truncate text-xs font-semibold text-white">{item.title}</div>
+                              {item.subtitle && (
+                                <div className="truncate text-[10px] text-slate-400">{item.subtitle}</div>
+                              )}
+                            </div>
+                          </div>
+                          <Play className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))
+              ) : (
+                <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-950/60 p-4 text-center">
+                  <Library className="mx-auto h-7 w-7 text-slate-500" />
+                  <p className="text-xs text-slate-300">
+                    {activeLibrary?.error ||
+                      activeLibrary?.notice ||
+                      (lang === 'de'
+                        ? 'Verbinde dein Konto, um persönliche Playlists, Lieblingssongs und Abos zu laden.'
+                        : 'Connect your account to load personal playlists, liked songs, and subscriptions.')}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => openAuthModal(activeTab)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400"
+                  >
+                    <KeyRound className="h-3.5 w-3.5" />
+                    <span>
+                      {activeTab === 'spotify'
+                        ? lang === 'de'
+                          ? 'Spotify-Konto & Bibliothek verbinden'
+                          : 'Connect Spotify Library'
+                        : lang === 'de'
+                          ? 'YouTube-Konto & Bibliothek verbinden'
+                          : 'Connect YouTube Library'}
+                    </span>
+                  </button>
+
+                  {/* Starter Picks while not linked */}
+                  <div className="space-y-1.5 border-t border-slate-800 pt-3 text-left">
+                    <div className="flex items-center gap-1 text-[10px] font-semibold text-slate-400 uppercase">
+                      <Sparkles className="h-3 w-3 text-cyan-400" />
+                      <span>{lang === 'de' ? 'Schnellstart' : 'Quick Picks'}</span>
+                    </div>
+                    {STARTER_PRESETS[activeTab].map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => playPreset(item)}
+                        className="flex w-full items-center justify-between rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-2 text-left text-xs text-slate-200 hover:border-cyan-500/40"
+                      >
+                        <span className="truncate font-medium">{item.title}</span>
+                        <Play className="h-3 w-3 text-cyan-400" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            /* Saved Presets & Add New */
+            <>
+              <div className="max-h-60 space-y-2 overflow-y-auto pr-1">
+                {savedForTab.map((item) => {
+                  const selected = currentMedia?.id === item.id;
+                  return (
+                    <div
+                      key={item.id}
+                      onClick={() => playPreset(item)}
+                      className={`flex cursor-pointer items-center justify-between gap-2 rounded-2xl border p-3 transition ${
+                        selected
+                          ? 'border-cyan-500/50 bg-cyan-500/10'
+                          : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-semibold text-white">{item.title}</div>
+                        <div className="truncate text-[11px] text-slate-400">{item.subtitle || item.url}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleRemove(item.id);
+                        }}
+                        className="rounded-lg p-1.5 text-slate-500 hover:bg-rose-500/10 hover:text-rose-400"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="space-y-2 border-t border-slate-800 pt-4">
+                <div className="text-xs font-semibold text-slate-300">{t('media.addPreset')}</div>
+                <input
+                  type="text"
+                  value={newUrl}
+                  onChange={(e) => setNewUrl(e.target.value)}
+                  placeholder={
+                    activeTab === 'radio'
+                      ? 'https://stream.example.com/radio.mp3'
+                      : activeTab === 'spotify'
+                        ? 'https://open.spotify.com/playlist/...'
+                        : 'https://www.youtube.com/watch?v=...'
+                  }
+                  className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100"
+                />
+                <input
+                  type="text"
+                  value={newTitle}
+                  onChange={(e) => setNewTitle(e.target.value)}
+                  placeholder={lang === 'de' ? 'Titel (optional – automatisch)' : 'Title (optional – auto)'}
+                  className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+                />
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={newSubtitle}
+                    onChange={(e) => setNewSubtitle(e.target.value)}
+                    placeholder="Genre / Notiz"
+                    className="flex-1 rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleAddPreset()}
+                    className="inline-flex items-center gap-1 rounded-xl bg-cyan-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> {t('action.add')}
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Spotify / YouTube Account & Library OAuth Modal */}
+      {authModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          onClick={() => setAuthModal(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl border border-slate-700 bg-slate-900 p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-base font-bold text-white">
+                {authModal === 'spotify'
+                  ? lang === 'de'
+                    ? 'Spotify-Konto & Bibliothek verbinden'
+                    : 'Connect Spotify Account & Library'
+                  : lang === 'de'
+                    ? 'YouTube-Konto & Bibliothek verbinden'
+                    : 'Connect YouTube Account & Library'}
+              </h3>
+              <button type="button" onClick={() => setAuthModal(null)} className="text-slate-400 hover:text-white">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <p className="mb-3 text-xs text-slate-400">
+              {authModal === 'spotify'
+                ? lang === 'de'
+                  ? 'Autorisiere dein Spotify-Konto für direkten Zugriff auf Playlists, Lieblingssongs, Alben und Live-Suche.'
+                  : 'Authorize your Spotify account for direct access to playlists, liked songs, albums, and live search.'
+                : lang === 'de'
+                  ? 'Autorisiere dein Google/YouTube-Konto für deine Playlists, Abos & „Mag ich“-Videos (nutzt vorhandene Google-OAuth-Daten automatisch, falls vorhanden).'
+                  : 'Authorize your Google/YouTube account for playlists, subscriptions & liked videos (automatically reuses saved Google Calendar OAuth credentials if configured).'}
+            </p>
+
+            {/* Redirect URI copy strip */}
+            <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-[11px]">
+              <span className="truncate font-mono text-cyan-300">
+                {`${window.location.origin}/api/${authModal}/oauth/callback`}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard.writeText(`${window.location.origin}/api/${authModal}/oauth/callback`);
+                  setCopiedUri(true);
+                  setTimeout(() => setCopiedUri(false), 1500);
+                }}
+                className="inline-flex shrink-0 items-center gap-1 rounded bg-slate-800 px-2 py-0.5 text-slate-200 hover:bg-slate-700"
+              >
+                <Copy className="h-3 w-3" /> {copiedUri ? 'OK' : 'Copy'}
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-400 uppercase">
+                  Client ID {authModal === 'youtube' ? '(optional falls Google Calendar eingerichtet)' : ''}
+                </label>
+                <input
+                  type="text"
+                  value={oauthClientId}
+                  onChange={(e) => setOauthClientId(e.target.value)}
+                  placeholder={authModal === 'spotify' ? 'Spotify Client ID' : 'Google OAuth Client ID'}
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-400 uppercase">
+                  Client Secret {authModal === 'youtube' ? '(optional)' : ''}
+                </label>
+                <input
+                  type="password"
+                  value={oauthClientSecret}
+                  onChange={(e) => setOauthClientSecret(e.target.value)}
+                  placeholder={authModal === 'spotify' ? 'Spotify Client Secret' : 'Google OAuth Client Secret'}
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white"
+                />
+              </div>
+            </div>
+
+            {oauthFeedback && (
+              <div
+                className={`mt-3 rounded-xl border px-3 py-2 text-xs ${
+                  oauthFeedback.ok
+                    ? 'border-emerald-700 bg-emerald-900/30 text-emerald-300'
+                    : 'border-rose-700 bg-rose-900/30 text-rose-300'
+                }`}
+              >
+                {oauthFeedback.text}
+              </div>
+            )}
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setAuthModal(null)}
+                className="rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-xs text-slate-300"
+              >
+                {t('action.close')}
+              </button>
+              <button
+                type="button"
+                disabled={oauthBusy}
+                onClick={() => void handleStartOAuth()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-60"
+              >
+                {oauthBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <KeyRound className="h-3.5 w-3.5" />}
+                <span>{oauthBusy ? 'Warte…' : lang === 'de' ? 'Mit Konto anmelden' : 'Sign In & Link'}</span>
               </button>
             </div>
           </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }
