@@ -1,0 +1,175 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import type { AutomationRule, IntegrationSettings } from '../shared/types.js';
+
+const DATA_DIR = path.resolve(process.cwd(), 'data');
+const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
+
+export const DEFAULT_SCAN_PORTS = [
+  22, 53, 80, 443, 445, 554, 631,
+  1883, 3000, 3001, 32400,
+  5000, 5001, 5232, 6052,
+  8006, 8080, 8096, 8123, 8443, 8444, 8446, 8888,
+  9000, 9090, 9443,
+];
+
+export const DEFAULT_AUTOMATIONS: AutomationRule[] = [
+  {
+    id: 'rule-webuntis-cancel',
+    name: 'Cancelled Class Smart Morning',
+    description: 'If a WebUntis lesson is cancelled, keep the coffee plug off or turn off office accent light.',
+    enabled: true,
+    triggerType: 'webuntis_cancelled',
+    actionEntityId: 'sh-shelly-coffee',
+    actionType: 'turn_off',
+  },
+  {
+    id: 'rule-co2-alert',
+    name: 'High CO₂ Ventilation Alert',
+    description: 'Notify when indoor CO₂ rises above 1000 ppm.',
+    enabled: true,
+    triggerType: 'sensor_above',
+    triggerTarget: 'sh-esphome-co2',
+    threshold: 1000,
+    actionType: 'notify',
+  },
+  {
+    id: 'rule-workstation-online',
+    name: 'Workstation Wake -> Desk Lighting',
+    description: 'Turn on Desk Lightstrip when workstation is online on the LAN.',
+    enabled: false,
+    triggerType: 'device_presence_online',
+    triggerTarget: 'D8:BB:C1:72:0D:48',
+    actionEntityId: 'sh-hue-desk',
+    actionType: 'turn_on',
+  },
+];
+
+export const DEFAULT_SETTINGS: IntegrationSettings = {
+  schemaVersion: 1,
+  customSubnet: '',
+  autoScanIntervalSec: 300,
+  automationCooldownMin: 15,
+  scanPorts: DEFAULT_SCAN_PORTS,
+  trustedMacs: [],
+  weather: {
+    enabled: true,
+    locationName: 'Berlin',
+    latitude: 52.52,
+    longitude: 13.405,
+    units: 'C',
+  },
+  dashboardPrefs: {
+    hiddenServiceIds: [],
+    showOnlyPinnedServices: false,
+    visibleCalendarIds: [],
+    language: 'de',
+    adminPin: '',
+    adminPasswordHash: '',
+    overviewOrder: ['weather', 'rooms', 'calendars', 'dashboards', 'todos'],
+    kioskLayout: [
+      { id: 'weather', visible: true, colSpan: 2 },
+      { id: 'smarthome', visible: true, colSpan: 1 },
+      { id: 'calendars', visible: true, colSpan: 1 },
+      { id: 'timetables', visible: true, colSpan: 1 },
+      { id: 'todos', visible: true, colSpan: 1 },
+      { id: 'dashboards', visible: true, colSpan: 2 },
+    ],
+    mediaAccounts: {
+      spotifyConnected: false,
+      youtubeConnected: false,
+    },
+  },
+  spotify: {
+    enabled: false,
+    clientId: '',
+    clientSecret: '',
+  },
+  bring: {
+    enabled: false,
+    email: '',
+    password: '',
+    listUuid: '',
+    listName: '',
+  },
+  homeAssistant: {
+    enabled: false,
+    url: 'http://homeassistant.local:8123',
+    token: '',
+  },
+  hue: {
+    enabled: false,
+    bridgeIp: '',
+    apiKey: '',
+  },
+  boschSmartHome: {
+    enabled: false,
+    controllerIp: '',
+    systemPassword: '',
+    clientId: 'network-pulse',
+    clientName: 'NetworkPulse',
+    clientCertPem: '',
+    clientKeyPem: '',
+    paired: false,
+  },
+  fritzBox: {
+    enabled: true,
+    url: 'http://fritz.box',
+  },
+  zigbee2mqtt: {
+    enabled: false,
+    url: 'http://localhost:8080',
+  },
+  customServices: [],
+  calendars: [],
+  automations: DEFAULT_AUTOMATIONS,
+};
+
+export async function loadSettings(): Promise<IntegrationSettings> {
+  try {
+    await fs.mkdir(DATA_DIR, { recursive: true });
+    const raw = await fs.readFile(SETTINGS_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<IntegrationSettings>;
+    return {
+      ...DEFAULT_SETTINGS,
+      ...parsed,
+      homeAssistant: { ...DEFAULT_SETTINGS.homeAssistant, ...parsed.homeAssistant },
+      hue: { ...DEFAULT_SETTINGS.hue, ...parsed.hue },
+      boschSmartHome: { ...DEFAULT_SETTINGS.boschSmartHome, ...parsed.boschSmartHome },
+      fritzBox: { ...DEFAULT_SETTINGS.fritzBox, ...parsed.fritzBox },
+      zigbee2mqtt: { ...DEFAULT_SETTINGS.zigbee2mqtt, ...parsed.zigbee2mqtt },
+      weather: { ...DEFAULT_SETTINGS.weather, ...parsed.weather },
+      dashboardPrefs: {
+        ...DEFAULT_SETTINGS.dashboardPrefs,
+        ...parsed.dashboardPrefs,
+        mediaAccounts: {
+          ...DEFAULT_SETTINGS.dashboardPrefs.mediaAccounts,
+          ...parsed.dashboardPrefs?.mediaAccounts,
+        },
+      },
+      spotify: { ...DEFAULT_SETTINGS.spotify, ...parsed.spotify },
+      bring: { ...DEFAULT_SETTINGS.bring, ...parsed.bring },
+      scanPorts: parsed.scanPorts?.length ? parsed.scanPorts : DEFAULT_SCAN_PORTS,
+      autoScanIntervalSec:
+        typeof parsed.autoScanIntervalSec === 'number'
+          ? parsed.autoScanIntervalSec
+          : DEFAULT_SETTINGS.autoScanIntervalSec,
+      automationCooldownMin:
+        typeof parsed.automationCooldownMin === 'number'
+          ? parsed.automationCooldownMin
+          : DEFAULT_SETTINGS.automationCooldownMin,
+      trustedMacs: parsed.trustedMacs ?? [],
+      customServices: parsed.customServices ?? [],
+      calendars: parsed.calendars ?? [],
+      automations: parsed.automations?.length ? parsed.automations : DEFAULT_AUTOMATIONS,
+    };
+  } catch {
+    return structuredClone(DEFAULT_SETTINGS);
+  }
+}
+
+export async function saveSettings(next: IntegrationSettings): Promise<IntegrationSettings> {
+  await fs.mkdir(DATA_DIR, { recursive: true });
+  await fs.writeFile(SETTINGS_FILE, JSON.stringify(next, null, 2), 'utf8');
+  return next;
+}

@@ -1,0 +1,48 @@
+# OneHome ... just another Smart Home Central — Architektur & Konfiguration
+
+## 1. Systemarchitektur
+
+```mermaid
+flowchart LR
+  UI["React 19 + Vite + Tailwind v4 Frontend"] <-->|REST API + Live SSE /api/events| API["Express + TypeScript Backend (:3100)"]
+  API --> DATA["Persistenz (/app/data: settings.json, hub.json, history.json)"]
+  API --> LAN["LAN Discovery (ARP, mDNS, SSDP, TCP Port-Probe, Port-443 Deduplizierung)"]
+  API --> SH["Smart Home (Philips Hue, Bosch SHC mTLS :8443/:8444, Home Assistant)"]
+  API --> CAL["Kalender & WebUntis (Google OAuth/ICS, CalDAV, WebUntis JSON-RPC)"]
+  API --> EXT["Externe Dienste (Open-Meteo, Chefkoch, Bring!, Radio Browser, Spotify/YouTube)"]
+```
+
+## 2. Verzeichnisstruktur
+
+| Pfad | Aufgabe |
+|---|---|
+| `shared/types.ts` | Gemeinsame TypeScript-Datenmodelle (Backend & Frontend) |
+| `server/index.ts` | Express-Server, SSE-Push, Port-443-Deduplizierung, Admin-Auth, REST-Endpunkte |
+| `server/configStore.ts` | Laden & Speichern von `data/settings.json` |
+| `server/hubStore.ts` | Laden & Speichern von `data/hub.json` (Essensplan/-kalender, Einkaufsliste, To-Dos, Medien-Favoriten) |
+| `server/boschSmartHome.ts` | RSA-2048 X.509 mTLS Client-Zertifikate, SHC-Discovery & Klimasteuerung |
+| `server/integrations.ts` | Philips Hue (xy-Farben, Farbtemperatur, Szenen), Home Assistant & Service-Probing |
+| `server/calendars.ts` / `server/googleCalendar.ts` | Google OAuth/ICS, CalDAV, RRULE-Expansion & WebUntis-Sync |
+| `server/spotify.ts` | Keyless Spotify/YouTube/Radio-Suche & oEmbed-URL-Auflösung |
+| `server/recipesBring.ts` | Chefkoch-Suche/JSON-LD-Import & Bring!-REST-API-Sync |
+| `server/weather.ts` | Open-Meteo Wetter & 6-Tage-Vorhersage inkl. Ortssuche |
+| `src/App.tsx` | Haupt-Shell, DE/EN-Kontext, Passwort-Admin-Flow, In-App EmbeddedWebViewer |
+| `src/components/` | Modulare Ansichten (`OverviewView`, `SmartHomeView`, `ThermostatDial`, `CalendarsView`, `TimetablesView`, `MealsShoppingView`, `TodoListsView`, `MediaPlayerView`, `KioskView`, `SettingsView`) |
+
+## 3. Persistenz & Datensicherheit
+
+Alle Laufzeitdaten liegen im Verzeichnis `data/` (bzw. Docker-Volume `/app/data`):
+- `data/settings.json`: Integrationen, Admin-Passwort-Hash (`SHA-256` mit festem Salt-Präfix), Bosch mTLS Zertifikat/Key, Kalender, Layout-Reihenfolge (`overviewOrder`, `kioskLayout`), Sprache (`de`/`en`).
+- `data/hub.json`: Essenskalender (`mealCalendar`), Wochenvorlage (`mealPlan`), Einkaufsliste (`shoppingList`), To-Do-Listen (`todoLists`), Medien-Favoriten (`mediaPresets`).
+- `data/history.json`: Telemetrie-Verlauf (Leistung, Solar, Latenz, Temperatur, CO₂).
+
+## 4. Wichtige API-Endpunkte
+
+- `GET /api/snapshot` & `GET /api/events` (SSE): Live-Systemzustand
+- `GET /api/admin/auth/status`, `POST /api/admin/auth/unlock`, `POST /api/admin/auth/password`: Passwortgeschützter Admin-Zugang
+- `GET/PUT /api/settings`, `GET/PUT /api/hub`: Persistente Konfiguration & Hub-Daten
+- `POST /api/smarthome/:id/action`, `POST /api/hue/scenes/:id/activate`: Smart-Home-Steuerung
+- `GET /api/media/search`, `POST /api/media/resolve`: Spotify, YouTube & Radio Suche/Resolver
+- `GET /api/recipes/chefkoch/search`, `POST /api/recipes/chefkoch/import`: Chefkoch-Import
+- `POST /api/bring/lists`, `POST /api/bring/sync`: Bring!-Listen & Artikel-Sync
+- `GET /api/weather`, `GET /api/weather/search`: Wetter & Vorhersage

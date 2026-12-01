@@ -1,0 +1,381 @@
+import type {
+  ChefkochRecipe,
+  DebugLogEntry,
+  DiscoveredBoschController,
+  DiscoveredGoogleCalendar,
+  DiscoveredHueBridge,
+  HubData,
+  IntegrationSettings,
+  MediaSearchResult,
+  NetworkSnapshot,
+  SmartHomeActionRequest,
+  WeatherForecastData,
+} from '@shared/types';
+
+export async function fetchSnapshot(): Promise<NetworkSnapshot> {
+  const res = await fetch('/api/snapshot');
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as NetworkSnapshot;
+}
+
+export async function triggerScan(): Promise<void> {
+  await fetch('/api/scan', { method: 'POST' });
+}
+
+export async function syncCalendars(): Promise<void> {
+  await fetch('/api/calendars/sync', { method: 'POST' });
+}
+
+export async function toggleSmartHomeEntity(
+  id: string
+): Promise<{ ok: boolean; error?: string; snapshot?: NetworkSnapshot }> {
+  const res = await fetch(`/api/smarthome/${encodeURIComponent(id)}/toggle`, { method: 'POST' });
+  return (await res.json()) as { ok: boolean; error?: string; snapshot?: NetworkSnapshot };
+}
+
+export async function sendSmartHomeAction(
+  id: string,
+  action: SmartHomeActionRequest
+): Promise<{ ok: boolean; error?: string; snapshot?: NetworkSnapshot }> {
+  const res = await fetch(`/api/smarthome/${encodeURIComponent(id)}/action`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(action),
+  });
+  return (await res.json()) as { ok: boolean; error?: string; snapshot?: NetworkSnapshot };
+}
+
+export async function setRoomLights(
+  room: string,
+  state: 'on' | 'off'
+): Promise<{ ok: boolean; count?: number; snapshot?: NetworkSnapshot }> {
+  const res = await fetch(`/api/smarthome/room/${encodeURIComponent(room)}/lights`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ state }),
+  });
+  return (await res.json()) as { ok: boolean; count?: number; snapshot?: NetworkSnapshot };
+}
+
+export async function sendDeviceWol(id: string): Promise<{ ok: boolean; mac?: string; error?: string }> {
+  const res = await fetch(`/api/devices/${encodeURIComponent(id)}/wol`, { method: 'POST' });
+  return (await res.json()) as { ok: boolean; mac?: string; error?: string };
+}
+
+export async function toggleDeviceTrust(
+  id: string
+): Promise<{ ok: boolean; trusted?: boolean; snapshot?: NetworkSnapshot; error?: string }> {
+  const res = await fetch(`/api/devices/${encodeURIComponent(id)}/trust`, { method: 'POST' });
+  return (await res.json()) as { ok: boolean; trusted?: boolean; snapshot?: NetworkSnapshot; error?: string };
+}
+
+export async function runAutomationNow(id: string): Promise<{ ok: boolean; snapshot?: NetworkSnapshot }> {
+  const res = await fetch(`/api/automations/${encodeURIComponent(id)}/run`, { method: 'POST' });
+  return (await res.json()) as { ok: boolean; snapshot?: NetworkSnapshot };
+}
+
+export async function fetchSettings(): Promise<IntegrationSettings> {
+  const res = await fetch('/api/settings');
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as IntegrationSettings;
+}
+
+export async function saveSettings(settings: IntegrationSettings): Promise<IntegrationSettings> {
+  const res = await fetch('/api/settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(settings),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = (await res.json()) as { settings: IntegrationSettings };
+  return data.settings;
+}
+
+export async function testIntegrationConnection(
+  target: 'homeAssistant' | 'hue' | 'boschSmartHome' | 'calendar',
+  payload: Record<string, unknown>
+): Promise<{ ok: boolean; message: string }> {
+  const res = await fetch('/api/settings/test', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ target, payload }),
+  });
+  return (await res.json()) as { ok: boolean; message: string };
+}
+
+export async function discoverHueBridgesApi(): Promise<DiscoveredHueBridge[]> {
+  const res = await fetch('/api/hue/discover');
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = (await res.json()) as { bridges: DiscoveredHueBridge[] };
+  return data.bridges ?? [];
+}
+
+export async function pairHueBridgeApi(
+  bridgeIp: string
+): Promise<{
+  status: 'paired' | 'link_button_not_pressed' | 'error';
+  bridgeIp?: string;
+  apiKey?: string;
+  message: string;
+  settings?: IntegrationSettings;
+}> {
+  const res = await fetch('/api/hue/pair', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ bridgeIp }),
+  });
+  return (await res.json()) as {
+    status: 'paired' | 'link_button_not_pressed' | 'error';
+    bridgeIp?: string;
+    apiKey?: string;
+    message: string;
+    settings?: IntegrationSettings;
+  };
+}
+
+export async function discoverBoschControllersApi(ip?: string): Promise<DiscoveredBoschController[]> {
+  const qs = ip?.trim() ? `?ip=${encodeURIComponent(ip.trim())}` : '';
+  const res = await fetch(`/api/bosch/discover${qs}`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = (await res.json()) as { controllers: DiscoveredBoschController[] };
+  return data.controllers ?? [];
+}
+
+export async function pairBoschControllerApi(payload: {
+  controllerIp: string;
+  systemPassword: string;
+  clientId?: string;
+  clientName?: string;
+  clientCertPem?: string;
+  clientKeyPem?: string;
+  forceNewCert?: boolean;
+}): Promise<{
+  status: 'paired' | 'pairing_button_not_pressed' | 'error';
+  controllerIp?: string;
+  clientCertPem?: string;
+  clientKeyPem?: string;
+  message: string;
+  settings?: IntegrationSettings;
+}> {
+  const res = await fetch('/api/bosch/pair', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return (await res.json()) as {
+    status: 'paired' | 'pairing_button_not_pressed' | 'error';
+    controllerIp?: string;
+    clientCertPem?: string;
+    clientKeyPem?: string;
+    message: string;
+    settings?: IntegrationSettings;
+  };
+}
+
+export async function activateHueSceneApi(
+  sceneId: string,
+  groupId?: string
+): Promise<{ ok: boolean; error?: string; snapshot?: NetworkSnapshot }> {
+  const res = await fetch(`/api/hue/scenes/${encodeURIComponent(sceneId)}/activate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ groupId }),
+  });
+  return (await res.json()) as { ok: boolean; error?: string; snapshot?: NetworkSnapshot };
+}
+
+export async function getGoogleAuthUrlApi(payload: {
+  clientId: string;
+  clientSecret?: string;
+  redirectUri: string;
+}): Promise<{ ok: boolean; authUrl?: string; state?: string; error?: string }> {
+  const res = await fetch('/api/google/auth-url', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return (await res.json()) as { ok: boolean; authUrl?: string; state?: string; error?: string };
+}
+
+export async function listGoogleCalendarsApi(
+  accessToken: string
+): Promise<{ calendars: DiscoveredGoogleCalendar[]; error?: string }> {
+  const res = await fetch('/api/google/calendars/list', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ accessToken }),
+  });
+  return (await res.json()) as { calendars: DiscoveredGoogleCalendar[]; error?: string };
+}
+
+export async function fetchWeatherApi(force = false): Promise<WeatherForecastData | null> {
+  const res = await fetch(`/api/weather${force ? '?force=1' : ''}`);
+  if (!res.ok) return null;
+  const data = (await res.json()) as { weather: WeatherForecastData | null };
+  return data.weather ?? null;
+}
+
+export async function searchWeatherLocationsApi(
+  query: string
+): Promise<Array<{ name: string; country?: string; admin1?: string; latitude: number; longitude: number }>> {
+  const res = await fetch(`/api/weather/search?q=${encodeURIComponent(query)}`);
+  if (!res.ok) return [];
+  const data = (await res.json()) as {
+    results: Array<{ name: string; country?: string; admin1?: string; latitude: number; longitude: number }>;
+  };
+  return data.results ?? [];
+}
+
+export async function fetchHubDataApi(): Promise<HubData> {
+  const res = await fetch('/api/hub');
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as HubData;
+}
+
+export async function saveHubDataApi(hub: Partial<HubData>): Promise<HubData> {
+  const res = await fetch('/api/hub', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(hub),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = (await res.json()) as { hub: HubData };
+  return data.hub;
+}
+
+export async function fetchAdminLogsApi(): Promise<DebugLogEntry[]> {
+  const res = await fetch('/api/admin/logs');
+  if (!res.ok) return [];
+  const data = (await res.json()) as { logs: DebugLogEntry[] };
+  return data.logs ?? [];
+}
+
+export async function clearAdminLogsApi(): Promise<DebugLogEntry[]> {
+  const res = await fetch('/api/admin/logs', { method: 'DELETE' });
+  if (!res.ok) return [];
+  const data = (await res.json()) as { logs: DebugLogEntry[] };
+  return data.logs ?? [];
+}
+
+export async function getSpotifyAuthUrlApi(payload: {
+  clientId: string;
+  clientSecret: string;
+  redirectUri: string;
+}): Promise<{ ok: boolean; authUrl?: string; error?: string }> {
+  const res = await fetch('/api/spotify/auth-url', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return (await res.json()) as { ok: boolean; authUrl?: string; error?: string };
+}
+
+export async function searchMediaApi(
+  query: string,
+  source: 'all' | 'radio' | 'spotify' | 'youtube' = 'all'
+): Promise<{ results: MediaSearchResult[]; warnings: string[] }> {
+  const res = await fetch(
+    `/api/media/search?q=${encodeURIComponent(query)}&source=${encodeURIComponent(source)}`
+  );
+  if (!res.ok) return { results: [], warnings: [`HTTP ${res.status}`] };
+  return (await res.json()) as { results: MediaSearchResult[]; warnings: string[] };
+}
+
+export async function resolveMediaUrlApi(url: string): Promise<{
+  ok: boolean;
+  kind?: 'radio' | 'spotify' | 'youtube';
+  title?: string;
+  subtitle?: string;
+  url?: string;
+  artwork?: string;
+  error?: string;
+}> {
+  const res = await fetch('/api/media/resolve', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url }),
+  });
+  if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+  return (await res.json()) as {
+    ok: boolean;
+    kind?: 'radio' | 'spotify' | 'youtube';
+    title?: string;
+    subtitle?: string;
+    url?: string;
+    artwork?: string;
+    error?: string;
+  };
+}
+
+export async function fetchAdminAuthStatusApi(): Promise<{ configured: boolean }> {
+  const res = await fetch('/api/admin/auth/status');
+  if (!res.ok) return { configured: false };
+  return (await res.json()) as { configured: boolean };
+}
+
+export async function unlockAdminApi(
+  password: string
+): Promise<{ ok: boolean; configured?: boolean; error?: string }> {
+  const res = await fetch('/api/admin/auth/unlock', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password }),
+  });
+  return (await res.json()) as { ok: boolean; configured?: boolean; error?: string };
+}
+
+export async function updateAdminPasswordApi(payload: {
+  currentPassword?: string;
+  newPassword: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const res = await fetch('/api/admin/auth/password', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return (await res.json()) as { ok: boolean; error?: string };
+}
+
+export async function searchChefkochApi(
+  query: string
+): Promise<{ ok: boolean; recipes: ChefkochRecipe[]; error?: string }> {
+  const res = await fetch(`/api/recipes/chefkoch/search?q=${encodeURIComponent(query)}`);
+  if (!res.ok) return { ok: false, recipes: [], error: `HTTP ${res.status}` };
+  return (await res.json()) as { ok: boolean; recipes: ChefkochRecipe[]; error?: string };
+}
+
+export async function importChefkochApi(
+  url: string
+): Promise<{ ok: boolean; recipe?: ChefkochRecipe; error?: string }> {
+  const res = await fetch('/api/recipes/chefkoch/import', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url }),
+  });
+  if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+  return (await res.json()) as { ok: boolean; recipe?: ChefkochRecipe; error?: string };
+}
+
+export async function listBringListsApi(payload?: {
+  email?: string;
+  password?: string;
+}): Promise<{ ok: boolean; lists: Array<{ listUuid: string; name: string }>; error?: string }> {
+  const res = await fetch('/api/bring/lists', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload ?? {}),
+  });
+  return (await res.json()) as { ok: boolean; lists: Array<{ listUuid: string; name: string }>; error?: string };
+}
+
+export async function syncBringItemsApi(
+  items: Array<{ name: string; quantity?: string }>,
+  listUuid?: string
+): Promise<{ ok: boolean; sentCount: number; error?: string }> {
+  const res = await fetch('/api/bring/sync', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ items, listUuid }),
+  });
+  return (await res.json()) as { ok: boolean; sentCount: number; error?: string };
+}

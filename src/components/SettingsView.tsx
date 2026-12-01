@@ -1,0 +1,1060 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  CheckCircle2, Download, Network, Plus, Save,
+  Settings2, Trash2, Upload, XCircle,
+} from 'lucide-react';
+import type { CalendarSource, IntegrationSettings, ServiceKind } from '@shared/types';
+import { fetchSettings, listBringListsApi, searchWeatherLocationsApi, testIntegrationConnection, updateAdminPasswordApi } from '../api';
+import { HuePairingWidget } from './HuePairingWidget';
+import { HomeAssistantDialog } from './dialogs/HomeAssistantDialog';
+import { WebUntisDialog } from './dialogs/WebUntisDialog';
+import { GoogleCalendarDialog } from './dialogs/GoogleCalendarDialog';
+import { BoschSmartHomeDialog } from './dialogs/BoschSmartHomeDialog';
+import { NetworkDiscoveryDialog } from './dialogs/NetworkDiscoveryDialog';
+import {
+  ImportConfirmDialog,
+  validateImport,
+  type ImportValidationResult,
+} from './dialogs/ImportConfirmDialog';
+
+interface SettingsViewProps {
+  onSaveSettings: (next: IntegrationSettings) => Promise<void>;
+}
+
+const COLORS = ['#06b6d4', '#10b981', '#f59e0b', '#a855f7', '#ec4899', '#3b82f6'];
+
+const HOMELAB_PRESETS: Array<{ name: string; url: string; kind: ServiceKind }> = [
+  { name: 'Proxmox VE', url: 'https://192.168.178.20:8006', kind: 'dashboard' },
+  { name: 'Pi-hole', url: 'http://192.168.178.2/admin', kind: 'network' },
+  { name: 'Grafana', url: 'http://192.168.178.20:3000', kind: 'monitoring' },
+  { name: 'Portainer', url: 'http://192.168.178.20:9000', kind: 'dashboard' },
+  { name: 'UniFi Controller', url: 'https://192.168.178.10:8443', kind: 'network' },
+  { name: 'Synology DSM', url: 'https://192.168.178.30:5001', kind: 'storage' },
+  { name: 'Jellyfin', url: 'http://192.168.178.30:8096', kind: 'media' },
+];
+
+export function SettingsView({ onSaveSettings }: SettingsViewProps) {
+  const [form, setForm] = useState<IntegrationSettings | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [savedNotice, setSavedNotice] = useState(false);
+  const [testResults, setTestResults] = useState<Record<string, { ok: boolean; message: string }>>({});
+
+  // Dialog visibility state
+  const [showHaDialog, setShowHaDialog] = useState(false);
+  const [showBoschDialog, setShowBoschDialog] = useState(false);
+  const [showNetworkDialog, setShowNetworkDialog] = useState(false);
+
+  // Admin password change state
+  const [currentAdminPwd, setCurrentAdminPwd] = useState('');
+  const [newAdminPwd, setNewAdminPwd] = useState('');
+  const [pwdFeedback, setPwdFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
+  // Bring! lists lookup state
+  const [bringLists, setBringLists] = useState<Array<{ listUuid: string; name: string }>>([]);
+  const [bringMsg, setBringMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [loadingBring, setLoadingBring] = useState(false);
+  const [editingWebUntisId, setEditingWebUntisId] = useState<string | null>(null);
+  const [editingIcsCalId, setEditingIcsCalId] = useState<string | null>(null);
+
+  // Import validation
+  const [importResult, setImportResult] = useState<ImportValidationResult | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Weather location search
+  const [cityQuery, setCityQuery] = useState('');
+  const [cityResults, setCityResults] = useState<
+    Array<{ name: string; country?: string; admin1?: string; latitude: number; longitude: number }>
+  >([]);
+
+  useEffect(() => {
+    void fetchSettings().then((s) => setForm(s));
+  }, []);
+
+  if (!form) {
+    return <div className="p-8 text-sm text-slate-400">Loading configuration…</div>;
+  }
+
+  // ── Persistence ──────────────────────────────────────────────────────────────
+
+  const handleSave = async () => {
+    setSaving(true);
+    setSavedNotice(false);
+    try {
+      await onSaveSettings(form);
+      setSavedNotice(true);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // ── Connection testing ───────────────────────────────────────────────────────
+
+  const runTest = async (
+    key: string,
+    target: 'homeAssistant' | 'hue' | 'boschSmartHome' | 'calendar',
+    payload: Record<string, unknown>,
+  ) => {
+    setTestResults((prev) => ({ ...prev, [key]: { ok: true, message: 'Testing…' } }));
+    const res = await testIntegrationConnection(target, payload);
+    setTestResults((prev) => ({ ...prev, [key]: res }));
+  };
+
+  // ── Export / Import ──────────────────────────────────────────────────────────
+
+  const handleExport = () => {
+    const exportData = { ...form, schemaVersion: 1 };
+    const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `network-pulse-settings-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportFile = (file?: File) => {
+    if (!file) return;
+    void file.text().then((txt) => {
+      const result = validateImport(txt, form);
+      setImportResult(result);
+    });
+    // reset input so same file can be re-picked
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const applyImport = (merged: IntegrationSettings) => {
+    setForm(merged);
+    setSavedNotice(false);
+  };
+
+  // ── Calendar helpers ─────────────────────────────────────────────────────────
+
+  const addCalendar = (type: CalendarSource['type']) => {
+    const idx = form.calendars.length;
+    const color = COLORS[idx % COLORS.length];
+    if (type === 'webuntis') {
+      const newCal: CalendarSource = {
+        id: `cal-${Date.now()}`,
+        name: 'WebUntis Timetable',
+        type: 'webuntis',
+        enabled: true,
+        color,
+        url: '',
+        school: '',
+        username: '',
+        password: '',
+      };
+      setForm({ ...form, calendars: [...form.calendars, newCal] });
+      setTimeout(() => setEditingWebUntisId(newCal.id), 50);
+    } else {
+      const newCal: CalendarSource = {
+        id: `cal-${Date.now()}`,
+        name: type === 'google_ics' ? 'Google Calendar' : 'CalDAV Calendar',
+        type,
+        enabled: true,
+        color,
+        url: '',
+      };
+      setForm({ ...form, calendars: [...form.calendars, newCal] });
+      setTimeout(() => setEditingIcsCalId(newCal.id), 50);
+    }
+  };
+
+  const updateCalendar = (id: string, patch: Partial<CalendarSource>) => {
+    setForm({ ...form, calendars: form.calendars.map((c) => (c.id === id ? { ...c, ...patch } : c)) });
+  };
+
+  const removeCalendar = (id: string) => {
+    setForm({ ...form, calendars: form.calendars.filter((c) => c.id !== id) });
+  };
+
+  // ── Custom services ──────────────────────────────────────────────────────────
+
+  const addCustomService = (preset?: { name: string; url: string; kind: ServiceKind }) => {
+    setForm({
+      ...form,
+      customServices: [
+        ...form.customServices,
+        {
+          id: `custom-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          name: preset?.name ?? 'My Dashboard',
+          url: preset?.url ?? 'http://192.168.178.20:3000',
+          kind: preset?.kind ?? 'dashboard',
+          tags: ['pinned'],
+        },
+      ],
+    });
+  };
+
+  // ── Active calendar sources being edited in dialogs ─────────────────────────
+  const editingWebUntisSource = form.calendars.find((c) => c.id === editingWebUntisId);
+  const editingIcsSource = form.calendars.find((c) => c.id === editingIcsCalId);
+
+  return (
+    <div className="max-w-5xl space-y-6">
+
+      {/* ── Dialogs ─────────────────────────────────────────────────────────── */}
+      {showHaDialog && (
+        <HomeAssistantDialog
+          config={form.homeAssistant}
+          onSave={(next) => setForm({ ...form, homeAssistant: next })}
+          onClose={() => setShowHaDialog(false)}
+        />
+      )}
+      {showBoschDialog && (
+        <BoschSmartHomeDialog
+          config={form.boschSmartHome}
+          onSave={(next, fullSettings) => {
+            setForm((prev) =>
+              fullSettings ? fullSettings : prev ? { ...prev, boschSmartHome: next } : prev
+            );
+          }}
+          onClose={() => setShowBoschDialog(false)}
+        />
+      )}
+      {showNetworkDialog && (
+        <NetworkDiscoveryDialog
+          settings={{
+            customSubnet: form.customSubnet,
+            scanPorts: form.scanPorts,
+            autoScanIntervalSec: form.autoScanIntervalSec,
+            trustedMacs: form.trustedMacs,
+          }}
+          onSave={(patch) => setForm({ ...form, ...patch })}
+          onClose={() => setShowNetworkDialog(false)}
+        />
+      )}
+      {editingWebUntisSource && (
+        <WebUntisDialog
+          source={editingWebUntisSource}
+          onSave={(next) => updateCalendar(next.id, next)}
+          onClose={() => setEditingWebUntisId(null)}
+        />
+      )}
+      {editingIcsSource && (
+        <GoogleCalendarDialog
+          source={editingIcsSource}
+          onSave={(next) => updateCalendar(next.id, next)}
+          onSaveMany={(picked) => {
+            const withoutPlaceholder = form.calendars.filter(
+              (c) => c.id !== editingIcsSource.id || Boolean(c.url || c.googleCalendarId)
+            );
+            const map = new Map(picked.map((p) => [p.id, p]));
+            const merged = withoutPlaceholder.map((c) => map.get(c.id) ?? c);
+            const existingIds = new Set(withoutPlaceholder.map((c) => c.id));
+            const added = picked.filter((p) => !existingIds.has(p.id));
+            setForm({ ...form, calendars: [...merged, ...added] });
+          }}
+          onClose={() => {
+            // Remove empty unconfigured placeholder if user cancelled on newly added entry
+            if (!editingIcsSource.url && !editingIcsSource.googleCalendarId) {
+              removeCalendar(editingIcsSource.id);
+            }
+            setEditingIcsCalId(null);
+          }}
+        />
+      )}
+      {importResult && (
+        <ImportConfirmDialog
+          result={importResult}
+          onConfirm={applyImport}
+          onClose={() => setImportResult(null)}
+        />
+      )}
+
+      {/* ── 1. Discovery Engine & Scheduler ──────────────────────────────────── */}
+      <section className="np-card space-y-4 rounded-2xl p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-white">Discovery Engine & Scheduler</h2>
+            <p className="text-xs text-slate-400">
+              Control background LAN scanning, automation cooldowns, and backup/restore your configuration.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleExport}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
+            >
+              <Download className="h-3.5 w-3.5" /> Export JSON
+            </button>
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800">
+              <Upload className="h-3.5 w-3.5" /> Import JSON
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="application/json,.json"
+                className="hidden"
+                onChange={(e) => handleImportFile(e.target.files?.[0])}
+              />
+            </label>
+          </div>
+        </div>
+
+        {/* Summary row + Configure button */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+          <div className="flex flex-wrap gap-4 text-xs text-slate-400">
+            <span>Scan interval: <strong className="text-slate-200">{form.autoScanIntervalSec}s</strong></span>
+            <span>Ports: <strong className="text-slate-200">{form.scanPorts.length} ports</strong></span>
+            <span>Subnet: <strong className="text-slate-200">{form.customSubnet || 'auto'}</strong></span>
+            <span>Trusted MACs: <strong className="text-slate-200">{form.trustedMacs.length}</strong></span>
+            <span>Automation cooldown: <strong className="text-slate-200">{form.automationCooldownMin}min</strong></span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowNetworkDialog(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-xs font-medium text-cyan-300 hover:bg-cyan-500/20"
+          >
+            <Network className="h-3.5 w-3.5" /> Configure Discovery
+          </button>
+        </div>
+
+        {/* Automation cooldown & Admin PIN */}
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-400">Automation Rule Cooldown</label>
+            <select
+              value={form.automationCooldownMin}
+              onChange={(e) => setForm({ ...form, automationCooldownMin: Number(e.target.value) })}
+              className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+            >
+              <option value={0}>No cooldown</option>
+              <option value={5}>5 minutes</option>
+              <option value={15}>15 minutes (Recommended)</option>
+              <option value={60}>60 minutes</option>
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-400">
+              Admin Password Protection (Change Password)
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <input
+                type="password"
+                value={currentAdminPwd}
+                onChange={(e) => setCurrentAdminPwd(e.target.value)}
+                placeholder="Current password"
+                className="min-w-[120px] flex-1 rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+              />
+              <input
+                type="password"
+                value={newAdminPwd}
+                onChange={(e) => setNewAdminPwd(e.target.value)}
+                placeholder="New password (min 4 chars)"
+                className="min-w-[140px] flex-1 rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await updateAdminPasswordApi({
+                    currentPassword: currentAdminPwd,
+                    newPassword: newAdminPwd,
+                  });
+                  setPwdFeedback({
+                    ok: res.ok,
+                    text: res.ok ? 'Admin password updated.' : res.error || 'Failed to update password.',
+                  });
+                  if (res.ok) {
+                    setCurrentAdminPwd('');
+                    setNewAdminPwd('');
+                  }
+                }}
+                className="rounded-xl bg-amber-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+              >
+                Update
+              </button>
+            </div>
+            {pwdFeedback && (
+              <p className={`mt-1 text-[11px] ${pwdFeedback.ok ? 'text-emerald-400' : 'text-rose-400'}`}>
+                {pwdFeedback.text}
+              </p>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* ── Weather & Forecast Configuration ─────────────────────────────────── */}
+      <section className="np-card space-y-4 rounded-2xl p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-white">Weather &amp; Forecast Module</h2>
+            <p className="text-xs text-slate-400">
+              Powered by Open-Meteo (no API key required). Search your city to set coordinates.
+            </p>
+          </div>
+          <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-200">
+            <input
+              type="checkbox"
+              checked={form.weather.enabled}
+              onChange={(e) => setForm({ ...form, weather: { ...form.weather, enabled: e.target.checked } })}
+              className="accent-cyan-400"
+            />
+            <span>Enabled</span>
+          </label>
+        </div>
+
+        <div className="flex gap-2">
+          <input
+            type="text"
+            value={cityQuery}
+            onChange={(e) => setCityQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                void searchWeatherLocationsApi(cityQuery).then(setCityResults);
+              }
+            }}
+            placeholder="Search city (e.g. Munich, Berlin, Zurich)..."
+            className="flex-1 rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
+          />
+          <button
+            type="button"
+            onClick={() => void searchWeatherLocationsApi(cityQuery).then(setCityResults)}
+            className="rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-3.5 py-2 text-xs font-medium text-cyan-300 hover:bg-cyan-500/20"
+          >
+            Search City
+          </button>
+        </div>
+
+        {cityResults.length > 0 && (
+          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+            {cityResults.map((c, idx) => (
+              <button
+                key={`${c.name}-${idx}`}
+                type="button"
+                onClick={() => {
+                  setForm({
+                    ...form,
+                    weather: {
+                      ...form.weather,
+                      locationName: [c.name, c.country].filter(Boolean).join(', '),
+                      latitude: c.latitude,
+                      longitude: c.longitude,
+                    },
+                  });
+                  setCityResults([]);
+                  setCityQuery('');
+                }}
+                className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-left text-xs text-slate-200 hover:border-cyan-500/50"
+              >
+                <span>
+                  {c.name}
+                  {c.admin1 ? `, ${c.admin1}` : ''} {c.country ? `(${c.country})` : ''}
+                </span>
+                <span className="font-mono text-[10px] text-slate-500">
+                  {c.latitude.toFixed(2)}, {c.longitude.toFixed(2)}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
+          <div className="md:col-span-2">
+            <label className="mb-1 block text-[11px] text-slate-400">Location Name</label>
+            <input
+              type="text"
+              value={form.weather.locationName}
+              onChange={(e) => setForm({ ...form, weather: { ...form.weather, locationName: e.target.value } })}
+              className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-white"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-[11px] text-slate-400">Latitude / Longitude</label>
+            <div className="flex gap-1.5">
+              <input
+                type="number"
+                step="0.01"
+                value={form.weather.latitude}
+                onChange={(e) => setForm({ ...form, weather: { ...form.weather, latitude: Number(e.target.value) } })}
+                className="w-1/2 rounded-xl border border-slate-800 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200"
+              />
+              <input
+                type="number"
+                step="0.01"
+                value={form.weather.longitude}
+                onChange={(e) => setForm({ ...form, weather: { ...form.weather, longitude: Number(e.target.value) } })}
+                className="w-1/2 rounded-xl border border-slate-800 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="mb-1 block text-[11px] text-slate-400">Units</label>
+            <select
+              value={form.weather.units}
+              onChange={(e) =>
+                setForm({ ...form, weather: { ...form.weather, units: e.target.value as 'C' | 'F' } })
+              }
+              className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-white"
+            >
+              <option value="C">Celsius (°C)</option>
+              <option value="F">Fahrenheit (°F)</option>
+            </select>
+          </div>
+        </div>
+      </section>
+
+      {/* ── 2. Smart Home & Router Integrations ──────────────────────────────── */}
+      <section className="np-card space-y-5 rounded-2xl p-5">
+        <div>
+          <h2 className="text-base font-semibold text-white">Smart Home & Router Integrations</h2>
+          <p className="text-xs text-slate-400">
+            Click <strong>Configure</strong> for a detailed setup dialog with inline help and live connection testing.
+          </p>
+        </div>
+
+        {/* Home Assistant */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+          <div className="flex items-center gap-3">
+            <input
+              type="checkbox"
+              checked={form.homeAssistant.enabled}
+              onChange={(e) => setForm({ ...form, homeAssistant: { ...form.homeAssistant, enabled: e.target.checked } })}
+              className="accent-cyan-400"
+            />
+            <div>
+              <p className="text-sm font-medium text-white">Home Assistant</p>
+              <p className="font-mono text-xs text-slate-500">{form.homeAssistant.url || 'Not configured'}</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            {testResults.ha && (
+              <span className={`inline-flex items-center gap-1 text-xs ${testResults.ha.ok ? 'text-emerald-400' : 'text-rose-400'}`}>
+                {testResults.ha.ok ? <CheckCircle2 className="h-3.5 w-3.5" /> : <XCircle className="h-3.5 w-3.5" />}
+                {testResults.ha.message}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => void runTest('ha', 'homeAssistant', form.homeAssistant as unknown as Record<string, unknown>)}
+              className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] text-cyan-300 hover:bg-slate-700"
+            >
+              Test
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowHaDialog(true)}
+              className="inline-flex items-center gap-1 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-xs font-medium text-cyan-300 hover:bg-cyan-500/20"
+            >
+              <Settings2 className="h-3.5 w-3.5" /> Configure
+            </button>
+          </div>
+        </div>
+
+        {/* Philips Hue */}
+        <HuePairingWidget
+          bridgeIp={form.hue.bridgeIp}
+          apiKey={form.hue.apiKey}
+          enabled={form.hue.enabled}
+          onPaired={(hueNext, fullSettings) => {
+            setForm((prev) => (fullSettings ? fullSettings : prev ? { ...prev, hue: hueNext } : prev));
+          }}
+          onToggleEnabled={(enabled) => setForm({ ...form, hue: { ...form.hue, enabled } })}
+          onManualChange={(patch) => setForm({ ...form, hue: { ...form.hue, ...patch } })}
+        />
+
+        {/* Bosch Smart Home */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+          <div className="flex items-center gap-3">
+            <input
+              type="checkbox"
+              checked={form.boschSmartHome.enabled}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  boschSmartHome: { ...form.boschSmartHome, enabled: e.target.checked },
+                })
+              }
+              className="accent-cyan-400"
+            />
+            <div>
+              <div className="flex items-center gap-2">
+                <p className="text-sm font-medium text-white">Bosch Smart Home Controller</p>
+                {form.boschSmartHome.paired && (
+                  <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                    Paired
+                  </span>
+                )}
+              </div>
+              <p className="font-mono text-xs text-slate-500">
+                {form.boschSmartHome.controllerIp || 'Not configured — run Setup & Pair'}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            {testResults.bosch && (
+              <span
+                className={`inline-flex items-center gap-1 text-xs ${
+                  testResults.bosch.ok ? 'text-emerald-400' : 'text-rose-400'
+                }`}
+              >
+                {testResults.bosch.ok ? (
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                ) : (
+                  <XCircle className="h-3.5 w-3.5" />
+                )}
+                {testResults.bosch.message}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() =>
+                void runTest(
+                  'bosch',
+                  'boschSmartHome',
+                  form.boschSmartHome as unknown as Record<string, unknown>
+                )
+              }
+              className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] text-cyan-300 hover:bg-slate-700"
+            >
+              Test
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowBoschDialog(true)}
+              className="inline-flex items-center gap-1 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-xs font-medium text-cyan-300 hover:bg-cyan-500/20"
+            >
+              <Settings2 className="h-3.5 w-3.5" /> Configure &amp; Pair
+            </button>
+          </div>
+        </div>
+
+        {/* FRITZ!Box & Zigbee2MQTT */}
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-medium text-white">FRITZ!Box Router</span>
+              <input
+                type="checkbox"
+                checked={form.fritzBox.enabled}
+                onChange={(e) => setForm({ ...form, fritzBox: { ...form.fritzBox, enabled: e.target.checked } })}
+                className="accent-cyan-400"
+              />
+            </div>
+            <input
+              type="text"
+              value={form.fritzBox.url}
+              onChange={(e) => setForm({ ...form, fritzBox: { ...form.fritzBox, url: e.target.value } })}
+              placeholder="http://fritz.box"
+              className="w-full rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs text-slate-100"
+            />
+          </div>
+          <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-medium text-white">Zigbee2MQTT UI</span>
+              <input
+                type="checkbox"
+                checked={form.zigbee2mqtt.enabled}
+                onChange={(e) => setForm({ ...form, zigbee2mqtt: { ...form.zigbee2mqtt, enabled: e.target.checked } })}
+                className="accent-cyan-400"
+              />
+            </div>
+            <input
+              type="text"
+              value={form.zigbee2mqtt.url}
+              onChange={(e) => setForm({ ...form, zigbee2mqtt: { ...form.zigbee2mqtt, url: e.target.value } })}
+              placeholder="http://192.168.178.25:8080"
+              className="w-full rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs text-slate-100"
+            />
+          </div>
+        </div>
+      </section>
+
+      {/* ── Spotify & Bring! Integrations ────────────────────────────────────── */}
+      <section className="np-card space-y-4 rounded-2xl p-5">
+        <div>
+          <h2 className="text-base font-semibold text-white">Spotify &amp; Bring! Integrations</h2>
+          <p className="text-xs text-slate-400">
+            Optional Spotify API credentials for live search and Bring! account sync for Meals &amp; Shopping.
+          </p>
+        </div>
+
+        {/* Spotify Account Card */}
+        <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={form.spotify.enabled}
+                onChange={(e) => setForm({ ...form, spotify: { ...form.spotify, enabled: e.target.checked } })}
+                className="accent-cyan-400"
+              />
+              <span className="text-sm font-medium text-white">Spotify Account</span>
+              {(form.spotify.accessToken || form.spotify.refreshToken) && (
+                <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                  Linked{form.spotify.displayName ? ` (${form.spotify.displayName})` : ''}
+                </span>
+              )}
+            </div>
+            <span className="text-[11px] text-slate-400">
+              Also linkable directly inside Media Player → Link Spotify Account
+            </span>
+          </div>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <input
+              type="text"
+              value={form.spotify.clientId}
+              onChange={(e) => setForm({ ...form, spotify: { ...form.spotify, clientId: e.target.value } })}
+              placeholder="Spotify Client ID"
+              className="rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 font-mono text-xs text-slate-100"
+            />
+            <input
+              type="password"
+              value={form.spotify.clientSecret}
+              onChange={(e) => setForm({ ...form, spotify: { ...form.spotify, clientSecret: e.target.value } })}
+              placeholder="Spotify Client Secret"
+              className="rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 font-mono text-xs text-slate-100"
+            />
+          </div>
+        </div>
+
+        {/* Bring! Shopping List Integration */}
+        <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={form.bring.enabled}
+                onChange={(e) => setForm({ ...form, bring: { ...form.bring, enabled: e.target.checked } })}
+                className="accent-emerald-400"
+              />
+              <span className="text-sm font-medium text-white">Bring! Shopping List</span>
+              <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                Meals &amp; Shopping Sync
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={loadingBring || !form.bring.email || !form.bring.password}
+              onClick={async () => {
+                setLoadingBring(true);
+                setBringMsg(null);
+                try {
+                  const res = await listBringListsApi({
+                    email: form.bring.email,
+                    password: form.bring.password,
+                  });
+                  if (res.ok) {
+                    setBringLists(res.lists);
+                    setBringMsg({ ok: true, text: `Loaded ${res.lists.length} Bring! list(s).` });
+                    if (res.lists.length > 0 && !form.bring.listUuid) {
+                      setForm({
+                        ...form,
+                        bring: {
+                          ...form.bring,
+                          enabled: true,
+                          listUuid: res.lists[0].listUuid,
+                          listName: res.lists[0].name,
+                        },
+                      });
+                    }
+                  } else {
+                    setBringMsg({ ok: false, text: res.error || 'Could not load Bring! lists.' });
+                  }
+                } finally {
+                  setLoadingBring(false);
+                }
+              }}
+              className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
+            >
+              {loadingBring ? 'Loading…' : 'Load Bring! Lists'}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            <input
+              type="email"
+              value={form.bring.email}
+              onChange={(e) => setForm({ ...form, bring: { ...form.bring, email: e.target.value } })}
+              placeholder="Bring! Email"
+              className="rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs text-slate-100"
+            />
+            <input
+              type="password"
+              value={form.bring.password ?? ''}
+              onChange={(e) => setForm({ ...form, bring: { ...form.bring, password: e.target.value } })}
+              placeholder="Bring! Password"
+              className="rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs text-slate-100"
+            />
+            {bringLists.length > 0 ? (
+              <select
+                value={form.bring.listUuid ?? ''}
+                onChange={(e) => {
+                  const picked = bringLists.find((l) => l.listUuid === e.target.value);
+                  setForm({
+                    ...form,
+                    bring: {
+                      ...form.bring,
+                      listUuid: e.target.value,
+                      listName: picked?.name ?? '',
+                    },
+                  });
+                }}
+                className="rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs text-slate-100"
+              >
+                {bringLists.map((l) => (
+                  <option key={l.listUuid} value={l.listUuid}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                type="text"
+                value={form.bring.listName ?? ''}
+                readOnly
+                placeholder="Default Bring! List"
+                className="rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-2 text-xs text-slate-400"
+              />
+            )}
+          </div>
+
+          {bringMsg && (
+            <p className={`text-[11px] ${bringMsg.ok ? 'text-emerald-400' : 'text-rose-400'}`}>
+              {bringMsg.text}
+            </p>
+          )}
+        </div>
+      </section>
+
+      {/* ── 3. Calendars & WebUntis ───────────────────────────────────────────── */}
+      <section className="np-card space-y-4 rounded-2xl p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-white">Calendars & WebUntis Schedules</h2>
+            <p className="text-xs text-slate-400">
+              Add Google Calendar iCal URLs, CalDAV feeds, or WebUntis school accounts.
+              WebUntis sources open a dedicated setup dialog with field-level guidance.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => addCalendar('google_ics')}
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-700"
+            >
+              <Plus className="h-3.5 w-3.5" /> Google ICS
+            </button>
+            <button
+              type="button"
+              onClick={() => addCalendar('webuntis')}
+              className="inline-flex items-center gap-1 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-300 hover:bg-amber-500/20"
+            >
+              <Plus className="h-3.5 w-3.5" /> WebUntis
+            </button>
+            <button
+              type="button"
+              onClick={() => addCalendar('caldav')}
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-700"
+            >
+              <Plus className="h-3.5 w-3.5" /> CalDAV
+            </button>
+          </div>
+        </div>
+
+        {form.calendars.length === 0 ? (
+          <p className="text-xs text-slate-500">No external calendar feeds added yet.</p>
+        ) : (
+          <div className="space-y-3">
+            {form.calendars.map((cal) => (
+              <div key={cal.id} className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={cal.enabled}
+                      onChange={(e) => updateCalendar(cal.id, { enabled: e.target.checked })}
+                      className="accent-cyan-400"
+                    />
+                    <span
+                      className="rounded px-2 py-0.5 text-[10px] font-semibold uppercase"
+                      style={{ backgroundColor: `${cal.color}22`, color: cal.color }}
+                    >
+                      {cal.type}
+                    </span>
+                    <span className="text-sm font-medium text-white">{cal.name || '(unnamed)'}</span>
+                    {cal.error && (
+                      <span className="rounded bg-rose-900/30 px-2 py-0.5 text-[10px] text-rose-300" title={cal.error}>
+                        Error
+                      </span>
+                    )}
+                    {cal.lastSynced && !cal.error && (
+                      <span className="text-[10px] text-slate-500">
+                        {cal.eventCount ?? 0} events · synced {new Date(cal.lastSynced).toLocaleTimeString()}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {testResults[cal.id] && (
+                      <span className={`text-xs ${testResults[cal.id].ok ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {testResults[cal.id].message}
+                      </span>
+                    )}
+                    {cal.type !== 'webuntis' && (
+                      <button
+                        type="button"
+                        onClick={() => void runTest(cal.id, 'calendar', cal as unknown as Record<string, unknown>)}
+                        className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] text-cyan-300 hover:bg-slate-700"
+                      >
+                        Test
+                      </button>
+                    )}
+                    {cal.type === 'webuntis' ? (
+                      <button
+                        type="button"
+                        onClick={() => setEditingWebUntisId(cal.id)}
+                        className="inline-flex items-center gap-1 rounded-xl border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-300 hover:bg-amber-500/20"
+                      >
+                        <Settings2 className="h-3 w-3" /> Configure
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setEditingIcsCalId(cal.id)}
+                        className="inline-flex items-center gap-1 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-medium text-cyan-300 hover:bg-cyan-500/20"
+                      >
+                        <Settings2 className="h-3 w-3" /> Configure
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => removeCalendar(cal.id)}
+                      className="rounded-lg p-1.5 text-slate-500 hover:bg-rose-500/10 hover:text-rose-400"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Inline summary / URL field */}
+                {cal.type === 'webuntis' ? (
+                  <div className="grid grid-cols-2 gap-2 text-xs text-slate-400 md:grid-cols-4">
+                    <div><span className="text-slate-500">Server:</span> <span className="font-mono text-slate-300">{cal.url || '—'}</span></div>
+                    <div><span className="text-slate-500">School ID:</span> <span className="font-mono text-slate-300">{cal.school || 'auto'}</span></div>
+                    <div><span className="text-slate-500">User:</span> <span className="text-slate-300">{cal.username || '—'}</span></div>
+                    <div><span className="text-slate-500">Password:</span> <span className="text-slate-300">{cal.password ? '••••••' : '—'}</span></div>
+                  </div>
+                ) : cal.type === 'google_oauth' ? (
+                  <div className="flex flex-wrap items-center gap-4 text-xs text-slate-400">
+                    <div><span className="text-slate-500">Google Calendar ID:</span> <span className="font-mono text-slate-300">{cal.googleCalendarId || 'primary'}</span></div>
+                    <div><span className="text-slate-500">Auth:</span> <span className="text-emerald-300">{cal.refreshToken ? 'OAuth Refresh Token' : cal.accessToken ? 'OAuth Access Token' : 'Missing token'}</span></div>
+                  </div>
+                ) : (
+                  <input
+                    type="text"
+                    value={cal.url ?? ''}
+                    onChange={(e) => updateCalendar(cal.id, { url: e.target.value })}
+                    placeholder="https://calendar.google.com/calendar/ical/.../basic.ics"
+                    className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-slate-100"
+                  />
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* ── 4. Pinned Web Services & Homelab Presets ─────────────────────────── */}
+      <section className="np-card space-y-4 rounded-2xl p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-white">Pinned Web Services & Homelab Presets</h2>
+            <p className="text-xs text-slate-400">Pin dashboards directly or use a quick homelab preset below.</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => addCustomService()}
+            className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-700"
+          >
+            <Plus className="h-3.5 w-3.5" /> Add Service
+          </button>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          {HOMELAB_PRESETS.map((p) => (
+            <button
+              key={p.name}
+              type="button"
+              onClick={() => addCustomService(p)}
+              className="rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1 text-[11px] text-slate-300 hover:border-cyan-500/40 hover:text-cyan-200"
+            >
+              + {p.name}
+            </button>
+          ))}
+        </div>
+
+        {form.customServices.map((svc, idx) => (
+          <div key={svc.id} className="grid grid-cols-1 gap-2 md:grid-cols-12">
+            <input
+              type="text"
+              value={svc.name}
+              onChange={(e) => {
+                const next = [...form.customServices];
+                next[idx] = { ...svc, name: e.target.value };
+                setForm({ ...form, customServices: next });
+              }}
+              placeholder="Name"
+              className="rounded-lg border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-white md:col-span-3"
+            />
+            <input
+              type="text"
+              value={svc.url}
+              onChange={(e) => {
+                const next = [...form.customServices];
+                next[idx] = { ...svc, url: e.target.value };
+                setForm({ ...form, customServices: next });
+              }}
+              placeholder="http://..."
+              className="rounded-lg border border-slate-800 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-200 md:col-span-5"
+            />
+            <select
+              value={svc.kind}
+              onChange={(e) => {
+                const next = [...form.customServices];
+                next[idx] = { ...svc, kind: e.target.value as ServiceKind };
+                setForm({ ...form, customServices: next });
+              }}
+              className="rounded-lg border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 md:col-span-3"
+            >
+              <option value="dashboard">Dashboard</option>
+              <option value="smarthome">Smart Home</option>
+              <option value="monitoring">Monitoring</option>
+              <option value="storage">Storage</option>
+              <option value="media">Media</option>
+              <option value="network">Network</option>
+              <option value="webservice">Web Service</option>
+            </select>
+            <button
+              type="button"
+              onClick={() => setForm({ ...form, customServices: form.customServices.filter((s) => s.id !== svc.id) })}
+              className="flex items-center justify-center rounded-lg text-slate-500 hover:bg-rose-500/10 hover:text-rose-400 md:col-span-1"
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+          </div>
+        ))}
+        {form.customServices.length === 0 && (
+          <p className="text-xs text-slate-500">No pinned services yet. Click a preset above or add manually.</p>
+        )}
+      </section>
+
+      {/* ── Save bar ─────────────────────────────────────────────────────────── */}
+      <div className="flex items-center justify-end gap-3 pb-6">
+        {savedNotice && (
+          <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-400">
+            <CheckCircle2 className="h-3.5 w-3.5" /> Settings saved & scan triggered!
+          </span>
+        )}
+        <button
+          type="button"
+          onClick={handleSave}
+          disabled={saving}
+          className="inline-flex items-center gap-2 rounded-xl bg-cyan-500 px-5 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-60"
+        >
+          <Save className="h-4 w-4" />
+          <span>{saving ? 'Saving…' : 'Save & Rescan'}</span>
+        </button>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,24 @@
+services:
+  onehome:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: onehome-central
+    restart: unless-stopped
+    ports:
+      - "3100:3100"
+    environment:
+      - NODE_ENV=production
+      - PORT=3100
+      - TZ=Europe/Berlin
+    volumes:
+      - onehome_data:/app/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3100/api/admin/auth/status"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  onehome_data:
+    driver: local

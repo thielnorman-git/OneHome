@@ -1,0 +1,671 @@
+import os from 'node:os';
+import net from 'node:net';
+import http from 'node:http';
+import https from 'node:https';
+import dns from 'node:dns/promises';
+import { exec } from 'node:child_process';
+import { promisify } from 'node:util';
+import type {
+  DeviceCategory,
+  DiscoveryMethod,
+  IntegrationSettings,
+  NetworkDevice,
+  ScanProgress,
+  ServiceKind,
+  SmartHomeEntity,
+  WebService,
+} from '../shared/types.js';
+import { lookupVendor, normalizeMac } from './ouiLookup.js';
+import { discoverMdns, discoverSsdp } from './mdnsSsdp.js';
+
+const execAsync = promisify(exec);
+
+export interface DiscoveryOutput {
+  devices: NetworkDevice[];
+  services: WebService[];
+  smartHomeFromLan: SmartHomeEntity[];
+  localIp?: string;
+  gatewayIp?: string;
+  subnet?: string;
+  warnings: string[];
+}
+
+interface HttpProbeResult {
+  reachable: boolean;
+  protocol: 'http' | 'https';
+  statusCode?: number;
+  title?: string;
+  serverHeader?: string;
+  authHeader?: string;
+  bodySnippet?: string;
+  responseTimeMs: number;
+  websocketCapable?: boolean;
+}
+
+const QUICK_SWEEP_PORTS = [80, 443, 22, 8123, 8080, 445];
+const HTTP_PORTS = new Set([80, 443, 3000, 3001, 5000, 5001, 5232, 6052, 8006, 8080, 8096, 8123, 8443, 8888, 9000, 9090, 9443, 32400]);
+const HTTPS_PORTS = new Set([443, 5001, 8006, 8443, 9443]);
+
+function isPrivateIpv4(ip: string): boolean {
+  if (ip.startsWith('10.') || ip.startsWith('192.168.')) return true;
+  if (ip.startsWith('172.')) {
+    const second = Number(ip.split('.')[1]);
+    return second >= 16 && second <= 31;
+  }
+  return false;
+}
+
+export function detectLocalNetwork(): { localIp?: string; subnetPrefix?: string; subnetCidr?: string } {
+  const ifaces = os.networkInterfaces();
+  const candidates: Array<{ ip: string; name: string }> = [];
+
+  for (const [name, list] of Object.entries(ifaces)) {
+    if (!list) continue;
+    for (const entry of list) {
+      if (entry.family === 'IPv4' && !entry.internal && isPrivateIpv4(entry.address)) {
+        // Prefer Wi-Fi / Ethernet over virtual Docker/WSL/VPN interfaces
+        const lower = name.toLowerCase();
+        const score = lower.includes('vethernet') || lower.includes('wsl') || lower.includes('docker') || lower.includes('vmware') || lower.includes('virtual') ? 1 : 0;
+        if (score === 0) {
+          candidates.unshift({ ip: entry.address, name });
+        } else {
+          candidates.push({ ip: entry.address, name });
+        }
+      }
+    }
+  }
+
+  const chosen = candidates[0];
+  if (!chosen) return {};
+  const parts = chosen.ip.split('.');
+  const subnetPrefix = `${parts[0]}.${parts[1]}.${parts[2]}`;
+  return {
+    localIp: chosen.ip,
+    subnetPrefix,
+    subnetCidr: `${subnetPrefix}.0/24`,
+  };
+}
+
+async function readArpTable(): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  try {
+    const { stdout } = await execAsync('arp -a', { timeout: 3000 });
+    for (const line of stdout.split(/\r?\n/)) {
+      const match = line.match(/(\d{1,3}(?:\.\d{1,3}){3})\s+([0-9a-fA-F:-]{17})/);
+      if (match) {
+        const ip = match[1];
+        const mac = normalizeMac(match[2]);
+        if (mac && mac !== 'FF:FF:FF:FF:FF:FF' && !ip.startsWith('224.') && !ip.startsWith('239.') && !ip.endsWith('.255')) {
+          map.set(ip, mac);
+        }
+      }
+    }
+  } catch {
+    // ignore ARP read failure
+  }
+  return map;
+}
+
+async function detectGatewayIp(): Promise<string | undefined> {
+  try {
+    const cmd = process.platform === 'win32'
+      ? 'powershell -NoProfile -Command "(Get-NetRoute -DestinationPrefix 0.0.0.0/0 | Sort-Object RouteMetric | Select-Object -First 1).NextHop"'
+      : 'ip route show default';
+    const { stdout } = await execAsync(cmd, { timeout: 2500 });
+    const match = stdout.match(/(\d{1,3}(?:\.\d{1,3}){3})/);
+    return match?.[1];
+  } catch {
+    return undefined;
+  }
+}
+
+function checkTcpPort(ip: string, port: number, timeoutMs = 420): Promise<{ open: boolean; latencyMs: number }> {
+  return new Promise((resolve) => {
+    const start = performance.now();
+    const socket = new net.Socket();
+    let settled = false;
+    const done = (open: boolean) => {
+      if (settled) return;
+      settled = true;
+      const latencyMs = Math.max(1, Math.round(performance.now() - start));
+      socket.destroy();
+      resolve({ open, latencyMs });
+    };
+    socket.setTimeout(timeoutMs);
+    socket.on('connect', () => done(true));
+    socket.on('timeout', () => done(false));
+    socket.on('error', () => done(false));
+    socket.connect(port, ip);
+  });
+}
+
+async function mapWithConcurrency<T, R>(items: T[], limit: number, worker: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let index = 0;
+
+  async function run() {
+    while (index < items.length) {
+      const current = index++;
+      results[current] = await worker(items[current]);
+    }
+  }
+
+  const workers = Array.from({ length: Math.min(limit, Math.max(1, items.length)) }, () => run());
+  await Promise.all(workers);
+  return results;
+}
+
+function probeHttpEndpoint(ip: string, port: number, preferHttps: boolean, timeoutMs = 1500): Promise<HttpProbeResult> {
+  const protocol: 'http' | 'https' = preferHttps ? 'https' : 'http';
+  const client = preferHttps ? https : http;
+  const start = performance.now();
+
+  return new Promise((resolve) => {
+    const req = client.request(
+      {
+        host: ip,
+        port,
+        path: '/',
+        method: 'GET',
+        timeout: timeoutMs,
+        rejectUnauthorized: false,
+        headers: {
+          'User-Agent': 'NetworkPulse/1.0',
+          Accept: 'text/html,application/json,*/*',
+        },
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        let total = 0;
+        res.on('data', (chunk: Buffer) => {
+          if (total < 24576) {
+            chunks.push(chunk);
+            total += chunk.length;
+          }
+        });
+        res.on('end', () => {
+          const body = Buffer.concat(chunks).toString('utf8');
+          const titleMatch = body.match(/<title[^>]*>([^<]{1,120})<\/title>/i);
+          const title = titleMatch?.[1]?.replace(/\s+/g, ' ').trim();
+          const serverHeader = typeof res.headers['server'] === 'string' ? res.headers['server'] : undefined;
+          const authHeader = typeof res.headers['www-authenticate'] === 'string' ? res.headers['www-authenticate'] : undefined;
+          const upgrade = typeof res.headers['upgrade'] === 'string' ? res.headers['upgrade'] : '';
+          const websocketCapable =
+            upgrade.toLowerCase().includes('websocket') ||
+            body.includes('/api/websocket') ||
+            body.includes('socket.io') ||
+            port === 8123 ||
+            port === 8080;
+
+          resolve({
+            reachable: true,
+            protocol,
+            statusCode: res.statusCode,
+            title,
+            serverHeader,
+            authHeader,
+            bodySnippet: body.slice(0, 2000),
+            responseTimeMs: Math.max(1, Math.round(performance.now() - start)),
+            websocketCapable,
+          });
+        });
+      }
+    );
+
+    req.on('timeout', () => {
+      req.destroy();
+      resolve({ reachable: false, protocol, responseTimeMs: timeoutMs });
+    });
+
+    req.on('error', () => {
+      resolve({ reachable: false, protocol, responseTimeMs: timeoutMs });
+    });
+
+    req.end();
+  });
+}
+
+async function fetchJsonFast<T>(url: string, timeoutMs = 1100): Promise<T | null> {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const res = await fetch(url, { signal: controller.signal });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+function classifyHttpApp(
+  port: number,
+  probe: HttpProbeResult,
+  hostname?: string,
+  vendor?: string
+): { name: string; kind: ServiceKind; appSignature?: string; tags: string[] } {
+  const hay = `${probe.title ?? ''} ${probe.serverHeader ?? ''} ${probe.authHeader ?? ''} ${probe.bodySnippet ?? ''} ${hostname ?? ''} ${vendor ?? ''}`.toLowerCase();
+
+  if (port === 8123 || hay.includes('home assistant')) {
+    return { name: 'Home Assistant', kind: 'dashboard', appSignature: 'Home Assistant', tags: ['smarthome', 'dashboard', 'websocket'] };
+  }
+  if (hay.includes('fritz!box') || hay.includes('avm')) {
+    return { name: probe.title || 'FRITZ!Box', kind: 'router', appSignature: 'FRITZ!Box OS', tags: ['router', 'mesh', 'network'] };
+  }
+  if (port === 8443 && (hay.includes('unifi') || hay.includes('ubiquiti'))) {
+    return { name: 'UniFi Network', kind: 'dashboard', appSignature: 'Ubiquiti UniFi', tags: ['network', 'dashboard', 'wifi'] };
+  }
+  if (port === 8006 || hay.includes('proxmox')) {
+    return { name: 'Proxmox VE', kind: 'dashboard', appSignature: 'Proxmox VE', tags: ['hypervisor', 'homelab', 'dashboard'] };
+  }
+  if (hay.includes('grafana')) {
+    return { name: 'Grafana', kind: 'monitoring', appSignature: 'Grafana', tags: ['metrics', 'dashboard'] };
+  }
+  if (hay.includes('pi-hole') || hay.includes('pihole')) {
+    return { name: 'Pi-hole DNS', kind: 'network', appSignature: 'Pi-hole', tags: ['dns', 'adblock', 'dashboard'] };
+  }
+  if (hay.includes('adguard')) {
+    return { name: 'AdGuard Home', kind: 'network', appSignature: 'AdGuard Home', tags: ['dns', 'adblock', 'dashboard'] };
+  }
+  if (port === 9000 || port === 9443 || hay.includes('portainer')) {
+    return { name: 'Portainer', kind: 'dashboard', appSignature: 'Portainer', tags: ['docker', 'containers', 'dashboard'] };
+  }
+  if (port === 8096 || hay.includes('jellyfin')) {
+    return { name: 'Jellyfin', kind: 'media', appSignature: 'Jellyfin', tags: ['media', 'streaming'] };
+  }
+  if (port === 32400 || hay.includes('plex')) {
+    return { name: 'Plex Media Server', kind: 'media', appSignature: 'Plex', tags: ['media', 'streaming'] };
+  }
+  if (port === 5000 || port === 5001 || hay.includes('synology') || hay.includes('diskstation')) {
+    return { name: 'Synology DSM', kind: 'storage', appSignature: 'Synology DSM', tags: ['nas', 'storage', 'dashboard'] };
+  }
+  if (hay.includes('truenas')) {
+    return { name: 'TrueNAS', kind: 'storage', appSignature: 'TrueNAS', tags: ['nas', 'zfs', 'dashboard'] };
+  }
+  if (hay.includes('zigbee2mqtt')) {
+    return { name: 'Zigbee2MQTT', kind: 'smarthome', appSignature: 'Zigbee2MQTT', tags: ['zigbee', 'mqtt', 'dashboard'] };
+  }
+  if (port === 6052 || hay.includes('esphome')) {
+    return { name: 'ESPHome', kind: 'smarthome', appSignature: 'ESPHome', tags: ['esp', 'smarthome'] };
+  }
+  if (hay.includes('shelly')) {
+    return { name: probe.title || 'Shelly Device UI', kind: 'smarthome', appSignature: 'Shelly', tags: ['smarthome', 'relay'] };
+  }
+  if (hay.includes('tasmota')) {
+    return { name: probe.title || 'Tasmota Web UI', kind: 'smarthome', appSignature: 'Tasmota', tags: ['smarthome', 'mqtt'] };
+  }
+  if (hay.includes('nextcloud')) {
+    return { name: 'Nextcloud', kind: 'calendar', appSignature: 'Nextcloud', tags: ['caldav', 'files', 'dashboard'] };
+  }
+  if (port === 5232 || hay.includes('radicale') || hay.includes('baikal')) {
+    return { name: 'CalDAV Server', kind: 'calendar', appSignature: 'Radicale/CalDAV', tags: ['caldav', 'calendar'] };
+  }
+  if (hay.includes('uptime kuma')) {
+    return { name: 'Uptime Kuma', kind: 'monitoring', appSignature: 'Uptime Kuma', tags: ['monitoring', 'dashboard'] };
+  }
+  if (port === 9090 || hay.includes('prometheus') || hay.includes('cockpit')) {
+    return { name: probe.title || 'Monitoring / Cockpit', kind: 'monitoring', appSignature: probe.title || 'Prometheus/Cockpit', tags: ['monitoring', 'dashboard'] };
+  }
+  if (hay.includes('octoprint') || hay.includes('mainsail') || hay.includes('fluidd')) {
+    return { name: probe.title || '3D Printer UI', kind: 'dashboard', appSignature: '3D Print Dashboard', tags: ['printer', 'dashboard'] };
+  }
+
+  const label = probe.title || hostname || `Web Service :${port}`;
+  const isDash = port === 3000 || port === 8080 || port === 8443 || port === 8888;
+  return {
+    name: label,
+    kind: isDash ? 'dashboard' : 'webservice',
+    appSignature: probe.serverHeader,
+    tags: probe.websocketCapable ? ['http', 'websocket'] : ['http'],
+  };
+}
+
+function inferCategory(params: {
+  ip: string;
+  gatewayIp?: string;
+  vendorCategory?: DeviceCategory;
+  hostname?: string;
+  mdnsServices: string[];
+  openPorts: number[];
+  ssdpServer?: string;
+  ssdpFriendly?: string;
+}): DeviceCategory {
+  if (params.ip === params.gatewayIp) return 'router';
+  if (params.vendorCategory) return params.vendorCategory;
+
+  const text = `${params.hostname ?? ''} ${params.mdnsServices.join(' ')} ${params.ssdpServer ?? ''} ${params.ssdpFriendly ?? ''}`.toLowerCase();
+  if (text.includes('fritz') || text.includes('gateway') || text.includes('router')) return 'router';
+  if (text.includes('unifi') || text.includes('repeater') || text.includes('ap-')) return 'switch_ap';
+  if (
+    text.includes('home-assistant') ||
+    text.includes('esphome') ||
+    text.includes('_hap.') ||
+    text.includes('_matter.') ||
+    text.includes('_hue.') ||
+    text.includes('shelly') ||
+    text.includes('tasmota') ||
+    params.openPorts.includes(8123) ||
+    params.openPorts.includes(1883)
+  ) {
+    return 'smarthome';
+  }
+  if (text.includes('googlecast') || text.includes('sonos') || text.includes('plex') || text.includes('jellyfin') || text.includes('tv')) {
+    return 'media';
+  }
+  if (text.includes('ipp') || text.includes('printer') || params.openPorts.includes(631)) return 'printer';
+  if (
+    params.openPorts.includes(8006) ||
+    params.openPorts.includes(5000) ||
+    params.openPorts.includes(5001) ||
+    params.openPorts.includes(22) ||
+    text.includes('nas') ||
+    text.includes('proxmox') ||
+    text.includes('synology') ||
+    text.includes('server')
+  ) {
+    return 'server_nas';
+  }
+  if (params.openPorts.includes(445)) return 'computer';
+  return 'unknown';
+}
+
+export async function runLanDiscovery(
+  settings: IntegrationSettings,
+  onProgress: (partial: Partial<ScanProgress>) => void
+): Promise<DiscoveryOutput> {
+  const warnings: string[] = [];
+  const netInfo = detectLocalNetwork();
+  const gatewayIp = await detectGatewayIp();
+
+  let subnetPrefix = netInfo.subnetPrefix;
+  let subnetCidr = netInfo.subnetCidr;
+  if (settings.customSubnet && /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\/\d{1,2}$/.test(settings.customSubnet.trim())) {
+    const base = settings.customSubnet.trim().split('/')[0].split('.');
+    subnetPrefix = `${base[0]}.${base[1]}.${base[2]}`;
+    subnetCidr = settings.customSubnet.trim();
+  }
+
+  onProgress({
+    phase: 'Querying mDNS, SSDP, and ARP table',
+    percent: 15,
+    localIp: netInfo.localIp,
+    gatewayIp,
+    subnet: subnetCidr,
+  });
+
+  const [arpInitial, mdnsMap, ssdpMap] = await Promise.all([
+    readArpTable(),
+    discoverMdns(2000),
+    discoverSsdp(1800),
+  ]);
+
+  // Quick subnet sweep on common ports so silent hosts respond and populate ARP
+  const activeHosts = new Map<string, { latencyMs?: number; openPorts: Set<number>; methods: Set<DiscoveryMethod> }>();
+
+  const ensureHost = (ip: string, method: DiscoveryMethod) => {
+    let entry = activeHosts.get(ip);
+    if (!entry) {
+      entry = { openPorts: new Set<number>(), methods: new Set<DiscoveryMethod>() };
+      activeHosts.set(ip, entry);
+    }
+    entry.methods.add(method);
+    return entry;
+  };
+
+  for (const ip of arpInitial.keys()) ensureHost(ip, 'arp');
+  for (const ip of mdnsMap.keys()) ensureHost(ip, 'mdns');
+  for (const ip of ssdpMap.keys()) ensureHost(ip, 'ssdp');
+  if (netInfo.localIp) ensureHost(netInfo.localIp, 'arp');
+  if (gatewayIp) ensureHost(gatewayIp, 'arp');
+
+  if (subnetPrefix) {
+    onProgress({ phase: `Sweeping ${subnetCidr} for active hosts`, percent: 35 });
+    const sweepPairs: Array<{ ip: string; port: number }> = [];
+    for (let i = 1; i <= 254; i++) {
+      const ip = `${subnetPrefix}.${i}`;
+      for (const port of [80, 443, 8123]) {
+        sweepPairs.push({ ip, port });
+      }
+    }
+    await mapWithConcurrency(sweepPairs, 64, async ({ ip, port }) => {
+      const res = await checkTcpPort(ip, port, 240);
+      if (res.open) {
+        const h = ensureHost(ip, 'portscan');
+        h.openPorts.add(port);
+        h.latencyMs = h.latencyMs ? Math.min(h.latencyMs, res.latencyMs) : res.latencyMs;
+      }
+    });
+  } else {
+    warnings.push('Could not auto-detect a private IPv4 subnet; scanned ARP/mDNS/SSDP only.');
+  }
+
+  // Re-read ARP after sweep
+  const arpFinal = await readArpTable();
+  for (const ip of arpFinal.keys()) ensureHost(ip, 'arp');
+
+  onProgress({
+    phase: `Scanning ${activeHosts.size} hosts for services & smart home endpoints`,
+    percent: 60,
+  });
+
+  const targetPorts = settings.scanPorts.length ? settings.scanPorts : [80, 443, 8123, 8080, 22];
+  const hostIps = Array.from(activeHosts.keys());
+  const portJobs: Array<{ ip: string; port: number }> = [];
+  for (const ip of hostIps) {
+    const host = activeHosts.get(ip)!;
+    for (const port of targetPorts) {
+      if (!host.openPorts.has(port)) portJobs.push({ ip, port });
+    }
+  }
+
+  await mapWithConcurrency(portJobs, 48, async ({ ip, port }) => {
+    const r = await checkTcpPort(ip, port, 340);
+    if (r.open) {
+      const host = activeHosts.get(ip)!;
+      host.openPorts.add(port);
+      host.methods.add('portscan');
+      host.latencyMs = host.latencyMs ? Math.min(host.latencyMs, r.latencyMs) : r.latencyMs;
+    }
+  });
+
+  onProgress({ phase: 'Fingerprinting HTTP/WebSocket dashboards & smart home devices', percent: 80 });
+
+  const now = new Date().toISOString();
+  const devices: NetworkDevice[] = [];
+  const services: WebService[] = [];
+  const smartHomeFromLan: SmartHomeEntity[] = [];
+
+  await mapWithConcurrency(hostIps, 16, async (ip) => {
+    const host = activeHosts.get(ip)!;
+    const mac = arpFinal.get(ip) ?? arpInitial.get(ip);
+    const oui = lookupVendor(mac);
+    const mdns = mdnsMap.get(ip);
+    const ssdp = ssdpMap.get(ip);
+    const openPorts = Array.from(host.openPorts).sort((a, b) => a - b);
+
+    let hostname = mdns?.hostname || ssdp?.info.friendlyName;
+    if (!hostname) {
+      try {
+        const ptr = await Promise.race([
+          dns.reverse(ip),
+          new Promise<string[]>((resolve) => setTimeout(() => resolve([]), 350)),
+        ]);
+        if (ptr[0]) hostname = ptr[0];
+      } catch {
+        // ignore reverse DNS failures
+      }
+    }
+
+    const mdnsServices = mdns?.services ?? [];
+    const category = inferCategory({
+      ip,
+      gatewayIp,
+      vendorCategory: oui?.category,
+      hostname,
+      mdnsServices,
+      openPorts,
+      ssdpServer: ssdp?.info.server,
+      ssdpFriendly: ssdp?.info.friendlyName,
+    });
+
+    devices.push({
+      id: `dev-${ip}`,
+      ip,
+      mac,
+      hostname,
+      vendor: oui?.vendor || ssdp?.info.manufacturer,
+      category,
+      status: 'online',
+      latencyMs: host.latencyMs,
+      openPorts,
+      discoveryMethods: Array.from(host.methods),
+      mdnsServices,
+      ssdpInfo: ssdp?.info,
+      isGateway: ip === gatewayIp,
+      isLocalHost: ip === netInfo.localIp,
+      lastSeen: now,
+    });
+
+    // Probe open HTTP/HTTPS ports for Web Services & Dashboards
+    const webPorts = openPorts.filter((p) => HTTP_PORTS.has(p));
+    for (const port of webPorts) {
+      let probe = await probeHttpEndpoint(ip, port, HTTPS_PORTS.has(port), 1200);
+      if (!probe.reachable && HTTPS_PORTS.has(port)) {
+        probe = await probeHttpEndpoint(ip, port, false, 1000);
+      }
+      if (!probe.reachable && !HTTPS_PORTS.has(port) && port === 8080) {
+        // leave http
+      }
+      if (!probe.reachable) continue;
+
+      const classified = classifyHttpApp(port, probe, hostname, oui?.vendor);
+      const url = `${probe.protocol}://${ip}${port === 80 || port === 443 ? '' : `:${port}`}`;
+      services.push({
+        id: `svc-${ip}-${port}`,
+        name: classified.name,
+        url,
+        ip,
+        port,
+        protocol: probe.protocol,
+        kind: classified.kind,
+        appSignature: classified.appSignature,
+        status: probe.statusCode === 401 || probe.statusCode === 403 ? 'auth_required' : 'up',
+        httpStatus: probe.statusCode,
+        responseTimeMs: probe.responseTimeMs,
+        title: probe.title,
+        websocketCapable: probe.websocketCapable,
+        tags: classified.tags,
+        lastChecked: now,
+      });
+
+      // Auto-probe Shelly or Tasmota smart home endpoints if HTTP on port 80
+      if (port === 80) {
+        const bodyLower = (probe.bodySnippet ?? '').toLowerCase();
+        if (bodyLower.includes('shelly') || oui?.vendor?.toLowerCase().includes('shelly') || mdnsServices.some((s) => s.includes('shelly'))) {
+          const shellyInfo = await fetchJsonFast<{ type?: string; name?: string; mac?: string }>(`http://${ip}/shelly`, 900);
+          if (shellyInfo) {
+            const gen2 = await fetchJsonFast<{ switch0?: { output?: boolean; apower?: number }; 'switch:0'?: { output?: boolean; apower?: number } }>(
+              `http://${ip}/rpc/Shelly.GetStatus`,
+              900
+            );
+            const sw = gen2?.['switch:0'] ?? gen2?.switch0;
+            smartHomeFromLan.push({
+              id: `shelly-${ip}`,
+              name: shellyInfo.name || hostname || `Shelly (${ip})`,
+              source: 'shelly',
+              domain: 'switch',
+              room: 'LAN Discovered',
+              state: sw ? (sw.output ? 'on' : 'off') : 'online',
+              numericValue: sw?.apower,
+              unit: sw?.apower !== undefined ? 'W' : undefined,
+              attributes: {
+                model: shellyInfo.type ?? 'Shelly',
+                ip,
+                powerW: sw?.apower ?? null,
+              },
+              deviceIp: ip,
+              controllable: true,
+              lastUpdated: now,
+            });
+          }
+        } else if (bodyLower.includes('tasmota')) {
+          const tasmota = await fetchJsonFast<{ Status?: { DeviceName?: string; Power?: number }; StatusSNS?: { ENERGY?: { Power?: number } } }>(
+            `http://${ip}/cm?cmnd=Status%200`,
+            900
+          );
+          if (tasmota) {
+            const pwr = tasmota.Status?.Power;
+            smartHomeFromLan.push({
+              id: `tasmota-${ip}`,
+              name: tasmota.Status?.DeviceName || hostname || `Tasmota (${ip})`,
+              source: 'tasmota',
+              domain: 'switch',
+              room: 'LAN Discovered',
+              state: pwr === 1 ? 'on' : pwr === 0 ? 'off' : 'online',
+              numericValue: tasmota.StatusSNS?.ENERGY?.Power,
+              unit: tasmota.StatusSNS?.ENERGY?.Power !== undefined ? 'W' : undefined,
+              attributes: { ip },
+              deviceIp: ip,
+              controllable: true,
+              lastUpdated: now,
+            });
+          }
+        }
+      }
+    }
+
+    // Add passive smart home entities discovered via mDNS/Matter/ESPHome/Hue/HAP if not already added
+    const isSmartMdns = mdnsServices.some((s) =>
+      ['_esphomelib.', '_hap.', '_matter.', '_hue.', '_home-assistant.'].some((p) => s.includes(p))
+    );
+    if (isSmartMdns && !smartHomeFromLan.some((e) => e.deviceIp === ip)) {
+      const source = mdnsServices.some((s) => s.includes('_home-assistant'))
+        ? 'home_assistant'
+        : mdnsServices.some((s) => s.includes('_esphome'))
+          ? 'esphome'
+          : mdnsServices.some((s) => s.includes('_hue'))
+            ? 'hue'
+            : mdnsServices.some((s) => s.includes('_matter'))
+              ? 'matter'
+              : 'mdns';
+      smartHomeFromLan.push({
+        id: `mdns-sh-${ip}`,
+        name: hostname || oui?.vendor || `Smart Device (${ip})`,
+        source,
+        domain: source === 'home_assistant' || source === 'hue' ? 'hub' : 'switch',
+        room: 'LAN Discovered',
+        state: 'online',
+        attributes: {
+          ip,
+          services: mdnsServices.slice(0, 3).join(', '),
+          ...mdns?.txt,
+        },
+        deviceIp: ip,
+        controllable: false,
+        lastUpdated: now,
+      });
+    }
+  });
+
+  // Sort devices cleanly by IP octet
+  devices.sort((a, b) => {
+    const pa = a.ip.split('.').map(Number);
+    const pb = b.ip.split('.').map(Number);
+    for (let i = 0; i < 4; i++) {
+      if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) - (pb[i] ?? 0);
+    }
+    return 0;
+  });
+
+  services.sort((a, b) => a.name.localeCompare(b.name));
+
+  return {
+    devices,
+    services,
+    smartHomeFromLan,
+    localIp: netInfo.localIp,
+    gatewayIp,
+    subnet: subnetCidr,
+    warnings,
+  };
+}

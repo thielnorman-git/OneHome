@@ -1,0 +1,1011 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  Calendar as CalendarIcon,
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Columns3,
+  GraduationCap,
+  Layers,
+  LayoutGrid,
+  ListTodo,
+  MapPin,
+  Plus,
+  Radio,
+  RefreshCw,
+  Search,
+  Settings2,
+  X,
+} from 'lucide-react';
+import type { CalendarEvent, CalendarSource } from '@shared/types';
+import {
+  type CalendarLayoutMode,
+  addDays,
+  addMonths,
+  atLocalNoon,
+  formatDuration,
+  formatRelativeAge,
+  formatRelativeCountdown,
+  formatTimeShort,
+  getIsoWeekNumber,
+  getWeekDays,
+  startOfIsoWeek,
+  toLocalDateKey,
+} from './calendar/calendarUtils';
+import { MiniMonthCalendar } from './calendar/MiniMonthCalendar';
+import { TimeGridView } from './calendar/TimeGridView';
+import { MonthGridView } from './calendar/MonthGridView';
+import { EventDetailModal } from './calendar/EventDetailModal';
+import { GoogleCalendarDialog } from './dialogs/GoogleCalendarDialog';
+import { WebUntisDialog } from './dialogs/WebUntisDialog';
+
+interface CalendarsViewProps {
+  events: CalendarEvent[];
+  sources: CalendarSource[];
+  visibleCalendarIds?: string[];
+  onToggleCalendarVisibility?: (sourceId: string) => void;
+  onSyncCalendars: () => Promise<void>;
+  onOpenSettings: () => void;
+  onSaveCalendarSource?: (source: CalendarSource) => Promise<void>;
+  onSaveCalendarSources?: (sources: CalendarSource[]) => Promise<void>;
+}
+
+const VIEW_MODES: Array<{ id: CalendarLayoutMode; label: string; icon: typeof Columns3 }> = [
+  { id: 'week', label: 'Week', icon: Columns3 },
+  { id: 'month', label: 'Month', icon: LayoutGrid },
+  { id: 'day', label: 'Day', icon: CalendarDays },
+  { id: 'agenda', label: 'Agenda', icon: ListTodo },
+];
+
+const INSTANCE_COLORS = ['#06b6d4', '#10b981', '#f59e0b', '#a855f7', '#ec4899', '#3b82f6'];
+
+export function CalendarsView({
+  events,
+  sources,
+  visibleCalendarIds,
+  onToggleCalendarVisibility,
+  onSyncCalendars,
+  onOpenSettings,
+  onSaveCalendarSource,
+  onSaveCalendarSources,
+}: CalendarsViewProps) {
+  const [layout, setLayout] = useState<CalendarLayoutMode>('week');
+  const [anchorDate, setAnchorDate] = useState<Date>(() => atLocalNoon(new Date()));
+  const [selectedInstanceId, setSelectedInstanceId] = useState<string>('ALL');
+  const [hiddenSourceIds, setHiddenSourceIds] = useState<Set<string>>(() => new Set());
+  const [searchQuery, setSearchQuery] = useState('');
+  const [syncing, setSyncing] = useState(false);
+  const [inspectedEvent, setInspectedEvent] = useState<CalendarEvent | null>(null);
+  const [editingSource, setEditingSource] = useState<CalendarSource | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // Fall back to ALL if the selected calendar instance was deleted
+  useEffect(() => {
+    if (selectedInstanceId !== 'ALL' && !sources.some((s) => s.id === selectedInstanceId)) {
+      setSelectedInstanceId('ALL');
+    }
+  }, [sources, selectedInstanceId]);
+
+  // Tick every 30s so live status / countdown / progress bars stay accurate
+  useEffect(() => {
+    const t = setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => clearInterval(t);
+  }, []);
+
+  const handleSync = async () => {
+    setSyncing(true);
+    try {
+      await onSyncCalendars();
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const isSourceVisibleInMulti = (sourceId: string): boolean => {
+    if (visibleCalendarIds && visibleCalendarIds.length > 0) {
+      return visibleCalendarIds.includes(sourceId);
+    }
+    return !hiddenSourceIds.has(sourceId);
+  };
+
+  const toggleSource = (sourceId: string) => {
+    if (onToggleCalendarVisibility) {
+      onToggleCalendarVisibility(sourceId);
+      return;
+    }
+    setHiddenSourceIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(sourceId)) next.delete(sourceId);
+      else next.add(sourceId);
+      return next;
+    });
+  };
+
+  const openNewCalendar = (type: CalendarSource['type']) => {
+    const color = INSTANCE_COLORS[sources.length % INSTANCE_COLORS.length];
+    if (type === 'webuntis') {
+      setEditingSource({
+        id: `cal-${Date.now()}`,
+        name: 'WebUntis Timetable',
+        type: 'webuntis',
+        enabled: true,
+        color,
+        url: '',
+        school: '',
+        username: '',
+        password: '',
+      });
+    } else {
+      setEditingSource({
+        id: `cal-${Date.now()}`,
+        name: type === 'google_ics' ? 'Google Calendar' : 'CalDAV Calendar',
+        type,
+        enabled: true,
+        color,
+        url: '',
+      });
+    }
+  };
+
+  // Filtered by selected instance tab, multi-calendar visibility toggles, and search query
+  const visibleEvents = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return events.filter((ev) => {
+      if (selectedInstanceId !== 'ALL') {
+        if (ev.sourceId !== selectedInstanceId) return false;
+      } else if (!isSourceVisibleInMulti(ev.sourceId)) {
+        return false;
+      }
+      if (!q) return true;
+      const haystack = [
+        ev.title,
+        ev.location,
+        ev.description,
+        ev.sourceName,
+        ev.meta?.subject,
+        ev.meta?.teacher,
+        ev.meta?.room,
+        ev.meta?.className,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [events, selectedInstanceId, hiddenSourceIds, visibleCalendarIds, searchQuery]);
+
+  // Live active event or next upcoming event across visible feeds
+  const { activeEvent, nextEvent } = useMemo(() => {
+    const sorted = [...visibleEvents].sort(
+      (a, b) => new Date(a.start).getTime() - new Date(b.start).getTime()
+    );
+    const active = sorted.find((ev) => {
+      if (ev.meta?.code === 'cancelled') return false;
+      const s = new Date(ev.start).getTime();
+      const e = new Date(ev.end).getTime();
+      return nowMs >= s && nowMs <= e;
+    });
+    const next = sorted.find(
+      (ev) => ev.meta?.code !== 'cancelled' && new Date(ev.start).getTime() > nowMs
+    );
+    return { activeEvent: active, nextEvent: next };
+  }, [visibleEvents, nowMs]);
+
+  const weekDays = useMemo(() => getWeekDays(anchorDate), [anchorDate]);
+
+  // Header period title
+  const periodTitle = useMemo(() => {
+    if (layout === 'month') {
+      return anchorDate.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+    }
+    if (layout === 'day') {
+      return anchorDate.toLocaleDateString(undefined, {
+        weekday: 'long',
+        month: 'long',
+        day: 'numeric',
+        year: 'numeric',
+      });
+    }
+    const start = weekDays[0];
+    const end = weekDays[6];
+    const sameMonth = start.getMonth() === end.getMonth();
+    const startStr = start.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    const endStr = end.toLocaleDateString(
+      undefined,
+      sameMonth ? { day: 'numeric', year: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' }
+    );
+    return `${startStr} – ${endStr}`;
+  }, [layout, anchorDate, weekDays]);
+
+  const stepPeriod = (dir: -1 | 1) => {
+    if (layout === 'month') {
+      setAnchorDate((d) => addMonths(d, dir));
+    } else if (layout === 'day') {
+      setAnchorDate((d) => addDays(d, dir));
+    } else {
+      setAnchorDate((d) => addDays(d, dir * 7));
+    }
+  };
+
+  const jumpToday = () => {
+    setAnchorDate(atLocalNoon(new Date()));
+  };
+
+  // Agenda grouping (uses local YYYY-MM-DD keys, anchored at selected week/today or full sorted when searching)
+  const agendaGroups = useMemo(() => {
+    const startCutoff = searchQuery.trim() ? 0 : startOfIsoWeek(anchorDate).getTime() - 24 * 60 * 60 * 1000;
+    const filtered = visibleEvents
+      .filter((ev) => new Date(ev.end).getTime() >= startCutoff)
+      .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime());
+
+    const groups = new Map<string, CalendarEvent[]>();
+    for (const ev of filtered) {
+      const key = toLocalDateKey(ev.start);
+      const list = groups.get(key) ?? [];
+      list.push(ev);
+      groups.set(key, list);
+    }
+    return Array.from(groups.entries()).sort(([a], [b]) => a.localeCompare(b));
+  }, [visibleEvents, anchorDate, searchQuery]);
+
+  // Metrics for current week
+  const weekStats = useMemo(() => {
+    const weekKeys = new Set(weekDays.map((d) => toLocalDateKey(d)));
+    let totalCount = 0;
+    let totalMinutes = 0;
+    let alertCount = 0;
+
+    for (const ev of visibleEvents) {
+      if (!weekKeys.has(toLocalDateKey(ev.start))) continue;
+      totalCount++;
+      if (ev.meta?.code === 'cancelled' || ev.meta?.code === 'irregular') alertCount++;
+      if (!ev.allDay) {
+        totalMinutes += Math.max(
+          0,
+          Math.round((new Date(ev.end).getTime() - new Date(ev.start).getTime()) / 60000)
+        );
+      }
+    }
+
+    return {
+      totalCount,
+      hoursLabel: `${(totalMinutes / 60).toFixed(1).replace(/\.0$/, '')}h`,
+      alertCount,
+    };
+  }, [visibleEvents, weekDays]);
+
+  const sourceCountMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const ev of events) {
+      map.set(ev.sourceId, (map.get(ev.sourceId) ?? 0) + 1);
+    }
+    return map;
+  }, [events]);
+
+  const todayKey = toLocalDateKey(new Date());
+  const tomorrowKey = toLocalDateKey(addDays(new Date(), 1));
+  const isoWeek = getIsoWeekNumber(anchorDate);
+  const selectedInstance =
+    selectedInstanceId === 'ALL'
+      ? undefined
+      : sources.find((s) => s.id === selectedInstanceId);
+  const inspectedSource = inspectedEvent
+    ? sources.find((s) => s.id === inspectedEvent.sourceId)
+    : undefined;
+
+  return (
+    <div className="space-y-5">
+      {/* Instance Switcher Bar: All Calendars + Separate View Button per Calendar Instance */}
+      <div className="np-card flex flex-wrap items-center justify-between gap-2.5 rounded-2xl p-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setSelectedInstanceId('ALL')}
+            className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+              selectedInstanceId === 'ALL'
+                ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200 shadow-[0_0_16px_rgba(6,182,212,0.15)]'
+                : 'border-slate-800 bg-slate-950/70 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+            }`}
+          >
+            <Layers className="h-3.5 w-3.5 text-cyan-400" />
+            <span>All Calendars</span>
+            <span className="rounded-md bg-slate-800/90 px-1.5 py-0.5 font-mono text-[10px] text-slate-300 tabular-nums">
+              {events.length}
+            </span>
+          </button>
+
+          {sources.map((src) => {
+            const active = selectedInstanceId === src.id;
+            const visibleInMulti = isSourceVisibleInMulti(src.id);
+            const count = sourceCountMap.get(src.id) ?? src.eventCount ?? 0;
+            return (
+              <div
+                key={src.id}
+                className={`inline-flex items-center rounded-xl border text-xs font-medium transition ${
+                  active
+                    ? 'border-cyan-500/50 bg-slate-800/90 text-white shadow-sm'
+                    : visibleInMulti
+                      ? 'border-slate-800 bg-slate-950/70 text-slate-300 hover:border-slate-700'
+                      : 'border-slate-800/50 bg-slate-950/30 text-slate-500 opacity-55 hover:opacity-80'
+                }`}
+                style={active ? { borderColor: `${src.color}88`, backgroundColor: `${src.color}18` } : undefined}
+              >
+                {/* Quick visibility checkbox toggle for multi-calendar view */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (selectedInstanceId !== 'ALL') setSelectedInstanceId('ALL');
+                    toggleSource(src.id);
+                  }}
+                  title={visibleInMulti ? `Hide ${src.name} in Multi-Calendar view` : `Show ${src.name} in Multi-Calendar view`}
+                  className="flex items-center justify-center py-1.5 pr-1 pl-2.5"
+                >
+                  <span
+                    className="flex h-3.5 w-3.5 items-center justify-center rounded border transition"
+                    style={{
+                      backgroundColor: visibleInMulti ? src.color : 'transparent',
+                      borderColor: src.color,
+                    }}
+                  >
+                    {visibleInMulti && <span className="h-1.5 w-1.5 rounded-full bg-slate-950" />}
+                  </span>
+                </button>
+                {/* Click name to focus single calendar instance */}
+                <button
+                  type="button"
+                  onClick={() => setSelectedInstanceId(active ? 'ALL' : src.id)}
+                  className="inline-flex items-center gap-1.5 py-1.5 pr-2.5 pl-1"
+                  title={active ? 'Back to All Calendars' : `Focus only ${src.name}`}
+                >
+                  {src.type === 'webuntis' ? (
+                    <GraduationCap className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                  ) : (
+                    <CalendarIcon className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
+                  )}
+                  <span className="max-w-[160px] truncate">{src.name}</span>
+                  <span className="rounded-md bg-slate-900/90 px-1.5 py-0.5 font-mono text-[10px] text-slate-300 tabular-nums">
+                    {count}
+                  </span>
+                  {src.error && <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-400" />}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => openNewCalendar('google_ics')}
+            className="inline-flex items-center gap-1 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1.5 text-xs font-medium text-cyan-300 transition hover:bg-cyan-500/20"
+          >
+            <Plus className="h-3.5 w-3.5" /> Google Calendar
+          </button>
+          <button
+            type="button"
+            onClick={() => openNewCalendar('webuntis')}
+            className="inline-flex items-center gap-1 rounded-xl border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-xs font-medium text-amber-300 transition hover:bg-amber-500/20"
+          >
+            <Plus className="h-3.5 w-3.5" /> WebUntis
+          </button>
+        </div>
+      </div>
+
+      {/* Dedicated Separate Instance View Header (when viewing a single calendar instance) */}
+      {selectedInstance && (
+        <div
+          className="np-card flex flex-col gap-3 rounded-2xl border-l-4 p-4 sm:flex-row sm:items-center sm:justify-between"
+          style={{ borderLeftColor: selectedInstance.color }}
+        >
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedInstanceId('ALL')}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-950 px-2 py-1 text-[11px] text-slate-400 hover:text-white"
+              >
+                <ArrowLeft className="h-3 w-3" /> All
+              </button>
+              <span
+                className="rounded-md px-2 py-0.5 text-[10px] font-bold uppercase"
+                style={{
+                  backgroundColor: `${selectedInstance.color}22`,
+                  color: selectedInstance.color,
+                }}
+              >
+                {selectedInstance.type === 'google_ics' || selectedInstance.type === 'google_oauth'
+                  ? 'Google Calendar'
+                  : selectedInstance.type === 'webuntis'
+                    ? 'WebUntis Timetable'
+                    : selectedInstance.type.toUpperCase()}
+              </span>
+              <h3 className="truncate text-base font-bold text-white">{selectedInstance.name}</h3>
+            </div>
+            <p className="mt-1 truncate text-xs text-slate-400">
+              {selectedInstance.type === 'webuntis' && selectedInstance.school
+                ? `School: ${selectedInstance.school}`
+                : selectedInstance.type === 'google_oauth'
+                  ? `Calendar ID: ${selectedInstance.googleCalendarId || 'primary'}`
+                  : selectedInstance.url
+                    ? `Feed: ${selectedInstance.url.replace(/\/private-[^/]+\//, '/private-••••/')}`
+                    : 'Demo feed'}
+              {' · '}
+              Synced {formatRelativeAge(selectedInstance.lastSynced)}
+              {' · '}
+              {sourceCountMap.get(selectedInstance.id) ?? 0} total event(s)
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                selectedInstance.id.startsWith('demo-')
+                  ? onOpenSettings()
+                  : setEditingSource(selectedInstance)
+              }
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+            >
+              <Settings2 className="h-3.5 w-3.5" /> Configure Instance
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Top Command Bar */}
+      <div className="np-card flex flex-col gap-3 rounded-2xl p-4 lg:flex-row lg:items-center lg:justify-between">
+        {/* Left: Navigation & Title */}
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center rounded-xl border border-slate-800 bg-slate-950 p-0.5">
+            <button
+              type="button"
+              onClick={() => stepPeriod(-1)}
+              className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
+              aria-label="Previous period"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={jumpToday}
+              className="rounded-lg px-3 py-1 text-xs font-semibold text-slate-200 transition hover:bg-slate-800 hover:text-cyan-300"
+            >
+              Today
+            </button>
+            <button
+              type="button"
+              onClick={() => stepPeriod(1)}
+              className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
+              aria-label="Next period"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-base font-bold tracking-tight text-white sm:text-lg">{periodTitle}</h2>
+            <span className="rounded-lg border border-slate-800 bg-slate-950 px-2 py-0.5 font-mono text-[11px] font-semibold text-cyan-300 tabular-nums">
+              W{isoWeek}
+            </span>
+          </div>
+        </div>
+
+        {/* Right: Search, View Modes, Actions */}
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Search */}
+          <div className="relative flex-1 sm:w-52 sm:flex-initial">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search subjects, rooms…"
+              className="w-full rounded-xl border border-slate-800 bg-slate-950 py-1.5 pr-7 pl-8 text-xs text-slate-100 placeholder-slate-500 focus:border-cyan-500/50 focus:outline-none"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="absolute top-1/2 right-2 -translate-y-1/2 text-slate-500 hover:text-slate-200"
+                aria-label="Clear search"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* Layout Switcher */}
+          <div className="flex rounded-xl border border-slate-800 bg-slate-950 p-0.5 text-xs">
+            {VIEW_MODES.map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setLayout(id)}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium transition ${
+                  layout === id
+                    ? 'bg-slate-800 text-cyan-300 shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">{label}</span>
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/90 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700"
+          >
+            <Settings2 className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">Configure</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleSync}
+            disabled={syncing}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-60"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
+            <span>{syncing ? 'Syncing…' : 'Sync'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Sync Errors Banner */}
+      {sources.some((s) => s.error) && (
+        <div className="flex flex-col gap-1 rounded-2xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+          {sources
+            .filter((s) => s.error)
+            .map((s) => (
+              <div key={s.id} className="flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+                <span>
+                  <strong>{s.name}:</strong> {s.error}
+                </span>
+              </div>
+            ))}
+        </div>
+      )}
+
+      {/* Split Cockpit Workspace */}
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
+        {/* Left Sidebar */}
+        <aside className="space-y-4 xl:col-span-3">
+          {/* Now / Next Up Live Card */}
+          <div className="np-card rounded-2xl p-4">
+            <div className="mb-2.5 flex items-center justify-between">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+                {activeEvent ? (
+                  <>
+                    <Radio className="h-3.5 w-3.5 animate-pulse text-emerald-400" />
+                    <span className="text-emerald-300">Happening Now</span>
+                  </>
+                ) : (
+                  <>
+                    <Clock className="h-3.5 w-3.5 text-cyan-400" />
+                    <span>Next Up</span>
+                  </>
+                )}
+              </span>
+              {(activeEvent || nextEvent) && (
+                <span className="font-mono text-[11px] font-semibold text-cyan-300 tabular-nums">
+                  {activeEvent
+                    ? `${Math.max(1, Math.round((new Date(activeEvent.end).getTime() - nowMs) / 60000))}m left`
+                    : nextEvent
+                      ? formatRelativeCountdown(new Date(nextEvent.start).getTime(), nowMs)
+                      : ''}
+                </span>
+              )}
+            </div>
+
+            {activeEvent || nextEvent ? (
+              (() => {
+                const hero = activeEvent ?? nextEvent!;
+                const startMs = new Date(hero.start).getTime();
+                const endMs = new Date(hero.end).getTime();
+                const pct = activeEvent
+                  ? Math.min(100, Math.max(5, Math.round(((nowMs - startMs) / Math.max(1, endMs - startMs)) * 100)))
+                  : 0;
+
+                return (
+                  <button
+                    type="button"
+                    onClick={() => setInspectedEvent(hero)}
+                    className="w-full rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-left transition hover:border-cyan-500/40"
+                  >
+                    <div className="flex items-start gap-2.5">
+                      <span
+                        className="mt-1 h-8 w-1 shrink-0 rounded-full"
+                        style={{ backgroundColor: hero.color }}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm font-semibold text-white">{hero.title}</div>
+                        <div className="mt-0.5 text-xs text-slate-400 tabular-nums">
+                          {hero.allDay
+                            ? 'All day'
+                            : `${formatTimeShort(new Date(hero.start))} – ${formatTimeShort(new Date(hero.end))}`}
+                        </div>
+                        {hero.location && (
+                          <div className="mt-1 flex items-center gap-1 truncate text-[11px] text-slate-300">
+                            <MapPin className="h-3 w-3 shrink-0 text-slate-500" />
+                            <span className="truncate">{hero.location}</span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {activeEvent && (
+                      <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                        <div
+                          className="h-full rounded-full bg-emerald-400 transition-all duration-500"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    )}
+                  </button>
+                );
+              })()
+            ) : (
+              <p className="rounded-xl border border-dashed border-slate-800 px-3 py-4 text-center text-xs text-slate-500">
+                Schedule clear for now.
+              </p>
+            )}
+          </div>
+
+          {/* Mini Month Calendar */}
+          <MiniMonthCalendar
+            selectedDate={anchorDate}
+            events={visibleEvents}
+            onSelectDate={(d) => {
+              setAnchorDate(atLocalNoon(d));
+              if (layout === 'month') setLayout('day');
+            }}
+          />
+
+          {/* Feeds Filter Panel */}
+          <div className="np-card rounded-2xl p-4">
+            <div className="mb-3 flex items-center justify-between">
+              <span className="text-xs font-semibold tracking-wider text-slate-300 uppercase">
+                Calendars &amp; Feeds
+              </span>
+              {hiddenSourceIds.size > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setHiddenSourceIds(new Set())}
+                  className="text-[11px] font-medium text-cyan-400 hover:text-cyan-300"
+                >
+                  Show all
+                </button>
+              )}
+            </div>
+
+            {sources.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-800 p-4 text-center text-xs text-slate-500">
+                No calendar sources configured.
+                <button
+                  type="button"
+                  onClick={() => openNewCalendar('google_ics')}
+                  className="mt-2 block w-full rounded-lg bg-cyan-500/15 py-1.5 font-medium text-cyan-300 hover:bg-cyan-500/25"
+                >
+                  + Add Google Calendar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openNewCalendar('webuntis')}
+                  className="mt-1.5 block w-full rounded-lg bg-amber-500/15 py-1.5 font-medium text-amber-300 hover:bg-amber-500/25"
+                >
+                  + Add WebUntis
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {sources.map((src) => {
+                  const isVisible =
+                    selectedInstanceId === 'ALL'
+                      ? isSourceVisibleInMulti(src.id)
+                      : selectedInstanceId === src.id;
+                  const count = sourceCountMap.get(src.id) ?? src.eventCount ?? 0;
+
+                  return (
+                    <button
+                      key={src.id}
+                      type="button"
+                      onClick={() => {
+                        if (selectedInstanceId === 'ALL') {
+                          toggleSource(src.id);
+                        } else {
+                          setSelectedInstanceId(src.id);
+                        }
+                      }}
+                      className={`flex w-full items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition ${
+                        isVisible
+                          ? 'border-slate-800 bg-slate-950/70 hover:border-slate-700'
+                          : 'border-slate-800/40 bg-slate-950/30 opacity-50 hover:opacity-75'
+                      }`}
+                    >
+                      <span
+                        className="flex h-4 w-4 shrink-0 items-center justify-center rounded border transition"
+                        style={{
+                          backgroundColor: isVisible ? src.color : 'transparent',
+                          borderColor: src.color,
+                        }}
+                      >
+                        {isVisible && <span className="h-1.5 w-1.5 rounded-full bg-slate-950" />}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-xs font-medium text-slate-100">{src.name}</span>
+                          {src.error && <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-400" />}
+                        </div>
+                        <div className="flex items-center gap-1.5 text-[10px] text-slate-500">
+                          <span className="uppercase">{src.type.replace('_', ' ')}</span>
+                          <span>·</span>
+                          <span>{formatRelativeAge(src.lastSynced)}</span>
+                        </div>
+                      </div>
+                      <span className="rounded-md bg-slate-800/90 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-300 tabular-nums">
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Weekly Summary Strip */}
+          <div className="np-card grid grid-cols-3 divide-x divide-slate-800 rounded-2xl p-3 text-center">
+            <div>
+              <div className="text-base font-bold text-white tabular-nums">{weekStats.totalCount}</div>
+              <div className="text-[10px] text-slate-400 uppercase">This Week</div>
+            </div>
+            <div>
+              <div className="text-base font-bold text-cyan-300 tabular-nums">{weekStats.hoursLabel}</div>
+              <div className="text-[10px] text-slate-400 uppercase">Scheduled</div>
+            </div>
+            <div>
+              <div
+                className={`text-base font-bold tabular-nums ${
+                  weekStats.alertCount > 0 ? 'text-rose-400' : 'text-emerald-400'
+                }`}
+              >
+                {weekStats.alertCount}
+              </div>
+              <div className="text-[10px] text-slate-400 uppercase">Alerts</div>
+            </div>
+          </div>
+        </aside>
+
+        {/* Main Calendar Canvas */}
+        <main className="xl:col-span-9">
+          {layout === 'week' && (
+            <TimeGridView
+              days={weekDays}
+              events={visibleEvents}
+              onSelectEvent={setInspectedEvent}
+              onSelectDay={(d) => {
+                setAnchorDate(atLocalNoon(d));
+                setLayout('day');
+              }}
+            />
+          )}
+
+          {layout === 'day' && (
+            <TimeGridView
+              days={[anchorDate]}
+              events={visibleEvents}
+              onSelectEvent={setInspectedEvent}
+            />
+          )}
+
+          {layout === 'month' && (
+            <MonthGridView
+              anchorDate={anchorDate}
+              selectedDate={anchorDate}
+              events={visibleEvents}
+              onSelectEvent={setInspectedEvent}
+              onSelectDay={(d) => {
+                setAnchorDate(atLocalNoon(d));
+                setLayout('day');
+              }}
+            />
+          )}
+
+          {layout === 'agenda' && (
+            <div className="space-y-4">
+              {agendaGroups.length === 0 ? (
+                <div className="np-card rounded-2xl border border-dashed border-slate-800 p-12 text-center">
+                  <CalendarIcon className="mx-auto mb-3 h-9 w-9 text-slate-600" />
+                  <p className="text-sm font-medium text-slate-300">No matching events</p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Try adjusting your date range, search query, or calendar feeds in Settings.
+                  </p>
+                </div>
+              ) : (
+                agendaGroups.map(([dayIso, dayEvents]) => {
+                  const d = new Date(`${dayIso}T12:00:00`);
+                  const isToday = dayIso === todayKey;
+                  const isTomorrow = dayIso === tomorrowKey;
+                  const heading = d.toLocaleDateString(undefined, {
+                    weekday: 'long',
+                    month: 'long',
+                    day: 'numeric',
+                    year: 'numeric',
+                  });
+
+                  return (
+                    <div key={dayIso} className="np-card rounded-2xl p-5">
+                      <div className="mb-3.5 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5">
+                          <h3 className="text-xs font-semibold tracking-wider text-cyan-300 uppercase">
+                            {heading}
+                          </h3>
+                          {isToday && (
+                            <span className="rounded-md bg-cyan-500/20 px-2 py-0.5 text-[10px] font-bold text-cyan-300">
+                              TODAY
+                            </span>
+                          )}
+                          {isTomorrow && (
+                            <span className="rounded-md bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-slate-300">
+                              TOMORROW
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[11px] text-slate-500 tabular-nums">
+                          {dayEvents.length} {dayEvents.length === 1 ? 'event' : 'events'}
+                        </span>
+                      </div>
+
+                      <div className="space-y-2">
+                        {dayEvents.map((ev) => {
+                          const start = new Date(ev.start);
+                          const end = new Date(ev.end);
+                          const isCancelled = ev.meta?.code === 'cancelled';
+                          const isIrregular = ev.meta?.code === 'irregular';
+                          const isLive = !isCancelled && nowMs >= start.getTime() && nowMs <= end.getTime();
+
+                          return (
+                            <button
+                              key={ev.id}
+                              type="button"
+                              onClick={() => setInspectedEvent(ev)}
+                              className={`flex w-full flex-col gap-3 rounded-xl border p-3.5 text-left transition hover:border-cyan-500/40 sm:flex-row sm:items-center ${
+                                isCancelled
+                                  ? 'border-rose-500/30 bg-rose-500/5 opacity-80'
+                                  : isLive
+                                    ? 'border-emerald-500/40 bg-emerald-500/[0.06]'
+                                    : 'border-slate-800/90 bg-slate-950/60'
+                              }`}
+                            >
+                              <div className="w-28 shrink-0 font-mono text-xs tabular-nums">
+                                <div className="font-semibold text-white">
+                                  {ev.allDay ? 'ALL DAY' : `${formatTimeShort(start)} – ${formatTimeShort(end)}`}
+                                </div>
+                                {!ev.allDay && (
+                                  <div className="text-[11px] text-slate-500">
+                                    {formatDuration(ev.start, ev.end)}
+                                  </div>
+                                )}
+                              </div>
+
+                              <div
+                                className="hidden h-9 w-1 shrink-0 rounded-full sm:block"
+                                style={{ backgroundColor: isCancelled ? '#f43f5e' : ev.color }}
+                              />
+
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span
+                                    className={`text-sm font-semibold ${
+                                      isCancelled ? 'text-rose-300 line-through' : 'text-white'
+                                    }`}
+                                  >
+                                    {ev.title}
+                                  </span>
+                                  {isLive && (
+                                    <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                                      <Radio className="h-2.5 w-2.5 animate-pulse" /> LIVE
+                                    </span>
+                                  )}
+                                  {ev.sourceType === 'webuntis' && (
+                                    <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                                      <GraduationCap className="h-3 w-3" /> WebUntis
+                                    </span>
+                                  )}
+                                  {isCancelled && (
+                                    <span className="rounded-md bg-rose-500/20 px-2 py-0.5 text-[10px] font-semibold text-rose-300">
+                                      CANCELLED
+                                    </span>
+                                  )}
+                                  {isIrregular && (
+                                    <span className="rounded-md bg-purple-500/20 px-2 py-0.5 text-[10px] font-semibold text-purple-300">
+                                      CHANGED
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-slate-400">
+                                  {ev.location && (
+                                    <span className="inline-flex items-center gap-1 text-slate-300">
+                                      <MapPin className="h-3.5 w-3.5 text-slate-500" />
+                                      {ev.location}
+                                    </span>
+                                  )}
+                                  {ev.description && <span className="text-slate-500">{ev.description}</span>}
+                                </div>
+                              </div>
+
+                              <span className="self-start rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-400 sm:self-center">
+                                {ev.sourceName}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* Event Inspector Modal */}
+      {inspectedEvent && (
+        <EventDetailModal
+          event={inspectedEvent}
+          source={inspectedSource}
+          onClose={() => setInspectedEvent(null)}
+        />
+      )}
+
+      {/* Inline Calendar Setup / Configure Dialog */}
+      {editingSource && editingSource.type === 'webuntis' && (
+        <WebUntisDialog
+          source={editingSource}
+          onSave={(next) => {
+            if (onSaveCalendarSource) {
+              void onSaveCalendarSource(next).then(() => setSelectedInstanceId(next.id));
+            } else {
+              onOpenSettings();
+            }
+          }}
+          onClose={() => setEditingSource(null)}
+        />
+      )}
+
+      {editingSource && editingSource.type !== 'webuntis' && (
+        <GoogleCalendarDialog
+          source={editingSource}
+          onSave={(next) => {
+            if (onSaveCalendarSource) {
+              void onSaveCalendarSource(next).then(() => setSelectedInstanceId(next.id));
+            } else {
+              onOpenSettings();
+            }
+          }}
+          onSaveMany={(picked) => {
+            if (onSaveCalendarSources) {
+              void onSaveCalendarSources(picked).then(() => {
+                if (picked.length === 1) setSelectedInstanceId(picked[0].id);
+                else setSelectedInstanceId('ALL');
+              });
+            } else if (onSaveCalendarSource && picked[0]) {
+              void onSaveCalendarSource(picked[0]);
+            } else {
+              onOpenSettings();
+            }
+          }}
+          onClose={() => setEditingSource(null)}
+        />
+      )}
+    </div>
+  );
+}

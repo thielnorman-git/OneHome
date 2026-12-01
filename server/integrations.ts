@@ -1,0 +1,542 @@
+import type {
+  HueScene,
+  IntegrationSettings,
+  SmartHomeActionRequest,
+  SmartHomeDomain,
+  SmartHomeEntity,
+  WebService,
+} from '../shared/types.js';
+import { executeBoschAction } from './boschSmartHome.js';
+
+/** Convert #RRGGBB hex color into Philips Hue CIE xy gamut coordinates. */
+function rgbHexToHueXy(hex: string): [number, number] {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return [0.3127, 0.329];
+  const rRaw = parseInt(clean.slice(0, 2), 16) / 255;
+  const gRaw = parseInt(clean.slice(2, 4), 16) / 255;
+  const bRaw = parseInt(clean.slice(4, 6), 16) / 255;
+
+  const gamma = (c: number) => (c > 0.04045 ? Math.pow((c + 0.055) / 1.055, 2.4) : c / 12.92);
+  const r = gamma(rRaw);
+  const g = gamma(gRaw);
+  const b = gamma(bRaw);
+
+  const X = r * 0.664511 + g * 0.154324 + b * 0.162028;
+  const Y = r * 0.283881 + g * 0.668433 + b * 0.047685;
+  const Z = r * 0.000088 + g * 0.07231 + b * 0.986039;
+  const sum = X + Y + Z;
+  if (sum === 0) return [0.3127, 0.329];
+  return [Number((X / sum).toFixed(4)), Number((Y / sum).toFixed(4))];
+}
+
+/** Convert Hue CIE xy coordinates back to approximate #RRGGBB hex for UI swatches. */
+function hueXyToRgbHex(xy: [number, number], bri = 254): string {
+  const [x, y] = xy;
+  if (!y || y <= 0) return '#ffffff';
+  const z = 1 - x - y;
+  const Y = Math.max(0.15, bri / 254);
+  const X = (Y / y) * x;
+  const Z = (Y / y) * z;
+
+  let r = X * 1.656492 - Y * 0.354851 - Z * 0.255038;
+  let g = -X * 0.707196 + Y * 1.655397 + Z * 0.036152;
+  let b = X * 0.051713 - Y * 0.121364 + Z * 1.01153;
+
+  const invGamma = (c: number) => {
+    const clamped = Math.max(0, c);
+    return clamped <= 0.0031308 ? 12.92 * clamped : 1.055 * Math.pow(clamped, 1 / 2.4) - 0.055;
+  };
+  r = invGamma(r);
+  g = invGamma(g);
+  b = invGamma(b);
+
+  const max = Math.max(r, g, b, 1);
+  const toHex = (v: number) =>
+    Math.min(255, Math.max(0, Math.round((v / max) * 255)))
+      .toString(16)
+      .padStart(2, '0');
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
+
+interface HaState {
+  entity_id: string;
+  state: string;
+  last_updated?: string;
+  attributes?: Record<string, unknown>;
+}
+
+function mapHaDomain(entityId: string): SmartHomeDomain {
+  const prefix = entityId.split('.')[0];
+  switch (prefix) {
+    case 'light':
+      return 'light';
+    case 'switch':
+    case 'input_boolean':
+      return 'switch';
+    case 'climate':
+      return 'climate';
+    case 'media_player':
+      return 'media_player';
+    case 'cover':
+      return 'cover';
+    case 'lock':
+      return 'lock';
+    case 'camera':
+      return 'camera';
+    case 'binary_sensor':
+      return 'binary_sensor';
+    case 'sensor':
+      return 'sensor';
+    default:
+      return 'sensor';
+  }
+}
+
+export async function fetchHomeAssistantEntities(settings: IntegrationSettings): Promise<{
+  entities: SmartHomeEntity[];
+  warning?: string;
+}> {
+  if (!settings.homeAssistant.enabled || !settings.homeAssistant.url || !settings.homeAssistant.token) {
+    return { entities: [] };
+  }
+
+  const baseUrl = settings.homeAssistant.url.replace(/\/+$/, '');
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    const res = await fetch(`${baseUrl}/api/states`, {
+      headers: {
+        Authorization: `Bearer ${settings.homeAssistant.token}`,
+        'Content-Type': 'application/json',
+      },
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+
+    if (!res.ok) {
+      return { entities: [], warning: `Home Assistant returned HTTP ${res.status}` };
+    }
+
+    const states = (await res.json()) as HaState[];
+    const allowedPrefixes = new Set(['light', 'switch', 'sensor', 'binary_sensor', 'climate', 'media_player', 'cover', 'lock']);
+    const entities: SmartHomeEntity[] = [];
+
+    for (const item of states) {
+      const prefix = item.entity_id.split('.')[0];
+      if (!allowedPrefixes.has(prefix)) continue;
+
+      const attrs = item.attributes ?? {};
+      const unit = typeof attrs.unit_of_measurement === 'string' ? attrs.unit_of_measurement : undefined;
+      const numeric = Number(item.state);
+      const isPowerOrEnergy =
+        attrs.device_class === 'power' || attrs.device_class === 'energy' || unit === 'W' || unit === 'kWh';
+      const domain: SmartHomeDomain = isPowerOrEnergy && prefix === 'sensor' ? 'energy' : mapHaDomain(item.entity_id);
+      const controllable = ['light', 'switch', 'climate', 'cover', 'lock', 'media_player'].includes(prefix);
+
+      const cleanAttrs: Record<string, string | number | boolean | null> = {};
+      for (const [k, v] of Object.entries(attrs)) {
+        if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' || v === null) {
+          cleanAttrs[k] = v;
+        }
+      }
+
+      entities.push({
+        id: `ha-${item.entity_id}`,
+        entityId: item.entity_id,
+        name: typeof attrs.friendly_name === 'string' ? attrs.friendly_name : item.entity_id,
+        source: 'home_assistant',
+        domain,
+        room: typeof attrs.area_id === 'string' ? attrs.area_id : 'Home Assistant',
+        state: item.state,
+        unit,
+        numericValue: Number.isFinite(numeric) ? numeric : undefined,
+        attributes: cleanAttrs,
+        controllable,
+        lastUpdated: item.last_updated ?? new Date().toISOString(),
+      });
+    }
+
+    return { entities: entities.slice(0, 120) };
+  } catch (err) {
+    return {
+      entities: [],
+      warning: `Home Assistant unreachable: ${err instanceof Error ? err.message : 'unknown error'}`,
+    };
+  }
+}
+
+export async function fetchHueEntities(settings: IntegrationSettings): Promise<{
+  entities: SmartHomeEntity[];
+  scenes: HueScene[];
+  warning?: string;
+}> {
+  if (!settings.hue.enabled || !settings.hue.bridgeIp || !settings.hue.apiKey) {
+    return { entities: [], scenes: [] };
+  }
+
+  const base = `http://${settings.hue.bridgeIp.trim()}/api/${settings.hue.apiKey.trim()}`;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
+    const [lightsRes, groupsRes, scenesRes] = await Promise.all([
+      fetch(`${base}/lights`, { signal: controller.signal }),
+      fetch(`${base}/groups`, { signal: controller.signal }).catch(() => null),
+      fetch(`${base}/scenes`, { signal: controller.signal }).catch(() => null),
+    ]);
+    clearTimeout(timer);
+    if (!lightsRes.ok) {
+      return { entities: [], scenes: [], warning: `Philips Hue returned HTTP ${lightsRes.status}` };
+    }
+    const data = (await lightsRes.json()) as
+      | Record<
+          string,
+          {
+            name: string;
+            type?: string;
+            modelid?: string;
+            state?: {
+              on?: boolean;
+              bri?: number;
+              hue?: number;
+              sat?: number;
+              xy?: [number, number];
+              ct?: number;
+              colormode?: string;
+              reachable?: boolean;
+            };
+          }
+        >
+      | Array<{ error?: { description?: string } }>;
+
+    if (Array.isArray(data)) {
+      const msg = data[0]?.error?.description || 'Hue Bridge authorization error';
+      return { entities: [], scenes: [], warning: `Philips Hue: ${msg}` };
+    }
+
+    const lightRoomMap = new Map<string, string>();
+    const groupNames = new Map<string, string>();
+    if (groupsRes?.ok) {
+      const groups = (await groupsRes.json()) as Record<
+        string,
+        { name?: string; type?: string; lights?: string[] }
+      >;
+      if (groups && !Array.isArray(groups)) {
+        for (const [gid, grp] of Object.entries(groups)) {
+          if (grp.name) groupNames.set(gid, grp.name);
+          if ((grp.type === 'Room' || grp.type === 'Zone') && grp.name && Array.isArray(grp.lights)) {
+            for (const lid of grp.lights) {
+              if (!lightRoomMap.has(lid)) lightRoomMap.set(lid, grp.name);
+            }
+          }
+        }
+      }
+    }
+
+    const scenes: HueScene[] = [];
+    if (scenesRes?.ok) {
+      const rawScenes = (await scenesRes.json()) as Record<
+        string,
+        { name?: string; type?: string; group?: string; lights?: string[] }
+      >;
+      if (rawScenes && !Array.isArray(rawScenes)) {
+        for (const [sid, sc] of Object.entries(rawScenes)) {
+          if (!sc.name) continue;
+          scenes.push({
+            id: sid,
+            name: sc.name,
+            groupId: sc.group,
+            room: sc.group ? groupNames.get(sc.group) : undefined,
+            lights: sc.lights,
+            type: sc.type,
+          });
+        }
+      }
+    }
+
+    const now = new Date().toISOString();
+    const entities: SmartHomeEntity[] = Object.entries(data).map(([lightId, light]) => {
+      const tLower = (light.type ?? '').toLowerCase();
+      const supportsColor =
+        Boolean(light.state?.xy) || tLower.includes('color') || tLower.includes('extended');
+      const supportsColorTemp =
+        typeof light.state?.ct === 'number' ||
+        tLower.includes('temperature') ||
+        tLower.includes('ambiance') ||
+        tLower.includes('extended');
+      const colorTempK =
+        typeof light.state?.ct === 'number' && light.state.ct > 0
+          ? Math.round(1_000_000 / light.state.ct)
+          : undefined;
+      const hexColor = Array.isArray(light.state?.xy)
+        ? hueXyToRgbHex(light.state.xy, light.state.bri ?? 254)
+        : undefined;
+
+      return {
+        id: `hue-${lightId}`,
+        entityId: lightId,
+        name: light.name,
+        source: 'hue',
+        domain: 'light',
+        room: lightRoomMap.get(lightId) || 'Philips Hue',
+        state: light.state?.on ? 'on' : 'off',
+        numericValue: light.state?.bri ? Math.round((light.state.bri / 254) * 100) : undefined,
+        unit: light.state?.bri ? '%' : undefined,
+        attributes: {
+          model: light.modelid ?? null,
+          type: light.type ?? null,
+          reachable: light.state?.reachable ?? true,
+          supportsColor,
+          supportsColorTemp,
+          ...(hexColor ? { hexColor } : {}),
+          ...(colorTempK ? { colorTempK, colorTemp: `${colorTempK}K` } : {}),
+        },
+        deviceIp: settings.hue.bridgeIp.trim(),
+        controllable: true,
+        lastUpdated: now,
+      };
+    });
+    return { entities, scenes: scenes.slice(0, 40) };
+  } catch (err) {
+    return {
+      entities: [],
+      scenes: [],
+      warning: `Philips Hue unreachable: ${err instanceof Error ? err.message : 'unknown error'}`,
+    };
+  }
+}
+
+export async function activateHueScene(
+  sceneId: string,
+  groupId: string | undefined,
+  settings: IntegrationSettings
+): Promise<{ ok: boolean; error?: string }> {
+  if (!settings.hue.bridgeIp || !settings.hue.apiKey) {
+    return { ok: false, error: 'Philips Hue is not paired.' };
+  }
+  const gid = groupId || '0';
+  try {
+    const res = await fetch(
+      `http://${settings.hue.bridgeIp.trim()}/api/${settings.hue.apiKey.trim()}/groups/${encodeURIComponent(gid)}/action`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scene: sceneId }),
+      }
+    );
+    if (!res.ok) return { ok: false, error: `Hue Bridge returned HTTP ${res.status}` };
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Failed to activate Hue scene' };
+  }
+}
+
+export async function probeConfiguredServices(settings: IntegrationSettings): Promise<WebService[]> {
+  const candidates: Array<{ id: string; name: string; url: string; kind: WebService['kind']; tags: string[] }> = [
+    ...settings.customServices,
+  ];
+
+  if (settings.homeAssistant.enabled && settings.homeAssistant.url) {
+    candidates.push({
+      id: 'cfg-ha',
+      name: 'Home Assistant',
+      url: settings.homeAssistant.url,
+      kind: 'dashboard',
+      tags: ['smarthome', 'configured'],
+    });
+  }
+  if (settings.fritzBox.enabled && settings.fritzBox.url) {
+    candidates.push({
+      id: 'cfg-fritz',
+      name: 'FRITZ!Box Router',
+      url: settings.fritzBox.url,
+      kind: 'router',
+      tags: ['router', 'configured'],
+    });
+  }
+  if (settings.zigbee2mqtt.enabled && settings.zigbee2mqtt.url) {
+    candidates.push({
+      id: 'cfg-z2m',
+      name: 'Zigbee2MQTT',
+      url: settings.zigbee2mqtt.url,
+      kind: 'smarthome',
+      tags: ['zigbee', 'mqtt', 'configured'],
+    });
+  }
+
+  const now = new Date().toISOString();
+  const out: WebService[] = [];
+
+  await Promise.all(
+    candidates.map(async (item) => {
+      try {
+        const parsed = new URL(item.url);
+        const start = performance.now();
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 1600);
+        let status: WebService['status'] = 'down';
+        let httpStatus: number | undefined;
+        let responseTimeMs: number | undefined;
+        try {
+          const res = await fetch(item.url, { signal: controller.signal });
+          httpStatus = res.status;
+          responseTimeMs = Math.max(1, Math.round(performance.now() - start));
+          status = res.status === 401 || res.status === 403 ? 'auth_required' : 'up';
+        } catch {
+          status = 'down';
+        } finally {
+          clearTimeout(timer);
+        }
+
+        out.push({
+          id: item.id,
+          name: item.name,
+          url: item.url,
+          ip: parsed.hostname,
+          port: parsed.port ? Number(parsed.port) : parsed.protocol === 'https:' ? 443 : 80,
+          protocol: parsed.protocol === 'https:' ? 'https' : 'http',
+          kind: item.kind,
+          appSignature: item.name,
+          status,
+          httpStatus,
+          responseTimeMs,
+          tags: item.tags,
+          lastChecked: now,
+        });
+      } catch {
+        // ignore invalid URLs
+      }
+    })
+  );
+
+  return out;
+}
+
+export async function executeSmartHomeAction(
+  entity: SmartHomeEntity,
+  req: SmartHomeActionRequest,
+  settings: IntegrationSettings
+): Promise<{ ok: boolean; newState?: string; newNumericValue?: number; error?: string }> {
+  const isTurnOn = req.action === 'turn_on' || (req.action === 'toggle' && entity.state !== 'on');
+  const nextState =
+    req.action === 'set_brightness'
+      ? (req.value ?? 0) > 0
+        ? 'on'
+        : 'off'
+      : req.action === 'set_position'
+        ? (req.value ?? 0) > 0
+          ? 'open'
+          : 'closed'
+        : req.action === 'set_temperature'
+          ? 'heat'
+          : isTurnOn
+            ? 'on'
+            : 'off';
+
+  if (entity.source === 'home_assistant' && entity.entityId && settings.homeAssistant.url && settings.homeAssistant.token) {
+    const domain = entity.entityId.split('.')[0];
+    const baseUrl = settings.homeAssistant.url.replace(/\/+$/, '');
+    let service = 'toggle';
+    const payload: Record<string, unknown> = { entity_id: entity.entityId };
+
+    if (req.action === 'turn_on') service = 'turn_on';
+    else if (req.action === 'turn_off') service = 'turn_off';
+    else if (req.action === 'set_brightness' && typeof req.value === 'number') {
+      service = req.value > 0 ? 'turn_on' : 'turn_off';
+      if (req.value > 0) payload.brightness_pct = req.value;
+    } else if (req.action === 'set_temperature' && typeof req.value === 'number') {
+      service = 'set_temperature';
+      payload.temperature = req.value;
+    } else if (req.action === 'set_position' && typeof req.value === 'number') {
+      service = 'set_cover_position';
+      payload.position = req.value;
+    }
+
+    try {
+      const res = await fetch(`${baseUrl}/api/services/${domain}/${service}`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${settings.homeAssistant.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) return { ok: false, error: `Home Assistant returned HTTP ${res.status}` };
+      return { ok: true, newState: nextState, newNumericValue: req.value };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Request failed' };
+    }
+  }
+
+  if (entity.source === 'hue' && entity.entityId && settings.hue.bridgeIp && settings.hue.apiKey) {
+    const body: Record<string, unknown> = {};
+    let resolvedState = entity.state;
+    if (req.action === 'set_color' && req.hexColor) {
+      body.on = true;
+      body.xy = rgbHexToHueXy(req.hexColor);
+      resolvedState = 'on';
+    } else if (req.action === 'set_color_temp' && typeof req.colorTempK === 'number') {
+      const clampedK = Math.max(2000, Math.min(6500, req.colorTempK));
+      body.on = true;
+      body.ct = Math.max(153, Math.min(500, Math.round(1_000_000 / clampedK)));
+      resolvedState = 'on';
+    } else if (req.action === 'activate_scene' && req.sceneId) {
+      const scRes = await activateHueScene(req.sceneId, undefined, settings);
+      return scRes.ok ? { ok: true, newState: 'on' } : scRes;
+    } else if (req.action === 'set_brightness' && typeof req.value === 'number') {
+      body.on = req.value > 0;
+      if (req.value > 0) {
+        body.bri = Math.max(1, Math.min(254, Math.round((req.value / 100) * 254)));
+      }
+      resolvedState = req.value > 0 ? 'on' : 'off';
+    } else {
+      body.on = nextState === 'on';
+      resolvedState = nextState;
+    }
+
+    try {
+      const res = await fetch(
+        `http://${settings.hue.bridgeIp.trim()}/api/${settings.hue.apiKey.trim()}/lights/${entity.entityId}/state`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        }
+      );
+      if (!res.ok) return { ok: false, error: `Hue bridge returned HTTP ${res.status}` };
+      return { ok: true, newState: resolvedState, newNumericValue: req.value };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Request failed' };
+    }
+  }
+
+  if (entity.source === 'shelly' && entity.deviceIp) {
+    try {
+      const cmdGen2 = req.action === 'turn_on' ? 'Switch.Set?id=0&on=true' : req.action === 'turn_off' ? 'Switch.Set?id=0&on=false' : 'Switch.Toggle?id=0';
+      const gen2 = await fetch(`http://${entity.deviceIp}/rpc/${cmdGen2}`);
+      if (gen2.ok) return { ok: true, newState: nextState };
+      const cmdGen1 = req.action === 'turn_on' ? 'on' : req.action === 'turn_off' ? 'off' : 'toggle';
+      const gen1 = await fetch(`http://${entity.deviceIp}/relay/0?turn=${cmdGen1}`);
+      if (gen1.ok) return { ok: true, newState: nextState };
+      return { ok: false, error: 'Shelly endpoint rejected request' };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Request failed' };
+    }
+  }
+
+  if (entity.source === 'bosch') {
+    return executeBoschAction(entity, req, settings);
+  }
+
+  if (entity.source === 'tasmota' && entity.deviceIp) {
+    try {
+      const cmnd = req.action === 'turn_on' ? 'Power%20ON' : req.action === 'turn_off' ? 'Power%20OFF' : 'Power%20TOGGLE';
+      const res = await fetch(`http://${entity.deviceIp}/cm?cmnd=${cmnd}`);
+      if (!res.ok) return { ok: false, error: `Tasmota returned HTTP ${res.status}` };
+      return { ok: true, newState: nextState };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Request failed' };
+    }
+  }
+
+  return { ok: false, error: 'Live control not configured for this entity type' };
+}

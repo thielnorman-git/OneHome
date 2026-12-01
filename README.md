@@ -1,0 +1,110 @@
+# OneHome ... just another Smart Home Central
+
+> Eine moderne, selbst gehostete Smart-Home-Zentrale für Smart-Home-Steuerung, Wetter, Multi-Kalender, WebUntis-Stundenpläne, Essenskalender (Chefkoch + Bring!), To-Do-Listen, Media Player (Spotify, YouTube, Radio), LAN-Dashboards und modularen Kiosk-Modus.
+
+---
+
+## Highlights & Funktionen
+
+- **Übersicht (Bento-Dashboard)**: Vollständiges Wetter & 6-Tage-Vorhersage (Open-Meteo), klickbare Raum- & Szenen-Kacheln, Multi-Kalender-Vorschau, To-Do-Übersicht, deduplizierte HTTPS-Dashboards (Port 443 vor Port 80) — per Drag & Drop / Hoch-Runter frei sortierbar.
+- **Smart Home**:
+  - Gruppierung nach System (**Philips Hue**, **Bosch Smart Home** über mTLS, **Home Assistant**, Shelly, Tasmota, ESPHome, Zigbee2MQTT) + dedizierte Raum- & Geräteansichten.
+  - **Moderner Thermostat-Bogenregler** mit Soll-/Ist-Temperatur (`°C`), Status (`Heizen` / `Leerlauf` / `Aus`), `−`/`+`-Buttons, Modus-Leiste (`Auto` / `Heizen` / `Aus`), Boost-Zeitplan & Temperatur-Kalibrierung.
+  - **Wartungstab**: **Energiestände & Stromverbrauch** (`W`, `kWh`, Solar, Netto-Bilanz nach Raum), niedrige **Batteriestände in `%`** und **nicht erreichbare Geräte** nach Raum sortiert.
+- **Kalender & eigene View „Stundenpläne“**:
+  - Mehrere Kalender (Google OAuth / ICS / CalDAV) gleichzeitig mit Sichtbarkeits-Toggles & Termin-Detailansicht.
+  - Eigene **Stundenpläne**-Ansicht (WebUntis) im Mo–Fr-Raster inkl. Entfall-/Vertretungs-Markierung und In-App Untis-Live-Ansicht.
+- **Essenskalender, Chefkoch & Bring!**:
+  - Kalenderansicht (KW-Navigation) & Wochenvorlage für **Morgens**, **Mittags**, **Abends** — editier- und löschbar.
+  - **Chefkoch.de**-Suche & URL-Import mit Auswahl-Dialog für **Datum / Wochentag** und **Tageszeit**.
+  - Auswählbare Einkaufsliste mit direktem **Bring!**-Sync.
+- **To-Do-Listen**: Mehrere Listen anlegen, abhaken, inline bearbeiten, priorisieren, Fälligkeitsdatum setzen & sortieren.
+- **Media Player (In-App, kein Tab-Wechsel)**:
+  - **Spotify**, **YouTube** und **Internetradio** mit Live-Suche ohne Developer-Keys, direktem URL-Resolver (oEmbed), Standard-Kontoanbindung und eingebetteter Wiedergabe im selben Fenster.
+- **Alles im selben Fenster**: Alle Dashboards, Dienste, Spotify, YouTube und Untis öffnen direkt innerhalb der Hauptansicht.
+- **Modularer Kiosk-Modus**: Vollbild-API, Auto-Hide-Steuerung, vollständiges Wetter und konfigurierbare Module (Sichtbarkeit, Reihenfolge, 1/2-Spalten-Breite).
+- **Sicherheit & Sprache**: Passwortgeschützter Admin-Bereich (SHA-256), Debug-Log-Viewer und vollständige **DE / EN**-Lokalisierung.
+
+---
+
+## Schnellstart (Lokal / Node.js 22+)
+
+```bash
+npm ci
+npm run dev
+```
+
+- Frontend (Dev): `http://localhost:5173`
+- Backend / Produktion: `http://localhost:3100`
+
+Produktiv-Build:
+
+```bash
+npm run build
+npm start
+```
+
+---
+
+## Docker (Windows & Linux)
+
+### 1. Windows (Docker Desktop / WSL2) & Standard-Linux
+
+```bash
+docker compose up -d --build
+```
+
+OneHome ist anschließend unter **`http://localhost:3100`** erreichbar. Alle Konfigurationen, Zertifikate, Essenspläne, To-Dos und Einstellungen werden dauerhaft im Named Volume `onehome_data` (`/app/data`) gespeichert.
+
+### 2. Linux mit Host-Netzwerk (für volle LAN-Auto-Discovery: ARP / mDNS / SSDP)
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.linux-host.yml up -d --build
+```
+
+> Hinweis für Windows (Docker Desktop): `network_mode: host` leitet Broadcast-Pakete unter WSL2 eingeschränkt weiter. Konfiguriere daher unter Windows im Admin-Bereich ggf. dein Ziel-Subnetz (z. B. `192.168.1.0/24`) oder die direkten Controller-IPs (Hue Bridge, Bosch SHC).
+
+### Nützliche Docker-Befehle
+
+```bash
+# Logs ansehen
+docker compose logs -f onehome
+
+# Aktualisieren & neu bauen
+docker compose up -d --build
+
+# Backup des Daten-Volumes erstellen
+docker run --rm -v onehome_data:/data -v "${PWD}:/backup" alpine tar czf /backup/onehome-backup.tar.gz -C /data .
+```
+
+---
+
+## GitHub-Sync & CI-Workflow
+
+**Repository:** [https://github.com/thielnorman-git/OneHome](https://github.com/thielnorman-git/OneHome)
+
+Dieses Repository enthält:
+- `.github/workflows/ci.yml`: Prüft bei jedem Push/PR TypeScript (`tsc --noEmit`), Production Build (`npm run build`) und das Docker-Image (`docker build`).
+- `scripts/sync-github.ps1` (Windows) & `scripts/sync-github.sh` (Linux/macOS) zum schnellen Committen, Rebasen und Pushen:
+
+```powershell
+# Erstmaliges Klonen
+git clone https://github.com/thielnorman-git/OneHome.git
+cd OneHome
+
+# Änderungen synchronisieren (Windows PowerShell)
+.\scripts\sync-github.ps1 -Message "feat: neue Funktion"
+```
+
+```bash
+# Linux / macOS
+./scripts/sync-github.sh "feat: neue Funktion"
+```
+
+Private Nutzerdaten unter `data/` (Zertifikate, Tokens, Passwörter) sind über `.gitignore` geschützt und werden **nicht** mit GitHub synchronisiert.
+
+---
+
+## Weitere Dokumentation
+
+- [Architektur & Konfiguration (docs/ARCHITECTURE.md)](docs/ARCHITECTURE.md)

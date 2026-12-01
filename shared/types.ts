@@ -1,0 +1,525 @@
+export type DeviceCategory =
+  | 'router'
+  | 'switch_ap'
+  | 'server_nas'
+  | 'smarthome'
+  | 'computer'
+  | 'mobile'
+  | 'media'
+  | 'printer'
+  | 'iot'
+  | 'unknown';
+
+export type DiscoveryMethod = 'arp' | 'mdns' | 'ssdp' | 'portscan' | 'manual' | 'integration';
+
+export interface SsdpInfo {
+  server?: string;
+  st?: string;
+  usn?: string;
+  location?: string;
+  friendlyName?: string;
+  manufacturer?: string;
+  modelName?: string;
+  deviceType?: string;
+}
+
+export interface DiscoveredHueBridge {
+  id: string;
+  ip: string;
+  name: string;
+  modelId?: string;
+  apiVersion?: string;
+  swVersion?: string;
+  source: 'mdns' | 'ssdp' | 'lan' | 'meethue';
+}
+
+export interface DiscoveredBoschController {
+  id: string;
+  ip: string;
+  name: string;
+  mac?: string;
+  softwareVersion?: string;
+  source: 'mdns' | 'ssdp' | 'lan';
+}
+
+export interface NetworkDevice {
+  id: string;
+  ip: string;
+  mac?: string;
+  hostname?: string;
+  vendor?: string;
+  category: DeviceCategory;
+  status: 'online' | 'offline' | 'degraded';
+  latencyMs?: number;
+  openPorts: number[];
+  discoveryMethods: DiscoveryMethod[];
+  mdnsServices: string[];
+  ssdpInfo?: SsdpInfo;
+  isGateway?: boolean;
+  isLocalHost?: boolean;
+  trusted?: boolean;
+  firstSeen?: string;
+  lastSeen: string;
+}
+
+export type SmartHomeSource =
+  | 'home_assistant'
+  | 'bosch'
+  | 'shelly'
+  | 'hue'
+  | 'tasmota'
+  | 'esphome'
+  | 'zigbee2mqtt'
+  | 'matter'
+  | 'mdns'
+  | 'ssdp';
+
+export type SmartHomeDomain =
+  | 'light'
+  | 'switch'
+  | 'sensor'
+  | 'climate'
+  | 'media_player'
+  | 'cover'
+  | 'lock'
+  | 'camera'
+  | 'binary_sensor'
+  | 'energy'
+  | 'hub';
+
+export interface SmartHomeEntity {
+  id: string;
+  entityId?: string;
+  name: string;
+  source: SmartHomeSource;
+  domain: SmartHomeDomain;
+  room: string;
+  state: string;
+  unit?: string;
+  numericValue?: number;
+  attributes: Record<string, string | number | boolean | null>;
+  deviceIp?: string;
+  controllable: boolean;
+  lastUpdated: string;
+}
+
+export type SmartHomeActionType =
+  | 'toggle'
+  | 'turn_on'
+  | 'turn_off'
+  | 'set_brightness'
+  | 'set_color'
+  | 'set_color_temp'
+  | 'activate_scene'
+  | 'set_temperature'
+  | 'set_mode'
+  | 'set_calibration'
+  | 'set_schedule'
+  | 'set_position';
+
+export interface SmartHomeActionRequest {
+  action: SmartHomeActionType;
+  value?: number;
+  hexColor?: string;
+  colorTempK?: number;
+  sceneId?: string;
+  mode?: 'AUTOMATIC' | 'MANUAL';
+  offset?: number;
+  schedule?: string;
+}
+
+export interface HueScene {
+  id: string;
+  name: string;
+  groupId?: string;
+  room?: string;
+  lights?: string[];
+  type?: string;
+}
+
+export type ServiceKind =
+  | 'dashboard'
+  | 'smarthome'
+  | 'router'
+  | 'media'
+  | 'monitoring'
+  | 'storage'
+  | 'network'
+  | 'calendar'
+  | 'webservice';
+
+export interface WebService {
+  id: string;
+  name: string;
+  url: string;
+  ip: string;
+  port: number;
+  protocol: 'http' | 'https' | 'ws' | 'wss';
+  kind: ServiceKind;
+  appSignature?: string;
+  status: 'up' | 'auth_required' | 'down';
+  httpStatus?: number;
+  responseTimeMs?: number;
+  title?: string;
+  websocketCapable?: boolean;
+  tags: string[];
+  lastChecked: string;
+}
+
+export type CalendarSourceType = 'google_ics' | 'google_oauth' | 'caldav' | 'webuntis';
+
+export interface DiscoveredGoogleCalendar {
+  id: string;
+  summary: string;
+  description?: string;
+  backgroundColor?: string;
+  primary?: boolean;
+  accessRole?: string;
+}
+
+export interface CalendarSource {
+  id: string;
+  name: string;
+  type: CalendarSourceType;
+  enabled: boolean;
+  color: string;
+  url?: string;
+  googleCalendarId?: string;
+  accessToken?: string;
+  refreshToken?: string;
+  clientId?: string;
+  clientSecret?: string;
+  tokenExpiry?: number;
+  school?: string;
+  username?: string;
+  password?: string;
+  className?: string;
+  lastSynced?: string;
+  eventCount?: number;
+  error?: string;
+}
+
+export interface CalendarEvent {
+  id: string;
+  sourceId: string;
+  sourceName: string;
+  sourceType: CalendarSourceType;
+  title: string;
+  start: string;
+  end: string;
+  allDay?: boolean;
+  location?: string;
+  description?: string;
+  color: string;
+  meta?: {
+    subject?: string;
+    teacher?: string;
+    room?: string;
+    className?: string;
+    code?: 'cancelled' | 'irregular' | 'regular';
+  };
+}
+
+export type AutomationTriggerType =
+  | 'webuntis_cancelled'
+  | 'device_presence_online'
+  | 'device_presence_offline'
+  | 'sensor_above'
+  | 'sensor_below'
+  | 'calendar_upcoming';
+
+export interface AutomationRule {
+  id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  triggerType: AutomationTriggerType;
+  triggerTarget?: string; // MAC address, entity ID, or minutes
+  threshold?: number;
+  actionEntityId?: string;
+  actionType: SmartHomeActionType | 'notify';
+  actionValue?: number;
+  lastTriggered?: string;
+  lastResult?: string;
+}
+
+export interface AutomationLogEntry {
+  id: string;
+  ruleId: string;
+  ruleName: string;
+  timestamp: string;
+  status: 'triggered' | 'skipped' | 'error';
+  message: string;
+}
+
+export interface TelemetryPoint {
+  ts: string;
+  onlineDevices: number;
+  avgLatencyMs: number;
+  powerDrawW: number;
+  solarGenW: number;
+  indoorTempC?: number;
+  co2Ppm?: number;
+}
+
+export interface WeatherSettings {
+  enabled: boolean;
+  locationName: string;
+  latitude: number;
+  longitude: number;
+  units: 'C' | 'F';
+}
+
+export interface WeatherForecastData {
+  locationName: string;
+  units: 'C' | 'F';
+  updatedAt: string;
+  current: {
+    temp: number;
+    feelsLike: number;
+    humidity: number;
+    windKmh: number;
+    condition: string;
+    icon: 'sun' | 'partly_cloudy' | 'cloud' | 'fog' | 'rain' | 'snow' | 'storm';
+  };
+  daily: Array<{
+    date: string;
+    minTemp: number;
+    maxTemp: number;
+    precipProb: number;
+    condition: string;
+    icon: 'sun' | 'partly_cloudy' | 'cloud' | 'fog' | 'rain' | 'snow' | 'storm';
+  }>;
+}
+
+export type AppLanguage = 'de' | 'en';
+
+export type KioskModuleId =
+  | 'weather'
+  | 'smarthome'
+  | 'calendars'
+  | 'timetables'
+  | 'todos'
+  | 'dashboards';
+
+export interface KioskModuleConfig {
+  id: KioskModuleId;
+  visible: boolean;
+  colSpan: 1 | 2;
+}
+
+export interface DashboardPrefs {
+  hiddenServiceIds: string[];
+  showOnlyPinnedServices: boolean;
+  visibleCalendarIds: string[];
+  language?: AppLanguage;
+  adminPin?: string;
+  adminPasswordHash?: string;
+  overviewOrder?: string[];
+  kioskLayout?: KioskModuleConfig[];
+  mediaAccounts?: {
+    spotifyConnected?: boolean;
+    spotifyProvider?: 'spotify' | 'google' | 'apple' | 'facebook';
+    youtubeConnected?: boolean;
+  };
+}
+
+export interface MealDayPlan {
+  id?: string;
+  day: string;
+  breakfast: string;
+  lunch: string;
+  dinner: string;
+  ingredients: string[];
+  recipeUrl?: string;
+}
+
+export interface ChefkochRecipe {
+  id: string;
+  title: string;
+  subtitle?: string;
+  url: string;
+  imageUrl?: string;
+  servings?: string;
+  prepTime?: string;
+  rating?: number;
+  ingredients: string[];
+}
+
+export interface BringSettings {
+  enabled: boolean;
+  email: string;
+  password?: string;
+  listUuid?: string;
+  listName?: string;
+}
+
+export interface ShoppingItem {
+  id: string;
+  name: string;
+  quantity?: string;
+  category: 'Produce' | 'Dairy' | 'Pantry' | 'Household' | 'Other';
+  checked: boolean;
+  addedAt: string;
+}
+
+export interface MediaPreset {
+  id: string;
+  kind: 'radio' | 'spotify' | 'youtube';
+  title: string;
+  subtitle?: string;
+  url: string;
+}
+
+export interface TodoItem {
+  id: string;
+  title: string;
+  done: boolean;
+  priority?: 'low' | 'normal' | 'high';
+  dueDate?: string;
+  notes?: string;
+  createdAt: string;
+}
+
+export interface TodoList {
+  id: string;
+  name: string;
+  color: string;
+  items: TodoItem[];
+}
+
+export interface MealCalendarEntry {
+  breakfast: string;
+  lunch: string;
+  dinner: string;
+  ingredients: string[];
+  recipeUrl?: string;
+}
+
+export interface HubData {
+  mealPlan: MealDayPlan[];
+  mealCalendar?: Record<string, MealCalendarEntry>;
+  shoppingList: ShoppingItem[];
+  mediaPresets: MediaPreset[];
+  todoLists: TodoList[];
+}
+
+export type DebugLogLevel = 'info' | 'warn' | 'error';
+
+export interface DebugLogEntry {
+  id: string;
+  ts: string;
+  level: DebugLogLevel;
+  scope: string;
+  message: string;
+  details?: string;
+}
+
+export interface SpotifySettings {
+  enabled: boolean;
+  clientId: string;
+  clientSecret: string;
+  accessToken?: string;
+  refreshToken?: string;
+  tokenExpiry?: number;
+  displayName?: string;
+}
+
+export interface MediaSearchResult {
+  id: string;
+  kind: 'radio' | 'spotify' | 'youtube';
+  title: string;
+  subtitle?: string;
+  url: string;
+  artwork?: string;
+}
+
+export interface IntegrationSettings {
+  /** Incremented when the schema changes so imports can warn on mismatch. */
+  schemaVersion?: number;
+  customSubnet?: string;
+  autoScanIntervalSec: number;
+  automationCooldownMin: number;
+  scanPorts: number[];
+  trustedMacs: string[];
+  weather: WeatherSettings;
+  dashboardPrefs: DashboardPrefs;
+  spotify: SpotifySettings;
+  bring: BringSettings;
+  homeAssistant: {
+    enabled: boolean;
+    url: string;
+    token: string;
+  };
+  hue: {
+    enabled: boolean;
+    bridgeIp: string;
+    apiKey: string;
+  };
+  boschSmartHome: {
+    enabled: boolean;
+    controllerIp: string;
+    systemPassword: string;
+    clientId: string;
+    clientName: string;
+    clientCertPem?: string;
+    clientKeyPem?: string;
+    paired?: boolean;
+  };
+  fritzBox: {
+    enabled: boolean;
+    url: string;
+  };
+  zigbee2mqtt: {
+    enabled: boolean;
+    url: string;
+  };
+  customServices: Array<{
+    id: string;
+    name: string;
+    url: string;
+    kind: ServiceKind;
+    tags: string[];
+  }>;
+  calendars: CalendarSource[];
+  automations: AutomationRule[];
+}
+
+export interface ScanProgress {
+  running: boolean;
+  phase: string;
+  percent: number;
+  startedAt?: string;
+  completedAt?: string;
+  subnet?: string;
+  localIp?: string;
+  gatewayIp?: string;
+  warnings: string[];
+}
+
+export interface NetworkSnapshot {
+  mode: 'live';
+  scan: ScanProgress;
+  devices: NetworkDevice[];
+  smartHome: SmartHomeEntity[];
+  hueScenes?: HueScene[];
+  services: WebService[];
+  calendarEvents: CalendarEvent[];
+  calendarSources: CalendarSource[];
+  automations: AutomationRule[];
+  automationLogs: AutomationLogEntry[];
+  history: TelemetryPoint[];
+  stats: {
+    totalDevices: number;
+    onlineDevices: number;
+    untrustedDevices: number;
+    smartHomeCount: number;
+    activeLights: number;
+    powerDrawW: number;
+    solarGenW: number;
+    dashboardsCount: number;
+    webServicesCount: number;
+    upcomingEventsCount: number;
+    avgLatencyMs: number;
+  };
+}

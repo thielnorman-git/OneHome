@@ -1,0 +1,1130 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import express, { type Response } from 'express';
+import type {
+  AutomationLogEntry,
+  HubData,
+  IntegrationSettings,
+  NetworkDevice,
+  NetworkSnapshot,
+  ScanProgress,
+  SmartHomeActionRequest,
+  SmartHomeEntity,
+  TelemetryPoint,
+  WebService,
+} from '../shared/types.js';
+import { loadSettings, saveSettings } from './configStore.js';
+import { loadHubData, saveHubData } from './hubStore.js';
+import { clearLogs, getLogs, logEvent } from './logger.js';
+import { fetchWeatherForecast, searchWeatherLocations } from './weather.js';
+import {
+  buildSpotifyAuthUrl,
+  exchangeSpotifyCode,
+  resolveMediaUrlMetadata,
+  searchAllMedia,
+} from './spotify.js';
+import {
+  importChefkochRecipe,
+  listBringLists,
+  searchChefkochRecipes,
+  sendItemsToBring,
+} from './recipesBring.js';
+import { runLanDiscovery } from './discovery.js';
+import {
+  activateHueScene,
+  executeSmartHomeAction,
+  fetchHomeAssistantEntities,
+  fetchHueEntities,
+  probeConfiguredServices,
+} from './integrations.js';
+import {
+  buildGoogleOAuthUrl,
+  exchangeGoogleAuthCode,
+  listGoogleAccountCalendars,
+} from './googleCalendar.js';
+import { syncAllCalendars } from './calendars.js';
+import { appendHistoryPoint, loadHistory } from './historyStore.js';
+import { sendWakeOnLan } from './wol.js';
+import { evaluateAutomations } from './automations.js';
+import { attemptHuePairing, discoverHueBridges } from './hueDiscovery.js';
+import {
+  attemptBoschPairing,
+  discoverBoschControllers,
+  fetchBoschEntities,
+  testBoschConnection,
+} from './boschSmartHome.js';
+
+const PORT = Number(process.env.PORT) || 3100;
+const app = express();
+app.use(express.json({ limit: '1mb' }));
+
+let currentSettings: IntegrationSettings = await loadSettings();
+let currentHubData: HubData = await loadHubData();
+let liveHistory: TelemetryPoint[] = await loadHistory();
+let automationLogs: AutomationLogEntry[] = [];
+const sseClients = new Set<Response>();
+
+let scanProgress: ScanProgress = {
+  running: false,
+  phase: 'Idle',
+  percent: 0,
+  warnings: [],
+};
+
+let snapshot: NetworkSnapshot = buildEmptySnapshot();
+
+function buildEmptySnapshot(): NetworkSnapshot {
+  return {
+    mode: 'live',
+    scan: scanProgress,
+    devices: [],
+    smartHome: [],
+    services: [],
+    calendarEvents: [],
+    calendarSources: [],
+    automations: currentSettings.automations,
+    automationLogs: [],
+    history: [],
+    stats: {
+      totalDevices: 0,
+      onlineDevices: 0,
+      untrustedDevices: 0,
+      smartHomeCount: 0,
+      activeLights: 0,
+      powerDrawW: 0,
+      solarGenW: 0,
+      dashboardsCount: 0,
+      webServicesCount: 0,
+      upcomingEventsCount: 0,
+      avgLatencyMs: 0,
+    },
+  };
+}
+
+function broadcastSnapshot(): void {
+  if (sseClients.size === 0) return;
+  const payload = `event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`;
+  for (const res of sseClients) {
+    try {
+      res.write(payload);
+    } catch {
+      sseClients.delete(res);
+    }
+  }
+}
+
+function computeStats(data: Omit<NetworkSnapshot, 'stats'>): NetworkSnapshot['stats'] {
+  const onlineDevices = data.devices.filter((d) => d.status === 'online').length;
+  const untrustedDevices = data.devices.filter((d) => d.mac && !d.trusted).length;
+  const activeLights = data.smartHome.filter((e) => e.domain === 'light' && e.state === 'on').length;
+  const powerDrawW = Math.round(
+    data.smartHome
+      .filter((e) => e.unit === 'W' && e.domain !== 'energy' && typeof e.numericValue === 'number')
+      .reduce((acc, e) => acc + (e.numericValue ?? 0), 0)
+  );
+  const solarGenW = Math.round(
+    data.smartHome
+      .filter((e) => e.domain === 'energy' && e.unit === 'W' && typeof e.numericValue === 'number')
+      .reduce((acc, e) => acc + (e.numericValue ?? 0), 0)
+  );
+  const dashboardsCount = data.services.filter((s) =>
+    ['dashboard', 'monitoring', 'router', 'storage'].includes(s.kind)
+  ).length;
+  const latencies = data.devices.map((d) => d.latencyMs).filter((v): v is number => typeof v === 'number');
+  const avgLatencyMs = latencies.length
+    ? Math.round(latencies.reduce((acc, v) => acc + v, 0) / latencies.length)
+    : 0;
+  const now = Date.now();
+  const upcomingEventsCount = data.calendarEvents.filter((e) => new Date(e.end).getTime() >= now).length;
+
+  return {
+    totalDevices: data.devices.length,
+    onlineDevices,
+    untrustedDevices,
+    smartHomeCount: data.smartHome.length,
+    activeLights,
+    powerDrawW,
+    solarGenW,
+    dashboardsCount,
+    webServicesCount: data.services.length,
+    upcomingEventsCount,
+    avgLatencyMs,
+  };
+}
+
+function applyTrustedFlags(devices: NetworkDevice[]): NetworkDevice[] {
+  const trustedSet = new Set(currentSettings.trustedMacs.map((m) => m.toUpperCase()));
+  return devices.map((d) => ({
+    ...d,
+    trusted: d.isLocalHost || d.isGateway || (d.mac ? trustedSet.has(d.mac.toUpperCase()) : true),
+  }));
+}
+
+export function deduplicateServicesByIp(
+  services: WebService[],
+  customUrls: Set<string> = new Set()
+): WebService[] {
+  const byIp = new Map<string, WebService[]>();
+  for (const s of services) {
+    const key = (s.ip || s.url).trim();
+    const list = byIp.get(key) ?? [];
+    list.push(s);
+    byIp.set(key, list);
+  }
+
+  const result: WebService[] = [];
+  for (const group of byIp.values()) {
+    const hasPort80 = group.some((s) => s.port === 80);
+    const port443 = group.find((s) => s.port === 443 && s.protocol === 'https') ?? group.find((s) => s.port === 443);
+
+    if (hasPort80 && port443) {
+      // Both 80 and 443 exist on this IP: keep only 443 HTTPS (plus any explicitly user-pinned non-80 custom URL)
+      result.push(port443);
+      for (const s of group) {
+        if (s.url !== port443.url && s.port !== 80 && customUrls.has(s.url)) {
+          result.push(s);
+        }
+      }
+      continue;
+    }
+
+    // Even without port 80, drop plain-HTTP duplicates when HTTPS counterpart exists on same IP (e.g. 8080 vs 443/8443, 5000 vs 5001)
+    const httpsPorts = new Set(group.filter((s) => s.protocol === 'https').map((s) => s.port));
+    const filtered = group.filter((s) => {
+      if (customUrls.has(s.url)) return true;
+      if (s.port === 80 && httpsPorts.has(443)) return false;
+      if (s.port === 5000 && httpsPorts.has(5001)) return false;
+      if (s.port === 9000 && httpsPorts.has(9443)) return false;
+      if (s.port === 8080 && (httpsPorts.has(443) || httpsPorts.has(8443))) return false;
+      return true;
+    });
+    result.push(...filtered);
+  }
+
+  return result.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function mergeServices(lanServices: WebService[], configured: WebService[]): WebService[] {
+  const byUrl = new Map<string, WebService>();
+  for (const s of lanServices) byUrl.set(s.url, s);
+  for (const s of configured) {
+    if (!byUrl.has(s.url)) byUrl.set(s.url, s);
+  }
+  const customUrls = new Set(currentSettings.customServices.map((c) => c.url));
+  return deduplicateServicesByIp(Array.from(byUrl.values()), customUrls);
+}
+
+async function performEntityActionOnSnapshot(
+  entityId: string,
+  req: SmartHomeActionRequest
+): Promise<{ ok: boolean; newState?: string; error?: string }> {
+  const entity = snapshot.smartHome.find((e) => e.id === entityId || e.entityId === entityId);
+  if (!entity) return { ok: false, error: 'Entity not found' };
+
+  const res = await executeSmartHomeAction(entity, req, currentSettings);
+  if (!res.ok) return res;
+
+  snapshot = {
+    ...snapshot,
+    smartHome: snapshot.smartHome.map((e) => {
+      if (e.id !== entity.id) return e;
+      const updatedAttrs = { ...e.attributes };
+      if (req.action === 'set_color' && req.hexColor) updatedAttrs.hexColor = req.hexColor;
+      if (req.action === 'set_color_temp' && typeof req.colorTempK === 'number') {
+        updatedAttrs.colorTempK = req.colorTempK;
+        updatedAttrs.colorTemp = `${req.colorTempK}K`;
+      }
+      if (req.action === 'set_mode' && req.mode) {
+        updatedAttrs.operationMode = req.mode;
+      }
+      if (req.action === 'set_calibration' && typeof req.offset === 'number') {
+        updatedAttrs.temperatureOffset = req.offset;
+      }
+      if (req.action === 'set_schedule' && req.schedule) {
+        updatedAttrs.activeSchedule = req.schedule;
+        updatedAttrs.boostMode = req.schedule === 'BOOST';
+        if (req.schedule !== 'BOOST') updatedAttrs.operationMode = 'AUTOMATIC';
+      }
+      return {
+        ...e,
+        state: res.newState ?? e.state,
+        numericValue: res.newNumericValue ?? e.numericValue,
+        attributes: updatedAttrs,
+        lastUpdated: new Date().toISOString(),
+      };
+    }),
+  };
+  snapshot.stats = computeStats(snapshot);
+  broadcastSnapshot();
+  return { ok: true, newState: res.newState };
+}
+
+async function runAutomationPass(forceRuleId?: string): Promise<void> {
+  const { updatedRules, newLogs } = await evaluateAutomations({
+    rules: currentSettings.automations,
+    devices: snapshot.devices,
+    smartHome: snapshot.smartHome,
+    calendarEvents: snapshot.calendarEvents,
+    cooldownMin: currentSettings.automationCooldownMin,
+    performEntityAction: performEntityActionOnSnapshot,
+    forceRuleId,
+  });
+
+  currentSettings = { ...currentSettings, automations: updatedRules };
+  if (newLogs.length) {
+    automationLogs = [...newLogs, ...automationLogs].slice(0, 40);
+  }
+  snapshot = {
+    ...snapshot,
+    automations: updatedRules,
+    automationLogs,
+  };
+  broadcastSnapshot();
+}
+
+let autoScanTimer: ReturnType<typeof setInterval> | null = null;
+
+function rescheduleAutoScan(): void {
+  if (autoScanTimer) {
+    clearInterval(autoScanTimer);
+    autoScanTimer = null;
+  }
+  const sec = currentSettings.autoScanIntervalSec;
+  if (sec > 0) {
+    autoScanTimer = setInterval(() => {
+      void performFullRefresh();
+    }, sec * 1000);
+  }
+}
+
+let scanGeneration = 0;
+
+async function performFullRefresh(force = false): Promise<void> {
+  if (scanProgress.running && !force) return;
+  const myGen = ++scanGeneration;
+
+  scanProgress = {
+    running: true,
+    phase: 'Starting LAN discovery',
+    percent: 5,
+    startedAt: new Date().toISOString(),
+    warnings: [],
+  };
+  snapshot = { ...snapshot, mode: 'live', scan: scanProgress };
+  broadcastSnapshot();
+
+  try {
+    const [lan, ha, hue, bosch, cfgServices, cal] = await Promise.all([
+      runLanDiscovery(currentSettings, (partial) => {
+        if (myGen !== scanGeneration) return;
+        scanProgress = { ...scanProgress, ...partial };
+        snapshot = { ...snapshot, scan: scanProgress };
+        broadcastSnapshot();
+      }),
+      fetchHomeAssistantEntities(currentSettings),
+      fetchHueEntities(currentSettings),
+      fetchBoschEntities(currentSettings),
+      probeConfiguredServices(currentSettings),
+      syncAllCalendars(currentSettings.calendars),
+    ]);
+
+    if (myGen !== scanGeneration) return;
+
+    const warnings = [...lan.warnings];
+    if (ha.warning) {
+      warnings.push(ha.warning);
+      logEvent('warn', 'home_assistant', ha.warning);
+    }
+    if (hue.warning) {
+      warnings.push(hue.warning);
+      logEvent('warn', 'hue', hue.warning);
+    }
+    if (bosch.warning) {
+      warnings.push(bosch.warning);
+      logEvent('warn', 'bosch', bosch.warning);
+    }
+    logEvent('info', 'discovery', `Scan complete: ${lan.devices.length} devices, ${ha.entities.length + hue.entities.length + bosch.entities.length + lan.smartHomeFromLan.length} entities, ${cal.events.length} calendar events`);
+
+    const smartHome: SmartHomeEntity[] = [...ha.entities, ...hue.entities, ...bosch.entities, ...lan.smartHomeFromLan];
+    const services = mergeServices(lan.services, cfgServices);
+    const devices = applyTrustedFlags(lan.devices);
+
+    scanProgress = {
+      running: false,
+      phase: 'Discovery complete',
+      percent: 100,
+      startedAt: scanProgress.startedAt,
+      completedAt: new Date().toISOString(),
+      subnet: lan.subnet,
+      localIp: lan.localIp,
+      gatewayIp: lan.gatewayIp,
+      warnings,
+    };
+
+    const tempBase = {
+      mode: 'live' as const,
+      scan: scanProgress,
+      devices,
+      smartHome,
+      hueScenes: hue.scenes,
+      services,
+      calendarEvents: cal.events,
+      calendarSources: cal.updatedSources,
+      automations: currentSettings.automations,
+      automationLogs,
+      history: liveHistory,
+    };
+    const stats = computeStats(tempBase);
+    const tempEntity = smartHome.find((e) => e.unit === '°C' && typeof e.numericValue === 'number');
+    const co2Entity = smartHome.find((e) => e.unit === 'ppm' && typeof e.numericValue === 'number');
+
+    liveHistory = await appendHistoryPoint(liveHistory, {
+      ts: new Date().toISOString(),
+      onlineDevices: stats.onlineDevices,
+      avgLatencyMs: stats.avgLatencyMs,
+      powerDrawW: stats.powerDrawW,
+      solarGenW: stats.solarGenW,
+      indoorTempC: tempEntity?.numericValue,
+      co2Ppm: co2Entity?.numericValue,
+    });
+
+    snapshot = { ...tempBase, history: liveHistory, stats };
+    broadcastSnapshot();
+    await runAutomationPass();
+  } catch (err) {
+    if (myGen !== scanGeneration) return;
+    scanProgress = {
+      ...scanProgress,
+      running: false,
+      phase: 'Scan failed',
+      percent: 0,
+      warnings: [err instanceof Error ? err.message : 'Discovery failed'],
+    };
+    snapshot = { ...snapshot, scan: scanProgress };
+    broadcastSnapshot();
+  }
+}
+
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, mode: snapshot.mode, scanning: scanProgress.running });
+});
+
+app.get('/api/events', (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders();
+  res.write(`event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`);
+  sseClients.add(res);
+
+  const keepAlive = setInterval(() => {
+    try {
+      res.write(': ping\n\n');
+    } catch {
+      clearInterval(keepAlive);
+      sseClients.delete(res);
+    }
+  }, 20000);
+
+  req.on('close', () => {
+    clearInterval(keepAlive);
+    sseClients.delete(res);
+  });
+});
+
+app.get('/api/snapshot', (_req, res) => {
+  res.json(snapshot);
+});
+
+app.post('/api/scan', (_req, res) => {
+  void performFullRefresh();
+  res.json({ started: true, scan: scanProgress });
+});
+
+app.post('/api/calendars/sync', async (_req, res) => {
+  const cal = await syncAllCalendars(currentSettings.calendars);
+  const nextBase = {
+    ...snapshot,
+    calendarEvents: cal.events,
+    calendarSources: cal.updatedSources,
+  };
+  snapshot = { ...nextBase, stats: computeStats(nextBase) };
+  broadcastSnapshot();
+  await runAutomationPass();
+  res.json({ ok: true, calendarEvents: cal.events, calendarSources: cal.updatedSources });
+});
+
+app.post('/api/smarthome/:id/toggle', async (req, res) => {
+  const result = await performEntityActionOnSnapshot(req.params.id, { action: 'toggle' });
+  if (!result.ok) {
+    res.status(result.error === 'Entity not found' ? 404 : 400).json(result);
+    return;
+  }
+  res.json({ ok: true, newState: result.newState, snapshot });
+});
+
+app.post('/api/smarthome/:id/action', async (req, res) => {
+  const body = req.body as SmartHomeActionRequest;
+  const result = await performEntityActionOnSnapshot(req.params.id, body);
+  if (!result.ok) {
+    res.status(result.error === 'Entity not found' ? 404 : 400).json(result);
+    return;
+  }
+  res.json({ ok: true, newState: result.newState, snapshot });
+});
+
+app.post('/api/smarthome/room/:room/lights', async (req, res) => {
+  const room = decodeURIComponent(req.params.room);
+  const { state } = req.body as { state: 'on' | 'off' };
+  const action = state === 'on' ? 'turn_on' : 'turn_off';
+  const targets = snapshot.smartHome.filter(
+    (e) => e.controllable && e.domain === 'light' && (room === 'ALL' || e.room === room)
+  );
+  for (const t of targets) {
+    await performEntityActionOnSnapshot(t.id, { action });
+  }
+  res.json({ ok: true, count: targets.length, snapshot });
+});
+
+app.post('/api/devices/:id/wol', async (req, res) => {
+  const device = snapshot.devices.find((d) => d.id === req.params.id);
+  if (!device) {
+    res.status(404).json({ ok: false, error: 'Device not found' });
+    return;
+  }
+  if (!device.mac) {
+    res.status(400).json({ ok: false, error: 'Device has no known MAC address' });
+    return;
+  }
+  try {
+    await sendWakeOnLan(device.mac, device.ip);
+    res.json({ ok: true, mac: device.mac });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err instanceof Error ? err.message : 'WoL failed' });
+  }
+});
+
+app.post('/api/devices/:id/trust', async (req, res) => {
+  const device = snapshot.devices.find((d) => d.id === req.params.id);
+  if (!device || !device.mac) {
+    res.status(404).json({ ok: false, error: 'Device or MAC not found' });
+    return;
+  }
+  const macUpper = device.mac.toUpperCase();
+  const exists = currentSettings.trustedMacs.some((m) => m.toUpperCase() === macUpper);
+  const trustedMacs = exists
+    ? currentSettings.trustedMacs.filter((m) => m.toUpperCase() !== macUpper)
+    : [...currentSettings.trustedMacs, macUpper];
+
+  currentSettings = await saveSettings({ ...currentSettings, trustedMacs });
+  const updatedDevices = applyTrustedFlags(snapshot.devices);
+  const nextBase = { ...snapshot, devices: updatedDevices };
+  snapshot = { ...nextBase, stats: computeStats(nextBase) };
+  broadcastSnapshot();
+  res.json({ ok: true, trusted: !exists, snapshot });
+});
+
+app.post('/api/automations/:id/run', async (req, res) => {
+  await runAutomationPass(req.params.id);
+  res.json({ ok: true, snapshot });
+});
+
+app.get('/api/hue/discover', async (_req, res) => {
+  const bridges = await discoverHueBridges(snapshot.devices, currentSettings.hue.bridgeIp);
+  res.json({ bridges });
+});
+
+app.post('/api/hue/pair', async (req, res) => {
+  const { bridgeIp } = req.body as {
+    bridgeIp?: string;
+  };
+  const targetIp = (bridgeIp || currentSettings.hue.bridgeIp || '').trim();
+  if (!targetIp) {
+    res.status(400).json({ status: 'error', message: 'No Hue Bridge IP provided or discovered.' });
+    return;
+  }
+
+  const result = await attemptHuePairing(targetIp);
+  if (result.status === 'paired' && result.apiKey) {
+    currentSettings = await saveSettings({
+      ...currentSettings,
+      hue: {
+        enabled: true,
+        bridgeIp: targetIp,
+        apiKey: result.apiKey,
+      },
+    });
+    void performFullRefresh(true);
+    res.json({
+      status: 'paired',
+      bridgeIp: targetIp,
+      apiKey: result.apiKey,
+      message: result.message,
+      settings: currentSettings,
+    });
+    return;
+  }
+
+  res.json(result);
+});
+
+app.post('/api/hue/scenes/:id/activate', async (req, res) => {
+  const { groupId } = (req.body ?? {}) as { groupId?: string };
+  const result = await activateHueScene(req.params.id, groupId, currentSettings);
+  if (!result.ok) {
+    res.status(400).json(result);
+    return;
+  }
+  void performFullRefresh(true);
+  res.json({ ok: true, snapshot });
+});
+
+// ── Google Calendar OAuth Setup Agent Endpoints ──────────────────────────────
+const pendingGoogleOAuth = new Map<
+  string,
+  { clientId: string; clientSecret?: string; redirectUri: string; createdAt: number }
+>();
+
+app.post('/api/google/auth-url', (req, res) => {
+  const { clientId, clientSecret, redirectUri } = req.body as {
+    clientId?: string;
+    clientSecret?: string;
+    redirectUri?: string;
+  };
+  if (!clientId?.trim() || !redirectUri?.trim()) {
+    res.status(400).json({ ok: false, error: 'Google OAuth Client ID and Redirect URI are required.' });
+    return;
+  }
+  const state = `np_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+  pendingGoogleOAuth.set(state, {
+    clientId: clientId.trim(),
+    clientSecret: clientSecret?.trim(),
+    redirectUri: redirectUri.trim(),
+    createdAt: Date.now(),
+  });
+  // Purge stale entries older than 15 minutes
+  for (const [k, v] of pendingGoogleOAuth.entries()) {
+    if (Date.now() - v.createdAt > 15 * 60 * 1000) pendingGoogleOAuth.delete(k);
+  }
+  const authUrl = buildGoogleOAuthUrl({
+    clientId: clientId.trim(),
+    redirectUri: redirectUri.trim(),
+    state,
+  });
+  res.json({ ok: true, authUrl, state });
+});
+
+app.get('/api/google/oauth/callback', async (req, res) => {
+  const code = typeof req.query.code === 'string' ? req.query.code : '';
+  const state = typeof req.query.state === 'string' ? req.query.state : '';
+  const errParam = typeof req.query.error === 'string' ? req.query.error : '';
+
+  const renderPopupResult = (payload: Record<string, unknown>) => {
+    const json = JSON.stringify({ type: 'np-google-oauth', ...payload });
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.send(`<!doctype html><html><body style="background:#020617;color:#e2e8f0;font-family:sans-serif;padding:24px">
+      <h3>${payload.ok ? 'Google Calendar Connected' : 'Authorization Failed'}</h3>
+      <p>${payload.ok ? 'You can close this window and return to NetworkPulse.' : String(payload.error || 'Error')}</p>
+      <script>
+        if (window.opener) {
+          window.opener.postMessage(${json}, '*');
+        }
+        setTimeout(() => window.close(), 900);
+      </script>
+    </body></html>`);
+  };
+
+  if (errParam) {
+    const friendlyError =
+      errParam === 'access_denied'
+        ? 'Google Error 403 (access_denied): Your Google Cloud OAuth app is in "Testing" mode. Open Google Cloud Console → APIs & Services → OAuth consent screen → Audience / Test users → "+ Add users", add your Gmail address, and sign in again (or use the Secret iCal .ics tab).'
+        : errParam;
+    renderPopupResult({ ok: false, error: friendlyError });
+    return;
+  }
+
+  const pending = pendingGoogleOAuth.get(state);
+  pendingGoogleOAuth.delete(state);
+  if (!pending || !code) {
+    renderPopupResult({ ok: false, error: 'Missing or expired OAuth state/code.' });
+    return;
+  }
+
+  const exchanged = await exchangeGoogleAuthCode({
+    code,
+    clientId: pending.clientId,
+    clientSecret: pending.clientSecret,
+    redirectUri: pending.redirectUri,
+  });
+  renderPopupResult({
+    ...exchanged,
+    clientId: pending.clientId,
+    clientSecret: pending.clientSecret,
+  });
+});
+
+app.post('/api/google/calendars/list', async (req, res) => {
+  const { accessToken } = (req.body ?? {}) as { accessToken?: string };
+  const result = await listGoogleAccountCalendars(accessToken ?? '');
+  res.json(result);
+});
+
+app.get('/api/bosch/discover', async (req, res) => {
+  const queryIp = typeof req.query.ip === 'string' ? req.query.ip.trim() : '';
+  const controllers = await discoverBoschControllers(
+    snapshot.devices,
+    queryIp || currentSettings.boschSmartHome.controllerIp
+  );
+  res.json({ controllers });
+});
+
+app.post('/api/bosch/pair', async (req, res) => {
+  const body = req.body as {
+    controllerIp?: string;
+    systemPassword?: string;
+    clientId?: string;
+    clientName?: string;
+    clientCertPem?: string;
+    clientKeyPem?: string;
+    forceNewCert?: boolean;
+  };
+
+  const result = await attemptBoschPairing({
+    controllerIp: body.controllerIp ?? currentSettings.boschSmartHome.controllerIp,
+    systemPassword: body.systemPassword ?? currentSettings.boschSmartHome.systemPassword,
+    clientId: body.clientId ?? currentSettings.boschSmartHome.clientId,
+    clientName: body.clientName ?? currentSettings.boschSmartHome.clientName,
+    clientCertPem: body.clientCertPem ?? currentSettings.boschSmartHome.clientCertPem,
+    clientKeyPem: body.clientKeyPem ?? currentSettings.boschSmartHome.clientKeyPem,
+    forceNewCert: body.forceNewCert,
+  });
+
+  if (result.status === 'paired' && result.clientCertPem && result.clientKeyPem) {
+    currentSettings = await saveSettings({
+      ...currentSettings,
+      boschSmartHome: {
+        ...currentSettings.boschSmartHome,
+        enabled: true,
+        controllerIp: (body.controllerIp ?? currentSettings.boschSmartHome.controllerIp).trim(),
+        systemPassword: body.systemPassword ?? currentSettings.boschSmartHome.systemPassword,
+        clientId: body.clientId ?? currentSettings.boschSmartHome.clientId,
+        clientName: body.clientName ?? currentSettings.boschSmartHome.clientName,
+        clientCertPem: result.clientCertPem,
+        clientKeyPem: result.clientKeyPem,
+        paired: true,
+      },
+    });
+    void performFullRefresh(true);
+    res.json({ ...result, settings: currentSettings });
+    return;
+  }
+
+  res.json(result);
+});
+
+app.get('/api/settings', (_req, res) => {
+  res.json(currentSettings);
+});
+
+app.get('/api/weather', async (req, res) => {
+  const force = req.query.force === '1';
+  const forecast = await fetchWeatherForecast(currentSettings.weather, force);
+  res.json({ ok: true, weather: forecast });
+});
+
+app.get('/api/weather/search', async (req, res) => {
+  const q = typeof req.query.q === 'string' ? req.query.q : '';
+  const results = await searchWeatherLocations(q);
+  res.json({ results });
+});
+
+app.get('/api/hub', (_req, res) => {
+  res.json(currentHubData);
+});
+
+app.put('/api/hub', async (req, res) => {
+  const body = req.body as Partial<HubData>;
+  currentHubData = await saveHubData({
+    mealPlan: Array.isArray(body.mealPlan) ? body.mealPlan : currentHubData.mealPlan,
+    mealCalendar:
+      body.mealCalendar && typeof body.mealCalendar === 'object'
+        ? body.mealCalendar
+        : currentHubData.mealCalendar ?? {},
+    shoppingList: Array.isArray(body.shoppingList) ? body.shoppingList : currentHubData.shoppingList,
+    mediaPresets: Array.isArray(body.mediaPresets) ? body.mediaPresets : currentHubData.mediaPresets,
+    todoLists: Array.isArray(body.todoLists) ? body.todoLists : currentHubData.todoLists,
+  });
+  res.json({ ok: true, hub: currentHubData });
+});
+
+// ── Chefkoch & Bring! Shopping Sync ──────────────────────────────────────────
+app.get('/api/recipes/chefkoch/search', async (req, res) => {
+  const q = typeof req.query.q === 'string' ? req.query.q : '';
+  const result = await searchChefkochRecipes(q);
+  res.json(result);
+});
+
+app.post('/api/recipes/chefkoch/import', async (req, res) => {
+  const { url } = (req.body ?? {}) as { url?: string };
+  const result = await importChefkochRecipe(url ?? '');
+  res.json(result);
+});
+
+app.post('/api/bring/lists', async (req, res) => {
+  const { email, password } = (req.body ?? {}) as { email?: string; password?: string };
+  const result = await listBringLists(
+    email ?? currentSettings.bring.email,
+    password ?? currentSettings.bring.password ?? ''
+  );
+  res.json(result);
+});
+
+app.post('/api/bring/sync', async (req, res) => {
+  const { items, listUuid } = (req.body ?? {}) as {
+    items?: Array<{ name: string; quantity?: string }>;
+    listUuid?: string;
+  };
+  const cfg = {
+    ...currentSettings.bring,
+    listUuid: listUuid || currentSettings.bring.listUuid,
+  };
+  const result = await sendItemsToBring(cfg, Array.isArray(items) ? items : []);
+  res.json(result);
+});
+
+function hashAdminPassword(password: string): string {
+  return crypto.createHash('sha256').update(`np-admin-v1:${password}`).digest('hex');
+}
+
+function verifyAdminPassword(password: string): boolean {
+  const storedHash = currentSettings.dashboardPrefs.adminPasswordHash;
+  if (storedHash) {
+    const candidate = hashAdminPassword(password);
+    try {
+      return crypto.timingSafeEqual(Buffer.from(storedHash, 'hex'), Buffer.from(candidate, 'hex'));
+    } catch {
+      return storedHash === candidate;
+    }
+  }
+  const legacyPin = currentSettings.dashboardPrefs.adminPin;
+  if (legacyPin) {
+    return password === legacyPin;
+  }
+  return false;
+}
+
+function hasAdminPassword(): boolean {
+  return Boolean(currentSettings.dashboardPrefs.adminPasswordHash || currentSettings.dashboardPrefs.adminPin);
+}
+
+app.get('/api/admin/auth/status', (_req, res) => {
+  res.json({ configured: hasAdminPassword() });
+});
+
+app.post('/api/admin/auth/unlock', async (req, res) => {
+  const { password } = (req.body ?? {}) as { password?: string };
+  const pwd = typeof password === 'string' ? password : '';
+
+  if (!hasAdminPassword()) {
+    if (pwd.trim().length < 4) {
+      res.status(400).json({ ok: false, error: 'Password must be at least 4 characters.' });
+      return;
+    }
+    currentSettings = await saveSettings({
+      ...currentSettings,
+      dashboardPrefs: {
+        ...currentSettings.dashboardPrefs,
+        adminPasswordHash: hashAdminPassword(pwd),
+        adminPin: '',
+      },
+    });
+    logEvent('info', 'admin', 'Initial admin password configured');
+    res.json({ ok: true, configured: true });
+    return;
+  }
+
+  if (!verifyAdminPassword(pwd)) {
+    logEvent('warn', 'admin', 'Failed admin unlock attempt');
+    res.status(401).json({ ok: false, error: 'Invalid admin password.' });
+    return;
+  }
+
+  // Migrate legacy PIN to SHA-256 hash automatically
+  if (!currentSettings.dashboardPrefs.adminPasswordHash && currentSettings.dashboardPrefs.adminPin) {
+    currentSettings = await saveSettings({
+      ...currentSettings,
+      dashboardPrefs: {
+        ...currentSettings.dashboardPrefs,
+        adminPasswordHash: hashAdminPassword(pwd),
+        adminPin: '',
+      },
+    });
+  }
+
+  res.json({ ok: true, configured: true });
+});
+
+app.post('/api/admin/auth/password', async (req, res) => {
+  const { currentPassword, newPassword } = (req.body ?? {}) as {
+    currentPassword?: string;
+    newPassword?: string;
+  };
+  const nextPwd = typeof newPassword === 'string' ? newPassword : '';
+  if (nextPwd.trim().length < 4) {
+    res.status(400).json({ ok: false, error: 'New password must be at least 4 characters.' });
+    return;
+  }
+  if (hasAdminPassword() && !verifyAdminPassword(typeof currentPassword === 'string' ? currentPassword : '')) {
+    res.status(401).json({ ok: false, error: 'Current password is incorrect.' });
+    return;
+  }
+  currentSettings = await saveSettings({
+    ...currentSettings,
+    dashboardPrefs: {
+      ...currentSettings.dashboardPrefs,
+      adminPasswordHash: hashAdminPassword(nextPwd),
+      adminPin: '',
+    },
+  });
+  logEvent('info', 'admin', 'Admin password updated');
+  res.json({ ok: true });
+});
+
+app.get('/api/admin/logs', (_req, res) => {
+  res.json({ logs: getLogs() });
+});
+
+app.delete('/api/admin/logs', (_req, res) => {
+  clearLogs();
+  logEvent('info', 'admin', 'Debug logs cleared');
+  res.json({ ok: true, logs: getLogs() });
+});
+
+// ── Spotify OAuth & Unified Media Search ─────────────────────────────────────
+const pendingSpotifyOAuth = new Map<
+  string,
+  { clientId: string; clientSecret: string; redirectUri: string; createdAt: number }
+>();
+
+app.post('/api/spotify/auth-url', (req, res) => {
+  const { clientId, clientSecret, redirectUri } = (req.body ?? {}) as {
+    clientId?: string;
+    clientSecret?: string;
+    redirectUri?: string;
+  };
+  if (!clientId?.trim() || !clientSecret?.trim() || !redirectUri?.trim()) {
+    res.status(400).json({ ok: false, error: 'Spotify Client ID, Client Secret, and Redirect URI are required.' });
+    return;
+  }
+  const state = `sp_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+  pendingSpotifyOAuth.set(state, {
+    clientId: clientId.trim(),
+    clientSecret: clientSecret.trim(),
+    redirectUri: redirectUri.trim(),
+    createdAt: Date.now(),
+  });
+  const authUrl = buildSpotifyAuthUrl({
+    clientId: clientId.trim(),
+    redirectUri: redirectUri.trim(),
+    state,
+  });
+  res.json({ ok: true, authUrl, state });
+});
+
+app.get('/api/spotify/oauth/callback', async (req, res) => {
+  const code = typeof req.query.code === 'string' ? req.query.code : '';
+  const state = typeof req.query.state === 'string' ? req.query.state : '';
+  const errParam = typeof req.query.error === 'string' ? req.query.error : '';
+
+  const renderPopup = (payload: Record<string, unknown>) => {
+    const json = JSON.stringify({ type: 'np-spotify-oauth', ...payload });
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.send(`<!doctype html><html><body style="background:#020617;color:#e2e8f0;font-family:sans-serif;padding:24px">
+      <h3>${payload.ok ? 'Spotify Account Linked' : 'Spotify Authorization Failed'}</h3>
+      <p>${payload.ok ? 'You can close this window.' : String(payload.error || 'Error')}</p>
+      <script>
+        if (window.opener) window.opener.postMessage(${json}, '*');
+        setTimeout(() => window.close(), 900);
+      </script>
+    </body></html>`);
+  };
+
+  if (errParam) {
+    renderPopup({ ok: false, error: errParam });
+    return;
+  }
+  const pending = pendingSpotifyOAuth.get(state);
+  pendingSpotifyOAuth.delete(state);
+  if (!pending || !code) {
+    renderPopup({ ok: false, error: 'Missing or expired Spotify OAuth state/code.' });
+    return;
+  }
+
+  const exchanged = await exchangeSpotifyCode({
+    code,
+    clientId: pending.clientId,
+    clientSecret: pending.clientSecret,
+    redirectUri: pending.redirectUri,
+  });
+
+  if (exchanged.ok && exchanged.accessToken) {
+    currentSettings = await saveSettings({
+      ...currentSettings,
+      spotify: {
+        enabled: true,
+        clientId: pending.clientId,
+        clientSecret: pending.clientSecret,
+        accessToken: exchanged.accessToken,
+        refreshToken: exchanged.refreshToken ?? currentSettings.spotify.refreshToken,
+        tokenExpiry: exchanged.tokenExpiry,
+        displayName: exchanged.displayName,
+      },
+    });
+    logEvent('info', 'spotify', `Linked Spotify account (${exchanged.displayName ?? 'user'})`);
+  }
+
+  renderPopup({ ...exchanged, settings: currentSettings });
+});
+
+app.get('/api/media/search', async (req, res) => {
+  const q = typeof req.query.q === 'string' ? req.query.q : '';
+  const srcRaw = typeof req.query.source === 'string' ? req.query.source : 'all';
+  const source = ['all', 'radio', 'spotify', 'youtube'].includes(srcRaw)
+    ? (srcRaw as 'all' | 'radio' | 'spotify' | 'youtube')
+    : 'all';
+  const out = await searchAllMedia({
+    query: q,
+    source,
+    spotify: currentSettings.spotify,
+    savedPresets: currentHubData.mediaPresets,
+  });
+  res.json(out);
+});
+
+app.post('/api/media/resolve', async (req, res) => {
+  const { url } = (req.body ?? {}) as { url?: string };
+  const meta = await resolveMediaUrlMetadata(url ?? '');
+  res.json(meta);
+});
+
+app.post('/api/settings/test', async (req, res) => {
+  const { target, payload } = req.body as {
+    target: 'homeAssistant' | 'hue' | 'boschSmartHome' | 'calendar';
+    payload: Record<string, unknown>;
+  };
+
+  try {
+    if (target === 'homeAssistant') {
+      const haUrl = String(payload.url ?? '').replace(/\/+$/, '');
+      const token = String(payload.token ?? '');
+      if (!haUrl || !token) {
+        res.json({ ok: false, message: 'URL and Long-Lived Access Token are required.' });
+        return;
+      }
+      const r = await fetch(`${haUrl}/api/`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      res.json({
+        ok: r.ok,
+        message: r.ok ? 'Connected to Home Assistant API' : `Home Assistant returned HTTP ${r.status}`,
+      });
+      return;
+    }
+
+    if (target === 'hue') {
+      const ip = String(payload.bridgeIp ?? '').trim();
+      const key = String(payload.apiKey ?? '').trim();
+      if (!ip || !key) {
+        res.json({ ok: false, message: 'Bridge IP and API Key are required. Use Discover & Pair to generate one.' });
+        return;
+      }
+      const r = await fetch(`http://${ip}/api/${key}/lights`);
+      if (!r.ok) {
+        res.json({ ok: false, message: `Hue Bridge returned HTTP ${r.status}` });
+        return;
+      }
+      const body = await r.json();
+      if (Array.isArray(body) && body[0]?.error) {
+        res.json({ ok: false, message: body[0].error.description || 'Unauthorized Hue API key' });
+        return;
+      }
+      const lightCount = body && typeof body === 'object' ? Object.keys(body).length : 0;
+      res.json({
+        ok: true,
+        message: `Connected to Hue Bridge (${lightCount} lights)`,
+      });
+      return;
+    }
+
+    if (target === 'boschSmartHome') {
+      const result = await testBoschConnection({
+        controllerIp: String(payload.controllerIp ?? ''),
+        clientCertPem: typeof payload.clientCertPem === 'string' ? payload.clientCertPem : undefined,
+        clientKeyPem: typeof payload.clientKeyPem === 'string' ? payload.clientKeyPem : undefined,
+      });
+      res.json(result);
+      return;
+    }
+
+    if (target === 'calendar') {
+      const source = payload as unknown as IntegrationSettings['calendars'][number];
+      const result = await syncAllCalendars([{ ...source, enabled: true }]);
+      const first = result.updatedSources[0];
+      res.json({
+        ok: !first?.error,
+        message: first?.error ? first.error : `Synced ${first?.eventCount ?? 0} upcoming events`,
+      });
+      return;
+    }
+
+    res.status(400).json({ ok: false, message: 'Unknown test target' });
+  } catch (err) {
+    res.json({ ok: false, message: err instanceof Error ? err.message : 'Connection failed' });
+  }
+});
+
+app.put('/api/settings', async (req, res) => {
+  const body = req.body as IntegrationSettings;
+  currentSettings = await saveSettings({
+    ...currentSettings,
+    ...body,
+    homeAssistant: { ...currentSettings.homeAssistant, ...body.homeAssistant },
+    hue: { ...currentSettings.hue, ...body.hue },
+    boschSmartHome: { ...currentSettings.boschSmartHome, ...body.boschSmartHome },
+    fritzBox: { ...currentSettings.fritzBox, ...body.fritzBox },
+    zigbee2mqtt: { ...currentSettings.zigbee2mqtt, ...body.zigbee2mqtt },
+    weather: { ...currentSettings.weather, ...body.weather },
+    dashboardPrefs: {
+      ...currentSettings.dashboardPrefs,
+      ...body.dashboardPrefs,
+      adminPasswordHash: currentSettings.dashboardPrefs.adminPasswordHash,
+      mediaAccounts: {
+        ...currentSettings.dashboardPrefs.mediaAccounts,
+        ...body.dashboardPrefs?.mediaAccounts,
+      },
+    },
+    spotify: { ...currentSettings.spotify, ...body.spotify },
+    bring: { ...currentSettings.bring, ...body.bring },
+    automations: body.automations ?? currentSettings.automations,
+    trustedMacs: body.trustedMacs ?? currentSettings.trustedMacs,
+  });
+  rescheduleAutoScan();
+  void performFullRefresh(true);
+  res.json({ ok: true, settings: currentSettings });
+});
+
+const distDir = path.resolve(process.cwd(), 'dist');
+if (fs.existsSync(path.join(distDir, 'index.html'))) {
+  app.use(express.static(distDir));
+  app.get('*', (_req, res) => {
+    res.sendFile(path.join(distDir, 'index.html'));
+  });
+}
+
+app.listen(PORT, () => {
+  console.log(`NetworkPulse API listening on http://localhost:${PORT}`);
+  logEvent('info', 'system', `NetworkPulse API started on port ${PORT}`);
+  rescheduleAutoScan();
+  void performFullRefresh();
+});
