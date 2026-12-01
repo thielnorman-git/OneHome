@@ -34,6 +34,8 @@ export type NavTab =
   | 'todos'
   | 'media'
   | 'meals'
+  | 'shopping'
+  | 'family'
   | 'automations'
   | 'logs'
   | 'settings';

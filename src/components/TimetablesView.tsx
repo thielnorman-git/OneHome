@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -8,7 +8,7 @@ import {
   RefreshCw,
   Settings2,
 } from 'lucide-react';
-import type { CalendarEvent, CalendarSource } from '@shared/types';
+import type { CalendarEvent, CalendarSource, FamilyProfile } from '@shared/types';
 import {
   addDays,
   atLocalNoon,
@@ -25,6 +25,7 @@ import { useI18n } from '../i18n';
 interface TimetablesViewProps {
   events: CalendarEvent[];
   sources: CalendarSource[];
+  activeProfile?: FamilyProfile | null;
   onSyncCalendars: () => Promise<void>;
   onSaveCalendarSource?: (source: CalendarSource) => Promise<void>;
 }
@@ -34,6 +35,7 @@ const DEFAULT_UNTIS_WEB_URL = 'http://192.168.1.145/untis';
 export function TimetablesView({
   events,
   sources,
+  activeProfile,
   onSyncCalendars,
   onSaveCalendarSource,
 }: TimetablesViewProps) {
@@ -46,14 +48,30 @@ export function TimetablesView({
   const [showLiveFrame, setShowLiveFrame] = useState(false);
 
   const untisSources = useMemo(() => sources.filter((s) => s.type === 'webuntis'), [sources]);
+  const assignedIds = useMemo(
+    () => (activeProfile?.assignedTimetableIds ?? []).filter((id) => untisSources.some((s) => s.id === id)),
+    [activeProfile, untisSources]
+  );
+
+  useEffect(() => {
+    if (assignedIds.length === 1) {
+      setSelectedSourceId(assignedIds[0]);
+    } else if (assignedIds.length > 1) {
+      setSelectedSourceId('PROFILE');
+    } else {
+      setSelectedSourceId('ALL');
+    }
+  }, [activeProfile?.id, assignedIds.join(',')]);
+
   const untisEvents = useMemo(
     () =>
-      events.filter(
-        (ev) =>
-          ev.sourceType === 'webuntis' &&
-          (selectedSourceId === 'ALL' || ev.sourceId === selectedSourceId)
-      ),
-    [events, selectedSourceId]
+      events.filter((ev) => {
+        if (ev.sourceType !== 'webuntis') return false;
+        if (selectedSourceId === 'ALL') return true;
+        if (selectedSourceId === 'PROFILE') return assignedIds.includes(ev.sourceId);
+        return ev.sourceId === selectedSourceId;
+      }),
+    [events, selectedSourceId, assignedIds]
   );
 
   // Monday – Friday columns (classic school timetable)
@@ -220,6 +238,20 @@ export function TimetablesView({
       {/* Multi-Student / Class Filter Pills */}
       {untisSources.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
+          {activeProfile && assignedIds.length > 1 && (
+            <button
+              type="button"
+              onClick={() => setSelectedSourceId('PROFILE')}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                selectedSourceId === 'PROFILE'
+                  ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                  : 'border-slate-800 bg-slate-950 text-slate-300 hover:text-white'
+              }`}
+            >
+              <span>{activeProfile.avatar}</span>
+              <span>{activeProfile.name}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setSelectedSourceId('ALL')}

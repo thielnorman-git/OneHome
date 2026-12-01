@@ -86,6 +86,54 @@ export const DEFAULT_HUB_DATA: HubData = {
       items: [],
     },
   ],
+  savedRecipes: [
+    {
+      id: 'rec-pasta-pesto',
+      title: 'Cremige Basilikum-Pesto-Pasta',
+      servings: '4',
+      prepTime: '20 min',
+      ingredients: ['400g Spaghetti', '1 Glas Basilikum-Pesto', '200g Kirschtomaten', '60g Parmesan', '30g Pinienkerne'],
+      instructions:
+        '1. Pasta in reichlich Salzwasser al dente kochen und eine Tasse Kochwasser auffangen.\n2. Pinienkerne in einer trockenen Pfanne goldbraun rösten, Kirschtomaten halbieren.\n3. Nudeln abgießen, mit Pesto, etwas Kochwasser und Tomaten vermengen.\n4. Mit geriebenem Parmesan und Pinienkernen servieren.',
+      tags: ['Schnell', 'Vegetarisch'],
+    },
+  ],
+  familyProfiles: [
+    {
+      id: 'profile-parents',
+      name: 'Eltern',
+      avatar: '👨‍👩‍👧‍👦',
+      color: '#06b6d4',
+      role: 'parent',
+      permissions: {
+        canManageSmartHome: true,
+        canEditMeals: true,
+        canEditShopping: true,
+        canEditTodos: true,
+      },
+      assignedCalendarIds: [],
+      assignedTimetableIds: [],
+      assignedTodoListIds: ['todo-home', 'todo-family'],
+      mealWishes: ['Cremige Basilikum-Pesto-Pasta'],
+    },
+    {
+      id: 'profile-kids',
+      name: 'Kinder',
+      avatar: '🧒',
+      color: '#f59e0b',
+      role: 'child',
+      permissions: {
+        canManageSmartHome: true,
+        canEditMeals: true,
+        canEditShopping: true,
+        canEditTodos: true,
+      },
+      assignedCalendarIds: [],
+      assignedTimetableIds: [],
+      assignedTodoListIds: ['todo-family'],
+      mealWishes: ['Pfannkuchen', 'Selbstgemachte Pizza'],
+    },
+  ],
 };
 
 export async function loadHubData(): Promise<HubData> {
@@ -97,9 +145,13 @@ export async function loadHubData(): Promise<HubData> {
       mealPlan: Array.isArray(parsed.mealPlan) && parsed.mealPlan.length ? parsed.mealPlan : DEFAULT_HUB_DATA.mealPlan,
       mealCalendar:
         parsed.mealCalendar && typeof parsed.mealCalendar === 'object' ? parsed.mealCalendar : {},
+      savedRecipes: Array.isArray(parsed.savedRecipes) ? parsed.savedRecipes : DEFAULT_HUB_DATA.savedRecipes,
       shoppingList: Array.isArray(parsed.shoppingList) ? parsed.shoppingList : DEFAULT_HUB_DATA.shoppingList,
       mediaPresets: Array.isArray(parsed.mediaPresets) && parsed.mediaPresets.length ? parsed.mediaPresets : DEFAULT_HUB_DATA.mediaPresets,
       todoLists: Array.isArray(parsed.todoLists) ? parsed.todoLists : DEFAULT_HUB_DATA.todoLists,
+      familyProfiles: Array.isArray(parsed.familyProfiles) && parsed.familyProfiles.length
+        ? parsed.familyProfiles
+        : DEFAULT_HUB_DATA.familyProfiles,
     };
   } catch {
     return { ...structuredClone(DEFAULT_HUB_DATA), mealCalendar: {} };

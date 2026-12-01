@@ -1,4 +1,4 @@
-# OneHome (`.. just another Familiy Hub`) — Architektur & Konfiguration
+# OneHome (`... just another Family Hub`) — Architektur & Konfiguration
 
 ## 1. Systemarchitektur
 
@@ -19,22 +19,22 @@ flowchart LR
 | `shared/types.ts` | Gemeinsame TypeScript-Datenmodelle (Backend & Frontend) |
 | `server/index.ts` | Express-Server, SSE-Push, Port-443-Deduplizierung, Admin-Auth, REST-Endpunkte |
 | `server/configStore.ts` | Laden & Speichern von `data/settings.json` |
-| `server/hubStore.ts` | Laden & Speichern von `data/hub.json` (Essensplan/-kalender, Einkaufsliste, To-Dos, Medien-Favoriten) |
+| `server/hubStore.ts` | Laden & Speichern von `data/hub.json` (Essensplan/-kalender, Rezeptbuch, Einkaufsliste, To-Dos, Medien-Favoriten, Familienprofile) |
 | `server/boschSmartHome.ts` | RSA-2048 X.509 mTLS Client-Zertifikate, SHC-Discovery & Klimasteuerung |
 | `server/integrations.ts` | Philips Hue (xy-Farben, Farbtemperatur, Szenen), Home Assistant & Service-Probing |
 | `server/calendars.ts` / `server/googleCalendar.ts` | Google OAuth/ICS, CalDAV, RRULE-Expansion & WebUntis-Sync |
-| `server/spotify.ts` | Spotify OAuth, Account-Bibliothek (Playlists/Lieblingssongs/Alben), Live-Suche & oEmbed-Resolver |
-| `server/youtube.ts` | YouTube OAuth, Account-Bibliothek (Playlists/Abos/Liked Videos) & authentifizierte Suche |
+| `server/spotify.ts` | Spotify Live-Suche (Wikidata/Embed + MusicBrainz-Fallback), Account-Bibliothek & oEmbed-Resolver |
+| `server/youtube.ts` | YouTube InnerTube Live-Suche, Account-Bibliothek & In-App Embed |
 | `server/recipesBring.ts` | Chefkoch-Suche/JSON-LD-Import (inkl. Zutaten & Kochanleitung) & Bring!-REST-API-Sync |
 | `server/weather.ts` | Open-Meteo Wetter & 6-Tage-Vorhersage inkl. Ortssuche |
-| `src/App.tsx` | Haupt-Shell, DE/EN-Kontext, Passwort-Admin-Flow, In-App EmbeddedWebViewer |
-| `src/components/` | Modulare Ansichten (`OverviewView`, `SmartHomeView`, `ThermostatDial`, `CalendarsView`, `TimetablesView`, `MealsShoppingView`, `TodoListsView`, `MediaPlayerView`, `KioskView`, `SettingsView`) |
+| `src/App.tsx` | Haupt-Shell, Familienprofil-Umschalter, DE/EN-Kontext, Passwort-Admin-Flow, In-App EmbeddedWebViewer |
+| `src/components/` | Modulare Ansichten (`OverviewView`, `SmartHomeView`, `ThermostatDial`, `CalendarsView`, `TimetablesView`, `MealsRecipesView`, `ShoppingListView`, `FamilyProfilesView`, `TodoListsView`, `MediaPlayerView`, `KioskView`, `SettingsView`) |
 
 ## 3. Persistenz & Datensicherheit
 
 Alle Laufzeitdaten liegen im Verzeichnis `data/` (bzw. Docker-Volume `/app/data`):
-- `data/settings.json`: Integrationen, Admin-Passwort-Hash (`SHA-256` mit festem Salt-Präfix), Bosch mTLS Zertifikat/Key, Kalender, Layout-Reihenfolge (`overviewOrder`, `kioskLayout`), Sprache (`de`/`en`).
-- `data/hub.json`: Essenskalender (`mealCalendar`), Wochenvorlage (`mealPlan`), Einkaufsliste (`shoppingList`), To-Do-Listen (`todoLists`), Medien-Favoriten (`mediaPresets`).
+- `data/settings.json`: Integrationen, Admin-Passwort-Hash (`SHA-256` mit festem Salt-Präfix), Bosch mTLS Zertifikat/Key, Kalender, Layout-Reihenfolge (`overviewOrder`, `kioskLayout`), aktives Familienprofil (`activeProfileId`), Sprache (`de`/`en`).
+- `data/hub.json`: Essenskalender (`mealCalendar`), Wochenvorlage (`mealPlan`), eigenes Rezeptbuch (`savedRecipes`), Einkaufsliste (`shoppingList`), To-Do-Listen (`todoLists`), Medien-Favoriten (`mediaPresets`), Familienprofile (`familyProfiles`).
 - `data/history.json`: Telemetrie-Verlauf (Leistung, Solar, Latenz, Temperatur, CO₂).
 
 ## 4. Wichtige API-Endpunkte

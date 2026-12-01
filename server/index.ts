@@ -757,9 +757,13 @@ app.put('/api/hub', async (req, res) => {
       body.mealCalendar && typeof body.mealCalendar === 'object'
         ? body.mealCalendar
         : currentHubData.mealCalendar ?? {},
+    savedRecipes: Array.isArray(body.savedRecipes) ? body.savedRecipes : currentHubData.savedRecipes ?? [],
     shoppingList: Array.isArray(body.shoppingList) ? body.shoppingList : currentHubData.shoppingList,
     mediaPresets: Array.isArray(body.mediaPresets) ? body.mediaPresets : currentHubData.mediaPresets,
     todoLists: Array.isArray(body.todoLists) ? body.todoLists : currentHubData.todoLists,
+    familyProfiles: Array.isArray(body.familyProfiles)
+      ? body.familyProfiles
+      : currentHubData.familyProfiles ?? [],
   });
   res.json({ ok: true, hub: currentHubData });
 });

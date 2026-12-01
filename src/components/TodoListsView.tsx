@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -9,19 +9,21 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { TodoItem, TodoList } from '@shared/types';
+import type { FamilyProfile, TodoItem, TodoList } from '@shared/types';
 import { useI18n } from '../i18n';
 
 interface TodoListsViewProps {
   todoLists: TodoList[];
+  activeProfile?: FamilyProfile | null;
   onSaveTodoLists: (next: TodoList[]) => Promise<void>;
 }
 
 const LIST_COLORS = ['#06b6d4', '#10b981', '#f59e0b', '#a855f7', '#ec4899', '#3b82f6'];
 
-export function TodoListsView({ todoLists, onSaveTodoLists }: TodoListsViewProps) {
+export function TodoListsView({ todoLists, activeProfile, onSaveTodoLists }: TodoListsViewProps) {
   const { lang } = useI18n();
   const [activeListId, setActiveListId] = useState<string>(() => todoLists[0]?.id ?? '');
+  const [profileOnly, setProfileOnly] = useState(true);
   const [newListName, setNewListName] = useState('');
   const [showNewList, setShowNewList] = useState(false);
 
@@ -34,9 +36,28 @@ export function TodoListsView({ todoLists, onSaveTodoLists }: TodoListsViewProps
   const [editPriority, setEditPriority] = useState<TodoItem['priority']>('normal');
   const [editDue, setEditDue] = useState('');
 
-  const activeList = todoLists.find((l) => l.id === activeListId) ?? todoLists[0] ?? null;
+  const canEdit = !activeProfile || activeProfile.permissions.canEditTodos;
+  const assignedIds = activeProfile?.assignedTodoListIds ?? [];
+  const hasProfileFilter = Boolean(activeProfile && assignedIds.length > 0);
+
+  const visibleLists = useMemo(() => {
+    if (hasProfileFilter && profileOnly) {
+      const matched = todoLists.filter((l) => assignedIds.includes(l.id));
+      return matched.length > 0 ? matched : todoLists;
+    }
+    return todoLists;
+  }, [todoLists, hasProfileFilter, profileOnly, assignedIds]);
+
+  useEffect(() => {
+    if (visibleLists.length > 0 && !visibleLists.some((l) => l.id === activeListId)) {
+      setActiveListId(visibleLists[0].id);
+    }
+  }, [visibleLists, activeListId]);
+
+  const activeList = visibleLists.find((l) => l.id === activeListId) ?? visibleLists[0] ?? null;
 
   const handleCreateList = async () => {
+    if (!canEdit) return;
     const name = newListName.trim();
     if (!name) return;
     const created: TodoList = {
@@ -52,13 +73,14 @@ export function TodoListsView({ todoLists, onSaveTodoLists }: TodoListsViewProps
   };
 
   const handleDeleteList = async (id: string) => {
+    if (!canEdit) return;
     const next = todoLists.filter((l) => l.id !== id);
     await onSaveTodoLists(next);
     if (activeListId === id) setActiveListId(next[0]?.id ?? '');
   };
 
   const updateActiveListItems = async (updater: (items: TodoItem[]) => TodoItem[]) => {
-    if (!activeList) return;
+    if (!activeList || !canEdit) return;
     const next = todoLists.map((l) =>
       l.id === activeList.id ? { ...l, items: updater(l.items) } : l
     );
@@ -141,16 +163,40 @@ export function TodoListsView({ todoLists, onSaveTodoLists }: TodoListsViewProps
               {lang === 'de' ? 'Meine Listen' : 'My Lists'}
             </h2>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowNewList((v) => !v)}
-            className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700"
-          >
-            <Plus className="h-3.5 w-3.5" /> {lang === 'de' ? 'Neue Liste' : 'New List'}
-          </button>
+          {canEdit && (
+            <button
+              type="button"
+              onClick={() => setShowNewList((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700"
+            >
+              <Plus className="h-3.5 w-3.5" /> {lang === 'de' ? 'Neue Liste' : 'New List'}
+            </button>
+          )}
         </div>
 
-        {showNewList && (
+        {hasProfileFilter && activeProfile && (
+          <div className="flex items-center justify-between rounded-2xl border border-cyan-500/25 bg-cyan-500/5 px-3 py-2 text-[11px]">
+            <span className="flex items-center gap-1.5 text-cyan-200">
+              <span>{activeProfile.avatar}</span>
+              <span>{activeProfile.name}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setProfileOnly((v) => !v)}
+              className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-slate-200 hover:border-cyan-500/40"
+            >
+              {profileOnly
+                ? lang === 'de'
+                  ? 'Alle Listen zeigen'
+                  : 'Show all lists'
+                : lang === 'de'
+                  ? 'Nur Profil-Listen'
+                  : 'Profile lists only'}
+            </button>
+          </div>
+        )}
+
+        {showNewList && canEdit && (
           <div className="flex gap-2 rounded-2xl border border-slate-800 bg-slate-950/80 p-2.5">
             <input
               type="text"
@@ -172,7 +218,7 @@ export function TodoListsView({ todoLists, onSaveTodoLists }: TodoListsViewProps
         )}
 
         <div className="space-y-2">
-          {todoLists.map((list) => {
+          {visibleLists.map((list) => {
             const openCount = list.items.filter((i) => !i.done).length;
             const selected = activeList?.id === list.id;
             return (
@@ -193,7 +239,7 @@ export function TodoListsView({ todoLists, onSaveTodoLists }: TodoListsViewProps
                   <span className="rounded-lg bg-slate-900 px-2 py-0.5 font-mono text-[11px] text-slate-300 tabular-nums">
                     {openCount}
                   </span>
-                  {todoLists.length > 1 && (
+                  {canEdit && todoLists.length > 1 && (
                     <button
                       type="button"
                       onClick={(e) => {
@@ -228,7 +274,7 @@ export function TodoListsView({ todoLists, onSaveTodoLists }: TodoListsViewProps
                   {activeList.items.filter((i) => !i.done).length} {lang === 'de' ? 'offen' : 'open'}
                 </span>
               </div>
-              {activeList.items.some((i) => i.done) && (
+              {canEdit && activeList.items.some((i) => i.done) && (
                 <button
                   type="button"
                   onClick={() => void clearCompleted()}
@@ -240,38 +286,46 @@ export function TodoListsView({ todoLists, onSaveTodoLists }: TodoListsViewProps
             </div>
 
             {/* Add Task Bar */}
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
-              <input
-                type="text"
-                value={newTaskTitle}
-                onChange={(e) => setNewTaskTitle(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && void handleAddTask()}
-                placeholder={lang === 'de' ? 'Neue Aufgabe hinzufügen…' : 'Add a new task…'}
-                className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white sm:col-span-6"
-              />
-              <select
-                value={newTaskPriority}
-                onChange={(e) => setNewTaskPriority(e.target.value as TodoItem['priority'])}
-                className="rounded-xl border border-slate-800 bg-slate-950 px-2.5 py-2 text-xs text-slate-200 sm:col-span-2"
-              >
-                <option value="low">{lang === 'de' ? 'Niedrig' : 'Low'}</option>
-                <option value="normal">{lang === 'de' ? 'Normal' : 'Normal'}</option>
-                <option value="high">{lang === 'de' ? 'Hoch' : 'High'}</option>
-              </select>
-              <input
-                type="date"
-                value={newTaskDue}
-                onChange={(e) => setNewTaskDue(e.target.value)}
-                className="rounded-xl border border-slate-800 bg-slate-950 px-2.5 py-2 text-xs text-slate-200 sm:col-span-2"
-              />
-              <button
-                type="button"
-                onClick={() => void handleAddTask()}
-                className="inline-flex items-center justify-center gap-1 rounded-xl bg-cyan-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 sm:col-span-2"
-              >
-                <Plus className="h-3.5 w-3.5" /> {lang === 'de' ? 'Hinzufügen' : 'Add'}
-              </button>
-            </div>
+            {canEdit ? (
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                <input
+                  type="text"
+                  value={newTaskTitle}
+                  onChange={(e) => setNewTaskTitle(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && void handleAddTask()}
+                  placeholder={lang === 'de' ? 'Neue Aufgabe hinzufügen…' : 'Add a new task…'}
+                  className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white sm:col-span-6"
+                />
+                <select
+                  value={newTaskPriority}
+                  onChange={(e) => setNewTaskPriority(e.target.value as TodoItem['priority'])}
+                  className="rounded-xl border border-slate-800 bg-slate-950 px-2.5 py-2 text-xs text-slate-200 sm:col-span-2"
+                >
+                  <option value="low">{lang === 'de' ? 'Niedrig' : 'Low'}</option>
+                  <option value="normal">{lang === 'de' ? 'Normal' : 'Normal'}</option>
+                  <option value="high">{lang === 'de' ? 'Hoch' : 'High'}</option>
+                </select>
+                <input
+                  type="date"
+                  value={newTaskDue}
+                  onChange={(e) => setNewTaskDue(e.target.value)}
+                  className="rounded-xl border border-slate-800 bg-slate-950 px-2.5 py-2 text-xs text-slate-200 sm:col-span-2"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleAddTask()}
+                  className="inline-flex items-center justify-center gap-1 rounded-xl bg-cyan-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 sm:col-span-2"
+                >
+                  <Plus className="h-3.5 w-3.5" /> {lang === 'de' ? 'Hinzufügen' : 'Add'}
+                </button>
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
+                {lang === 'de'
+                  ? `Profil "${activeProfile?.name}" hat nur Lesezugriff auf To-Do-Listen.`
+                  : `Profile "${activeProfile?.name}" has read-only access to To-Do lists.`}
+              </div>
+            )}
 
             {/* Tasks List */}
             {activeList.items.length === 0 ? (
@@ -365,38 +419,40 @@ export function TodoListsView({ todoLists, onSaveTodoLists }: TodoListsViewProps
                             )}
                           </button>
 
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              disabled={idx === 0}
-                              onClick={() => void handleMoveTask(idx, -1)}
-                              className="rounded p-1 text-slate-500 hover:text-slate-200 disabled:opacity-30"
-                            >
-                              <ArrowUp className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={idx === activeList.items.length - 1}
-                              onClick={() => void handleMoveTask(idx, 1)}
-                              className="rounded p-1 text-slate-500 hover:text-slate-200 disabled:opacity-30"
-                            >
-                              <ArrowDown className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => startEditTask(item)}
-                              className="rounded p-1 text-slate-500 hover:text-cyan-300"
-                            >
-                              <Edit3 className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void handleDeleteTask(item.id)}
-                              className="rounded p-1 text-slate-500 hover:text-rose-400"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
+                          {canEdit && (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() => void handleMoveTask(idx, -1)}
+                                className="rounded p-1 text-slate-500 hover:text-slate-200 disabled:opacity-30"
+                              >
+                                <ArrowUp className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === activeList.items.length - 1}
+                                onClick={() => void handleMoveTask(idx, 1)}
+                                className="rounded p-1 text-slate-500 hover:text-slate-200 disabled:opacity-30"
+                              >
+                                <ArrowDown className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => startEditTask(item)}
+                                className="rounded p-1 text-slate-500 hover:text-cyan-300"
+                              >
+                                <Edit3 className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteTask(item.id)}
+                                className="rounded p-1 text-slate-500 hover:text-rose-400"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          )}
                         </>
                       )}
                     </div>

@@ -1,13 +1,16 @@
 # OneHome
-### `.. just another Familiy Hub`
+### `... just another Family Hub`
 
-> Eine moderne, selbst gehostete Smart-Home- und Familienzentrale für Smart-Home-Steuerung, Energiestände & Wartung, Wetter, Multi-Kalender, WebUntis-Stundenpläne, Essenskalender mit Rezepten & Kochanleitungen (Chefkoch + Bring!), To-Do-Listen, Media Player (Spotify & YouTube inkl. Suche & Account-Bibliotheken), LAN-Dashboards und modularen Kiosk-Modus.
+> Eine moderne, selbst gehostete Smart-Home- und Familienzentrale für Smart-Home-Steuerung, Energiestände & Wartung, Wetter, Familienprofile, Multi-Kalender, WebUntis-Stundenpläne, **Essen & Rezepte** (Essenskalender, eigenes Rezeptbuch, Chefkoch-Import & Kochanleitungen), separate **Einkaufsliste** (mit Bring!-Sync), To-Do-Listen, Media Player (Spotify, YouTube & Radio), LAN-Dashboards und modularen Kiosk-Modus.
 
 ---
 
 ## Highlights & Funktionen
 
 - **Übersicht (Bento-Dashboard)**: Vollständiges Wetter & 6-Tage-Vorhersage (Open-Meteo), klickbare Raum- & Szenen-Kacheln, Multi-Kalender-Vorschau, To-Do-Übersicht, deduplizierte HTTPS-Dashboards (Port 443 vor Port 80) — per Drag & Drop / Hoch-Runter frei sortierbar.
+- **Familienprofile**:
+  - Profile anlegen, bearbeiten und löschen mit **Avatar/Emoji**, **Akzentfarbe**, **Rolle** (`Eltern`, `Kind`, `Gast`) und **Berechtigungen** (Smart Home, Essensplan, Einkaufsliste, To-Dos).
+  - Nahtlose Zuordnung von **Kalendern**, **WebUntis-Stundenplänen**, **To-Do-Listen** und **Essenswünschen** + globaler Profil-Umschalter in Sidebar und Kopfleiste.
 - **Smart Home**:
   - Gruppierung nach System (**Philips Hue**, **Bosch Smart Home** über mTLS, **Home Assistant**, Shelly, Tasmota, ESPHome, Zigbee2MQTT) + dedizierte Raum- & Geräteansichten.
   - **Moderner Thermostat-Bogenregler** mit Soll-/Ist-Temperatur (`°C`), Status (`Heizen` / `Leerlauf` / `Aus`), `−`/`+`-Buttons, Modus-Leiste (`Auto` / `Heizen` / `Aus`), Boost-Zeitplan & Temperatur-Kalibrierung.
@@ -16,17 +19,16 @@
     - **Batteriestände in `%`** (inkl. Bosch `BatteryLevel` & Hue `/sensors`) nach Raum gruppiert & sortiert (Umschalter für alle Batterien vs. niedrige ≤ 30 %).
     - **Nicht erreichbare / Offline-Geräte** nach Raum sortiert.
 - **Kalender & eigene View „Stundenpläne“**:
-  - Mehrere Kalender (Google OAuth / ICS / CalDAV) gleichzeitig mit Sichtbarkeits-Toggles & Termin-Detailansicht.
-  - Eigene **Stundenpläne**-Ansicht (WebUntis) im Mo–Fr-Raster inkl. Entfall-/Vertretungs-Markierung und In-App Untis-Live-Ansicht.
-- **Essenskalender, Rezepte, Kochanleitung, Chefkoch & Bring!**:
-  - Kalenderansicht (KW-Navigation) & Wochenvorlage für **Morgens**, **Mittags**, **Abends** — editier- und löschbar.
-  - **Rezepte & Kochanleitungen**: Klick auf einen beliebigen Essensplan-Eintrag öffnet das Rezept-Modal mit Zutaten-Checkliste, direkter Übernahme in die Einkaufsliste oder **Bring!**, und vollständiger **Kochanleitung** (automatisch aus Chefkoch.de importiert oder manuell pflegbar).
-  - **Chefkoch.de**-Suche & URL-Import mit Auswahl-Dialog für **Datum / Wochentag** und **Tageszeit**.
-  - Auswählbare Einkaufsliste mit direktem **Bring!**-Sync.
-- **To-Do-Listen**: Mehrere Listen anlegen, abhaken, inline bearbeiten, priorisieren, Fälligkeitsdatum setzen & sortieren.
+  - Mehrere Kalender (Google OAuth / ICS / CalDAV) gleichzeitig mit Sichtbarkeits-Toggles, Profil-Filter & Termin-Detailansicht.
+  - Eigene **Stundenpläne**-Ansicht (WebUntis) im Mo–Fr-Raster inkl. Entfall-/Vertretungs-Markierung, Profil-Zuordnung und In-App Untis-Live-Ansicht.
+- **Essen & Rezepte**:
+  - Gemeinsamer Hauptmenüpunkt für **Essenskalender** (KW-Navigation, Morgens / Mittags / Abends, editier- und löschbar), **eigenes Rezeptbuch**, **Chefkoch.de-Suche & URL-Import** sowie **Wochenvorlage** und **Familien-Essenswünsche**.
+  - **Kochanleitung**: Klick auf einen Essensplan-Eintrag oder ein Rezept öffnet direkt das Rezept-Modal mit Zutaten-Checkliste, direkter Übernahme in die Einkaufsliste oder **Bring!**, und vollständiger Kochanleitung.
+- **Separate Einkaufsliste**:
+  - Eigener Hauptmenüpunkt mit lokalisierten Kategorien, Inline-Bearbeitung, Auswahl-Checkboxen für direkten **Bring!**-Sync sowie 1-Klick-Zutatenübernahme aus dem aktuellen Essenskalender und dem Rezeptbuch.
+- **To-Do-Listen**: Mehrere Listen anlegen, abhaken, inline bearbeiten, priorisieren, Fälligkeitsdatum setzen, Profil-Zuordnung & sortieren.
 - **Media Player (Spotify, YouTube & Radio — im selben Fenster)**:
-  - **Spotify**: Account-Anbindung (OAuth), Live-Suche und persönliche **Bibliothek** (Meine Playlists, Lieblingssongs, Gespeicherte Alben) + eingebetteter In-App-Player.
-  - **YouTube**: Account-Anbindung (Google/YouTube OAuth — nutzt vorhandene Google-OAuth-Daten automatisch), Live-Suche und persönliche **Bibliothek** (Meine Playlists, Videos mit „Mag ich“, Meine Abos) + eingebetteter In-App-Player.
+  - **Spotify & YouTube**: Anwenderfreundliche Konto-Anmeldung über **Google**, **Apple-ID**, **Facebook** oder E-Mail ohne Developer-Keys, funktionierende Live-Suche, klickbare Quellen-Filter, persönliche Bibliothek & eingebetteter In-App-Player.
   - **Internetradio**: Radio-Browser-Live-Suche & HTML5-Stream-Player.
 - **Alles im selben Fenster**: Alle Dashboards, Dienste, Spotify, YouTube und Untis öffnen direkt innerhalb der Hauptansicht.
 - **Modularer Kiosk-Modus**: Vollbild-API, Auto-Hide-Steuerung, vollständiges Wetter und konfigurierbare Module (Sichtbarkeit, Reihenfolge, 1/2-Spalten-Breite).
@@ -91,7 +93,7 @@ docker run --rm -v onehome_data:/data -v "${PWD}:/backup" alpine tar czf /backup
 **Repository:** [https://github.com/thielnorman-git/OneHome](https://github.com/thielnorman-git/OneHome)
 
 Dieses Repository enthält:
-- `.github/workflows/ci.yml`: Prüft bei jedem Push/PR TypeScript (`tsc --noEmit`), Production Build (`npm run build`) und das Docker-Image (`docker build`).
+- `docs/github-actions-ci.yml`: CI-Vorlage für GitHub Actions (TypeScript `tsc --noEmit`, Production Build `npm run build` und Docker-Image `docker build`).
 - `scripts/sync-github.ps1` (Windows) & `scripts/sync-github.sh` (Linux/macOS) zum schnellen Committen, Rebasen und Pushen:
 
 ```powershell

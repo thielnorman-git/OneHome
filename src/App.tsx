@@ -18,7 +18,9 @@ import {
   Server,
   Settings,
   Shield,
+  ShoppingCart,
   Terminal,
+  Users,
   UtensilsCrossed,
 } from 'lucide-react';
 import type {
@@ -26,6 +28,7 @@ import type {
   AutomationRule,
   CalendarSource,
   DashboardPrefs,
+  FamilyProfile,
   HubData,
   IntegrationSettings,
   KioskModuleConfig,
@@ -64,7 +67,9 @@ import { TimetablesView } from './components/TimetablesView';
 import { TodoListsView } from './components/TodoListsView';
 import { EmbeddedWebViewer } from './components/EmbeddedWebViewer';
 import { MediaPlayerView } from './components/MediaPlayerView';
-import { MealsShoppingView } from './components/MealsShoppingView';
+import { MealsRecipesView } from './components/MealsRecipesView';
+import { ShoppingListView } from './components/ShoppingListView';
+import { FamilyProfilesView } from './components/FamilyProfilesView';
 import { AutomationsView } from './components/AutomationsView';
 import { AdminLogsView } from './components/AdminLogsView';
 import { SettingsView } from './components/SettingsView';
@@ -84,6 +89,8 @@ const NAV_ITEMS: Array<{
   { id: 'todos', labelKey: 'nav.todos', icon: CheckSquare },
   { id: 'media', labelKey: 'nav.media', icon: Music },
   { id: 'meals', labelKey: 'nav.meals', icon: UtensilsCrossed },
+  { id: 'shopping', labelKey: 'nav.shopping', icon: ShoppingCart },
+  { id: 'family', labelKey: 'nav.family', icon: Users },
   { id: 'services', labelKey: 'nav.services', icon: Globe },
   { id: 'devices', labelKey: 'nav.devices', icon: Server, adminOnly: true },
   { id: 'automations', labelKey: 'nav.automations', icon: Bot, adminOnly: true },
@@ -93,9 +100,11 @@ const NAV_ITEMS: Array<{
 
 const EMPTY_HUB: HubData = {
   mealPlan: [],
+  savedRecipes: [],
   shoppingList: [],
   mediaPresets: [],
   todoLists: [],
+  familyProfiles: [],
 };
 
 export default function App() {
@@ -275,6 +284,14 @@ export default function App() {
   };
 
   const handleToggleEntity = async (id: string) => {
+    if (activeProfile && !activeProfile.permissions.canManageSmartHome) {
+      showToast(
+        lang === 'de'
+          ? `Profil "${activeProfile.name}" darf Smart Home nicht steuern`
+          : `Profile "${activeProfile.name}" cannot control Smart Home`
+      );
+      return;
+    }
     const res = await toggleSmartHomeEntity(id);
     if (!res.ok) {
       showToast(res.error || 'Could not toggle entity');
@@ -284,6 +301,14 @@ export default function App() {
   };
 
   const handleSmartAction = async (id: string, action: SmartHomeActionRequest) => {
+    if (activeProfile && !activeProfile.permissions.canManageSmartHome) {
+      showToast(
+        lang === 'de'
+          ? `Profil "${activeProfile.name}" darf Smart Home nicht steuern`
+          : `Profile "${activeProfile.name}" cannot control Smart Home`
+      );
+      return;
+    }
     const res = await sendSmartHomeAction(id, action);
     if (!res.ok) {
       showToast(res.error || 'Action failed');
@@ -293,12 +318,28 @@ export default function App() {
   };
 
   const handleRoomLights = async (room: string, state: 'on' | 'off') => {
+    if (activeProfile && !activeProfile.permissions.canManageSmartHome) {
+      showToast(
+        lang === 'de'
+          ? `Profil "${activeProfile.name}" darf Smart Home nicht steuern`
+          : `Profile "${activeProfile.name}" cannot control Smart Home`
+      );
+      return;
+    }
     const res = await setRoomLights(room, state);
     if (res.snapshot) setSnapshot(res.snapshot);
     showToast(`Turned ${state.toUpperCase()} ${res.count ?? 0} lights in ${room === 'ALL' ? 'all rooms' : room}`);
   };
 
   const handleActivateScene = async (sceneId: string, groupId?: string) => {
+    if (activeProfile && !activeProfile.permissions.canManageSmartHome) {
+      showToast(
+        lang === 'de'
+          ? `Profil "${activeProfile.name}" darf Smart Home nicht steuern`
+          : `Profile "${activeProfile.name}" cannot control Smart Home`
+      );
+      return;
+    }
     const res = await activateHueSceneApi(sceneId, groupId);
     if (!res.ok) {
       showToast(res.error || 'Could not activate scene');
@@ -387,7 +428,12 @@ export default function App() {
   const handleToggleCalendarVisibility = async (sourceId: string) => {
     const current = settings ?? (await fetchSettings());
     const allIds = (snapshot?.calendarSources ?? []).map((s) => s.id);
-    const prevVisible = current.dashboardPrefs?.visibleCalendarIds ?? [];
+    const prevVisible =
+      (current.dashboardPrefs?.visibleCalendarIds?.length ?? 0) > 0
+        ? (current.dashboardPrefs?.visibleCalendarIds ?? [])
+        : activeProfile && activeProfile.assignedCalendarIds.length > 0
+          ? activeProfile.assignedCalendarIds
+          : [];
     const activeSet = new Set(prevVisible.length > 0 ? prevVisible : allIds);
     if (activeSet.has(sourceId)) {
       if (activeSet.size > 1) activeSet.delete(sourceId);
@@ -470,8 +516,41 @@ export default function App() {
     setHub(updated);
   };
 
+  const handleSaveFamilyProfiles = async (familyProfiles: FamilyProfile[]) => {
+    await handleSaveHub({ familyProfiles });
+    if (
+      settings?.dashboardPrefs?.activeProfileId &&
+      !familyProfiles.some((p) => p.id === settings.dashboardPrefs?.activeProfileId)
+    ) {
+      await handleSelectActiveProfile('');
+    }
+  };
+
+  const handleSelectActiveProfile = async (profileId: string | '') => {
+    const current = settings ?? (await fetchSettings());
+    const saved = await saveSettings({
+      ...current,
+      dashboardPrefs: {
+        ...current.dashboardPrefs,
+        activeProfileId: profileId || undefined,
+        visibleCalendarIds: [],
+      },
+    });
+    setSettings(saved);
+  };
+
+  const familyProfiles = hub.familyProfiles ?? [];
+  const activeProfileId = settings?.dashboardPrefs?.activeProfileId ?? '';
+  const activeProfile = familyProfiles.find((p) => p.id === activeProfileId) ?? null;
+
   const hiddenServiceIds = settings?.dashboardPrefs?.hiddenServiceIds ?? [];
-  const visibleCalendarIds = settings?.dashboardPrefs?.visibleCalendarIds ?? [];
+  const manualVisibleCalendarIds = settings?.dashboardPrefs?.visibleCalendarIds ?? [];
+  const visibleCalendarIds =
+    manualVisibleCalendarIds.length > 0
+      ? manualVisibleCalendarIds
+      : activeProfile && activeProfile.assignedCalendarIds.length > 0
+        ? activeProfile.assignedCalendarIds
+        : [];
 
   if (kioskMode && snapshot) {
     return (
@@ -517,11 +596,61 @@ export default function App() {
             </div>
             <div className="min-w-0">
               <div className="text-base font-bold tracking-tight text-white">OneHome</div>
-              <div className="truncate text-[10px] text-slate-400" title="OneHome .. just another Familiy Hub">
-                {isAdmin ? t('nav.section.admin') : '.. just another Familiy Hub'}
+              <div className="truncate text-[10px] text-slate-400" title="OneHome ... just another Family Hub">
+                {isAdmin ? t('nav.section.admin') : '... just another Family Hub'}
               </div>
             </div>
           </div>
+
+          {/* Family Profile Quick Switcher */}
+          {familyProfiles.length > 0 && (
+            <div className="mt-2 rounded-2xl border border-slate-800/80 bg-slate-900/60 p-2">
+              <div className="mb-1.5 flex items-center justify-between px-1">
+                <span className="text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
+                  {lang === 'de' ? 'Aktives Profil' : 'Active Profile'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => selectTab('family')}
+                  className="text-[10px] text-cyan-400 hover:underline"
+                >
+                  {lang === 'de' ? 'Verwalten' : 'Manage'}
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                <button
+                  type="button"
+                  onClick={() => void handleSelectActiveProfile('')}
+                  className={`rounded-lg px-2 py-1 text-[11px] font-medium transition ${
+                    !activeProfile
+                      ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-500/40'
+                      : 'bg-slate-950/70 text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  👨‍👩‍👧‍👦 {lang === 'de' ? 'Alle' : 'All'}
+                </button>
+                {familyProfiles.map((p) => {
+                  const selected = activeProfile?.id === p.id;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => void handleSelectActiveProfile(selected ? '' : p.id)}
+                      className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition ${
+                        selected
+                          ? 'bg-slate-800 text-white'
+                          : 'bg-slate-950/70 text-slate-400 hover:text-slate-200'
+                      }`}
+                      style={selected ? { boxShadow: `inset 0 0 0 1px ${p.color}` } : undefined}
+                    >
+                      <span>{p.avatar}</span>
+                      <span className="max-w-[80px] truncate">{p.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           <button
             type="button"
@@ -553,10 +682,14 @@ export default function App() {
                           : item.id === 'todos'
                             ? hub.todoLists.reduce((acc, l) => acc + l.items.filter((i) => !i.done).length, 0)
                             : item.id === 'meals'
-                              ? hub.shoppingList.filter((i) => !i.checked).length
-                              : item.id === 'automations'
-                                ? snapshot?.automations.filter((r) => r.enabled).length
-                                : undefined;
+                              ? (hub.savedRecipes?.length ?? 0) + Object.keys(hub.mealCalendar ?? {}).length
+                              : item.id === 'shopping'
+                                ? hub.shoppingList.filter((i) => !i.checked).length
+                                : item.id === 'family'
+                                  ? familyProfiles.length
+                                  : item.id === 'automations'
+                                    ? snapshot?.automations.filter((r) => r.enabled).length
+                                    : undefined;
 
               return (
                 <button
@@ -650,6 +783,23 @@ export default function App() {
               </div>
 
               <div className="flex items-center gap-2">
+                {/* Header Active Profile Indicator / Switcher */}
+                {familyProfiles.length > 0 && (
+                  <select
+                    aria-label={lang === 'de' ? 'Familienprofil wählen' : 'Select family profile'}
+                    value={activeProfileId}
+                    onChange={(e) => void handleSelectActiveProfile(e.target.value)}
+                    className="rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-2 text-xs font-medium text-slate-200 focus:border-cyan-500/60 focus:outline-none"
+                  >
+                    <option value="">👨‍👩‍👧‍👦 {lang === 'de' ? 'Alle (Familie)' : 'All (Family)'}</option>
+                    {familyProfiles.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.avatar} {p.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
                 {/* Mobile DE/EN switcher */}
                 <div className="flex rounded-xl border border-slate-800 bg-slate-900 p-0.5 text-[10px] font-bold lg:hidden">
                   <button
@@ -842,6 +992,7 @@ export default function App() {
                   <TimetablesView
                     events={snapshot.calendarEvents}
                     sources={snapshot.calendarSources}
+                    activeProfile={activeProfile}
                     onSyncCalendars={handleSyncCalendars}
                     onSaveCalendarSource={handleSaveCalendarSource}
                   />
@@ -849,6 +1000,7 @@ export default function App() {
                 {tab === 'todos' && (
                   <TodoListsView
                     todoLists={hub.todoLists}
+                    activeProfile={activeProfile}
                     onSaveTodoLists={handleSaveTodoLists}
                   />
                 )}
@@ -863,10 +1015,30 @@ export default function App() {
                   />
                 )}
                 {tab === 'meals' && (
-                  <MealsShoppingView
+                  <MealsRecipesView
                     hub={hub}
                     bring={settings?.bring}
+                    activeProfile={activeProfile}
                     onSaveHub={handleSaveHub}
+                    onOpenShoppingList={() => selectTab('shopping')}
+                  />
+                )}
+                {tab === 'shopping' && (
+                  <ShoppingListView
+                    hub={hub}
+                    bring={settings?.bring}
+                    activeProfile={activeProfile}
+                    onSaveHub={handleSaveHub}
+                  />
+                )}
+                {tab === 'family' && (
+                  <FamilyProfilesView
+                    profiles={familyProfiles}
+                    activeProfileId={activeProfileId}
+                    calendarSources={snapshot.calendarSources}
+                    todoLists={hub.todoLists}
+                    onSaveProfiles={handleSaveFamilyProfiles}
+                    onSelectActiveProfile={handleSelectActiveProfile}
                   />
                 )}
                 {tab === 'automations' && isAdmin && (

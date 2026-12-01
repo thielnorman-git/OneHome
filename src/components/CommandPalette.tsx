@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ExternalLink, LayoutDashboard, Power, Search, Server, X } from 'lucide-react';
 import type { NetworkSnapshot } from '@shared/types';
 import type { NavTab } from './OverviewView';
+import { useI18n } from '../i18n';
 
 interface CommandPaletteProps {
   open: boolean;
@@ -20,6 +21,7 @@ export function CommandPalette({
   onToggleEntity,
   onWakeOnLan,
 }: CommandPaletteProps) {
+  const { t } = useI18n();
   const [query, setQuery] = useState('');
 
   useEffect(() => {
@@ -29,13 +31,19 @@ export function CommandPalette({
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
     const tabs: Array<{ id: NavTab; label: string }> = [
-      { id: 'overview', label: 'Go to Overview Dashboard' },
-      { id: 'smarthome', label: 'Go to Smart Home' },
-      { id: 'devices', label: 'Go to Network Devices' },
-      { id: 'services', label: 'Go to Services & Dashboards' },
-      { id: 'calendars', label: 'Go to Calendars & WebUntis' },
-      { id: 'automations', label: 'Go to Smart Automations' },
-      { id: 'settings', label: 'Go to Integrations & Settings' },
+      { id: 'overview', label: t('nav.hub') },
+      { id: 'smarthome', label: t('nav.smarthome') },
+      { id: 'calendars', label: t('nav.calendars') },
+      { id: 'timetables', label: t('nav.timetables') },
+      { id: 'todos', label: t('nav.todos') },
+      { id: 'media', label: t('nav.media') },
+      { id: 'meals', label: t('nav.meals') },
+      { id: 'shopping', label: t('nav.shopping') },
+      { id: 'family', label: t('nav.family') },
+      { id: 'services', label: t('nav.services') },
+      { id: 'devices', label: t('nav.devices') },
+      { id: 'automations', label: t('nav.automations') },
+      { id: 'settings', label: t('nav.settings') },
     ];
 
     const matchedTabs = tabs.filter((t) => !q || t.label.toLowerCase().includes(q));

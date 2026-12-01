@@ -313,6 +313,7 @@ export interface DashboardPrefs {
   showOnlyPinnedServices: boolean;
   visibleCalendarIds: string[];
   language?: AppLanguage;
+  activeProfileId?: string;
   adminPin?: string;
   adminPasswordHash?: string;
   overviewOrder?: string[];
@@ -324,7 +325,28 @@ export interface DashboardPrefs {
   };
 }
 
+export type FamilyRole = 'parent' | 'child' | 'guest';
+
+export interface FamilyProfile {
+  id: string;
+  name: string;
+  avatar: string;
+  color: string;
+  role: FamilyRole;
+  permissions: {
+    canManageSmartHome: boolean;
+    canEditMeals: boolean;
+    canEditShopping: boolean;
+    canEditTodos: boolean;
+  };
+  assignedCalendarIds: string[];
+  assignedTimetableIds: string[];
+  assignedTodoListIds: string[];
+  mealWishes: string[];
+}
+
 export interface MealRecipe {
+  id?: string;
   title: string;
   ingredients: string[];
   instructions: string;
@@ -332,6 +354,8 @@ export interface MealRecipe {
   prepTime?: string;
   url?: string;
   imageUrl?: string;
+  tags?: string[];
+  createdByProfileId?: string;
 }
 
 export interface MealDayPlan {
@@ -406,15 +430,18 @@ export interface MealCalendarEntry {
   dinner: string;
   ingredients: string[];
   recipeUrl?: string;
+  requestedByProfileId?: string;
   recipes?: Partial<Record<'breakfast' | 'lunch' | 'dinner', MealRecipe>>;
 }
 
 export interface HubData {
   mealPlan: MealDayPlan[];
   mealCalendar?: Record<string, MealCalendarEntry>;
+  savedRecipes?: MealRecipe[];
   shoppingList: ShoppingItem[];
   mediaPresets: MediaPreset[];
   todoLists: TodoList[];
+  familyProfiles?: FamilyProfile[];
 }
 
 export type DebugLogLevel = 'info' | 'warn' | 'error';
