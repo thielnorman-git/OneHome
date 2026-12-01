@@ -4,6 +4,8 @@ import type {
   DiscoveredBoschController,
   DiscoveredGoogleCalendar,
   DiscoveredHueBridge,
+  FamilyProfile,
+  FamilyProfilePayload,
   HubData,
   IntegrationSettings,
   MediaLibraryResponse,
@@ -404,4 +406,48 @@ export async function syncBringItemsApi(
     body: JSON.stringify({ items, listUuid }),
   });
   return (await res.json()) as { ok: boolean; sentCount: number; error?: string };
+}
+
+// ── Family Profiles CRUD & PIN Verification ──────────────────────────────────
+
+export async function createFamilyProfileApi(
+  payload: FamilyProfilePayload
+): Promise<{ ok: boolean; profile?: FamilyProfile; profiles?: FamilyProfile[]; error?: string }> {
+  const res = await fetch('/api/profiles', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return (await res.json()) as { ok: boolean; profile?: FamilyProfile; profiles?: FamilyProfile[]; error?: string };
+}
+
+export async function updateFamilyProfileApi(
+  id: string,
+  payload: Partial<FamilyProfilePayload>
+): Promise<{ ok: boolean; profile?: FamilyProfile; profiles?: FamilyProfile[]; error?: string }> {
+  const res = await fetch(`/api/profiles/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return (await res.json()) as { ok: boolean; profile?: FamilyProfile; profiles?: FamilyProfile[]; error?: string };
+}
+
+export async function deleteFamilyProfileApi(
+  id: string
+): Promise<{ ok: boolean; profiles?: FamilyProfile[]; error?: string }> {
+  const res = await fetch(`/api/profiles/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  return (await res.json()) as { ok: boolean; profiles?: FamilyProfile[]; error?: string };
+}
+
+export async function verifyFamilyProfilePinApi(
+  id: string,
+  pin: string
+): Promise<{ ok: boolean; error?: string }> {
+  const res = await fetch(`/api/profiles/${encodeURIComponent(id)}/verify-pin`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pin }),
+  });
+  return (await res.json()) as { ok: boolean; error?: string };
 }

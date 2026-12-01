@@ -308,6 +308,8 @@ export interface KioskModuleConfig {
   colSpan: 1 | 2;
 }
 
+export type MediaBackgroundMode = 'mini_player' | 'background_only' | 'stop_on_leave';
+
 export interface DashboardPrefs {
   hiddenServiceIds: string[];
   showOnlyPinnedServices: boolean;
@@ -318,6 +320,7 @@ export interface DashboardPrefs {
   adminPasswordHash?: string;
   overviewOrder?: string[];
   kioskLayout?: KioskModuleConfig[];
+  mediaBackgroundMode?: MediaBackgroundMode;
   mediaAccounts?: {
     spotifyConnected?: boolean;
     spotifyProvider?: 'spotify' | 'google' | 'apple' | 'facebook';
@@ -325,20 +328,49 @@ export interface DashboardPrefs {
   };
 }
 
-export type FamilyRole = 'parent' | 'child' | 'guest';
+export type FamilyRole = 'admin' | 'member' | 'child';
+
+export interface FamilyPermissions {
+  canAccessAdmin: boolean;
+  canExitKiosk: boolean;
+  canManageProfiles: boolean;
+  canManageSmartHome: boolean;
+  canEditMeals: boolean;
+  canEditShopping: boolean;
+  canEditTodos: boolean;
+}
 
 export interface FamilyProfile {
   id: string;
   name: string;
-  avatar: string;
+  displayName: string;
+  avatar?: string;
+  initials?: string;
   color: string;
   role: FamilyRole;
-  permissions: {
-    canManageSmartHome: boolean;
-    canEditMeals: boolean;
-    canEditShopping: boolean;
-    canEditTodos: boolean;
-  };
+  /** Stored only server-side as SHA-256 hash; never returned to clients. */
+  pinHash?: string;
+  /** Client-facing indicator whether a 4-digit PIN is configured. */
+  hasPin?: boolean;
+  permissions: FamilyPermissions;
+  assignedCalendarIds: string[];
+  assignedTimetableIds: string[];
+  assignedTodoListIds: string[];
+  mealWishes: string[];
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface FamilyProfilePayload {
+  name: string;
+  displayName?: string;
+  avatar?: string;
+  initials?: string;
+  color: string;
+  role: FamilyRole;
+  /** Optional 4-digit PIN to set/update; pass '' to remove existing PIN, omit to keep unchanged. */
+  pin?: string;
+  permissions: FamilyPermissions;
   assignedCalendarIds: string[];
   assignedTimetableIds: string[];
   assignedTodoListIds: string[];

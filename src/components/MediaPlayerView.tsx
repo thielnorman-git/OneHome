@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import type {
   DashboardPrefs,
+  MediaBackgroundMode,
   MediaLibraryResponse,
   MediaPreset,
   MediaSearchResult,
@@ -38,11 +39,30 @@ import {
 } from '../api';
 import { useI18n } from '../i18n';
 
+export interface MediaPlaybackSnapshot {
+  sessionActive: boolean;
+  media: MediaPreset | null;
+  playingRadio: boolean;
+  muted: boolean;
+  volume: number;
+}
+
+export interface MediaControllerHandle {
+  toggleRadioPlay: () => void;
+  toggleMute: () => void;
+  setVolume: (v: number) => void;
+  stopAll: () => void;
+}
+
 interface MediaPlayerViewProps {
   presets: MediaPreset[];
   spotify?: SpotifySettings;
   youtube?: YouTubeSettings;
   mediaAccounts?: DashboardPrefs['mediaAccounts'];
+  backgroundMode?: MediaBackgroundMode;
+  isViewVisible?: boolean;
+  controllerRef?: React.MutableRefObject<MediaControllerHandle | null>;
+  onPlaybackStateChange?: (state: MediaPlaybackSnapshot) => void;
   onSavePresets: (next: MediaPreset[]) => Promise<void>;
   onUpdateMediaAccounts?: (next: NonNullable<DashboardPrefs['mediaAccounts']>) => Promise<void>;
 }
@@ -182,6 +202,10 @@ export function MediaPlayerView({
   spotify,
   youtube,
   mediaAccounts,
+  backgroundMode = 'mini_player',
+  isViewVisible = true,
+  controllerRef,
+  onPlaybackStateChange,
   onSavePresets,
   onUpdateMediaAccounts,
 }: MediaPlayerViewProps) {
@@ -192,6 +216,8 @@ export function MediaPlayerView({
     () => presets.find((p) => p.kind === 'spotify') ?? STARTER_PRESETS.spotify[0]
   );
   const [playingRadio, setPlayingRadio] = useState(false);
+  const [embedSessionActive, setEmbedSessionActive] = useState(false);
+  const [embedStopped, setEmbedStopped] = useState(false);
   const [muted, setMuted] = useState(false);
   const [volume, setVolume] = useState(0.75);
   const [playerError, setPlayerError] = useState<string | null>(null);
@@ -296,7 +322,9 @@ export function MediaPlayerView({
     setActiveTab(preset.kind);
     setActivePreset(preset);
     setPlayerError(null);
+    setEmbedStopped(false);
     if (preset.kind === 'radio') {
+      setEmbedSessionActive(false);
       setTimeout(() => {
         if (audioRef.current) {
           audioRef.current.volume = volume;
@@ -314,16 +342,23 @@ export function MediaPlayerView({
             });
         }
       }, 40);
+    } else {
+      if (audioRef.current && playingRadio) {
+        audioRef.current.pause();
+        setPlayingRadio(false);
+      }
+      setEmbedSessionActive(true);
     }
   };
 
-  const togglePlayRadio = () => {
+  const togglePlayRadio = useCallback(() => {
     if (!audioRef.current) return;
     if (playingRadio) {
       audioRef.current.pause();
       setPlayingRadio(false);
     } else {
       setPlayerError(null);
+      setEmbedSessionActive(false);
       void audioRef.current
         .play()
         .then(() => setPlayingRadio(true))
@@ -333,7 +368,67 @@ export function MediaPlayerView({
           )
         );
     }
-  };
+  }, [playingRadio, lang]);
+
+  const toggleMuteRadio = useCallback(() => {
+    setMuted((prev) => {
+      const next = !prev;
+      if (audioRef.current) audioRef.current.muted = next;
+      return next;
+    });
+  }, []);
+
+  const changeVolumeRadio = useCallback((v: number) => {
+    setVolume(v);
+    setMuted(v === 0);
+    if (audioRef.current) {
+      audioRef.current.volume = v;
+      audioRef.current.muted = v === 0;
+    }
+  }, []);
+
+  const stopAllPlayback = useCallback(() => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+    }
+    setPlayingRadio(false);
+    setEmbedSessionActive(false);
+    setEmbedStopped(true);
+  }, []);
+
+  useEffect(() => {
+    if (controllerRef) {
+      controllerRef.current = {
+        toggleRadioPlay: togglePlayRadio,
+        toggleMute: toggleMuteRadio,
+        setVolume: changeVolumeRadio,
+        stopAll: stopAllPlayback,
+      };
+    }
+  }, [controllerRef, togglePlayRadio, toggleMuteRadio, changeVolumeRadio, stopAllPlayback]);
+
+  useEffect(() => {
+    if (isViewVisible && embedStopped) {
+      setEmbedStopped(false);
+    }
+    if (!isViewVisible && backgroundMode === 'stop_on_leave') {
+      stopAllPlayback();
+    }
+  }, [isViewVisible, backgroundMode, embedStopped, stopAllPlayback]);
+
+  useEffect(() => {
+    const sessionActive =
+      activeTab === 'radio'
+        ? playingRadio
+        : Boolean(embedSessionActive && !embedStopped && currentMedia);
+    onPlaybackStateChange?.({
+      sessionActive,
+      media: currentMedia,
+      playingRadio,
+      muted,
+      volume,
+    });
+  }, [activeTab, playingRadio, embedSessionActive, embedStopped, currentMedia, muted, volume, onPlaybackStateChange]);
 
   const handleSearch = async (overrideScope?: 'all' | 'radio' | 'spotify' | 'youtube') => {
     const scopeToUse = overrideScope ?? searchScope;
@@ -852,16 +947,35 @@ export function MediaPlayerView({
           )}
 
           {activeTab === 'spotify' && (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
+            <div
+              className="space-y-3"
+              onMouseDown={() => setEmbedSessionActive(true)}
+              onFocus={() => setEmbedSessionActive(true)}
+            >
+              <div className="flex items-center justify-between gap-2">
                 <div className="truncate text-sm font-semibold text-white">
                   {currentMedia?.title ?? 'Spotify Player'}
                 </div>
-                <span className="shrink-0 rounded-lg bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-                  In-App Player
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <span className="shrink-0 rounded-lg bg-slate-800 px-2 py-0.5 text-[10px] font-medium text-slate-300">
+                    {backgroundMode === 'stop_on_leave'
+                      ? lang === 'de'
+                        ? 'Stoppt beim Verlassen'
+                        : 'Stops on leave'
+                      : backgroundMode === 'background_only'
+                        ? lang === 'de'
+                          ? 'Hintergrund (ohne Mini-Player)'
+                          : 'Background (no mini-player)'
+                        : lang === 'de'
+                          ? 'Hintergrund + Mini-Player'
+                          : 'Background + Mini-Player'}
+                  </span>
+                  <span className="shrink-0 rounded-lg bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                    In-App Player
+                  </span>
+                </div>
               </div>
-              {spotifyEmbed && (
+              {spotifyEmbed && !embedStopped && (
                 <iframe
                   key={spotifyEmbed}
                   title={currentMedia?.title ?? 'Spotify'}
@@ -877,16 +991,35 @@ export function MediaPlayerView({
           )}
 
           {activeTab === 'youtube' && (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
+            <div
+              className="space-y-3"
+              onMouseDown={() => setEmbedSessionActive(true)}
+              onFocus={() => setEmbedSessionActive(true)}
+            >
+              <div className="flex items-center justify-between gap-2">
                 <div className="truncate text-sm font-semibold text-white">
                   {currentMedia?.title ?? 'YouTube Player'}
                 </div>
-                <span className="shrink-0 rounded-lg bg-rose-500/15 px-2 py-0.5 text-[10px] font-semibold text-rose-300">
-                  In-App Player
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <span className="shrink-0 rounded-lg bg-slate-800 px-2 py-0.5 text-[10px] font-medium text-slate-300">
+                    {backgroundMode === 'stop_on_leave'
+                      ? lang === 'de'
+                        ? 'Stoppt beim Verlassen'
+                        : 'Stops on leave'
+                      : backgroundMode === 'background_only'
+                        ? lang === 'de'
+                          ? 'Hintergrund (ohne Mini-Player)'
+                          : 'Background (no mini-player)'
+                        : lang === 'de'
+                          ? 'Hintergrund + Mini-Player'
+                          : 'Background + Mini-Player'}
+                  </span>
+                  <span className="shrink-0 rounded-lg bg-rose-500/15 px-2 py-0.5 text-[10px] font-semibold text-rose-300">
+                    In-App Player
+                  </span>
+                </div>
               </div>
-              {youtubeEmbed && (
+              {youtubeEmbed && !embedStopped && (
                 <div className="aspect-video w-full overflow-hidden rounded-2xl border border-slate-800 bg-black">
                   <iframe
                     key={youtubeEmbed}

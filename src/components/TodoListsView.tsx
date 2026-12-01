@@ -177,8 +177,8 @@ export function TodoListsView({ todoLists, activeProfile, onSaveTodoLists }: Tod
         {hasProfileFilter && activeProfile && (
           <div className="flex items-center justify-between rounded-2xl border border-cyan-500/25 bg-cyan-500/5 px-3 py-2 text-[11px]">
             <span className="flex items-center gap-1.5 text-cyan-200">
-              <span>{activeProfile.avatar}</span>
-              <span>{activeProfile.name}</span>
+              <span>{activeProfile.avatar || activeProfile.initials || (activeProfile.displayName || activeProfile.name).slice(0, 2).toUpperCase()}</span>
+              <span>{activeProfile.displayName || activeProfile.name}</span>
             </span>
             <button
               type="button"

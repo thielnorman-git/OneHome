@@ -8,9 +8,10 @@
 ## Highlights & Funktionen
 
 - **Übersicht (Bento-Dashboard)**: Vollständiges Wetter & 6-Tage-Vorhersage (Open-Meteo), klickbare Raum- & Szenen-Kacheln, Multi-Kalender-Vorschau, To-Do-Übersicht, deduplizierte HTTPS-Dashboards (Port 443 vor Port 80) — per Drag & Drop / Hoch-Runter frei sortierbar.
-- **Familienprofile**:
-  - Profile anlegen, bearbeiten und löschen mit **Avatar/Emoji**, **Akzentfarbe**, **Rolle** (`Eltern`, `Kind`, `Gast`) und **Berechtigungen** (Smart Home, Essensplan, Einkaufsliste, To-Dos).
-  - Nahtlose Zuordnung von **Kalendern**, **WebUntis-Stundenplänen**, **To-Do-Listen** und **Essenswünschen** + globaler Profil-Umschalter in Sidebar und Kopfleiste.
+- **Familienverwaltung & Rollen**:
+  - Modernes Profil- & Rollen-System (**Admin / Elternteil**, **Mitglied / Jugendlicher**, **Kind / Kiosk-Nutzer**) mit Vollname, Anzeigename, Emoji oder Initialen-Badge, eigener Profilfarbe und optionalem **4-stelligem PIN-Schutz** (SHA-256 gehasht).
+  - Granulare **Berechtigungsmatrix** (Admin-Bereich, Kiosk verlassen, Profile bearbeiten, Smart Home, Essen, Einkaufsliste, To-Dos), Duplikat-Prüfung & Schutz des letzten Admin-Profils.
+  - Schneller Profil-Umschalter in **Sidebar, Header und Kiosk-Modus** (inkl. Gesamtansicht „Alle / Familie“) mit sofortiger Filterung von Kalendern, WebUntis-Stundenplänen, To-Do-Listen und Essenswünschen.
 - **Smart Home**:
   - Gruppierung nach System (**Philips Hue**, **Bosch Smart Home** über mTLS, **Home Assistant**, Shelly, Tasmota, ESPHome, Zigbee2MQTT) + dedizierte Raum- & Geräteansichten.
   - **Moderner Thermostat-Bogenregler** mit Soll-/Ist-Temperatur (`°C`), Status (`Heizen` / `Leerlauf` / `Aus`), `−`/`+`-Buttons, Modus-Leiste (`Auto` / `Heizen` / `Aus`), Boost-Zeitplan & Temperatur-Kalibrierung.
@@ -27,8 +28,10 @@
 - **Separate Einkaufsliste**:
   - Eigener Hauptmenüpunkt mit lokalisierten Kategorien, Inline-Bearbeitung, Auswahl-Checkboxen für direkten **Bring!**-Sync sowie 1-Klick-Zutatenübernahme aus dem aktuellen Essenskalender und dem Rezeptbuch.
 - **To-Do-Listen**: Mehrere Listen anlegen, abhaken, inline bearbeiten, priorisieren, Fälligkeitsdatum setzen, Profil-Zuordnung & sortieren.
-- **Media Player (Spotify, YouTube & Radio — im selben Fenster)**:
-  - **Spotify & YouTube**: Anwenderfreundliche Konto-Anmeldung über **Google**, **Apple-ID**, **Facebook** oder E-Mail ohne Developer-Keys, funktionierende Live-Suche, klickbare Quellen-Filter, persönliche Bibliothek & eingebetteter In-App-Player.
+- **Media Player (Spotify, YouTube & Radio — Hintergrundwiedergabe & Mini-Player)**:
+  - **Unterbrechungsfreie Hintergrundwiedergabe**: Aktives Audio sowie Spotify-/YouTube-Embeds bleiben im App-Layout dauerhaft gemountet — auch beim Ansichts- oder Kiosk-Wechsel.
+  - **Konfigurierbarer Mini-Player in den Settings**: Wählbar zwischen *Hintergrund + Mini-Player* (auf der vollen Media-View automatisch ausgeblendet), *Nur im Hintergrund weiterlaufen* und *Beim Tab-/View-Wechsel stoppen*.
+  - **Spotify & YouTube**: Anwenderfreundliche Konto-Anmeldung über **Google**, **Apple-ID**, **Facebook** oder E-Mail ohne Developer-Keys, Live-Suche, Quellen-Filter & In-App-Player.
   - **Internetradio**: Radio-Browser-Live-Suche & HTML5-Stream-Player.
 - **Alles im selben Fenster**: Alle Dashboards, Dienste, Spotify, YouTube und Untis öffnen direkt innerhalb der Hauptansicht.
 - **Modularer Kiosk-Modus**: Vollbild-API, Auto-Hide-Steuerung, vollständiges Wetter und konfigurierbare Module (Sichtbarkeit, Reihenfolge, 1/2-Spalten-Breite).

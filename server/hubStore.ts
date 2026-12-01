@@ -1,9 +1,122 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { HubData } from '../shared/types.js';
+import type { FamilyPermissions, FamilyProfile, FamilyRole, HubData } from '../shared/types.js';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const HUB_FILE = path.join(DATA_DIR, 'hub.json');
+
+export function deriveInitials(name: string): string {
+  const parts = name
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return 'OH';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+export function defaultPermissionsForRole(role: FamilyRole): FamilyPermissions {
+  if (role === 'admin') {
+    return {
+      canAccessAdmin: true,
+      canExitKiosk: true,
+      canManageProfiles: true,
+      canManageSmartHome: true,
+      canEditMeals: true,
+      canEditShopping: true,
+      canEditTodos: true,
+    };
+  }
+  if (role === 'member') {
+    return {
+      canAccessAdmin: false,
+      canExitKiosk: true,
+      canManageProfiles: false,
+      canManageSmartHome: true,
+      canEditMeals: true,
+      canEditShopping: true,
+      canEditTodos: true,
+    };
+  }
+  return {
+    canAccessAdmin: false,
+    canExitKiosk: false,
+    canManageProfiles: false,
+    canManageSmartHome: false,
+    canEditMeals: false,
+    canEditShopping: true,
+    canEditTodos: true,
+  };
+}
+
+export function hashProfilePin(pin: string): string {
+  return crypto.createHash('sha256').update(`onehome-profile-pin-v1:${pin}`).digest('hex');
+}
+
+export function verifyProfilePin(pin: string, pinHash?: string): boolean {
+  if (!pinHash) return true;
+  const candidate = hashProfilePin(pin);
+  try {
+    return crypto.timingSafeEqual(Buffer.from(pinHash, 'hex'), Buffer.from(candidate, 'hex'));
+  } catch {
+    return pinHash === candidate;
+  }
+}
+
+export function normalizeRole(raw: unknown): FamilyRole {
+  if (raw === 'admin' || raw === 'parent') return 'admin';
+  if (raw === 'member' || raw === 'guest') return 'member';
+  return 'child';
+}
+
+export function normalizeProfile(raw: Partial<FamilyProfile> & { role?: unknown }): FamilyProfile {
+  const role = normalizeRole(raw.role);
+  const name = String(raw.name ?? '').trim() || 'Familie';
+  const displayName = String(raw.displayName ?? '').trim() || name;
+  const defaults = defaultPermissionsForRole(role);
+  const p = (raw.permissions ?? {}) as Partial<FamilyPermissions>;
+  return {
+    id: String(raw.id || `profile-${Date.now()}`),
+    name,
+    displayName,
+    avatar: typeof raw.avatar === 'string' ? raw.avatar.trim() : '',
+    initials: String(raw.initials ?? '').trim().slice(0, 3).toUpperCase() || deriveInitials(displayName),
+    color: typeof raw.color === 'string' && raw.color.startsWith('#') ? raw.color : '#06b6d4',
+    role,
+    pinHash: typeof raw.pinHash === 'string' && raw.pinHash ? raw.pinHash : undefined,
+    permissions: {
+      canAccessAdmin: typeof p.canAccessAdmin === 'boolean' ? p.canAccessAdmin : defaults.canAccessAdmin,
+      canExitKiosk: typeof p.canExitKiosk === 'boolean' ? p.canExitKiosk : defaults.canExitKiosk,
+      canManageProfiles: typeof p.canManageProfiles === 'boolean' ? p.canManageProfiles : defaults.canManageProfiles,
+      canManageSmartHome: typeof p.canManageSmartHome === 'boolean' ? p.canManageSmartHome : defaults.canManageSmartHome,
+      canEditMeals: typeof p.canEditMeals === 'boolean' ? p.canEditMeals : defaults.canEditMeals,
+      canEditShopping: typeof p.canEditShopping === 'boolean' ? p.canEditShopping : defaults.canEditShopping,
+      canEditTodos: typeof p.canEditTodos === 'boolean' ? p.canEditTodos : defaults.canEditTodos,
+    },
+    assignedCalendarIds: Array.isArray(raw.assignedCalendarIds) ? raw.assignedCalendarIds.map(String) : [],
+    assignedTimetableIds: Array.isArray(raw.assignedTimetableIds) ? raw.assignedTimetableIds.map(String) : [],
+    assignedTodoListIds: Array.isArray(raw.assignedTodoListIds) ? raw.assignedTodoListIds.map(String) : [],
+    mealWishes: Array.isArray(raw.mealWishes) ? raw.mealWishes.map(String).filter(Boolean) : [],
+    createdAt: raw.createdAt || new Date().toISOString(),
+    updatedAt: raw.updatedAt || new Date().toISOString(),
+  };
+}
+
+export function sanitizeProfileForClient(profile: FamilyProfile): FamilyProfile {
+  const { pinHash, ...rest } = profile;
+  return {
+    ...rest,
+    hasPin: Boolean(pinHash),
+  };
+}
+
+export function sanitizeHubForClient(hub: HubData): HubData {
+  return {
+    ...hub,
+    familyProfiles: (hub.familyProfiles ?? []).map(sanitizeProfileForClient),
+  };
+}
 
 export const DEFAULT_HUB_DATA: HubData = {
   mealPlan: [
@@ -102,36 +215,34 @@ export const DEFAULT_HUB_DATA: HubData = {
     {
       id: 'profile-parents',
       name: 'Eltern',
+      displayName: 'Eltern',
       avatar: '👨‍👩‍👧‍👦',
+      initials: 'EL',
       color: '#06b6d4',
-      role: 'parent',
-      permissions: {
-        canManageSmartHome: true,
-        canEditMeals: true,
-        canEditShopping: true,
-        canEditTodos: true,
-      },
+      role: 'admin',
+      permissions: defaultPermissionsForRole('admin'),
       assignedCalendarIds: [],
       assignedTimetableIds: [],
       assignedTodoListIds: ['todo-home', 'todo-family'],
       mealWishes: ['Cremige Basilikum-Pesto-Pasta'],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
     },
     {
       id: 'profile-kids',
       name: 'Kinder',
+      displayName: 'Kinder',
       avatar: '🧒',
+      initials: 'KI',
       color: '#f59e0b',
       role: 'child',
-      permissions: {
-        canManageSmartHome: true,
-        canEditMeals: true,
-        canEditShopping: true,
-        canEditTodos: true,
-      },
+      permissions: defaultPermissionsForRole('child'),
       assignedCalendarIds: [],
       assignedTimetableIds: [],
       assignedTodoListIds: ['todo-family'],
       mealWishes: ['Pfannkuchen', 'Selbstgemachte Pizza'],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
     },
   ],
 };
@@ -141,6 +252,18 @@ export async function loadHubData(): Promise<HubData> {
     await fs.mkdir(DATA_DIR, { recursive: true });
     const raw = await fs.readFile(HUB_FILE, 'utf8');
     const parsed = JSON.parse(raw) as Partial<HubData>;
+    const normalizedProfiles =
+      Array.isArray(parsed.familyProfiles) && parsed.familyProfiles.length
+        ? parsed.familyProfiles.map((p) => normalizeProfile(p))
+        : (DEFAULT_HUB_DATA.familyProfiles ?? []).map((p) => normalizeProfile(p));
+    // Guarantee at least one admin profile exists even after migrating legacy data
+    if (normalizedProfiles.length > 0 && !normalizedProfiles.some((p) => p.role === 'admin')) {
+      normalizedProfiles[0] = {
+        ...normalizedProfiles[0],
+        role: 'admin',
+        permissions: { ...normalizedProfiles[0].permissions, ...defaultPermissionsForRole('admin') },
+      };
+    }
     return {
       mealPlan: Array.isArray(parsed.mealPlan) && parsed.mealPlan.length ? parsed.mealPlan : DEFAULT_HUB_DATA.mealPlan,
       mealCalendar:
@@ -149,9 +272,7 @@ export async function loadHubData(): Promise<HubData> {
       shoppingList: Array.isArray(parsed.shoppingList) ? parsed.shoppingList : DEFAULT_HUB_DATA.shoppingList,
       mediaPresets: Array.isArray(parsed.mediaPresets) && parsed.mediaPresets.length ? parsed.mediaPresets : DEFAULT_HUB_DATA.mediaPresets,
       todoLists: Array.isArray(parsed.todoLists) ? parsed.todoLists : DEFAULT_HUB_DATA.todoLists,
-      familyProfiles: Array.isArray(parsed.familyProfiles) && parsed.familyProfiles.length
-        ? parsed.familyProfiles
-        : DEFAULT_HUB_DATA.familyProfiles,
+      familyProfiles: normalizedProfiles,
     };
   } catch {
     return { ...structuredClone(DEFAULT_HUB_DATA), mealCalendar: {} };

@@ -67,6 +67,7 @@ export const DEFAULT_SETTINGS: IntegrationSettings = {
     adminPin: '',
     adminPasswordHash: '',
     overviewOrder: ['weather', 'rooms', 'calendars', 'dashboards', 'todos'],
+    mediaBackgroundMode: 'mini_player',
     kioskLayout: [
       { id: 'weather', visible: true, colSpan: 2 },
       { id: 'smarthome', visible: true, colSpan: 1 },

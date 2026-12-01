@@ -476,8 +476,8 @@ export function MealsRecipesView({
     return relevant.flatMap((p) =>
       (p.mealWishes ?? []).map((wish) => ({
         wish,
-        profileName: p.name,
-        avatar: p.avatar,
+        profileName: p.displayName || p.name,
+        avatar: p.avatar || p.initials || (p.displayName || p.name).slice(0, 2).toUpperCase(),
         color: p.color,
       }))
     );

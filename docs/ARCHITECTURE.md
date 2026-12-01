@@ -27,8 +27,8 @@ flowchart LR
 | `server/youtube.ts` | YouTube InnerTube Live-Suche, Account-Bibliothek & In-App Embed |
 | `server/recipesBring.ts` | Chefkoch-Suche/JSON-LD-Import (inkl. Zutaten & Kochanleitung) & Bring!-REST-API-Sync |
 | `server/weather.ts` | Open-Meteo Wetter & 6-Tage-Vorhersage inkl. Ortssuche |
-| `src/App.tsx` | Haupt-Shell, Familienprofil-Umschalter, DE/EN-Kontext, Passwort-Admin-Flow, In-App EmbeddedWebViewer |
-| `src/components/` | Modulare Ansichten (`OverviewView`, `SmartHomeView`, `ThermostatDial`, `CalendarsView`, `TimetablesView`, `MealsRecipesView`, `ShoppingListView`, `FamilyProfilesView`, `TodoListsView`, `MediaPlayerView`, `KioskView`, `SettingsView`) |
+| `src/App.tsx` | Haupt-Shell, dauerhaft gemounteter Media-Host + Mini-Player, Familienprofil-Kontext & PIN-Auth, DE/EN-Kontext, Passwort-Admin-Flow |
+| `src/components/` | Modulare Ansichten (`OverviewView`, `SmartHomeView`, `ThermostatDial`, `CalendarsView`, `TimetablesView`, `MealsRecipesView`, `ShoppingListView`, `FamilyProfilesView`, `ProfileSwitcher`, `MediaPlayerView`, `MediaMiniPlayer`, `TodoListsView`, `KioskView`, `SettingsView`) |
 
 ## 3. Persistenz & Datensicherheit
 
@@ -41,7 +41,8 @@ Alle Laufzeitdaten liegen im Verzeichnis `data/` (bzw. Docker-Volume `/app/data`
 
 - `GET /api/snapshot` & `GET /api/events` (SSE): Live-Systemzustand
 - `GET /api/admin/auth/status`, `POST /api/admin/auth/unlock`, `POST /api/admin/auth/password`: Passwortgeschützter Admin-Zugang
-- `GET/PUT /api/settings`, `GET/PUT /api/hub`: Persistente Konfiguration & Hub-Daten
+- `GET/PUT /api/settings`, `GET/PUT /api/hub`: Persistente Konfiguration (`mediaBackgroundMode`, `activeProfileId`) & Hub-Daten
+- `GET/POST /api/profiles`, `PUT/DELETE /api/profiles/:id`, `POST /api/profiles/:id/verify-pin`: Familienverwaltung mit Validierung, Duplikat-/Last-Admin-Schutz & 4-stelligem PIN-Check
 - `POST /api/smarthome/:id/action`, `POST /api/hue/scenes/:id/activate`: Smart-Home-Steuerung
 - `GET /api/media/search`, `POST /api/media/resolve`: Spotify, YouTube & Radio Suche/Resolver
 - `GET /api/spotify/library`, `POST /api/spotify/auth-url`, `GET /api/spotify/oauth/callback`: Spotify Account & Bibliothek

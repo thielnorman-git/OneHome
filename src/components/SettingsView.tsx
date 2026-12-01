@@ -3,8 +3,9 @@ import {
   CheckCircle2, Download, Network, Plus, Save,
   Settings2, Trash2, Upload, XCircle,
 } from 'lucide-react';
-import type { CalendarSource, IntegrationSettings, ServiceKind } from '@shared/types';
+import type { CalendarSource, IntegrationSettings, MediaBackgroundMode, ServiceKind } from '@shared/types';
 import { fetchSettings, listBringListsApi, searchWeatherLocationsApi, testIntegrationConnection, updateAdminPasswordApi } from '../api';
+import { useI18n } from '../i18n';
 import { HuePairingWidget } from './HuePairingWidget';
 import { HomeAssistantDialog } from './dialogs/HomeAssistantDialog';
 import { WebUntisDialog } from './dialogs/WebUntisDialog';
@@ -34,6 +35,7 @@ const HOMELAB_PRESETS: Array<{ name: string; url: string; kind: ServiceKind }> =
 ];
 
 export function SettingsView({ onSaveSettings }: SettingsViewProps) {
+  const { lang } = useI18n();
   const [form, setForm] = useState<IntegrationSettings | null>(null);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
@@ -952,6 +954,84 @@ export function SettingsView({ onSaveSettings }: SettingsViewProps) {
             ))}
           </div>
         )}
+      </section>
+
+      {/* ── 3b. Media Player & Background Playback ─────────────────────────── */}
+      <section className="np-card space-y-4 rounded-2xl p-5">
+        <div>
+          <h2 className="text-base font-semibold text-white">
+            {lang === 'de' ? 'Mediaplayer & Hintergrundwiedergabe' : 'Media Player & Background Playback'}
+          </h2>
+          <p className="text-xs text-slate-400">
+            {lang === 'de'
+              ? 'Lege fest, wie sich Radio, Spotify und YouTube verhalten, wenn du die Mediaplayer-Ansicht verlässt.'
+              : 'Choose how Radio, Spotify, and YouTube behave when you navigate away from the Media Player view.'}
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          {(
+            [
+              {
+                id: 'mini_player' as MediaBackgroundMode,
+                title: lang === 'de' ? 'Hintergrund + Mini-Player' : 'Background + Mini-Player',
+                desc:
+                  lang === 'de'
+                    ? 'Musik läuft beim Ansichts-Wechsel weiter und ein kompakter Mini-Player bleibt sichtbar.'
+                    : 'Playback continues across views with a floating Mini-Player bar (hidden on the full Media view).',
+              },
+              {
+                id: 'background_only' as MediaBackgroundMode,
+                title: lang === 'de' ? 'Nur im Hintergrund weiterlaufen' : 'Background Only (No Mini-Player)',
+                desc:
+                  lang === 'de'
+                    ? 'Audio & Embeds laufen unsichtbar im Hintergrund weiter — ohne sichtbaren Mini-Player.'
+                    : 'Audio and embeds continue seamlessly in the background without showing a Mini-Player.',
+              },
+              {
+                id: 'stop_on_leave' as MediaBackgroundMode,
+                title: lang === 'de' ? 'Beim Tab-/View-Wechsel stoppen' : 'Stop on View Switch',
+                desc:
+                  lang === 'de'
+                    ? 'Stoppt Radio und laufende Embeds sofort, sobald du zu einer anderen Ansicht wechselst.'
+                    : 'Immediately stops radio and embedded playback when leaving the Media Player view.',
+              },
+            ] as const
+          ).map((opt) => {
+            const currentMode: MediaBackgroundMode = form.dashboardPrefs?.mediaBackgroundMode ?? 'mini_player';
+            const active = currentMode === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() =>
+                  setForm({
+                    ...form,
+                    dashboardPrefs: {
+                      ...form.dashboardPrefs,
+                      mediaBackgroundMode: opt.id,
+                    },
+                  })
+                }
+                className={`flex flex-col items-start rounded-2xl border p-4 text-left transition ${
+                  active
+                    ? 'border-cyan-500/60 bg-cyan-500/10 ring-1 ring-cyan-500/30'
+                    : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
+                }`}
+              >
+                <div className="flex w-full items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-white">{opt.title}</span>
+                  <span
+                    className={`h-3.5 w-3.5 rounded-full border-2 ${
+                      active ? 'border-cyan-400 bg-cyan-400' : 'border-slate-600'
+                    }`}
+                  />
+                </div>
+                <p className="mt-1.5 text-[11px] leading-relaxed text-slate-400">{opt.desc}</p>
+              </button>
+            );
+          })}
+        </div>
       </section>
 
       {/* ── 4. Pinned Web Services & Homelab Presets ─────────────────────────── */}

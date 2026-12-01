@@ -248,8 +248,8 @@ export function TimetablesView({
                   : 'border-slate-800 bg-slate-950 text-slate-300 hover:text-white'
               }`}
             >
-              <span>{activeProfile.avatar}</span>
-              <span>{activeProfile.name}</span>
+              <span>{activeProfile.avatar || activeProfile.initials || (activeProfile.displayName || activeProfile.name).slice(0, 2).toUpperCase()}</span>
+              <span>{activeProfile.displayName || activeProfile.name}</span>
             </button>
           )}
           <button

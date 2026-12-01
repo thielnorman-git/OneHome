@@ -1,46 +1,101 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Calendar,
   Check,
   CheckSquare,
   Edit3,
   GraduationCap,
   Heart,
+  KeyRound,
+  Lock,
   Plus,
   Shield,
+  ShieldAlert,
   Trash2,
   UserCheck,
   Users,
   X,
 } from 'lucide-react';
-import type { CalendarSource, FamilyProfile, FamilyRole, TodoList } from '@shared/types';
+import type {
+  CalendarSource,
+  FamilyPermissions,
+  FamilyProfile,
+  FamilyProfilePayload,
+  FamilyRole,
+  TodoList,
+} from '@shared/types';
+import {
+  createFamilyProfileApi,
+  deleteFamilyProfileApi,
+  updateFamilyProfileApi,
+} from '../api';
+import { getProfileInitials, getRoleLabel, ProfileAvatar } from './ProfileSwitcher';
 import { useI18n } from '../i18n';
 
 interface FamilyProfilesViewProps {
   profiles: FamilyProfile[];
-  activeProfileId?: string;
+  activeProfile: FamilyProfile | null;
   calendarSources: CalendarSource[];
   todoLists: TodoList[];
-  onSaveProfiles: (next: FamilyProfile[]) => Promise<void>;
-  onSelectActiveProfile: (profileId: string | '') => Promise<void>;
+  onProfilesChanged: (next: FamilyProfile[]) => void;
+  onRequestSelectProfile: (profileId: string | '') => void;
 }
 
-const AVATARS = ['👨', '👩', '👧', '👦', '🧒', '👶', '👴', '👵', '👨‍👩‍👧‍👦', '🦊', '🐱', '⭐'];
-const COLORS = ['#06b6d4', '#10b981', '#f59e0b', '#a855f7', '#ec4899', '#3b82f6', '#ef4444'];
+const AVATAR_EMOJIS = ['', '👨', '👩', '👧', '👦', '🧒', '👶', '👴', '👵', '👨‍👩‍👧‍👦', '🦊', '🐱', '⭐'];
+const PROFILE_COLORS = ['#06b6d4', '#10b981', '#f59e0b', '#a855f7', '#ec4899', '#3b82f6', '#ef4444', '#14b8a6'];
 
-function createBlankProfile(): FamilyProfile {
-  return {
-    id: `profile-${Date.now()}`,
-    name: '',
-    avatar: '👩',
-    color: '#06b6d4',
-    role: 'parent',
-    permissions: {
+function rolePresetPermissions(role: FamilyRole): FamilyPermissions {
+  if (role === 'admin') {
+    return {
+      canAccessAdmin: true,
+      canExitKiosk: true,
+      canManageProfiles: true,
       canManageSmartHome: true,
       canEditMeals: true,
       canEditShopping: true,
       canEditTodos: true,
-    },
+    };
+  }
+  if (role === 'member') {
+    return {
+      canAccessAdmin: false,
+      canExitKiosk: true,
+      canManageProfiles: false,
+      canManageSmartHome: true,
+      canEditMeals: true,
+      canEditShopping: true,
+      canEditTodos: true,
+    };
+  }
+  return {
+    canAccessAdmin: false,
+    canExitKiosk: false,
+    canManageProfiles: false,
+    canManageSmartHome: false,
+    canEditMeals: false,
+    canEditShopping: true,
+    canEditTodos: true,
+  };
+}
+
+interface ProfileFormState extends FamilyProfilePayload {
+  id?: string;
+  hasPin?: boolean;
+  pinAction: 'keep' | 'set' | 'clear';
+}
+
+function createBlankForm(): ProfileFormState {
+  return {
+    name: '',
+    displayName: '',
+    avatar: '',
+    initials: '',
+    color: '#06b6d4',
+    role: 'member',
+    pin: '',
+    pinAction: 'keep',
+    permissions: rolePresetPermissions('member'),
     assignedCalendarIds: [],
     assignedTimetableIds: [],
     assignedTodoListIds: [],
@@ -50,500 +105,1037 @@ function createBlankProfile(): FamilyProfile {
 
 export function FamilyProfilesView({
   profiles,
-  activeProfileId,
+  activeProfile,
   calendarSources,
   todoLists,
-  onSaveProfiles,
-  onSelectActiveProfile,
+  onProfilesChanged,
+  onRequestSelectProfile,
 }: FamilyProfilesViewProps) {
-  const { lang, t } = useI18n();
-  const [editing, setEditing] = useState<FamilyProfile | null>(null);
-  const [isNew, setIsNew] = useState(false);
+  const { lang } = useI18n();
+  const [form, setForm] = useState<ProfileFormState | null>(null);
+  const [editorTab, setEditorTab] = useState<'identity' | 'permissions' | 'assignments'>('identity');
   const [wishInput, setWishInput] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState('');
+  const [bannerError, setBannerError] = useState('');
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
-  const regularCalendars = calendarSources.filter((c) => c.type !== 'webuntis');
-  const timetableSources = calendarSources.filter((c) => c.type === 'webuntis');
+  const regularCalendars = useMemo(
+    () => calendarSources.filter((c) => c.type !== 'webuntis'),
+    [calendarSources]
+  );
+  const timetableSources = useMemo(
+    () => calendarSources.filter((c) => c.type === 'webuntis'),
+    [calendarSources]
+  );
+  const adminCount = useMemo(() => profiles.filter((p) => p.role === 'admin').length, [profiles]);
+  const canManage = !activeProfile || activeProfile.permissions.canManageProfiles;
 
-  const roleLabel = (role: FamilyRole) =>
-    role === 'parent'
-      ? lang === 'de'
-        ? 'Elternteil'
-        : 'Parent'
-      : role === 'child'
-        ? lang === 'de'
-          ? 'Kind'
-          : 'Child'
-        : lang === 'de'
-          ? 'Gast'
-          : 'Guest';
+  const permissionDefs: Array<{
+    key: keyof FamilyPermissions;
+    label: string;
+    desc: string;
+    sensitive?: boolean;
+  }> = [
+    {
+      key: 'canAccessAdmin',
+      label: lang === 'de' ? 'Admin-Bereich öffnen' : 'Access Admin Area',
+      desc: lang === 'de' ? 'Einstellungen, Netzwerk, Automationen & Logs' : 'Settings, network, automations & logs',
+      sensitive: true,
+    },
+    {
+      key: 'canExitKiosk',
+      label: lang === 'de' ? 'Kiosk-Modus verlassen' : 'Exit Kiosk Mode',
+      desc: lang === 'de' ? 'Darf den Wandtablet-Kioskmodus ohne PIN beenden' : 'Can exit wall-tablet Kiosk mode without PIN',
+      sensitive: true,
+    },
+    {
+      key: 'canManageProfiles',
+      label: lang === 'de' ? 'Familienprofile bearbeiten' : 'Manage Family Profiles',
+      desc: lang === 'de' ? 'Profile anlegen, Rechte ändern oder löschen' : 'Create, edit permissions, or delete profiles',
+      sensitive: true,
+    },
+    {
+      key: 'canManageSmartHome',
+      label: lang === 'de' ? 'Smart Home steuern' : 'Control Smart Home',
+      desc: lang === 'de' ? 'Lichter, Szenen & Thermostate schalten' : 'Control lights, scenes & thermostats',
+    },
+    {
+      key: 'canEditMeals',
+      label: lang === 'de' ? 'Essensplan & Rezepte bearbeiten' : 'Edit Meals & Recipes',
+      desc: lang === 'de' ? 'Kalender-Mahlzeiten & Rezeptbuch ändern' : 'Modify meal calendar & recipe book',
+    },
+    {
+      key: 'canEditShopping',
+      label: lang === 'de' ? 'Einkaufsliste bearbeiten' : 'Edit Shopping List',
+      desc: lang === 'de' ? 'Artikel hinzufügen, abhaken & an Bring! senden' : 'Add, check items & sync to Bring!',
+    },
+    {
+      key: 'canEditTodos',
+      label: lang === 'de' ? 'To-Do-Listen bearbeiten' : 'Edit To-Do Lists',
+      desc: lang === 'de' ? 'Aufgaben erstellen, abhaken & löschen' : 'Create, complete & delete tasks',
+    },
+  ];
 
-  const startCreate = () => {
-    setEditing(createBlankProfile());
-    setIsNew(true);
+  const openCreate = () => {
+    setBannerError('');
+    setFormError('');
     setWishInput('');
+    setEditorTab('identity');
+    setForm(createBlankForm());
   };
 
-  const startEdit = (profile: FamilyProfile) => {
-    setEditing({
-      ...profile,
+  const openEdit = (profile: FamilyProfile) => {
+    setBannerError('');
+    setFormError('');
+    setWishInput('');
+    setEditorTab('identity');
+    setForm({
+      id: profile.id,
+      name: profile.name,
+      displayName: profile.displayName || profile.name,
+      avatar: profile.avatar ?? '',
+      initials: profile.initials ?? getProfileInitials(profile),
+      color: profile.color,
+      role: profile.role,
+      hasPin: Boolean(profile.hasPin),
+      pin: '',
+      pinAction: 'keep',
       permissions: { ...profile.permissions },
       assignedCalendarIds: [...profile.assignedCalendarIds],
       assignedTimetableIds: [...profile.assignedTimetableIds],
       assignedTodoListIds: [...profile.assignedTodoListIds],
       mealWishes: [...profile.mealWishes],
     });
-    setIsNew(false);
+  };
+
+  const handleRoleChange = (nextRole: FamilyRole) => {
+    if (!form) return;
+    // Prevent downgrading the last admin
+    if (form.id && form.role === 'admin' && nextRole !== 'admin' && adminCount <= 1) {
+      setFormError(
+        lang === 'de'
+          ? 'Das letzte Admin-/Eltern-Profil kann nicht herabgestuft werden.'
+          : 'Cannot downgrade the last Admin/Parent profile.'
+      );
+      return;
+    }
+    setFormError('');
+    setForm({
+      ...form,
+      role: nextRole,
+      permissions: rolePresetPermissions(nextRole),
+    });
+  };
+
+  const toggleId = (
+    field: 'assignedCalendarIds' | 'assignedTimetableIds' | 'assignedTodoListIds',
+    id: string
+  ) => {
+    if (!form) return;
+    const set = new Set(form[field]);
+    if (set.has(id)) set.delete(id);
+    else set.add(id);
+    setForm({ ...form, [field]: Array.from(set) });
+  };
+
+  const addWish = () => {
+    const trimmed = wishInput.trim();
+    if (!form || !trimmed) return;
+    if (!form.mealWishes.includes(trimmed)) {
+      setForm({ ...form, mealWishes: [...form.mealWishes, trimmed] });
+    }
     setWishInput('');
   };
 
   const handleSave = async () => {
-    if (!editing || !editing.name.trim()) return;
-    const cleaned = { ...editing, name: editing.name.trim() };
-    const next = isNew
-      ? [...profiles, cleaned]
-      : profiles.map((p) => (p.id === cleaned.id ? cleaned : p));
-    await onSaveProfiles(next);
-    setEditing(null);
-  };
+    if (!form) return;
+    const trimmedName = form.name.trim();
+    const trimmedDisplay = (form.displayName || '').trim() || trimmedName;
+    if (!trimmedName) {
+      setFormError(lang === 'de' ? 'Bitte gib einen Profilnamen ein.' : 'Please enter a profile name.');
+      setEditorTab('identity');
+      return;
+    }
 
-  const handleDelete = async (id: string) => {
-    const next = profiles.filter((p) => p.id !== id);
-    await onSaveProfiles(next);
-    if (activeProfileId === id) {
-      await onSelectActiveProfile('');
+    const dup = profiles.some(
+      (p) => p.id !== form.id && p.name.trim().toLowerCase() === trimmedName.toLowerCase()
+    );
+    if (dup) {
+      setFormError(
+        lang === 'de'
+          ? `Ein Profil mit dem Namen „${trimmedName}“ existiert bereits.`
+          : `A profile named "${trimmedName}" already exists.`
+      );
+      setEditorTab('identity');
+      return;
+    }
+
+    if (form.pinAction === 'set' && !/^\d{4}$/.test((form.pin ?? '').trim())) {
+      setFormError(
+        lang === 'de'
+          ? 'Der PIN muss genau aus 4 Ziffern (0–9) bestehen.'
+          : 'PIN must be exactly 4 digits (0–9).'
+      );
+      setEditorTab('identity');
+      return;
+    }
+
+    const payload: FamilyProfilePayload = {
+      name: trimmedName,
+      displayName: trimmedDisplay,
+      avatar: form.avatar ?? '',
+      initials: (form.initials || '').trim().slice(0, 3).toUpperCase() || undefined,
+      color: form.color,
+      role: form.role,
+      permissions: form.permissions,
+      assignedCalendarIds: form.assignedCalendarIds,
+      assignedTimetableIds: form.assignedTimetableIds,
+      assignedTodoListIds: form.assignedTodoListIds,
+      mealWishes: form.mealWishes,
+      ...(form.pinAction === 'set'
+        ? { pin: (form.pin ?? '').trim() }
+        : form.pinAction === 'clear'
+          ? { pin: '' }
+          : {}),
+    };
+
+    setSaving(true);
+    setFormError('');
+    try {
+      const res = form.id
+        ? await updateFamilyProfileApi(form.id, payload)
+        : await createFamilyProfileApi(payload);
+      if (!res.ok || !res.profiles) {
+        setFormError(res.error || (lang === 'de' ? 'Speichern fehlgeschlagen.' : 'Failed to save profile.'));
+        return;
+      }
+      onProfilesChanged(res.profiles);
+      setForm(null);
+    } finally {
+      setSaving(false);
     }
   };
 
-  const toggleInArray = (arr: string[], id: string): string[] =>
-    arr.includes(id) ? arr.filter((x) => x !== id) : [...arr, id];
+  const handleDelete = async (profile: FamilyProfile) => {
+    if (profile.role === 'admin' && adminCount <= 1) {
+      setBannerError(
+        lang === 'de'
+          ? 'Das letzte Admin-/Eltern-Profil ist geschützt und kann nicht gelöscht werden.'
+          : 'The last Admin/Parent profile is protected and cannot be deleted.'
+      );
+      return;
+    }
+    setDeletingId(profile.id);
+    setBannerError('');
+    try {
+      const res = await deleteFamilyProfileApi(profile.id);
+      if (!res.ok || !res.profiles) {
+        setBannerError(res.error || (lang === 'de' ? 'Löschen fehlgeschlagen.' : 'Delete failed.'));
+        return;
+      }
+      onProfilesChanged(res.profiles);
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const roleBadgeClass = (role: FamilyRole) =>
+    role === 'admin'
+      ? 'border-amber-500/40 bg-amber-500/15 text-amber-200'
+      : role === 'member'
+        ? 'border-cyan-500/40 bg-cyan-500/15 text-cyan-200'
+        : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200';
 
   return (
     <div className="space-y-6">
-      {/* Header Bar */}
-      <div className="np-card flex flex-wrap items-center justify-between gap-3 rounded-3xl p-5">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-cyan-500/15 text-cyan-400">
-            <Users className="h-5 w-5" />
+      {/* Header Banner */}
+      <div className="np-card flex flex-wrap items-center justify-between gap-4 rounded-3xl p-5">
+        <div className="flex items-center gap-3.5">
+          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-cyan-500/20 to-indigo-500/20 text-cyan-300 ring-1 ring-cyan-500/30">
+            <Users className="h-6 w-6" />
           </div>
           <div>
-            <h2 className="text-base font-bold text-white">{t('nav.family')}</h2>
+            <h2 className="text-lg font-bold text-white">
+              {lang === 'de' ? 'Familienverwaltung & Rollen' : 'Family Management & Roles'}
+            </h2>
             <p className="text-xs text-slate-400">
               {lang === 'de'
-                ? 'Lege Familienprofile an und verknüpfe Kalender, Stundenpläne, To-Do-Listen, Rechte und Essenswünsche.'
-                : 'Create family profiles and assign calendars, timetables, to-do lists, permissions, and meal wishes.'}
+                ? 'Profile, Rollen, 4-stelliger PIN-Schutz, Berechtigungsmatrix sowie Kalender-, Stundenplan-, To-Do- & Essens-Zuweisungen.'
+                : 'Profiles, roles, 4-digit PIN protection, permission matrix, and calendar, timetable, to-do & meal assignments.'}
             </p>
           </div>
         </div>
+
         <div className="flex flex-wrap items-center gap-2">
-          {activeProfileId && (
+          {activeProfile && (
             <button
               type="button"
-              onClick={() => void onSelectActiveProfile('')}
-              className="rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs text-slate-200 hover:bg-slate-700"
+              onClick={() => onRequestSelectProfile('')}
+              className="rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
             >
-              {lang === 'de' ? 'Familienansicht (Alle)' : 'All Family View'}
+              {lang === 'de' ? 'Gesamtansicht (Alle)' : 'Unified View (All)'}
             </button>
           )}
-          <button
-            type="button"
-            onClick={startCreate}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400"
-          >
-            <Plus className="h-3.5 w-3.5" /> {lang === 'de' ? 'Neues Profil' : 'New Profile'}
-          </button>
+          {canManage && (
+            <button
+              type="button"
+              onClick={openCreate}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-cyan-400"
+            >
+              <Plus className="h-4 w-4" />
+              <span>{lang === 'de' ? 'Neues Profil' : 'New Profile'}</span>
+            </button>
+          )}
         </div>
       </div>
 
+      {!canManage && activeProfile && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+          <span className="flex items-center gap-2">
+            <ShieldAlert className="h-4 w-4 shrink-0" />
+            <span>
+              {lang === 'de'
+                ? `Das aktive Profil „${activeProfile.displayName}“ hat keine Berechtigung zum Bearbeiten von Profilen. Wechsle zu einem Admin-/Eltern-Profil.`
+                : `Active profile "${activeProfile.displayName}" does not have permission to edit profiles. Switch to an Admin/Parent profile.`}
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              const admin = profiles.find((p) => p.role === 'admin');
+              if (admin) onRequestSelectProfile(admin.id);
+            }}
+            className="rounded-xl border border-amber-400/40 bg-amber-500/20 px-3 py-1 font-semibold text-amber-100 hover:bg-amber-500/30"
+          >
+            {lang === 'de' ? 'Zu Admin wechseln' : 'Switch to Admin'}
+          </button>
+        </div>
+      )}
+
+      {bannerError && (
+        <div className="flex items-center justify-between gap-2 rounded-2xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+          <span className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>{bannerError}</span>
+          </span>
+          <button type="button" onClick={() => setBannerError('')} className="text-rose-300 hover:text-white">
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Profile Cards Grid */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
         {profiles.map((profile) => {
-          const isActive = activeProfileId === profile.id;
+          const isActive = activeProfile?.id === profile.id;
+          const isLastAdmin = profile.role === 'admin' && adminCount <= 1;
+          const calCount = profile.assignedCalendarIds.length;
+          const ttCount = profile.assignedTimetableIds.length;
+          const todoCount = profile.assignedTodoListIds.length;
+
           return (
             <div
               key={profile.id}
               className={`np-card flex flex-col justify-between rounded-3xl p-5 transition ${
-                isActive ? 'ring-2 ring-cyan-400/70' : ''
+                isActive ? 'ring-2 ring-cyan-400/70' : 'hover:border-slate-700'
               }`}
+              style={{ borderTop: `3px solid ${profile.color}` }}
             >
-              <div>
+              <div className="space-y-4">
+                {/* Identity Row */}
                 <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <div
-                      className="flex h-12 w-12 items-center justify-center rounded-2xl text-2xl shadow-inner"
-                      style={{ backgroundColor: `${profile.color}25`, border: `1px solid ${profile.color}66` }}
-                    >
-                      {profile.avatar}
-                    </div>
-                    <div>
+                  <div className="flex min-w-0 items-center gap-3">
+                    <ProfileAvatar profile={profile} size="lg" />
+                    <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <h3 className="text-base font-bold text-white">{profile.name}</h3>
+                        <h3 className="truncate text-base font-bold text-white">
+                          {profile.displayName || profile.name}
+                        </h3>
                         {isActive && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-cyan-500/20 px-2 py-0.5 text-[10px] font-semibold text-cyan-200">
-                            <UserCheck className="h-3 w-3" /> {lang === 'de' ? 'Aktiv' : 'Active'}
+                          <span className="shrink-0 rounded-md bg-cyan-500/20 px-1.5 py-0.5 text-[10px] font-bold text-cyan-300 uppercase">
+                            {lang === 'de' ? 'Aktiv' : 'Active'}
                           </span>
                         )}
                       </div>
-                      <span className="text-xs text-slate-400">{roleLabel(profile.role)}</span>
+                      {profile.displayName && profile.displayName !== profile.name && (
+                        <div className="truncate text-[11px] text-slate-400">{profile.name}</div>
+                      )}
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-semibold ${roleBadgeClass(
+                            profile.role
+                          )}`}
+                        >
+                          {profile.role === 'admin' && <Shield className="h-2.5 w-2.5" />}
+                          {getRoleLabel(profile.role, lang)}
+                        </span>
+                        {profile.hasPin && (
+                          <span className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-300">
+                            <Lock className="h-2.5 w-2.5" /> PIN
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => startEdit(profile)}
-                      className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-cyan-300"
-                    >
-                      <Edit3 className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleDelete(profile.id)}
-                      className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/10 hover:text-rose-400"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                </div>
+
+                {/* Permission Matrix Pills */}
+                <div>
+                  <div className="mb-1.5 text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
+                    {lang === 'de' ? 'Berechtigungen' : 'Permissions'}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        ['canAccessAdmin', lang === 'de' ? 'Admin' : 'Admin'],
+                        ['canExitKiosk', lang === 'de' ? 'Kiosk verlassen' : 'Exit Kiosk'],
+                        ['canManageProfiles', lang === 'de' ? 'Profile' : 'Profiles'],
+                        ['canManageSmartHome', 'Smart Home'],
+                        ['canEditMeals', lang === 'de' ? 'Essen' : 'Meals'],
+                        ['canEditShopping', lang === 'de' ? 'Einkauf' : 'Shopping'],
+                        ['canEditTodos', 'To-Dos'],
+                      ] as Array<[keyof FamilyPermissions, string]>
+                    ).map(([key, label]) => {
+                      const allowed = profile.permissions[key];
+                      return (
+                        <span
+                          key={key}
+                          className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-medium ${
+                            allowed
+                              ? 'border border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                              : 'border border-slate-800 bg-slate-950/70 text-slate-500 line-through'
+                          }`}
+                        >
+                          {allowed && <Check className="h-2.5 w-2.5" />}
+                          {label}
+                        </span>
+                      );
+                    })}
                   </div>
                 </div>
 
                 {/* Assignments Summary */}
-                <div className="mt-4 space-y-2 text-xs text-slate-300">
-                  <div className="flex items-center justify-between rounded-xl bg-slate-950/60 px-3 py-1.5">
-                    <span className="inline-flex items-center gap-1.5 text-slate-400">
-                      <Calendar className="h-3.5 w-3.5 text-amber-400" /> {t('nav.calendars')}
-                    </span>
-                    <span className="font-mono text-white">{profile.assignedCalendarIds.length}</span>
+                <div className="grid grid-cols-3 gap-2 rounded-2xl border border-slate-800/80 bg-slate-950/60 p-2.5 text-center text-[11px]">
+                  <div>
+                    <div className="flex items-center justify-center gap-1 text-slate-400">
+                      <Calendar className="h-3 w-3 text-cyan-400" />
+                      <span className="font-mono font-bold text-white">
+                        {calCount || (lang === 'de' ? 'Alle' : 'All')}
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-slate-500">{lang === 'de' ? 'Kalender' : 'Calendars'}</div>
                   </div>
-                  <div className="flex items-center justify-between rounded-xl bg-slate-950/60 px-3 py-1.5">
-                    <span className="inline-flex items-center gap-1.5 text-slate-400">
-                      <GraduationCap className="h-3.5 w-3.5 text-amber-300" /> {t('nav.timetables')}
-                    </span>
-                    <span className="font-mono text-white">{profile.assignedTimetableIds.length}</span>
+                  <div>
+                    <div className="flex items-center justify-center gap-1 text-slate-400">
+                      <GraduationCap className="h-3 w-3 text-amber-400" />
+                      <span className="font-mono font-bold text-white">
+                        {ttCount || (lang === 'de' ? 'Alle' : 'All')}
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-slate-500">{lang === 'de' ? 'Stundenplan' : 'Timetable'}</div>
                   </div>
-                  <div className="flex items-center justify-between rounded-xl bg-slate-950/60 px-3 py-1.5">
-                    <span className="inline-flex items-center gap-1.5 text-slate-400">
-                      <CheckSquare className="h-3.5 w-3.5 text-cyan-400" /> {t('nav.todos')}
-                    </span>
-                    <span className="font-mono text-white">{profile.assignedTodoListIds.length}</span>
+                  <div>
+                    <div className="flex items-center justify-center gap-1 text-slate-400">
+                      <CheckSquare className="h-3 w-3 text-emerald-400" />
+                      <span className="font-mono font-bold text-white">
+                        {todoCount || (lang === 'de' ? 'Alle' : 'All')}
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-slate-500">To-Dos</div>
                   </div>
                 </div>
 
+                {/* Meal Wishes */}
                 {profile.mealWishes.length > 0 && (
-                  <div className="mt-3 flex flex-wrap gap-1">
-                    {profile.mealWishes.map((w) => (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Heart className="h-3 w-3 shrink-0 text-rose-400" />
+                    {profile.mealWishes.slice(0, 4).map((w) => (
                       <span
                         key={w}
-                        className="inline-flex items-center gap-1 rounded-lg bg-rose-500/10 px-2 py-0.5 text-[10px] text-rose-200"
+                        className="rounded-lg border border-rose-500/20 bg-rose-500/10 px-2 py-0.5 text-[10px] text-rose-200"
                       >
-                        <Heart className="h-2.5 w-2.5" /> {w}
+                        {w}
                       </span>
                     ))}
                   </div>
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={() => void onSelectActiveProfile(isActive ? '' : profile.id)}
-                className={`mt-4 w-full rounded-xl py-2 text-xs font-semibold transition ${
-                  isActive
-                    ? 'border border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
-                    : 'bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25'
-                }`}
-              >
-                {isActive
-                  ? lang === 'de'
-                    ? 'Profil abwählen (Alle zeigen)'
-                    : 'Deselect Profile (Show All)'
-                  : lang === 'de'
-                    ? 'Als aktives Profil aktivieren'
-                    : 'Switch to this Profile'}
-              </button>
+              {/* Card Footer Actions */}
+              <div className="mt-5 flex items-center justify-between gap-2 border-t border-slate-800/80 pt-3.5">
+                <button
+                  type="button"
+                  onClick={() => onRequestSelectProfile(isActive ? '' : profile.id)}
+                  className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition ${
+                    isActive
+                      ? 'border border-cyan-500/40 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25'
+                      : 'bg-slate-800 text-white hover:bg-slate-700'
+                  }`}
+                >
+                  <UserCheck className="h-3.5 w-3.5" />
+                  <span>
+                    {isActive
+                      ? lang === 'de'
+                        ? 'Deaktivieren'
+                        : 'Deactivate'
+                      : lang === 'de'
+                        ? 'Aktivieren'
+                        : 'Activate'}
+                  </span>
+                </button>
+
+                {canManage && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => openEdit(profile)}
+                      title={lang === 'de' ? 'Profil bearbeiten' : 'Edit profile'}
+                      className="rounded-xl border border-slate-700 bg-slate-900 p-2 text-slate-300 hover:border-cyan-500/40 hover:text-cyan-300"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isLastAdmin || deletingId === profile.id}
+                      onClick={() => void handleDelete(profile)}
+                      title={
+                        isLastAdmin
+                          ? lang === 'de'
+                            ? 'Letztes Admin-Profil kann nicht gelöscht werden'
+                            : 'Cannot delete the last Admin profile'
+                          : lang === 'de'
+                            ? 'Profil löschen'
+                            : 'Delete profile'
+                      }
+                      className="rounded-xl border border-slate-700 bg-slate-900 p-2 text-slate-400 hover:border-rose-500/40 hover:text-rose-400 disabled:cursor-not-allowed disabled:opacity-35"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           );
         })}
       </div>
 
       {/* Create / Edit Profile Modal */}
-      {editing && (
+      {form && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
-          onClick={() => setEditing(null)}
+          onClick={() => setForm(null)}
         >
           <div
-            className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-slate-700 bg-slate-900 p-6 shadow-2xl"
+            className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-slate-700 bg-slate-900 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="mb-4 flex items-center justify-between">
-              <h3 className="text-base font-bold text-white">
-                {isNew
-                  ? lang === 'de'
-                    ? 'Neues Familienprofil anlegen'
-                    : 'Create Family Profile'
-                  : lang === 'de'
-                    ? 'Familienprofil bearbeiten'
-                    : 'Edit Family Profile'}
-              </h3>
-              <button type="button" onClick={() => setEditing(null)} className="text-slate-400 hover:text-white">
+            {/* Modal Header */}
+            <div className="flex items-center justify-between border-b border-slate-800 px-6 py-4">
+              <div className="flex items-center gap-3">
+                <ProfileAvatar
+                  profile={{
+                    name: form.name || 'Profil',
+                    displayName: form.displayName || form.name || 'Profil',
+                    avatar: form.avatar,
+                    initials: form.initials,
+                    color: form.color,
+                    hasPin: form.pinAction === 'set' || (form.pinAction === 'keep' && form.hasPin),
+                  }}
+                  size="md"
+                />
+                <div>
+                  <h3 className="text-base font-bold text-white">
+                    {form.id
+                      ? lang === 'de'
+                        ? 'Familienprofil bearbeiten'
+                        : 'Edit Family Profile'
+                      : lang === 'de'
+                        ? 'Neues Familienprofil anlegen'
+                        : 'Create Family Profile'}
+                  </h3>
+                  <p className="text-[11px] text-slate-400">{getRoleLabel(form.role, lang)}</p>
+                </div>
+              </div>
+              <button type="button" onClick={() => setForm(null)} className="rounded-xl p-1.5 text-slate-400 hover:text-white">
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="space-y-4">
-              {/* Name & Role */}
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-slate-400 uppercase">Name</label>
-                  <input
-                    type="text"
-                    value={editing.name}
-                    onChange={(e) => setEditing({ ...editing, name: e.target.value })}
-                    placeholder={lang === 'de' ? 'z. B. Mama, Papa, Mia…' : 'e.g. Mom, Dad, Mia…'}
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-slate-400 uppercase">
-                    {lang === 'de' ? 'Rolle' : 'Role'}
-                  </label>
-                  <select
-                    value={editing.role}
-                    onChange={(e) => setEditing({ ...editing, role: e.target.value as FamilyRole })}
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
-                  >
-                    <option value="parent">{roleLabel('parent')}</option>
-                    <option value="child">{roleLabel('child')}</option>
-                    <option value="guest">{roleLabel('guest')}</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Avatar & Color */}
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-slate-400 uppercase">Avatar</label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {AVATARS.map((av) => (
-                      <button
-                        key={av}
-                        type="button"
-                        onClick={() => setEditing({ ...editing, avatar: av })}
-                        className={`flex h-9 w-9 items-center justify-center rounded-xl border text-lg ${
-                          editing.avatar === av
-                            ? 'border-cyan-400 bg-cyan-500/20'
-                            : 'border-slate-800 bg-slate-950 hover:border-slate-700'
-                        }`}
-                      >
-                        {av}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-slate-400 uppercase">
-                    {lang === 'de' ? 'Farbe' : 'Color'}
-                  </label>
-                  <div className="flex flex-wrap gap-2">
-                    {COLORS.map((c) => (
-                      <button
-                        key={c}
-                        type="button"
-                        onClick={() => setEditing({ ...editing, color: c })}
-                        className={`flex h-8 w-8 items-center justify-center rounded-full border-2 ${
-                          editing.color === c ? 'border-white' : 'border-transparent'
-                        }`}
-                        style={{ backgroundColor: c }}
-                      >
-                        {editing.color === c && <Check className="h-4 w-4 text-slate-950" />}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* Permissions */}
-              <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-3.5">
-                <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold text-amber-300 uppercase">
-                  <Shield className="h-3.5 w-3.5" />
-                  <span>{lang === 'de' ? 'Berechtigungen' : 'Permissions'}</span>
-                </div>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  {(
-                    [
-                      { key: 'canManageSmartHome', label: lang === 'de' ? 'Smart Home steuern' : 'Control Smart Home' },
-                      { key: 'canEditMeals', label: lang === 'de' ? 'Essen & Rezepte bearbeiten' : 'Edit Meals & Recipes' },
-                      { key: 'canEditShopping', label: lang === 'de' ? 'Einkaufsliste bearbeiten' : 'Edit Shopping List' },
-                      { key: 'canEditTodos', label: lang === 'de' ? 'To-Do-Listen bearbeiten' : 'Edit To-Do Lists' },
-                    ] as const
-                  ).map(({ key, label }) => (
-                    <label key={key} className="flex cursor-pointer items-center gap-2 text-xs text-slate-200">
-                      <input
-                        type="checkbox"
-                        checked={editing.permissions[key]}
-                        onChange={(e) =>
-                          setEditing({
-                            ...editing,
-                            permissions: { ...editing.permissions, [key]: e.target.checked },
-                          })
-                        }
-                        className="accent-cyan-400"
-                      />
-                      <span>{label}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-
-              {/* Assign Calendars, Timetables & To-Do Lists */}
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-3">
-                  <div className="mb-2 text-[11px] font-semibold text-cyan-300 uppercase">{t('nav.calendars')}</div>
-                  {regularCalendars.length === 0 ? (
-                    <p className="text-[11px] text-slate-500">—</p>
-                  ) : (
-                    <div className="space-y-1.5">
-                      {regularCalendars.map((c) => (
-                        <label key={c.id} className="flex cursor-pointer items-center gap-2 text-xs text-slate-200">
-                          <input
-                            type="checkbox"
-                            checked={editing.assignedCalendarIds.includes(c.id)}
-                            onChange={() =>
-                              setEditing({
-                                ...editing,
-                                assignedCalendarIds: toggleInArray(editing.assignedCalendarIds, c.id),
-                              })
-                            }
-                            className="accent-cyan-400"
-                          />
-                          <span className="truncate">{c.name}</span>
-                        </label>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-3">
-                  <div className="mb-2 text-[11px] font-semibold text-amber-300 uppercase">{t('nav.timetables')}</div>
-                  {timetableSources.length === 0 ? (
-                    <p className="text-[11px] text-slate-500">—</p>
-                  ) : (
-                    <div className="space-y-1.5">
-                      {timetableSources.map((c) => (
-                        <label key={c.id} className="flex cursor-pointer items-center gap-2 text-xs text-slate-200">
-                          <input
-                            type="checkbox"
-                            checked={editing.assignedTimetableIds.includes(c.id)}
-                            onChange={() =>
-                              setEditing({
-                                ...editing,
-                                assignedTimetableIds: toggleInArray(editing.assignedTimetableIds, c.id),
-                              })
-                            }
-                            className="accent-amber-400"
-                          />
-                          <span className="truncate">{c.name}</span>
-                        </label>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-3">
-                  <div className="mb-2 text-[11px] font-semibold text-emerald-300 uppercase">{t('nav.todos')}</div>
-                  {todoLists.length === 0 ? (
-                    <p className="text-[11px] text-slate-500">—</p>
-                  ) : (
-                    <div className="space-y-1.5">
-                      {todoLists.map((l) => (
-                        <label key={l.id} className="flex cursor-pointer items-center gap-2 text-xs text-slate-200">
-                          <input
-                            type="checkbox"
-                            checked={editing.assignedTodoListIds.includes(l.id)}
-                            onChange={() =>
-                              setEditing({
-                                ...editing,
-                                assignedTodoListIds: toggleInArray(editing.assignedTodoListIds, l.id),
-                              })
-                            }
-                            className="accent-emerald-400"
-                          />
-                          <span className="truncate">{l.name}</span>
-                        </label>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Meal Wishes */}
-              <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-3.5">
-                <div className="mb-2 text-[11px] font-semibold text-rose-300 uppercase">
-                  {lang === 'de' ? 'Essenswünsche' : 'Meal Wishes'}
-                </div>
-                <div className="mb-2 flex gap-2">
-                  <input
-                    type="text"
-                    value={wishInput}
-                    onChange={(e) => setWishInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && wishInput.trim()) {
-                        setEditing({
-                          ...editing,
-                          mealWishes: Array.from(new Set([...editing.mealWishes, wishInput.trim()])),
-                        });
-                        setWishInput('');
-                      }
-                    }}
-                    placeholder={lang === 'de' ? 'Wunschgericht hinzufügen…' : 'Add favorite dish…'}
-                    className="flex-1 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!wishInput.trim()) return;
-                      setEditing({
-                        ...editing,
-                        mealWishes: Array.from(new Set([...editing.mealWishes, wishInput.trim()])),
-                      });
-                      setWishInput('');
-                    }}
-                    className="rounded-xl bg-rose-500/20 px-3 py-1.5 text-xs font-semibold text-rose-200 hover:bg-rose-500/30"
-                  >
-                    + {t('action.add')}
-                  </button>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {editing.mealWishes.map((w) => (
-                    <span key={w} className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2 py-0.5 text-xs text-slate-200">
-                      {w}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setEditing({ ...editing, mealWishes: editing.mealWishes.filter((x) => x !== w) })
-                        }
-                        className="text-slate-400 hover:text-rose-400"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              </div>
+            {/* Modal Sub-Tabs */}
+            <div className="flex gap-1 border-b border-slate-800 bg-slate-950/60 px-6 py-2.5 text-xs">
+              {(
+                [
+                  ['identity', lang === 'de' ? '1. Profil, Rolle & PIN' : '1. Identity, Role & PIN'],
+                  ['permissions', lang === 'de' ? '2. Berechtigungsmatrix' : '2. Permissions'],
+                  ['assignments', lang === 'de' ? '3. Zuweisungen & Wünsche' : '3. Assignments & Wishes'],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setEditorTab(id)}
+                  className={`rounded-xl px-3 py-1.5 font-semibold transition ${
+                    editorTab === id
+                      ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-500/40'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
 
-            <div className="mt-5 flex justify-end gap-2">
+            {/* Modal Body */}
+            <div className="flex-1 space-y-5 overflow-y-auto p-6">
+              {formError && (
+                <div className="flex items-center gap-2 rounded-2xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  <span>{formError}</span>
+                </div>
+              )}
+
+              {editorTab === 'identity' && (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-400 uppercase">
+                        {lang === 'de' ? 'Vollname *' : 'Full Name *'}
+                      </label>
+                      <input
+                        type="text"
+                        autoFocus
+                        value={form.name}
+                        onChange={(e) => setForm({ ...form, name: e.target.value })}
+                        placeholder={lang === 'de' ? 'z. B. Norman Thiel' : 'e.g. Alex Miller'}
+                        className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-cyan-500/60 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-400 uppercase">
+                        {lang === 'de' ? 'Anzeigename (Header/Kiosk)' : 'Display Name (Header/Kiosk)'}
+                      </label>
+                      <input
+                        type="text"
+                        value={form.displayName ?? ''}
+                        onChange={(e) => setForm({ ...form, displayName: e.target.value })}
+                        placeholder={lang === 'de' ? 'z. B. Papa' : 'e.g. Dad'}
+                        className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-cyan-500/60 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Role Selector */}
+                  <div>
+                    <label className="mb-1.5 block text-[11px] font-semibold text-slate-400 uppercase">
+                      {lang === 'de' ? 'Rolle (setzt Standard-Berechtigungen)' : 'Role (applies default permissions)'}
+                    </label>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      {(
+                        [
+                          {
+                            id: 'admin' as FamilyRole,
+                            title: lang === 'de' ? 'Admin / Elternteil' : 'Admin / Parent',
+                            sub: lang === 'de' ? 'Vollzugriff & Verwaltung' : 'Full access & management',
+                          },
+                          {
+                            id: 'member' as FamilyRole,
+                            title: lang === 'de' ? 'Mitglied / Jugendlicher' : 'Member / Teen',
+                            sub: lang === 'de' ? 'Alltag ohne Admin-Rechte' : 'Daily use, no admin',
+                          },
+                          {
+                            id: 'child' as FamilyRole,
+                            title: lang === 'de' ? 'Kind / Kiosk-Nutzer' : 'Child / Kiosk User',
+                            sub: lang === 'de' ? 'Geschützter Kiosk-Modus' : 'Kiosk-safe profile',
+                          },
+                        ] as const
+                      ).map((r) => (
+                        <button
+                          key={r.id}
+                          type="button"
+                          onClick={() => handleRoleChange(r.id)}
+                          className={`rounded-2xl border p-3 text-left transition ${
+                            form.role === r.id
+                              ? 'border-cyan-500/60 bg-cyan-500/10 text-white'
+                              : 'border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700'
+                          }`}
+                        >
+                          <div className="text-xs font-bold">{r.title}</div>
+                          <div className="mt-0.5 text-[10px] text-slate-400">{r.sub}</div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Avatar / Initials & Color */}
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1.5 block text-[11px] font-semibold text-slate-400 uppercase">
+                        {lang === 'de' ? 'Avatar (Emoji oder Initialen)' : 'Avatar (Emoji or Initials)'}
+                      </label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {AVATAR_EMOJIS.map((em) => (
+                          <button
+                            key={em || 'initials'}
+                            type="button"
+                            onClick={() => setForm({ ...form, avatar: em })}
+                            className={`flex h-9 w-9 items-center justify-center rounded-xl border text-sm transition ${
+                              (form.avatar ?? '') === em
+                                ? 'border-cyan-400 bg-cyan-500/20 text-white'
+                                : 'border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-700'
+                            }`}
+                            title={em ? em : lang === 'de' ? 'Initialen verwenden' : 'Use initials'}
+                          >
+                            {em || <span className="text-[10px] font-bold">AB</span>}
+                          </button>
+                        ))}
+                      </div>
+                      {!form.avatar && (
+                        <input
+                          type="text"
+                          maxLength={3}
+                          value={form.initials ?? ''}
+                          onChange={(e) => setForm({ ...form, initials: e.target.value.toUpperCase() })}
+                          placeholder={lang === 'de' ? 'Initialen (auto)' : 'Initials (auto)'}
+                          className="mt-2 w-32 rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white uppercase"
+                        />
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="mb-1.5 block text-[11px] font-semibold text-slate-400 uppercase">
+                        {lang === 'de' ? 'Eigene Profilfarbe' : 'Profile Accent Color'}
+                      </label>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {PROFILE_COLORS.map((c) => (
+                          <button
+                            key={c}
+                            type="button"
+                            onClick={() => setForm({ ...form, color: c })}
+                            className={`h-8 w-8 rounded-full border-2 transition ${
+                              form.color === c ? 'scale-110 border-white' : 'border-transparent'
+                            }`}
+                            style={{ backgroundColor: c }}
+                          />
+                        ))}
+                        <input
+                          type="color"
+                          value={form.color}
+                          onChange={(e) => setForm({ ...form, color: e.target.value })}
+                          className="h-8 w-8 cursor-pointer rounded-lg border border-slate-700 bg-transparent"
+                          title={lang === 'de' ? 'Eigene Farbe wählen' : 'Custom color'}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Optional 4-Digit PIN Protection */}
+                  <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <KeyRound className="h-4 w-4 text-amber-400" />
+                        <div>
+                          <div className="text-xs font-semibold text-white">
+                            {lang === 'de' ? 'Optionaler 4-stelliger PIN-Schutz' : 'Optional 4-Digit PIN Protection'}
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            {lang === 'de'
+                              ? 'Empfohlen für Admin-/Eltern-Profile beim Profilwechsel oder Kiosk-Exit.'
+                              : 'Recommended for Admin/Parent profiles when switching profiles or exiting Kiosk.'}
+                          </div>
+                        </div>
+                      </div>
+                      {form.hasPin && form.pinAction === 'keep' && (
+                        <span className="rounded-lg bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                          {lang === 'de' ? 'PIN aktiv' : 'PIN active'}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                      {form.hasPin && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setForm({ ...form, pinAction: 'keep', pin: '' })}
+                            className={`rounded-xl border px-3 py-1.5 text-xs ${
+                              form.pinAction === 'keep'
+                                ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                                : 'border-slate-800 text-slate-400'
+                            }`}
+                          >
+                            {lang === 'de' ? 'Aktuellen PIN behalten' : 'Keep current PIN'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setForm({ ...form, pinAction: 'clear', pin: '' })}
+                            className={`rounded-xl border px-3 py-1.5 text-xs ${
+                              form.pinAction === 'clear'
+                                ? 'border-rose-500/50 bg-rose-500/15 text-rose-200'
+                                : 'border-slate-800 text-slate-400'
+                            }`}
+                          >
+                            {lang === 'de' ? 'PIN entfernen' : 'Remove PIN'}
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setForm({ ...form, pinAction: 'set', pin: '' })}
+                        className={`rounded-xl border px-3 py-1.5 text-xs ${
+                          form.pinAction === 'set'
+                            ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                            : 'border-slate-800 text-slate-300 hover:border-slate-700'
+                        }`}
+                      >
+                        {form.hasPin
+                          ? lang === 'de'
+                            ? 'Neuen PIN setzen'
+                            : 'Change PIN'
+                          : lang === 'de'
+                            ? '4-stelligen PIN festlegen'
+                            : 'Set 4-digit PIN'}
+                      </button>
+
+                      {form.pinAction === 'set' && (
+                        <input
+                          type="password"
+                          inputMode="numeric"
+                          maxLength={4}
+                          value={form.pin ?? ''}
+                          onChange={(e) =>
+                            setForm({ ...form, pin: e.target.value.replace(/\D/g, '').slice(0, 4) })
+                          }
+                          placeholder="••••"
+                          className="w-28 rounded-xl border border-amber-500/40 bg-slate-900 px-3 py-1.5 text-center font-mono text-sm tracking-[0.35em] text-white focus:outline-none"
+                        />
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {editorTab === 'permissions' && (
+                <div className="space-y-2.5">
+                  {permissionDefs.map((perm) => {
+                    const enabled = form.permissions[perm.key];
+                    return (
+                      <button
+                        key={perm.key}
+                        type="button"
+                        onClick={() =>
+                          setForm({
+                            ...form,
+                            permissions: { ...form.permissions, [perm.key]: !enabled },
+                          })
+                        }
+                        className={`flex w-full items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-left transition ${
+                          enabled
+                            ? 'border-emerald-500/40 bg-emerald-500/10'
+                            : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                            <span>{perm.label}</span>
+                            {perm.sensitive && (
+                              <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold text-amber-300 uppercase">
+                                {lang === 'de' ? 'Sicherheitsrelevant' : 'Sensitive'}
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-slate-400">{perm.desc}</div>
+                        </div>
+                        <span
+                          className={`flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition ${
+                            enabled ? 'bg-emerald-500 justify-end' : 'bg-slate-700 justify-start'
+                          }`}
+                        >
+                          <span className="h-5 w-5 rounded-full bg-white shadow" />
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {editorTab === 'assignments' && (
+                <div className="space-y-5">
+                  {/* Calendars */}
+                  <div>
+                    <label className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold text-slate-400 uppercase">
+                      <Calendar className="h-3.5 w-3.5 text-cyan-400" />
+                      <span>
+                        {lang === 'de'
+                          ? 'Zugeordnete Kalender (leer = alle anzeigen)'
+                          : 'Assigned Calendars (empty = show all)'}
+                      </span>
+                    </label>
+                    {regularCalendars.length === 0 ? (
+                      <p className="text-xs text-slate-500">
+                        {lang === 'de' ? 'Noch keine Kalender eingerichtet.' : 'No calendars configured yet.'}
+                      </p>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        {regularCalendars.map((c) => {
+                          const on = form.assignedCalendarIds.includes(c.id);
+                          return (
+                            <button
+                              key={c.id}
+                              type="button"
+                              onClick={() => toggleId('assignedCalendarIds', c.id)}
+                              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                                on
+                                  ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                                  : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
+                              }`}
+                            >
+                              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: c.color }} />
+                              <span>{c.name}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* WebUntis Timetables */}
+                  <div>
+                    <label className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold text-slate-400 uppercase">
+                      <GraduationCap className="h-3.5 w-3.5 text-amber-400" />
+                      <span>
+                        {lang === 'de'
+                          ? 'Zugeordnete WebUntis-Stundenpläne'
+                          : 'Assigned WebUntis Timetables'}
+                      </span>
+                    </label>
+                    {timetableSources.length === 0 ? (
+                      <p className="text-xs text-slate-500">
+                        {lang === 'de' ? 'Noch keine WebUntis-Stundenpläne eingerichtet.' : 'No WebUntis timetables configured.'}
+                      </p>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        {timetableSources.map((s) => {
+                          const on = form.assignedTimetableIds.includes(s.id);
+                          return (
+                            <button
+                              key={s.id}
+                              type="button"
+                              onClick={() => toggleId('assignedTimetableIds', s.id)}
+                              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                                on
+                                  ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                                  : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
+                              }`}
+                            >
+                              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: s.color }} />
+                              <span>{s.name}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* To-Do Lists */}
+                  <div>
+                    <label className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold text-slate-400 uppercase">
+                      <CheckSquare className="h-3.5 w-3.5 text-emerald-400" />
+                      <span>{lang === 'de' ? 'Zugeordnete To-Do-Listen' : 'Assigned To-Do Lists'}</span>
+                    </label>
+                    <div className="flex flex-wrap gap-2">
+                      {todoLists.map((l) => {
+                        const on = form.assignedTodoListIds.includes(l.id);
+                        return (
+                          <button
+                            key={l.id}
+                            type="button"
+                            onClick={() => toggleId('assignedTodoListIds', l.id)}
+                            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                              on
+                                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
+                                : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
+                            }`}
+                          >
+                            <span className="h-2 w-2 rounded-full" style={{ backgroundColor: l.color }} />
+                            <span>{l.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Meal Wishes */}
+                  <div>
+                    <label className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold text-slate-400 uppercase">
+                      <Heart className="h-3.5 w-3.5 text-rose-400" />
+                      <span>{lang === 'de' ? 'Essenswünsche / Lieblingsgerichte' : 'Meal Wishes / Favorites'}</span>
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={wishInput}
+                        onChange={(e) => setWishInput(e.target.value)}
+                        onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), addWish())}
+                        placeholder={lang === 'de' ? 'z. B. Lasagne, Pfannkuchen…' : 'e.g. Lasagna, Pancakes…'}
+                        className="flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={addWish}
+                        className="rounded-xl bg-rose-500/20 px-3 py-2 text-xs font-semibold text-rose-200 hover:bg-rose-500/30"
+                      >
+                        <Plus className="h-4 w-4" />
+                      </button>
+                    </div>
+                    {form.mealWishes.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {form.mealWishes.map((w) => (
+                          <span
+                            key={w}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/25 bg-rose-500/10 px-2.5 py-1 text-xs text-rose-200"
+                          >
+                            <span>{w}</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setForm({ ...form, mealWishes: form.mealWishes.filter((x) => x !== w) })
+                              }
+                              className="text-rose-300 hover:text-white"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Modal Footer */}
+            <div className="flex items-center justify-end gap-2 border-t border-slate-800 px-6 py-4">
               <button
                 type="button"
-                onClick={() => setEditing(null)}
-                className="rounded-xl border border-slate-700 px-4 py-2 text-xs text-slate-300"
+                onClick={() => setForm(null)}
+                className="rounded-xl border border-slate-700 px-4 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800"
               >
-                {t('action.cancel')}
+                {lang === 'de' ? 'Abbrechen' : 'Cancel'}
               </button>
               <button
                 type="button"
+                disabled={saving}
                 onClick={() => void handleSave()}
-                disabled={!editing.name.trim()}
-                className="rounded-xl bg-cyan-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-40"
+                className="rounded-xl bg-cyan-500 px-5 py-2 text-xs font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-50"
               >
-                {t('action.save')}
+                {saving
+                  ? lang === 'de'
+                    ? 'Speichern…'
+                    : 'Saving…'
+                  : lang === 'de'
+                    ? 'Profil speichern'
+                    : 'Save Profile'}
               </button>
             </div>
           </div>

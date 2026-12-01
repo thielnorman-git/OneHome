@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -66,10 +66,16 @@ import { CalendarsView } from './components/CalendarsView';
 import { TimetablesView } from './components/TimetablesView';
 import { TodoListsView } from './components/TodoListsView';
 import { EmbeddedWebViewer } from './components/EmbeddedWebViewer';
-import { MediaPlayerView } from './components/MediaPlayerView';
+import {
+  MediaPlayerView,
+  type MediaControllerHandle,
+  type MediaPlaybackSnapshot,
+} from './components/MediaPlayerView';
+import { MediaMiniPlayer } from './components/MediaMiniPlayer';
 import { MealsRecipesView } from './components/MealsRecipesView';
 import { ShoppingListView } from './components/ShoppingListView';
 import { FamilyProfilesView } from './components/FamilyProfilesView';
+import { PinPadModal, ProfileSwitcher } from './components/ProfileSwitcher';
 import { AutomationsView } from './components/AutomationsView';
 import { AdminLogsView } from './components/AdminLogsView';
 import { SettingsView } from './components/SettingsView';
@@ -135,6 +141,25 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [kioskMode, setKioskMode] = useState(false);
+
+  // Persistent background media state (mounted once so Radio/Spotify/YouTube never drop on tab switch)
+  const [mediaMounted, setMediaMounted] = useState(false);
+  const mediaControllerRef = useRef<MediaControllerHandle | null>(null);
+  const [mediaPlayback, setMediaPlayback] = useState<MediaPlaybackSnapshot>({
+    sessionActive: false,
+    media: null,
+    playingRadio: false,
+    muted: false,
+    volume: 0.75,
+  });
+
+  // Active profile local cache for instant session hydration + PIN verification modal
+  const [cachedProfileId, setCachedProfileId] = useState<string>(() => localStorage.getItem('oh-active-profile') ?? '');
+  const [pendingPinPrompt, setPendingPinPrompt] = useState<{
+    profile: FamilyProfile;
+    reason?: string;
+    onVerified: () => void;
+  } | null>(null);
 
   const t = useCallback((key: TranslationKey, fallback?: string) => translate(lang, key, fallback), [lang]);
 
@@ -227,6 +252,14 @@ export default function App() {
   const visibleNavItems = NAV_ITEMS.filter((n) => isAdmin || !n.adminOnly);
 
   const openAdminAuthModal = async (targetTab?: NavTab) => {
+    if (activeProfile && !activeProfile.permissions.canAccessAdmin) {
+      showToast(
+        lang === 'de'
+          ? `Profil „${activeProfile.displayName || activeProfile.name}“ hat keinen Zugriff auf den Admin-Bereich.`
+          : `Profile "${activeProfile.displayName || activeProfile.name}" cannot access the Admin area.`
+      );
+      return;
+    }
     const status = await fetchAdminAuthStatusApi().catch(() => ({ configured: adminPwdConfigured }));
     setAdminPwdConfigured(status.configured);
     setPendingAdminTab(targetTab ?? null);
@@ -487,6 +520,7 @@ export default function App() {
 
   const selectTab = (next: NavTab) => {
     setEmbeddedTarget(null);
+    if (next === 'media') setMediaMounted(true);
     setTab(next);
   };
 
@@ -516,17 +550,27 @@ export default function App() {
     setHub(updated);
   };
 
-  const handleSaveFamilyProfiles = async (familyProfiles: FamilyProfile[]) => {
-    await handleSaveHub({ familyProfiles });
-    if (
-      settings?.dashboardPrefs?.activeProfileId &&
-      !familyProfiles.some((p) => p.id === settings.dashboardPrefs?.activeProfileId)
-    ) {
-      await handleSelectActiveProfile('');
+  const handleProfilesChanged = (familyProfiles: FamilyProfile[]) => {
+    setHub((prev) => ({ ...prev, familyProfiles }));
+    if (activeProfileId && !familyProfiles.some((p) => p.id === activeProfileId)) {
+      void handleSelectActiveProfile('');
     }
   };
 
   const handleSelectActiveProfile = async (profileId: string | '') => {
+    setCachedProfileId(profileId);
+    if (profileId) localStorage.setItem('oh-active-profile', profileId);
+    else localStorage.removeItem('oh-active-profile');
+
+    // If switching to a profile without admin rights while admin mode is active, lock admin mode cleanly
+    const targetProf = familyProfiles.find((p) => p.id === profileId);
+    if (targetProf && !targetProf.permissions.canAccessAdmin && isAdmin) {
+      setIsAdmin(false);
+      if (NAV_ITEMS.find((n) => n.id === tab)?.adminOnly) {
+        setTab('overview');
+      }
+    }
+
     const current = settings ?? (await fetchSettings());
     const saved = await saveSettings({
       ...current,
@@ -540,8 +584,79 @@ export default function App() {
   };
 
   const familyProfiles = hub.familyProfiles ?? [];
-  const activeProfileId = settings?.dashboardPrefs?.activeProfileId ?? '';
+  const activeProfileId = settings?.dashboardPrefs?.activeProfileId ?? cachedProfileId;
   const activeProfile = familyProfiles.find((p) => p.id === activeProfileId) ?? null;
+
+  const requestSelectProfile = (profileId: string | '') => {
+    if (!profileId) {
+      // In Kiosk mode under a child profile that cannot exit Kiosk, require an admin PIN if one is configured
+      if (kioskMode && activeProfile && !activeProfile.permissions.canExitKiosk) {
+        const pinAdmin = familyProfiles.find((p) => p.role === 'admin' && p.hasPin);
+        if (pinAdmin) {
+          setPendingPinPrompt({
+            profile: pinAdmin,
+            reason:
+              lang === 'de'
+                ? 'Admin-PIN zum Wechseln auf Gesamtansicht'
+                : 'Admin PIN required for Unified View',
+            onVerified: () => {
+              setPendingPinPrompt(null);
+              void handleSelectActiveProfile('');
+            },
+          });
+          return;
+        }
+      }
+      void handleSelectActiveProfile('');
+      return;
+    }
+
+    const target = familyProfiles.find((p) => p.id === profileId);
+    if (!target) return;
+
+    if (target.hasPin && target.id !== activeProfile?.id) {
+      setPendingPinPrompt({
+        profile: target,
+        reason: lang === 'de' ? '4-stelligen Profil-PIN eingeben' : 'Enter 4-digit profile PIN',
+        onVerified: () => {
+          setPendingPinPrompt(null);
+          void handleSelectActiveProfile(target.id);
+        },
+      });
+      return;
+    }
+    void handleSelectActiveProfile(target.id);
+  };
+
+  const handleRequestExitKiosk = () => {
+    if (activeProfile && !activeProfile.permissions.canExitKiosk) {
+      const pinAdmin = familyProfiles.find((p) => p.role === 'admin' && p.hasPin);
+      if (pinAdmin) {
+        setPendingPinPrompt({
+          profile: pinAdmin,
+          reason:
+            lang === 'de'
+              ? 'Admin-PIN zum Verlassen des Kiosk-Modus'
+              : 'Admin PIN required to exit Kiosk mode',
+          onVerified: () => {
+            setPendingPinPrompt(null);
+            if (document.fullscreenElement) void document.exitFullscreen?.().catch(() => {});
+            setKioskMode(false);
+            void handleSelectActiveProfile(pinAdmin.id);
+          },
+        });
+        return;
+      }
+      showToast(
+        lang === 'de'
+          ? `Profil „${activeProfile.displayName}“ darf den Kiosk-Modus nicht verlassen. Wechsle zu einem Admin-Profil.`
+          : `Profile "${activeProfile.displayName}" cannot exit Kiosk mode. Switch to an Admin profile.`
+      );
+      return;
+    }
+    if (document.fullscreenElement) void document.exitFullscreen?.().catch(() => {});
+    setKioskMode(false);
+  };
 
   const hiddenServiceIds = settings?.dashboardPrefs?.hiddenServiceIds ?? [];
   const manualVisibleCalendarIds = settings?.dashboardPrefs?.visibleCalendarIds ?? [];
@@ -551,43 +666,41 @@ export default function App() {
       : activeProfile && activeProfile.assignedCalendarIds.length > 0
         ? activeProfile.assignedCalendarIds
         : [];
+  const mediaBackgroundMode = settings?.dashboardPrefs?.mediaBackgroundMode ?? 'mini_player';
 
-  if (kioskMode && snapshot) {
-    return (
-      <I18nContext.Provider value={i18nValue}>
+  const activeNav = NAV_ITEMS.find((n) => n.id === tab);
+  const activeTitle = activeNav ? t(activeNav.labelKey) : t('nav.hub');
+  const isMediaViewVisible = !kioskMode && !embeddedTarget && tab === 'media';
+  const showMiniPlayer =
+    mediaBackgroundMode === 'mini_player' && mediaPlayback.sessionActive && !isMediaViewVisible;
+
+  return (
+    <I18nContext.Provider value={i18nValue}>
+      {kioskMode && snapshot && (
         <KioskView
           snapshot={snapshot}
           weather={weather}
           todoLists={hub.todoLists}
+          profiles={familyProfiles}
+          activeProfile={activeProfile}
           hiddenServiceIds={hiddenServiceIds}
           visibleCalendarIds={visibleCalendarIds}
           kioskLayout={settings?.dashboardPrefs?.kioskLayout}
+          onRequestSelectProfile={requestSelectProfile}
           onUpdateKioskLayout={handleUpdateKioskLayout}
           onToggleCalendarVisibility={(id) => void handleToggleCalendarVisibility(id)}
-          onExitKiosk={() => setKioskMode(false)}
+          onExitKiosk={handleRequestExitKiosk}
           onToggleEntity={handleToggleEntity}
         />
-        <CommandPalette
-          open={paletteOpen}
-          snapshot={snapshot}
-          onClose={() => setPaletteOpen(false)}
-          onNavigate={(nextTab) => {
-            setKioskMode(false);
-            setTab(nextTab);
-          }}
-          onToggleEntity={handleToggleEntity}
-          onWakeOnLan={handleWakeOnLan}
-        />
-      </I18nContext.Provider>
-    );
-  }
+      )}
 
-  const activeNav = NAV_ITEMS.find((n) => n.id === tab);
-  const activeTitle = activeNav ? t(activeNav.labelKey) : t('nav.hub');
-
-  return (
-    <I18nContext.Provider value={i18nValue}>
-      <div className="flex min-h-screen bg-slate-950 text-slate-100">
+      <div
+        className={
+          kioskMode && snapshot
+            ? 'pointer-events-none fixed top-0 -left-[9999px] h-[540px] w-[960px] overflow-hidden opacity-0'
+            : 'flex min-h-screen bg-slate-950 text-slate-100'
+        }
+      >
         {/* Sidebar */}
         <aside className="hidden w-64 shrink-0 flex-col border-r border-slate-800/80 bg-slate-950/90 p-4 lg:flex">
           <div className="flex items-center gap-3 px-2 py-3">
@@ -604,52 +717,13 @@ export default function App() {
 
           {/* Family Profile Quick Switcher */}
           {familyProfiles.length > 0 && (
-            <div className="mt-2 rounded-2xl border border-slate-800/80 bg-slate-900/60 p-2">
-              <div className="mb-1.5 flex items-center justify-between px-1">
-                <span className="text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
-                  {lang === 'de' ? 'Aktives Profil' : 'Active Profile'}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => selectTab('family')}
-                  className="text-[10px] text-cyan-400 hover:underline"
-                >
-                  {lang === 'de' ? 'Verwalten' : 'Manage'}
-                </button>
-              </div>
-              <div className="flex flex-wrap gap-1">
-                <button
-                  type="button"
-                  onClick={() => void handleSelectActiveProfile('')}
-                  className={`rounded-lg px-2 py-1 text-[11px] font-medium transition ${
-                    !activeProfile
-                      ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-500/40'
-                      : 'bg-slate-950/70 text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  👨‍👩‍👧‍👦 {lang === 'de' ? 'Alle' : 'All'}
-                </button>
-                {familyProfiles.map((p) => {
-                  const selected = activeProfile?.id === p.id;
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => void handleSelectActiveProfile(selected ? '' : p.id)}
-                      className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition ${
-                        selected
-                          ? 'bg-slate-800 text-white'
-                          : 'bg-slate-950/70 text-slate-400 hover:text-slate-200'
-                      }`}
-                      style={selected ? { boxShadow: `inset 0 0 0 1px ${p.color}` } : undefined}
-                    >
-                      <span>{p.avatar}</span>
-                      <span className="max-w-[80px] truncate">{p.name}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+            <ProfileSwitcher
+              profiles={familyProfiles}
+              activeProfile={activeProfile}
+              variant="sidebar"
+              onRequestSelectProfile={requestSelectProfile}
+              onOpenManage={() => selectTab('family')}
+            />
           )}
 
           <button
@@ -783,21 +857,15 @@ export default function App() {
               </div>
 
               <div className="flex items-center gap-2">
-                {/* Header Active Profile Indicator / Switcher */}
+                {/* Header Active Profile Switcher */}
                 {familyProfiles.length > 0 && (
-                  <select
-                    aria-label={lang === 'de' ? 'Familienprofil wählen' : 'Select family profile'}
-                    value={activeProfileId}
-                    onChange={(e) => void handleSelectActiveProfile(e.target.value)}
-                    className="rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-2 text-xs font-medium text-slate-200 focus:border-cyan-500/60 focus:outline-none"
-                  >
-                    <option value="">👨‍👩‍👧‍👦 {lang === 'de' ? 'Alle (Familie)' : 'All (Family)'}</option>
-                    {familyProfiles.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.avatar} {p.name}
-                      </option>
-                    ))}
-                  </select>
+                  <ProfileSwitcher
+                    profiles={familyProfiles}
+                    activeProfile={activeProfile}
+                    variant="header"
+                    onRequestSelectProfile={requestSelectProfile}
+                    onOpenManage={() => selectTab('family')}
+                  />
                 )}
 
                 {/* Mobile DE/EN switcher */}
@@ -912,6 +980,29 @@ export default function App() {
           )}
 
           <main className="flex-1 p-4 sm:p-6">
+            {/* Persistent MediaPlayerView: stays mounted across view, dashboard & Kiosk switches so Radio/Spotify/YouTube never drop */}
+            {(mediaMounted || tab === 'media') && (
+              <div
+                className={
+                  isMediaViewVisible
+                    ? 'block'
+                    : 'pointer-events-none fixed top-0 -left-[9999px] h-[540px] w-[860px] overflow-hidden opacity-0'
+                }
+              >
+                <MediaPlayerView
+                  presets={hub.mediaPresets}
+                  spotify={settings?.spotify}
+                  youtube={settings?.youtube}
+                  mediaAccounts={settings?.dashboardPrefs?.mediaAccounts}
+                  backgroundMode={mediaBackgroundMode}
+                  isViewVisible={isMediaViewVisible}
+                  controllerRef={mediaControllerRef}
+                  onPlaybackStateChange={setMediaPlayback}
+                  onSavePresets={(mediaPresets) => handleSaveHub({ mediaPresets })}
+                  onUpdateMediaAccounts={handleUpdateMediaAccounts}
+                />
+              </div>
+            )}
             {embeddedTarget ? (
               <EmbeddedWebViewer
                 url={embeddedTarget.url}
@@ -929,10 +1020,12 @@ export default function App() {
                     snapshot={snapshot}
                     weather={weather}
                     todoLists={hub.todoLists}
+                    activeProfile={activeProfile}
                     hiddenServiceIds={hiddenServiceIds}
                     visibleCalendarIds={visibleCalendarIds}
                     overviewOrder={settings?.dashboardPrefs?.overviewOrder}
                     isAdmin={isAdmin}
+                    onClearActiveProfile={() => requestSelectProfile('')}
                     onRefreshWeather={() => void fetchWeatherApi(true).then(setWeather)}
                     onToggleCalendarVisibility={(id) => void handleToggleCalendarVisibility(id)}
                     onUpdateOverviewOrder={handleUpdateOverviewOrder}
@@ -1004,16 +1097,6 @@ export default function App() {
                     onSaveTodoLists={handleSaveTodoLists}
                   />
                 )}
-                {tab === 'media' && (
-                  <MediaPlayerView
-                    presets={hub.mediaPresets}
-                    spotify={settings?.spotify}
-                    youtube={settings?.youtube}
-                    mediaAccounts={settings?.dashboardPrefs?.mediaAccounts}
-                    onSavePresets={(mediaPresets) => handleSaveHub({ mediaPresets })}
-                    onUpdateMediaAccounts={handleUpdateMediaAccounts}
-                  />
-                )}
                 {tab === 'meals' && (
                   <MealsRecipesView
                     hub={hub}
@@ -1034,11 +1117,11 @@ export default function App() {
                 {tab === 'family' && (
                   <FamilyProfilesView
                     profiles={familyProfiles}
-                    activeProfileId={activeProfileId}
+                    activeProfile={activeProfile}
                     calendarSources={snapshot.calendarSources}
                     todoLists={hub.todoLists}
-                    onSaveProfiles={handleSaveFamilyProfiles}
-                    onSelectActiveProfile={handleSelectActiveProfile}
+                    onProfilesChanged={handleProfilesChanged}
+                    onRequestSelectProfile={requestSelectProfile}
                   />
                 )}
                 {tab === 'automations' && isAdmin && (
@@ -1153,13 +1236,39 @@ export default function App() {
             if (target?.adminOnly && !isAdmin) {
               void openAdminAuthModal(nextTab);
             } else {
-              setTab(nextTab);
+              if (kioskMode) setKioskMode(false);
+              selectTab(nextTab);
             }
           }}
           onToggleEntity={handleToggleEntity}
           onWakeOnLan={handleWakeOnLan}
         />
       </div>
+
+      {/* Persistent Floating Mini-Player (hidden on full MediaPlayerView, configurable in Settings) */}
+      {showMiniPlayer && (
+        <MediaMiniPlayer
+          state={mediaPlayback}
+          onToggleRadioPlay={() => mediaControllerRef.current?.toggleRadioPlay()}
+          onToggleMute={() => mediaControllerRef.current?.toggleMute()}
+          onChangeVolume={(v) => mediaControllerRef.current?.setVolume(v)}
+          onStop={() => mediaControllerRef.current?.stopAll()}
+          onOpenMediaView={() => {
+            if (kioskMode) setKioskMode(false);
+            selectTab('media');
+          }}
+        />
+      )}
+
+      {/* 4-Digit Profile PIN Verification Modal (works across Main Shell & Kiosk Mode) */}
+      {pendingPinPrompt && (
+        <PinPadModal
+          profile={pendingPinPrompt.profile}
+          reason={pendingPinPrompt.reason}
+          onSuccess={pendingPinPrompt.onVerified}
+          onCancel={() => setPendingPinPrompt(null)}
+        />
+      )}
     </I18nContext.Provider>
   );
 }

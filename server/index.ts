@@ -4,6 +4,8 @@ import path from 'node:path';
 import express, { type Response } from 'express';
 import type {
   AutomationLogEntry,
+  FamilyProfile,
+  FamilyProfilePayload,
   HubData,
   IntegrationSettings,
   NetworkDevice,
@@ -15,7 +17,16 @@ import type {
   WebService,
 } from '../shared/types.js';
 import { loadSettings, saveSettings } from './configStore.js';
-import { loadHubData, saveHubData } from './hubStore.js';
+import {
+  deriveInitials,
+  hashProfilePin,
+  loadHubData,
+  normalizeProfile,
+  sanitizeHubForClient,
+  sanitizeProfileForClient,
+  saveHubData,
+  verifyProfilePin,
+} from './hubStore.js';
 import { clearLogs, getLogs, logEvent } from './logger.js';
 import { fetchWeatherForecast, searchWeatherLocations } from './weather.js';
 import {
@@ -746,11 +757,30 @@ app.get('/api/weather/search', async (req, res) => {
 });
 
 app.get('/api/hub', (_req, res) => {
-  res.json(currentHubData);
+  res.json(sanitizeHubForClient(currentHubData));
 });
 
 app.put('/api/hub', async (req, res) => {
   const body = req.body as Partial<HubData>;
+  let nextProfiles = currentHubData.familyProfiles ?? [];
+  if (Array.isArray(body.familyProfiles)) {
+    const existingById = new Map((currentHubData.familyProfiles ?? []).map((p) => [p.id, p]));
+    const candidate = body.familyProfiles.map((p) => {
+      const prev = existingById.get(p.id);
+      return normalizeProfile({
+        ...p,
+        pinHash: prev?.pinHash,
+        createdAt: prev?.createdAt ?? p.createdAt,
+        updatedAt: new Date().toISOString(),
+      });
+    });
+    if (!candidate.some((p) => p.role === 'admin')) {
+      res.status(400).json({ ok: false, error: 'At least one Admin/Parent profile must remain.' });
+      return;
+    }
+    nextProfiles = candidate;
+  }
+
   currentHubData = await saveHubData({
     mealPlan: Array.isArray(body.mealPlan) ? body.mealPlan : currentHubData.mealPlan,
     mealCalendar:
@@ -761,11 +791,197 @@ app.put('/api/hub', async (req, res) => {
     shoppingList: Array.isArray(body.shoppingList) ? body.shoppingList : currentHubData.shoppingList,
     mediaPresets: Array.isArray(body.mediaPresets) ? body.mediaPresets : currentHubData.mediaPresets,
     todoLists: Array.isArray(body.todoLists) ? body.todoLists : currentHubData.todoLists,
-    familyProfiles: Array.isArray(body.familyProfiles)
-      ? body.familyProfiles
-      : currentHubData.familyProfiles ?? [],
+    familyProfiles: nextProfiles,
   });
-  res.json({ ok: true, hub: currentHubData });
+  res.json({ ok: true, hub: sanitizeHubForClient(currentHubData) });
+});
+
+// ── Family Profiles CRUD & 4-Digit PIN Auth ──────────────────────────────────
+app.get('/api/profiles', (_req, res) => {
+  res.json({
+    ok: true,
+    profiles: (currentHubData.familyProfiles ?? []).map(sanitizeProfileForClient),
+  });
+});
+
+app.post('/api/profiles', async (req, res) => {
+  const payload = (req.body ?? {}) as Partial<FamilyProfilePayload>;
+  const name = String(payload.name ?? '').trim();
+  const displayName = String(payload.displayName ?? '').trim() || name;
+  if (!name) {
+    res.status(400).json({ ok: false, error: 'Profile name is required.' });
+    return;
+  }
+  const existing = currentHubData.familyProfiles ?? [];
+  const normName = name.toLowerCase();
+  if (existing.some((p) => p.name.trim().toLowerCase() === normName)) {
+    res.status(409).json({ ok: false, error: `A profile named "${name}" already exists.` });
+    return;
+  }
+
+  let pinHash: string | undefined;
+  if (typeof payload.pin === 'string' && payload.pin.trim() !== '') {
+    if (!/^\d{4}$/.test(payload.pin.trim())) {
+      res.status(400).json({ ok: false, error: 'PIN must be exactly 4 digits (0-9).' });
+      return;
+    }
+    pinHash = hashProfilePin(payload.pin.trim());
+  }
+
+  const created: FamilyProfile = normalizeProfile({
+    id: `profile-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    name,
+    displayName,
+    avatar: payload.avatar ?? '',
+    initials: payload.initials || deriveInitials(displayName),
+    color: payload.color || '#06b6d4',
+    role: payload.role ?? 'member',
+    pinHash,
+    permissions: payload.permissions,
+    assignedCalendarIds: payload.assignedCalendarIds ?? [],
+    assignedTimetableIds: payload.assignedTimetableIds ?? [],
+    assignedTodoListIds: payload.assignedTodoListIds ?? [],
+    mealWishes: payload.mealWishes ?? [],
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  });
+
+  currentHubData = await saveHubData({
+    ...currentHubData,
+    familyProfiles: [...existing, created],
+  });
+  logEvent('info', 'profiles', `Created family profile "${created.displayName}" (${created.role})`);
+  res.status(201).json({
+    ok: true,
+    profile: sanitizeProfileForClient(created),
+    profiles: (currentHubData.familyProfiles ?? []).map(sanitizeProfileForClient),
+  });
+});
+
+app.put('/api/profiles/:id', async (req, res) => {
+  const { id } = req.params;
+  const payload = (req.body ?? {}) as Partial<FamilyProfilePayload>;
+  const existing = currentHubData.familyProfiles ?? [];
+  const target = existing.find((p) => p.id === id);
+  if (!target) {
+    res.status(404).json({ ok: false, error: 'Profile not found.' });
+    return;
+  }
+
+  const name = String(payload.name ?? target.name).trim();
+  const displayName = String(payload.displayName ?? target.displayName).trim() || name;
+  if (!name) {
+    res.status(400).json({ ok: false, error: 'Profile name is required.' });
+    return;
+  }
+  const normName = name.toLowerCase();
+  if (existing.some((p) => p.id !== id && p.name.trim().toLowerCase() === normName)) {
+    res.status(409).json({ ok: false, error: `A profile named "${name}" already exists.` });
+    return;
+  }
+
+  const nextRole = payload.role ?? target.role;
+  const adminCountAfter = existing.filter((p) => (p.id === id ? nextRole === 'admin' : p.role === 'admin')).length;
+  if (adminCountAfter < 1) {
+    res.status(400).json({ ok: false, error: 'Cannot downgrade the last Admin/Parent profile.' });
+    return;
+  }
+
+  let nextPinHash = target.pinHash;
+  if (payload.pin !== undefined) {
+    const trimmedPin = String(payload.pin).trim();
+    if (trimmedPin === '') {
+      nextPinHash = undefined;
+    } else if (!/^\d{4}$/.test(trimmedPin)) {
+      res.status(400).json({ ok: false, error: 'PIN must be exactly 4 digits (0-9).' });
+      return;
+    } else {
+      nextPinHash = hashProfilePin(trimmedPin);
+    }
+  }
+
+  const updated = normalizeProfile({
+    ...target,
+    name,
+    displayName,
+    avatar: payload.avatar !== undefined ? payload.avatar : target.avatar,
+    initials: payload.initials !== undefined ? payload.initials : deriveInitials(displayName),
+    color: payload.color ?? target.color,
+    role: nextRole,
+    pinHash: nextPinHash,
+    permissions: payload.permissions ?? target.permissions,
+    assignedCalendarIds: payload.assignedCalendarIds ?? target.assignedCalendarIds,
+    assignedTimetableIds: payload.assignedTimetableIds ?? target.assignedTimetableIds,
+    assignedTodoListIds: payload.assignedTodoListIds ?? target.assignedTodoListIds,
+    mealWishes: payload.mealWishes ?? target.mealWishes,
+    createdAt: target.createdAt,
+    updatedAt: new Date().toISOString(),
+  });
+
+  currentHubData = await saveHubData({
+    ...currentHubData,
+    familyProfiles: existing.map((p) => (p.id === id ? updated : p)),
+  });
+  logEvent('info', 'profiles', `Updated family profile "${updated.displayName}" (${updated.role})`);
+  res.json({
+    ok: true,
+    profile: sanitizeProfileForClient(updated),
+    profiles: (currentHubData.familyProfiles ?? []).map(sanitizeProfileForClient),
+  });
+});
+
+app.delete('/api/profiles/:id', async (req, res) => {
+  const { id } = req.params;
+  const existing = currentHubData.familyProfiles ?? [];
+  const target = existing.find((p) => p.id === id);
+  if (!target) {
+    res.status(404).json({ ok: false, error: 'Profile not found.' });
+    return;
+  }
+  const remaining = existing.filter((p) => p.id !== id);
+  if (!remaining.some((p) => p.role === 'admin')) {
+    res.status(400).json({ ok: false, error: 'Cannot delete the last Admin/Parent profile.' });
+    return;
+  }
+
+  currentHubData = await saveHubData({
+    ...currentHubData,
+    familyProfiles: remaining,
+  });
+  if (currentSettings.dashboardPrefs?.activeProfileId === id) {
+    currentSettings = await saveSettings({
+      ...currentSettings,
+      dashboardPrefs: {
+        ...currentSettings.dashboardPrefs,
+        activeProfileId: undefined,
+      },
+    });
+  }
+  logEvent('info', 'profiles', `Deleted family profile "${target.displayName}"`);
+  res.json({
+    ok: true,
+    profiles: (currentHubData.familyProfiles ?? []).map(sanitizeProfileForClient),
+  });
+});
+
+app.post('/api/profiles/:id/verify-pin', (req, res) => {
+  const { id } = req.params;
+  const { pin } = (req.body ?? {}) as { pin?: string };
+  const target = (currentHubData.familyProfiles ?? []).find((p) => p.id === id);
+  if (!target) {
+    res.status(404).json({ ok: false, error: 'Profile not found.' });
+    return;
+  }
+  if (!target.pinHash) {
+    res.json({ ok: true });
+    return;
+  }
+  const valid = verifyProfilePin(String(pin ?? '').trim(), target.pinHash);
+  if (!valid) {
+    res.status(401).json({ ok: false, error: 'Invalid 4-digit PIN.' });
+    return;
+  }
+  res.json({ ok: true });
 });
 
 // ── Chefkoch & Bring! Shopping Sync ──────────────────────────────────────────

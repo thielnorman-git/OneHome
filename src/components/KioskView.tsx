@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import type {
   CalendarEvent,
+  FamilyProfile,
   KioskModuleConfig,
   KioskModuleId,
   NetworkSnapshot,
@@ -29,6 +30,7 @@ import type {
 import { WeatherWidget } from './WeatherWidget';
 import { EventDetailModal } from './calendar/EventDetailModal';
 import { EmbeddedWebViewer } from './EmbeddedWebViewer';
+import { ProfileSwitcher } from './ProfileSwitcher';
 import { useI18n } from '../i18n';
 
 const DEFAULT_KIOSK_LAYOUT: KioskModuleConfig[] = [
@@ -44,9 +46,12 @@ interface KioskViewProps {
   snapshot: NetworkSnapshot;
   weather: WeatherForecastData | null;
   todoLists: TodoList[];
+  profiles: FamilyProfile[];
+  activeProfile: FamilyProfile | null;
   hiddenServiceIds: string[];
   visibleCalendarIds: string[];
   kioskLayout?: KioskModuleConfig[];
+  onRequestSelectProfile: (profileId: string | '') => void;
   onUpdateKioskLayout?: (next: KioskModuleConfig[]) => Promise<void>;
   onToggleCalendarVisibility: (id: string) => void;
   onExitKiosk: () => void;
@@ -57,9 +62,12 @@ export function KioskView({
   snapshot,
   weather,
   todoLists,
+  profiles,
+  activeProfile,
   hiddenServiceIds,
   visibleCalendarIds,
   kioskLayout,
+  onRequestSelectProfile,
   onUpdateKioskLayout,
   onToggleCalendarVisibility,
   onExitKiosk,
@@ -133,6 +141,10 @@ export function KioskView({
   };
 
   const handleExit = () => {
+    if (activeProfile && !activeProfile.permissions.canExitKiosk) {
+      onExitKiosk();
+      return;
+    }
     if (document.fullscreenElement) {
       void document.exitFullscreen?.().catch(() => {});
     }
@@ -170,11 +182,26 @@ export function KioskView({
     })
     .slice(0, 6);
 
+  const assignedUntisSet =
+    activeProfile && activeProfile.assignedTimetableIds.length > 0
+      ? new Set(activeProfile.assignedTimetableIds)
+      : null;
   const upcomingUntis = snapshot.calendarEvents
-    .filter((ev) => ev.sourceType === 'webuntis' && new Date(ev.end).getTime() >= Date.now())
+    .filter((ev) => {
+      if (ev.sourceType !== 'webuntis') return false;
+      if (assignedUntisSet && !assignedUntisSet.has(ev.sourceId)) return false;
+      return new Date(ev.end).getTime() >= Date.now();
+    })
     .slice(0, 6);
 
-  const openTodos = todoLists
+  const assignedTodoSet =
+    activeProfile && activeProfile.assignedTodoListIds.length > 0
+      ? new Set(activeProfile.assignedTodoListIds)
+      : null;
+  const filteredTodoLists = assignedTodoSet
+    ? todoLists.filter((l) => assignedTodoSet.has(l.id))
+    : todoLists;
+  const openTodos = (filteredTodoLists.length > 0 ? filteredTodoLists : todoLists)
     .flatMap((l) => l.items.filter((i) => !i.done).map((it) => ({ ...it, listName: l.name, color: l.color })))
     .slice(0, 8);
 
@@ -212,6 +239,14 @@ export function KioskView({
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          {profiles.length > 0 && (
+            <ProfileSwitcher
+              profiles={profiles}
+              activeProfile={activeProfile}
+              variant="kiosk"
+              onRequestSelectProfile={onRequestSelectProfile}
+            />
+          )}
           <div className="flex items-center gap-2 rounded-2xl border border-slate-800 bg-slate-900/80 px-3.5 py-2 text-xs tabular-nums">
             <Wifi className="h-4 w-4 text-cyan-400" />
             <span>

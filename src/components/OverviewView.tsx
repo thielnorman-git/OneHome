@@ -18,10 +18,11 @@ import {
   Sparkles,
   Wifi,
 } from 'lucide-react';
-import type { CalendarEvent, NetworkSnapshot, TodoList, WeatherForecastData } from '@shared/types';
+import type { CalendarEvent, FamilyProfile, NetworkSnapshot, TodoList, WeatherForecastData } from '@shared/types';
 import { WeatherWidget } from './WeatherWidget';
 import { EventDetailModal } from './calendar/EventDetailModal';
 import type { SmartHomeDrillView } from './SmartHomeView';
+import { getRoleLabel, ProfileAvatar } from './ProfileSwitcher';
 import { useI18n } from '../i18n';
 
 export type NavTab =
@@ -46,10 +47,12 @@ interface OverviewViewProps {
   snapshot: NetworkSnapshot;
   weather: WeatherForecastData | null;
   todoLists: TodoList[];
+  activeProfile?: FamilyProfile | null;
   hiddenServiceIds: string[];
   visibleCalendarIds: string[];
   overviewOrder?: string[];
   isAdmin: boolean;
+  onClearActiveProfile?: () => void;
   onRefreshWeather: () => void;
   onToggleCalendarVisibility: (sourceId: string) => void;
   onUpdateOverviewOrder?: (next: string[]) => Promise<void>;
@@ -74,10 +77,12 @@ export function OverviewView({
   snapshot,
   weather,
   todoLists,
+  activeProfile,
   hiddenServiceIds,
   visibleCalendarIds,
   overviewOrder,
   isAdmin,
+  onClearActiveProfile,
   onRefreshWeather,
   onToggleCalendarVisibility,
   onUpdateOverviewOrder,
@@ -137,17 +142,21 @@ export function OverviewView({
     })
     .slice(0, 6);
 
-  const openTodos = useMemo(
-    () =>
-      todoLists
-        .flatMap((list) =>
-          list.items
-            .filter((i) => !i.done)
-            .map((item) => ({ ...item, listName: list.name, listColor: list.color }))
-        )
-        .slice(0, 6),
-    [todoLists]
-  );
+  const openTodos = useMemo(() => {
+    const assignedTodoIds = activeProfile?.assignedTodoListIds ?? [];
+    const filteredLists =
+      assignedTodoIds.length > 0
+        ? todoLists.filter((l) => assignedTodoIds.includes(l.id))
+        : todoLists;
+    const listsToUse = filteredLists.length > 0 ? filteredLists : todoLists;
+    return listsToUse
+      .flatMap((list) =>
+        list.items
+          .filter((i) => !i.done)
+          .map((item) => ({ ...item, listName: list.name, listColor: list.color }))
+      )
+      .slice(0, 6);
+  }, [todoLists, activeProfile]);
 
   const roomTiles = useMemo(() => {
     const map = new Map<string, { room: string; total: number; active: number; temp?: string }>();
@@ -638,7 +647,39 @@ export function OverviewView({
 
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-end">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        {activeProfile ? (
+          <div
+            className="flex flex-wrap items-center gap-3 rounded-2xl border bg-slate-900/80 px-3.5 py-2 text-xs"
+            style={{ borderColor: `${activeProfile.color}66` }}
+          >
+            <ProfileAvatar profile={activeProfile} size="sm" />
+            <div>
+              <div className="font-semibold text-white">
+                {activeProfile.displayName || activeProfile.name}
+                <span className="ml-2 text-[10px] font-normal text-slate-400">
+                  {getRoleLabel(activeProfile.role, lang)}
+                </span>
+              </div>
+              {activeProfile.mealWishes.length > 0 && (
+                <div className="text-[11px] text-rose-300/90">
+                  ♥ {activeProfile.mealWishes.slice(0, 3).join(' · ')}
+                </div>
+              )}
+            </div>
+            {onClearActiveProfile && (
+              <button
+                type="button"
+                onClick={onClearActiveProfile}
+                className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[10px] font-medium text-slate-300 hover:text-white"
+              >
+                {lang === 'de' ? 'Alle anzeigen' : 'Show all'}
+              </button>
+            )}
+          </div>
+        ) : (
+          <div />
+        )}
         <button
           type="button"
           onClick={() => setReorderMode((v) => !v)}
