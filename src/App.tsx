@@ -860,10 +860,6 @@ export default function App() {
                     mediaAccounts={settings?.dashboardPrefs?.mediaAccounts}
                     onSavePresets={(mediaPresets) => handleSaveHub({ mediaPresets })}
                     onUpdateMediaAccounts={handleUpdateMediaAccounts}
-                    onSettingsUpdated={(updated) => {
-                      if (updated) setSettings(updated);
-                      else void fetchSettings().then(setSettings);
-                    }}
                   />
                 )}
                 {tab === 'meals' && (
