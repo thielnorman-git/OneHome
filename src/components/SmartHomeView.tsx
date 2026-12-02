@@ -650,14 +650,64 @@ export function SmartHomeView({
     </div>
   );
 
-  // Helper to render any list of entities cleanly grouped by Lights / Climate / Other Controls / Compact Sensors
+  const renderHubCard = (entity: SmartHomeEntity) => {
+    const isOnline = String(entity.state ?? '').toLowerCase() === 'online';
+    const managedCount =
+      typeof entity.attributes.managedDevices === 'number'
+        ? entity.attributes.managedDevices
+        : entities.filter((e) => e.source === entity.source && e.domain !== 'hub').length;
+    return (
+      <div
+        key={entity.id}
+        className={`np-card flex items-center justify-between gap-3 rounded-2xl p-4 transition ${
+          isOnline ? 'border-cyan-500/30' : 'border-rose-500/35'
+        }`}
+      >
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-800 bg-slate-950">
+            {entity.source === 'hue' ? (
+              <Lightbulb className="h-5 w-5 text-amber-400" />
+            ) : entity.source === 'bosch' ? (
+              <Flame className="h-5 w-5 text-orange-400" />
+            ) : (
+              <Cpu className="h-5 w-5 text-cyan-400" />
+            )}
+          </div>
+          <div className="min-w-0">
+            <div className="truncate text-sm font-semibold text-white">{entity.name}</div>
+            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+              <span>{SYSTEM_LABELS[entity.source] ?? entity.source}</span>
+              {entity.deviceIp && <span className="font-mono text-slate-300">{entity.deviceIp}</span>}
+              {managedCount > 0 && (
+                <span className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-cyan-300">
+                  {managedCount} {lang === 'de' ? 'Geräte' : 'devices'}
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+        <span
+          className={`shrink-0 rounded-xl border px-2.5 py-1 text-[11px] font-semibold uppercase ${
+            isOnline
+              ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
+              : 'border-rose-500/35 bg-rose-500/15 text-rose-300'
+          }`}
+        >
+          {entity.state}
+        </span>
+      </div>
+    );
+  };
+
+  // Helper to render any list of entities cleanly grouped by Lights / Climate / Other Controls / Hubs / Compact Sensors
   const renderGroupedEntities = (list: SmartHomeEntity[]) => {
     const lights = list.filter((e) => e.controllable && e.domain === 'light');
     const climates = list.filter((e) => e.controllable && e.domain === 'climate');
     const otherControllable = list.filter(
       (e) => e.controllable && e.domain !== 'light' && e.domain !== 'climate'
     );
-    const sensors = list.filter((e) => !e.controllable);
+    const hubs = list.filter((e) => !e.controllable && e.domain === 'hub');
+    const sensors = list.filter((e) => !e.controllable && e.domain !== 'hub');
 
     if (list.length === 0) {
       return (
@@ -671,6 +721,20 @@ export function SmartHomeView({
 
     return (
       <div className="space-y-6">
+        {hubs.length > 0 && (
+          <section className="space-y-2.5">
+            <h3 className="flex items-center gap-2 text-xs font-semibold tracking-wider text-indigo-300 uppercase">
+              <Cpu className="h-3.5 w-3.5" />
+              <span>
+                {lang === 'de' ? 'Bridges, Hubs & Controller' : 'Bridges, Hubs & Controllers'} ({hubs.length})
+              </span>
+            </h3>
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+              {hubs.map(renderHubCard)}
+            </div>
+          </section>
+        )}
+
         {lights.length > 0 && (
           <section className="space-y-2.5">
             <h3 className="flex items-center gap-2 text-xs font-semibold tracking-wider text-amber-300 uppercase">
@@ -744,11 +808,14 @@ export function SmartHomeView({
     );
   };
 
+  const PASSIVE_DOMAINS = new Set(['hub', 'sensor', 'binary_sensor', 'energy']);
+
   // Filtered entities for Devices/System view
   const filteredDevices = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const enforceControllable = onlyControllable && !PASSIVE_DOMAINS.has(selectedDomain);
     return entities.filter((e) => {
-      if (onlyControllable && !e.controllable) return false;
+      if (enforceControllable && !e.controllable) return false;
       if (drill.kind === 'system' && e.source !== drill.source) return false;
       if (drill.kind === 'all' && selectedSource !== 'ALL' && e.source !== selectedSource) return false;
       if (selectedDomain !== 'ALL' && e.domain !== selectedDomain) return false;
@@ -1334,20 +1401,30 @@ export function SmartHomeView({
 
             {/* Clean Category Pills */}
             <div className="flex flex-wrap gap-1.5">
-              {domains.map((d) => (
-                <button
-                  key={d}
-                  type="button"
-                  onClick={() => setSelectedDomain(d)}
-                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
-                    selectedDomain === d
-                      ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
-                      : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
-                  }`}
-                >
-                  {domainLabel(d, lang)}
-                </button>
-              ))}
+              {domains.map((d) => {
+                const count =
+                  d === 'ALL'
+                    ? entities.length
+                    : entities.filter((e) => e.domain === d).length;
+                return (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => {
+                      setSelectedDomain(d);
+                      if (PASSIVE_DOMAINS.has(d)) setOnlyControllable(false);
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                      selectedDomain === d
+                        ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                        : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <span>{domainLabel(d, lang)}</span>
+                    <span className="font-mono text-[10px] opacity-75 tabular-nums">{count}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 

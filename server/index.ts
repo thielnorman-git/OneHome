@@ -389,6 +389,119 @@ async function performFullRefresh(force = false): Promise<void> {
     logEvent('info', 'discovery', `Scan complete: ${lan.devices.length} devices, ${ha.entities.length + hue.entities.length + bosch.entities.length + lan.smartHomeFromLan.length} entities, ${cal.events.length} calendar events`);
 
     const smartHome: SmartHomeEntity[] = [...ha.entities, ...hue.entities, ...bosch.entities, ...lan.smartHomeFromLan];
+
+    // Ensure every configured / active Smart Home controller (Hue Bridge, Bosch SHC, Home Assistant) is listed under Bridges / Hubs
+    const nowIso = new Date().toISOString();
+    const hasHubFor = (source: SmartHomeEntity['source'], ipOrHost?: string) =>
+      smartHome.some(
+        (e) =>
+          e.domain === 'hub' &&
+          e.source === source &&
+          (!ipOrHost || !e.deviceIp || e.deviceIp === ipOrHost)
+      );
+
+    if (currentSettings.hue.enabled || currentSettings.hue.bridgeIp || hue.entities.length > 0) {
+      const hueIp = currentSettings.hue.bridgeIp?.trim() || undefined;
+      const existing = smartHome.find((e) => e.domain === 'hub' && e.source === 'hue');
+      if (existing) {
+        existing.attributes = {
+          ...existing.attributes,
+          managedDevices: hue.entities.length,
+          paired: Boolean(currentSettings.hue.apiKey),
+        };
+      } else if (!hasHubFor('hue', hueIp)) {
+        smartHome.push({
+          id: `hub-configured-hue-${hueIp || 'default'}`,
+          name: hueIp ? `Philips Hue Bridge (${hueIp})` : 'Philips Hue Bridge',
+          source: 'hue',
+          domain: 'hub',
+          room: 'Bridges & Hubs',
+          state: hue.warning ? 'offline' : 'online',
+          attributes: {
+            ip: hueIp ?? '',
+            managedDevices: hue.entities.length,
+            paired: Boolean(currentSettings.hue.apiKey),
+          },
+          deviceIp: hueIp,
+          controllable: false,
+          lastUpdated: nowIso,
+        });
+      }
+    }
+
+    if (
+      currentSettings.boschSmartHome.enabled ||
+      currentSettings.boschSmartHome.controllerIp ||
+      bosch.entities.length > 0
+    ) {
+      const boschIp = currentSettings.boschSmartHome.controllerIp?.trim() || undefined;
+      const existing = smartHome.find((e) => e.domain === 'hub' && e.source === 'bosch');
+      if (existing) {
+        existing.attributes = {
+          ...existing.attributes,
+          managedDevices: bosch.entities.length,
+          paired: Boolean(currentSettings.boschSmartHome.clientCertPem),
+        };
+      } else if (!hasHubFor('bosch', boschIp)) {
+        smartHome.push({
+          id: `hub-configured-bosch-${boschIp || 'default'}`,
+          name: boschIp ? `Bosch Smart Home Controller (${boschIp})` : 'Bosch Smart Home Controller',
+          source: 'bosch',
+          domain: 'hub',
+          room: 'Bridges & Hubs',
+          state: bosch.warning ? 'offline' : 'online',
+          attributes: {
+            ip: boschIp ?? '',
+            managedDevices: bosch.entities.length,
+            paired: Boolean(currentSettings.boschSmartHome.clientCertPem),
+          },
+          deviceIp: boschIp,
+          controllable: false,
+          lastUpdated: nowIso,
+        });
+      }
+    }
+
+    if (
+      currentSettings.homeAssistant.enabled ||
+      currentSettings.homeAssistant.url ||
+      ha.entities.length > 0
+    ) {
+      let haHost: string | undefined;
+      try {
+        if (currentSettings.homeAssistant.url) {
+          haHost = new URL(currentSettings.homeAssistant.url).hostname;
+        }
+      } catch {
+        haHost = currentSettings.homeAssistant.url || undefined;
+      }
+      const existing = smartHome.find((e) => e.domain === 'hub' && e.source === 'home_assistant');
+      if (existing) {
+        existing.attributes = {
+          ...existing.attributes,
+          managedDevices: ha.entities.length,
+          url: currentSettings.homeAssistant.url ?? '',
+        };
+      } else if (!hasHubFor('home_assistant', haHost)) {
+        smartHome.push({
+          id: `hub-configured-ha-${haHost || 'default'}`,
+          name: haHost ? `Home Assistant (${haHost})` : 'Home Assistant',
+          source: 'home_assistant',
+          domain: 'hub',
+          room: 'Bridges & Hubs',
+          state: ha.warning ? 'offline' : 'online',
+          attributes: {
+            ip: haHost ?? '',
+            url: currentSettings.homeAssistant.url ?? '',
+            managedDevices: ha.entities.length,
+          },
+          deviceIp: haHost,
+          controllable: false,
+          lastUpdated: nowIso,
+        });
+      }
+    }
+
     const services = mergeServices(lan.services, cfgServices);
     const devices = applyTrustedFlags(lan.devices);
 

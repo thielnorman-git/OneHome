@@ -661,29 +661,77 @@ export async function runLanDiscovery(
       }
     }
 
-    // Add passive smart home entities discovered via mDNS/Matter/ESPHome/Hue/HAP if not already added
+    // Add passive smart home controllers/hubs & entities discovered via mDNS/ports/vendor if not already added
+    const lowerHostVendor = `${hostname ?? ''} ${oui?.vendor ?? ''}`.toLowerCase();
+    const isBoschController =
+      openPorts.includes(8444) ||
+      openPorts.includes(8446) ||
+      lowerHostVendor.includes('bosch smart home') ||
+      (lowerHostVendor.includes('bosch') && (lowerHostVendor.includes('shc') || lowerHostVendor.includes('controller')));
+    const isHueBridge =
+      mdnsServices.some((s) => s.includes('_hue')) ||
+      (lowerHostVendor.includes('philips hue') || lowerHostVendor.includes('signify'));
+    const isHomeAssistant =
+      mdnsServices.some((s) => s.includes('_home-assistant')) ||
+      openPorts.includes(8123) ||
+      lowerHostVendor.includes('homeassistant');
+    const isMatterOrHapHub = mdnsServices.some(
+      (s) => s.includes('_matter.') || s.includes('_matterc.') || s.includes('_hap.')
+    );
+    const isZigbeeOrHomematicHub =
+      lowerHostVendor.includes('homematic') ||
+      lowerHostVendor.includes('ccu3') ||
+      lowerHostVendor.includes('zigbee') ||
+      lowerHostVendor.includes('deconz') ||
+      lowerHostVendor.includes('conbee') ||
+      lowerHostVendor.includes('aqara') ||
+      lowerHostVendor.includes('tado') ||
+      lowerHostVendor.includes('tradfri') ||
+      lowerHostVendor.includes('dirigera');
     const isSmartMdns = mdnsServices.some((s) =>
       ['_esphomelib.', '_hap.', '_matter.', '_hue.', '_home-assistant.'].some((p) => s.includes(p))
     );
-    if (isSmartMdns && !smartHomeFromLan.some((e) => e.deviceIp === ip)) {
-      const source = mdnsServices.some((s) => s.includes('_home-assistant'))
-        ? 'home_assistant'
-        : mdnsServices.some((s) => s.includes('_esphome'))
-          ? 'esphome'
-          : mdnsServices.some((s) => s.includes('_hue'))
+
+    if (
+      (isBoschController || isHueBridge || isHomeAssistant || isMatterOrHapHub || isZigbeeOrHomematicHub || isSmartMdns) &&
+      !smartHomeFromLan.some((e) => e.deviceIp === ip)
+    ) {
+      const source = isBoschController
+        ? 'bosch'
+        : isHomeAssistant
+          ? 'home_assistant'
+          : isHueBridge
             ? 'hue'
-            : mdnsServices.some((s) => s.includes('_matter'))
-              ? 'matter'
-              : 'mdns';
+            : mdnsServices.some((s) => s.includes('_esphome'))
+              ? 'esphome'
+              : isMatterOrHapHub
+                ? 'matter'
+                : lowerHostVendor.includes('zigbee')
+                  ? 'zigbee2mqtt'
+                  : 'mdns';
+      const isHub =
+        isBoschController ||
+        isHomeAssistant ||
+        isHueBridge ||
+        isMatterOrHapHub ||
+        isZigbeeOrHomematicHub;
+      const defaultName = isBoschController
+        ? hostname || `Bosch Smart Home Controller (${ip})`
+        : isHueBridge
+          ? hostname || `Philips Hue Bridge (${ip})`
+          : isHomeAssistant
+            ? hostname || `Home Assistant (${ip})`
+            : hostname || oui?.vendor || `Smart Controller (${ip})`;
       smartHomeFromLan.push({
-        id: `mdns-sh-${ip}`,
-        name: hostname || oui?.vendor || `Smart Device (${ip})`,
+        id: `hub-lan-${source}-${ip}`,
+        name: defaultName,
         source,
-        domain: source === 'home_assistant' || source === 'hue' ? 'hub' : 'switch',
-        room: 'LAN Discovered',
+        domain: isHub ? 'hub' : 'switch',
+        room: 'Bridges & Hubs',
         state: 'online',
         attributes: {
           ip,
+          vendor: oui?.vendor ?? '',
           services: mdnsServices.slice(0, 3).join(', '),
           ...mdns?.txt,
         },
