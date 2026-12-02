@@ -34,12 +34,55 @@ interface HttpProbeResult {
   reachable: boolean;
   protocol: 'http' | 'https';
   statusCode?: number;
+  contentType?: string;
   title?: string;
   serverHeader?: string;
   authHeader?: string;
   bodySnippet?: string;
   responseTimeMs: number;
   websocketCapable?: boolean;
+}
+
+export function isNonBrowserEndpoint(probe: HttpProbeResult, port: number, vendor?: string): boolean {
+  const status = probe.statusCode ?? 0;
+  const ct = (probe.contentType ?? '').toLowerCase();
+  const body = (probe.bodySnippet ?? '').toLowerCase();
+  const server = (probe.serverHeader ?? '').toLowerCase();
+  const v = (vendor ?? '').toLowerCase();
+
+  // Reject SOAP / UPnP / gSOAP / IPP / non-GET RPC endpoints (e.g. "SOAP-ENV:Client HTTP GET method not implemented")
+  if (
+    body.includes('soap-env:') ||
+    body.includes('soap:envelope') ||
+    body.includes('http get method not implemented') ||
+    body.includes('method not allowed') && !body.includes('<html') ||
+    server.includes('gsoap') ||
+    ct.includes('soap+xml') ||
+    ct.includes('application/ipp') ||
+    ct.includes('application/grpc')
+  ) {
+    return true;
+  }
+
+  // HTTP 405 (Method Not Allowed), 501 (Not Implemented), or 400 (Bad Request) are not web dashboards
+  if (status === 405 || status === 501 || status === 400) {
+    return true;
+  }
+
+  // Bosch Smart Home Controller API ports (8443/8444/8446) are mTLS JSON APIs without a browser UI
+  if ((port === 8443 || port === 8444 || port === 8446) && (v.includes('bosch') || body.includes('bosch'))) {
+    return true;
+  }
+
+  // Raw XML/SOAP error or pure JSON 404/403 API without HTML UI (unless it's a known dashboard port)
+  if ((ct.includes('text/xml') || ct.includes('application/xml')) && !body.includes('<html')) {
+    return true;
+  }
+  if (status === 404 && !body.includes('<html') && !probe.title) {
+    return true;
+  }
+
+  return false;
 }
 
 const QUICK_SWEEP_PORTS = [80, 443, 22, 8123, 8080, 445];
@@ -188,6 +231,7 @@ function probeHttpEndpoint(ip: string, port: number, preferHttps: boolean, timeo
           const titleMatch = body.match(/<title[^>]*>([^<]{1,120})<\/title>/i);
           const title = titleMatch?.[1]?.replace(/\s+/g, ' ').trim();
           const serverHeader = typeof res.headers['server'] === 'string' ? res.headers['server'] : undefined;
+          const contentType = typeof res.headers['content-type'] === 'string' ? res.headers['content-type'] : undefined;
           const authHeader = typeof res.headers['www-authenticate'] === 'string' ? res.headers['www-authenticate'] : undefined;
           const upgrade = typeof res.headers['upgrade'] === 'string' ? res.headers['upgrade'] : '';
           const websocketCapable =
@@ -201,6 +245,7 @@ function probeHttpEndpoint(ip: string, port: number, preferHttps: boolean, timeo
             reachable: true,
             protocol,
             statusCode: res.statusCode,
+            contentType,
             title,
             serverHeader,
             authHeader,
@@ -537,6 +582,8 @@ export async function runLanDiscovery(
         // leave http
       }
       if (!probe.reachable) continue;
+      // Skip SOAP/UPnP/API-only machine endpoints (e.g. "SOAP-ENV:Client HTTP GET method not implemented")
+      if (isNonBrowserEndpoint(probe, port, oui?.vendor)) continue;
 
       const classified = classifyHttpApp(port, probe, hostname, oui?.vendor);
       const url = `${probe.protocol}://${ip}${port === 80 || port === 443 ? '' : `:${port}`}`;

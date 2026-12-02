@@ -55,6 +55,7 @@ import {
   sendItemsToBring,
 } from './recipesBring.js';
 import { runLanDiscovery } from './discovery.js';
+import { handleLanProxyRequest } from './lanProxy.js';
 import {
   activateHueScene,
   executeSmartHomeAction,
@@ -82,6 +83,7 @@ import {
 const PORT = Number(process.env.PORT) || 3100;
 const app = express();
 app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
 let currentSettings: IntegrationSettings = await loadSettings();
 let currentHubData: HubData = await loadHubData();
@@ -1553,6 +1555,19 @@ app.post('/api/transit/test-filter', (req, res) => {
     };
   const result = evaluateTransitPost(String(text ?? ''), cfg);
   res.json({ ok: true, result });
+});
+
+// ── Safe Same-Window LAN Reverse Proxy (bypasses X-Frame-Options & LAN self-signed certs) ─
+app.use('/api/lan-proxy/:encodedOrigin', (req, res) => {
+  const allowed = new Set<string>();
+  for (const s of [...snapshot.services, ...currentSettings.customServices]) {
+    try {
+      allowed.add(new URL(s.url).origin);
+    } catch {
+      // ignore invalid url
+    }
+  }
+  handleLanProxyRequest(req, res, allowed);
 });
 
 const distDir = path.resolve(process.cwd(), 'dist');
