@@ -4,9 +4,7 @@ import {
   ChevronRight,
   Globe,
   GraduationCap,
-  Plus,
   RefreshCw,
-  Settings2,
 } from 'lucide-react';
 import type { CalendarEvent, CalendarSource, FamilyProfile } from '@shared/types';
 import {
@@ -19,7 +17,6 @@ import {
   toLocalDateKey,
 } from './calendar/calendarUtils';
 import { EventDetailModal } from './calendar/EventDetailModal';
-import { WebUntisDialog } from './dialogs/WebUntisDialog';
 import { useI18n } from '../i18n';
 
 interface TimetablesViewProps {
@@ -27,7 +24,6 @@ interface TimetablesViewProps {
   sources: CalendarSource[];
   activeProfile?: FamilyProfile | null;
   onSyncCalendars: () => Promise<void>;
-  onSaveCalendarSource?: (source: CalendarSource) => Promise<void>;
 }
 
 const DEFAULT_UNTIS_WEB_URL = 'http://192.168.1.145/untis';
@@ -37,14 +33,12 @@ export function TimetablesView({
   sources,
   activeProfile,
   onSyncCalendars,
-  onSaveCalendarSource,
 }: TimetablesViewProps) {
   const { lang, locale } = useI18n();
   const [anchorDate, setAnchorDate] = useState<Date>(() => atLocalNoon(new Date()));
   const [selectedSourceId, setSelectedSourceId] = useState<string>('ALL');
   const [syncing, setSyncing] = useState(false);
   const [inspectedEvent, setInspectedEvent] = useState<CalendarEvent | null>(null);
-  const [editingSource, setEditingSource] = useState<CalendarSource | null>(null);
   const [showLiveFrame, setShowLiveFrame] = useState(false);
 
   const untisSources = useMemo(() => sources.filter((s) => s.type === 'webuntis'), [sources]);
@@ -136,20 +130,6 @@ export function TimetablesView({
     }
   };
 
-  const openNewUntis = () => {
-    setEditingSource({
-      id: `webuntis-${Date.now()}`,
-      name: 'WebUntis',
-      type: 'webuntis',
-      enabled: true,
-      color: '#f59e0b',
-      url: '',
-      school: '',
-      username: '',
-      password: '',
-    });
-  };
-
   return (
     <div className="space-y-5">
       {/* Top Untis-Style Header Bar */}
@@ -222,16 +202,6 @@ export function TimetablesView({
             <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
             <span>{lang === 'de' ? 'Sync' : 'Sync'}</span>
           </button>
-
-          {onSaveCalendarSource && (
-            <button
-              type="button"
-              onClick={openNewUntis}
-              className="inline-flex items-center gap-1 rounded-xl bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400"
-            >
-              <Plus className="h-3.5 w-3.5" /> WebUntis
-            </button>
-          )}
         </div>
       </div>
 
@@ -264,30 +234,19 @@ export function TimetablesView({
             {lang === 'de' ? 'Alle Stundenpläne' : 'All Timetables'}
           </button>
           {untisSources.map((src) => (
-            <div key={src.id} className="inline-flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => setSelectedSourceId(src.id)}
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
-                  selectedSourceId === src.id
-                    ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
-                    : 'border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-700'
-                }`}
-              >
-                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: src.color }} />
-                <span>{src.name}</span>
-              </button>
-              {onSaveCalendarSource && (
-                <button
-                  type="button"
-                  onClick={() => setEditingSource(src)}
-                  className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-800 hover:text-slate-200"
-                  title="Configure"
-                >
-                  <Settings2 className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
+            <button
+              key={src.id}
+              type="button"
+              onClick={() => setSelectedSourceId(src.id)}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                selectedSourceId === src.id
+                  ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                  : 'border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-700'
+              }`}
+            >
+              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: src.color }} />
+              <span>{src.name}</span>
+            </button>
           ))}
         </div>
       )}
@@ -407,8 +366,8 @@ export function TimetablesView({
           {untisSources.length === 0 && (
             <div className="mt-4 rounded-2xl border border-dashed border-slate-800 p-6 text-center text-xs text-slate-400">
               {lang === 'de'
-                ? 'Noch kein WebUntis-Stundenplan verknüpft. Klicke oben auf „+ WebUntis“ oder „Untis Live“.'
-                : 'No WebUntis timetable connected yet. Click "+ WebUntis" or "Untis Live" above.'}
+                ? 'Noch kein WebUntis-Stundenplan verknüpft. Neue WebUntis-Pläne können im Admin-Bereich unter Einstellungen hinzugefügt werden.'
+                : 'No WebUntis timetable connected yet. Add WebUntis schedules in Admin → Settings.'}
             </div>
           )}
         </div>
@@ -416,16 +375,6 @@ export function TimetablesView({
 
       {inspectedEvent && (
         <EventDetailModal event={inspectedEvent} onClose={() => setInspectedEvent(null)} />
-      )}
-      {editingSource && onSaveCalendarSource && (
-        <WebUntisDialog
-          source={editingSource}
-          onSave={async (next) => {
-            await onSaveCalendarSource(next);
-            setEditingSource(null);
-          }}
-          onClose={() => setEditingSource(null)}
-        />
       )}
     </div>
   );

@@ -30,7 +30,6 @@ import {
 import type {
   AppLanguage,
   AutomationRule,
-  CalendarSource,
   ColorMode,
   DashboardPrefs,
   DesignPreset,
@@ -597,23 +596,6 @@ export default function App() {
     await loadSnapshot();
     const w = await fetchWeatherApi(true).catch(() => null);
     setWeather(w);
-  };
-
-  const handleSaveCalendarSources = async (incoming: CalendarSource[]) => {
-    const current = await fetchSettings();
-    const incomingMap = new Map(incoming.map((s) => [s.id, s]));
-    const updatedExisting = current.calendars.map((c) => incomingMap.get(c.id) ?? c);
-    const existingIds = new Set(current.calendars.map((c) => c.id));
-    const added = incoming.filter((s) => !existingIds.has(s.id));
-    const saved = await saveSettings({ ...current, calendars: [...updatedExisting, ...added] });
-    setSettings(saved);
-    await syncCalendars();
-    await loadSnapshot();
-    showToast(`Saved & synced ${incoming.length} calendar(s)`);
-  };
-
-  const handleSaveCalendarSource = async (source: CalendarSource) => {
-    await handleSaveCalendarSources([source]);
   };
 
   const handleToggleServiceVisibility = async (serviceId: string) => {
@@ -1404,12 +1386,6 @@ export default function App() {
                     visibleCalendarIds={visibleCalendarIds}
                     onToggleCalendarVisibility={(id) => void handleToggleCalendarVisibility(id)}
                     onSyncCalendars={handleSyncCalendars}
-                    onOpenSettings={() => {
-                      if (isAdmin) openAdminArea('settings');
-                      else void openAdminAuthModal('settings');
-                    }}
-                    onSaveCalendarSource={handleSaveCalendarSource}
-                    onSaveCalendarSources={handleSaveCalendarSources}
                   />
                 )}
                 {tab === 'timetables' && (
@@ -1418,7 +1394,6 @@ export default function App() {
                     sources={snapshot.calendarSources}
                     activeProfile={activeProfile}
                     onSyncCalendars={handleSyncCalendars}
-                    onSaveCalendarSource={handleSaveCalendarSource}
                   />
                 )}
                 {tab === 'transit' && (

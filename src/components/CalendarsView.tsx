@@ -13,11 +13,9 @@ import {
   LayoutGrid,
   ListTodo,
   MapPin,
-  Plus,
   Radio,
   RefreshCw,
   Search,
-  Settings2,
   X,
 } from 'lucide-react';
 import type { CalendarEvent, CalendarSource } from '@shared/types';
@@ -39,8 +37,7 @@ import { MiniMonthCalendar } from './calendar/MiniMonthCalendar';
 import { TimeGridView } from './calendar/TimeGridView';
 import { MonthGridView } from './calendar/MonthGridView';
 import { EventDetailModal } from './calendar/EventDetailModal';
-import { GoogleCalendarDialog } from './dialogs/GoogleCalendarDialog';
-import { WebUntisDialog } from './dialogs/WebUntisDialog';
+import { useI18n } from '../i18n';
 
 interface CalendarsViewProps {
   events: CalendarEvent[];
@@ -48,9 +45,6 @@ interface CalendarsViewProps {
   visibleCalendarIds?: string[];
   onToggleCalendarVisibility?: (sourceId: string) => void;
   onSyncCalendars: () => Promise<void>;
-  onOpenSettings: () => void;
-  onSaveCalendarSource?: (source: CalendarSource) => Promise<void>;
-  onSaveCalendarSources?: (sources: CalendarSource[]) => Promise<void>;
 }
 
 const VIEW_MODES: Array<{ id: CalendarLayoutMode; label: string; icon: typeof Columns3 }> = [
@@ -60,18 +54,14 @@ const VIEW_MODES: Array<{ id: CalendarLayoutMode; label: string; icon: typeof Co
   { id: 'agenda', label: 'Agenda', icon: ListTodo },
 ];
 
-const INSTANCE_COLORS = ['#06b6d4', '#10b981', '#f59e0b', '#a855f7', '#ec4899', '#3b82f6'];
-
 export function CalendarsView({
   events,
   sources,
   visibleCalendarIds,
   onToggleCalendarVisibility,
   onSyncCalendars,
-  onOpenSettings,
-  onSaveCalendarSource,
-  onSaveCalendarSources,
 }: CalendarsViewProps) {
+  const { lang } = useI18n();
   const [layout, setLayout] = useState<CalendarLayoutMode>('week');
   const [anchorDate, setAnchorDate] = useState<Date>(() => atLocalNoon(new Date()));
   const [selectedInstanceId, setSelectedInstanceId] = useState<string>('ALL');
@@ -79,7 +69,6 @@ export function CalendarsView({
   const [searchQuery, setSearchQuery] = useState('');
   const [syncing, setSyncing] = useState(false);
   const [inspectedEvent, setInspectedEvent] = useState<CalendarEvent | null>(null);
-  const [editingSource, setEditingSource] = useState<CalendarSource | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   // Fall back to ALL if the selected calendar instance was deleted
@@ -122,32 +111,6 @@ export function CalendarsView({
       else next.add(sourceId);
       return next;
     });
-  };
-
-  const openNewCalendar = (type: CalendarSource['type']) => {
-    const color = INSTANCE_COLORS[sources.length % INSTANCE_COLORS.length];
-    if (type === 'webuntis') {
-      setEditingSource({
-        id: `cal-${Date.now()}`,
-        name: 'WebUntis Timetable',
-        type: 'webuntis',
-        enabled: true,
-        color,
-        url: '',
-        school: '',
-        username: '',
-        password: '',
-      });
-    } else {
-      setEditingSource({
-        id: `cal-${Date.now()}`,
-        name: type === 'google_ics' ? 'Google Calendar' : 'CalDAV Calendar',
-        type,
-        enabled: true,
-        color,
-        url: '',
-      });
-    }
   };
 
   // Filtered by selected instance tab, multi-calendar visibility toggles, and search query
@@ -375,23 +338,6 @@ export function CalendarsView({
             );
           })}
         </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => openNewCalendar('google_ics')}
-            className="inline-flex items-center gap-1 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1.5 text-xs font-medium text-cyan-300 transition hover:bg-cyan-500/20"
-          >
-            <Plus className="h-3.5 w-3.5" /> Google Calendar
-          </button>
-          <button
-            type="button"
-            onClick={() => openNewCalendar('webuntis')}
-            className="inline-flex items-center gap-1 rounded-xl border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-xs font-medium text-amber-300 transition hover:bg-amber-500/20"
-          >
-            <Plus className="h-3.5 w-3.5" /> WebUntis
-          </button>
-        </div>
       </div>
 
       {/* Dedicated Separate Instance View Header (when viewing a single calendar instance) */}
@@ -437,20 +383,6 @@ export function CalendarsView({
               {' · '}
               {sourceCountMap.get(selectedInstance.id) ?? 0} total event(s)
             </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() =>
-                selectedInstance.id.startsWith('demo-')
-                  ? onOpenSettings()
-                  : setEditingSource(selectedInstance)
-              }
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
-            >
-              <Settings2 className="h-3.5 w-3.5" /> Configure Instance
-            </button>
           </div>
         </div>
       )}
@@ -535,15 +467,6 @@ export function CalendarsView({
               </button>
             ))}
           </div>
-
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/90 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700"
-          >
-            <Settings2 className="h-3.5 w-3.5" />
-            <span className="hidden md:inline">Configure</span>
-          </button>
 
           <button
             type="button"
@@ -687,21 +610,9 @@ export function CalendarsView({
 
             {sources.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-800 p-4 text-center text-xs text-slate-500">
-                No calendar sources configured.
-                <button
-                  type="button"
-                  onClick={() => openNewCalendar('google_ics')}
-                  className="mt-2 block w-full rounded-lg bg-cyan-500/15 py-1.5 font-medium text-cyan-300 hover:bg-cyan-500/25"
-                >
-                  + Add Google Calendar
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openNewCalendar('webuntis')}
-                  className="mt-1.5 block w-full rounded-lg bg-amber-500/15 py-1.5 font-medium text-amber-300 hover:bg-amber-500/25"
-                >
-                  + Add WebUntis
-                </button>
+                {lang === 'de'
+                  ? 'Noch keine Kalender eingerichtet. Neue Google- oder CalDAV-Kalender können im Admin-Bereich unter Einstellungen hinzugefügt werden.'
+                  : 'No calendar sources configured. Add Google or CalDAV calendars in Admin → Settings.'}
               </div>
             ) : (
               <div className="space-y-2">
@@ -963,47 +874,6 @@ export function CalendarsView({
           event={inspectedEvent}
           source={inspectedSource}
           onClose={() => setInspectedEvent(null)}
-        />
-      )}
-
-      {/* Inline Calendar Setup / Configure Dialog */}
-      {editingSource && editingSource.type === 'webuntis' && (
-        <WebUntisDialog
-          source={editingSource}
-          onSave={(next) => {
-            if (onSaveCalendarSource) {
-              void onSaveCalendarSource(next).then(() => setSelectedInstanceId(next.id));
-            } else {
-              onOpenSettings();
-            }
-          }}
-          onClose={() => setEditingSource(null)}
-        />
-      )}
-
-      {editingSource && editingSource.type !== 'webuntis' && (
-        <GoogleCalendarDialog
-          source={editingSource}
-          onSave={(next) => {
-            if (onSaveCalendarSource) {
-              void onSaveCalendarSource(next).then(() => setSelectedInstanceId(next.id));
-            } else {
-              onOpenSettings();
-            }
-          }}
-          onSaveMany={(picked) => {
-            if (onSaveCalendarSources) {
-              void onSaveCalendarSources(picked).then(() => {
-                if (picked.length === 1) setSelectedInstanceId(picked[0].id);
-                else setSelectedInstanceId('ALL');
-              });
-            } else if (onSaveCalendarSource && picked[0]) {
-              void onSaveCalendarSource(picked[0]);
-            } else {
-              onOpenSettings();
-            }
-          }}
-          onClose={() => setEditingSource(null)}
         />
       )}
     </div>
