@@ -715,6 +715,10 @@ export interface CameraRuntimeInfo {
   recording: boolean;
   recordingStartedAt?: string;
   recordingsCount: number;
+  sharedStreamActive?: boolean;
+  activeViewers?: number;
+  activeQuality?: CameraStreamQuality;
+  lastFrameAgeMs?: number;
 }
 
 export interface IntegrationSettings {

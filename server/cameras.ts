@@ -22,6 +22,403 @@ interface ActiveRecording {
 const activeRecordings = new Map<string, ActiveRecording>();
 let cachedFfmpegPath: string | null | undefined;
 
+const STREAM_BOUNDARY = 'onehomeframe';
+const IDLE_GRACE_MS = 12_000;
+const SNAPSHOT_FRESH_MS = 5_000;
+const START_TIMEOUT_MS = 10_000;
+const STALE_FRAME_TIMEOUT_MS = 15_000;
+const FAILURE_COOLDOWN_MS = 4_000;
+const MAX_FRAME_BUFFER_BYTES = 4 * 1024 * 1024;
+const CLIENT_BACKPRESSURE_BYTES = 512 * 1024;
+
+type FrameWaiter = (result: { ok: true; jpeg: Buffer } | { ok: false; error: string }) => void;
+
+interface SharedCameraStream {
+  key: string;
+  cameraId: string;
+  quality: CameraStreamQuality;
+  streamUrl: string;
+  proc: ChildProcess;
+  subscribers: Set<Response>;
+  waiters: Set<FrameWaiter>;
+  lastFrame: Buffer | null;
+  lastFrameAt: number;
+  lastError: string;
+  frameBuffer: Buffer;
+  startedAt: number;
+  idleTimer: ReturnType<typeof setTimeout> | null;
+  startTimer: ReturnType<typeof setTimeout> | null;
+  watchdogTimer: ReturnType<typeof setInterval> | null;
+  closed: boolean;
+}
+
+const sharedStreams = new Map<string, SharedCameraStream>();
+const recentFailures = new Map<string, { at: number; error: string }>();
+
+function extractMpjpegFrames(
+  input: Buffer,
+  boundary: string
+): { frames: Buffer[]; remainder: Buffer } {
+  const marker = Buffer.from(`--${boundary}`);
+  const headerSep = Buffer.from('\r\n\r\n');
+  const frames: Buffer[] = [];
+  let buf = input;
+
+  while (buf.length > 0) {
+    const startIdx = buf.indexOf(marker);
+    if (startIdx === -1) {
+      // Retain only a small tail in case the boundary was split across chunks
+      const keep = Math.min(buf.length, marker.length);
+      buf = keep > 0 && buf.length <= MAX_FRAME_BUFFER_BYTES ? buf.subarray(buf.length - keep) : Buffer.alloc(0);
+      break;
+    }
+    if (startIdx > 0) {
+      buf = buf.subarray(startIdx);
+    }
+
+    const headerEnd = buf.indexOf(headerSep, marker.length);
+    if (headerEnd === -1) {
+      if (buf.length > MAX_FRAME_BUFFER_BYTES) buf = Buffer.alloc(0);
+      break;
+    }
+
+    const headerStr = buf.subarray(marker.length, headerEnd).toString('ascii');
+    const clMatch = headerStr.match(/Content-Length:\s*(\d+)/i);
+    const bodyStart = headerEnd + headerSep.length;
+
+    if (clMatch) {
+      const len = Number(clMatch[1]);
+      if (Number.isFinite(len) && len > 0 && len < 10 * 1024 * 1024) {
+        if (buf.length < bodyStart + len) {
+          break; // wait for rest of JPEG frame
+        }
+        const jpeg = Buffer.from(buf.subarray(bodyStart, bodyStart + len));
+        if (jpeg.length > 200) {
+          frames.push(jpeg);
+        }
+        let nextOffset = bodyStart + len;
+        if (buf.length >= nextOffset + 2 && buf[nextOffset] === 13 && buf[nextOffset + 1] === 10) {
+          nextOffset += 2;
+        }
+        buf = buf.subarray(nextOffset);
+        continue;
+      }
+    }
+
+    // Fallback when Content-Length is absent: delimit by next boundary
+    const nextIdx = buf.indexOf(marker, bodyStart);
+    if (nextIdx === -1) {
+      if (buf.length > MAX_FRAME_BUFFER_BYTES) buf = Buffer.alloc(0);
+      break;
+    }
+    let bodyEnd = nextIdx;
+    if (bodyEnd >= bodyStart + 2 && buf[bodyEnd - 2] === 13 && buf[bodyEnd - 1] === 10) {
+      bodyEnd -= 2;
+    }
+    const jpeg = Buffer.from(buf.subarray(bodyStart, bodyEnd));
+    if (jpeg.length > 200) {
+      frames.push(jpeg);
+    }
+    buf = buf.subarray(nextIdx);
+  }
+
+  return { frames, remainder: buf };
+}
+
+function flushMjpegHeaders(res: Response): void {
+  if (res.headersSent) return;
+  res.socket?.setNoDelay(true);
+  res.writeHead(200, {
+    'Content-Type': `multipart/x-mixed-replace; boundary=${STREAM_BOUNDARY}`,
+    'Cache-Control': 'no-cache, no-store, must-revalidate',
+    Pragma: 'no-cache',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+  res.flushHeaders?.();
+}
+
+function writeMjpegFrameToClient(res: Response, jpeg: Buffer): boolean {
+  if (res.writableEnded || res.destroyed) return false;
+  // Drop frames for slow/stalled clients so they never create backpressure on ffmpeg/camera
+  if (res.writableLength > CLIENT_BACKPRESSURE_BYTES) return true;
+  const header = Buffer.from(
+    `--${STREAM_BOUNDARY}\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpeg.length}\r\n\r\n`
+  );
+  try {
+    res.write(header);
+    res.write(jpeg);
+    res.write('\r\n');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function terminateSharedStream(hub: SharedCameraStream, reason?: string): void {
+  if (hub.closed) return;
+  hub.closed = true;
+  if (hub.idleTimer) clearTimeout(hub.idleTimer);
+  if (hub.startTimer) clearTimeout(hub.startTimer);
+  if (hub.watchdogTimer) clearInterval(hub.watchdogTimer);
+  hub.idleTimer = null;
+  hub.startTimer = null;
+  hub.watchdogTimer = null;
+
+  if (sharedStreams.get(hub.key) === hub) {
+    sharedStreams.delete(hub.key);
+  }
+
+  const errMsg = reason || hub.lastError.trim() || 'Kamera-Stream beendet.';
+  if (!hub.lastFrame && reason) {
+    recentFailures.set(hub.streamUrl, { at: Date.now(), error: errMsg });
+  }
+
+  for (const waiter of hub.waiters) {
+    try {
+      waiter({ ok: false, error: errMsg });
+    } catch {
+      // ignore
+    }
+  }
+  hub.waiters.clear();
+
+  for (const client of hub.subscribers) {
+    try {
+      if (!client.headersSent) {
+        client.status(502).json({ ok: false, error: errMsg });
+      } else if (!client.writableEnded) {
+        client.end();
+      }
+    } catch {
+      // ignore
+    }
+  }
+  hub.subscribers.clear();
+
+  const proc = hub.proc;
+  try {
+    proc.kill('SIGTERM');
+  } catch {
+    // ignore
+  }
+  setTimeout(() => {
+    if (!proc.killed) {
+      try {
+        proc.kill('SIGKILL');
+      } catch {
+        // ignore
+      }
+    }
+  }, 800);
+}
+
+function scheduleIdleTeardown(hub: SharedCameraStream): void {
+  if (hub.closed || hub.subscribers.size > 0 || hub.waiters.size > 0) return;
+  if (hub.idleTimer) clearTimeout(hub.idleTimer);
+  hub.idleTimer = setTimeout(() => {
+    if (hub.subscribers.size === 0 && hub.waiters.size === 0) {
+      terminateSharedStream(hub);
+    }
+  }, IDLE_GRACE_MS);
+}
+
+function stopIdleOtherQualities(cameraId: string, keepKey: string): void {
+  for (const [k, existing] of sharedStreams.entries()) {
+    if (existing.cameraId === cameraId && k !== keepKey && existing.subscribers.size === 0 && existing.waiters.size === 0) {
+      terminateSharedStream(existing);
+    }
+  }
+}
+
+function getOrStartSharedStream(
+  camera: CameraConfig,
+  quality: CameraStreamQuality,
+  ffmpegBin: string
+): SharedCameraStream {
+  const streamUrl = pickStreamUrl(camera, quality);
+  const key = `${camera.id}:${quality}`;
+  const existing = sharedStreams.get(key);
+  if (existing && !existing.closed && existing.streamUrl === streamUrl) {
+    if (existing.idleTimer) {
+      clearTimeout(existing.idleTimer);
+      existing.idleTimer = null;
+    }
+    return existing;
+  }
+  if (existing && !existing.closed) {
+    terminateSharedStream(existing);
+  }
+
+  // Close any idle stream of the other quality on the same camera before opening a new RTSP session
+  stopIdleOtherQualities(camera.id, key);
+
+  const proc = spawn(
+    ffmpegBin,
+    [
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-fflags',
+      'nobuffer',
+      '-flags',
+      'low_delay',
+      '-rtsp_transport',
+      'tcp',
+      '-rw_timeout',
+      '10000000',
+      '-i',
+      streamUrl,
+      '-an',
+      '-f',
+      'mpjpeg',
+      '-boundary_tag',
+      STREAM_BOUNDARY,
+      '-q:v',
+      quality === 'main' ? '5' : '6',
+      '-r',
+      quality === 'main' ? '10' : '8',
+      'pipe:1',
+    ],
+    { stdio: ['ignore', 'pipe', 'pipe'] }
+  );
+
+  const hub: SharedCameraStream = {
+    key,
+    cameraId: camera.id,
+    quality,
+    streamUrl,
+    proc,
+    subscribers: new Set(),
+    waiters: new Set(),
+    lastFrame: null,
+    lastFrameAt: 0,
+    lastError: '',
+    frameBuffer: Buffer.alloc(0),
+    startedAt: Date.now(),
+    idleTimer: null,
+    startTimer: null,
+    watchdogTimer: null,
+    closed: false,
+  };
+
+  sharedStreams.set(key, hub);
+
+  hub.startTimer = setTimeout(() => {
+    if (!hub.lastFrame && !hub.closed) {
+      terminateSharedStream(hub, 'Kamera liefert keine Frames (Zeitüberschreitung 10s).');
+    }
+  }, START_TIMEOUT_MS);
+
+  hub.watchdogTimer = setInterval(() => {
+    if (hub.closed) return;
+    if (hub.lastFrameAt > 0 && Date.now() - hub.lastFrameAt > STALE_FRAME_TIMEOUT_MS) {
+      terminateSharedStream(hub, 'Kamera-Verbindung unterbrochen (keine neuen Frames seit 15s).');
+    }
+  }, 5000);
+
+  proc.stderr.on('data', (c: Buffer) => {
+    hub.lastError = (hub.lastError + c.toString('utf8')).slice(-800);
+  });
+
+  proc.stdout.on('data', (chunk: Buffer) => {
+    if (hub.closed) return;
+    hub.frameBuffer = hub.frameBuffer.length > 0 ? Buffer.concat([hub.frameBuffer, chunk]) : chunk;
+    const { frames, remainder } = extractMpjpegFrames(hub.frameBuffer, STREAM_BOUNDARY);
+    hub.frameBuffer = remainder;
+
+    if (frames.length === 0) return;
+
+    if (hub.startTimer) {
+      clearTimeout(hub.startTimer);
+      hub.startTimer = null;
+    }
+    recentFailures.delete(hub.streamUrl);
+
+    for (const jpeg of frames) {
+      hub.lastFrame = jpeg;
+      hub.lastFrameAt = Date.now();
+
+      if (hub.waiters.size > 0) {
+        const snapshotWaiters = Array.from(hub.waiters);
+        hub.waiters.clear();
+        for (const waiter of snapshotWaiters) {
+          try {
+            waiter({ ok: true, jpeg });
+          } catch {
+            // ignore
+          }
+        }
+      }
+
+      for (const client of Array.from(hub.subscribers)) {
+        flushMjpegHeaders(client);
+        const ok = writeMjpegFrameToClient(client, jpeg);
+        if (!ok) {
+          hub.subscribers.delete(client);
+        }
+      }
+    }
+
+    if (hub.subscribers.size === 0 && hub.waiters.size === 0 && !hub.idleTimer) {
+      scheduleIdleTeardown(hub);
+    }
+  });
+
+  proc.on('error', (err) => {
+    terminateSharedStream(hub, err.message);
+  });
+
+  proc.on('close', (code) => {
+    if (!hub.closed) {
+      const detail = hub.lastError.trim() || `Kamera-Stream beendet (ffmpeg exit ${code ?? -1}).`;
+      terminateSharedStream(hub, detail);
+    }
+  });
+
+  return hub;
+}
+
+export function getCameraStreamStats(cameraId: string): {
+  sharedStreamActive: boolean;
+  activeViewers: number;
+  activeQuality?: CameraStreamQuality;
+  lastFrameAgeMs?: number;
+} {
+  let activeViewers = 0;
+  let sharedStreamActive = false;
+  let activeQuality: CameraStreamQuality | undefined;
+  let freshestAt = 0;
+
+  for (const hub of sharedStreams.values()) {
+    if (hub.cameraId !== cameraId || hub.closed) continue;
+    sharedStreamActive = true;
+    activeViewers += hub.subscribers.size;
+    if (hub.subscribers.size > 0 || !activeQuality) {
+      activeQuality = hub.quality;
+    }
+    if (hub.lastFrameAt > freshestAt) {
+      freshestAt = hub.lastFrameAt;
+    }
+  }
+
+  return {
+    sharedStreamActive,
+    activeViewers,
+    activeQuality,
+    lastFrameAgeMs: freshestAt > 0 ? Math.max(0, Date.now() - freshestAt) : undefined,
+  };
+}
+
+export function shutdownAllCameraStreams(): void {
+  for (const hub of Array.from(sharedStreams.values())) {
+    terminateSharedStream(hub);
+  }
+  for (const cameraId of Array.from(activeRecordings.keys())) {
+    stopCameraRecording(cameraId);
+  }
+}
+
 function findWindowsFfmpegCandidates(): string[] {
   const candidates: string[] = [];
   if (process.platform === 'win32') {
@@ -200,6 +597,8 @@ export async function startCameraRecording(
       'error',
       '-rtsp_transport',
       'tcp',
+      '-rw_timeout',
+      '15000000',
       '-i',
       streamUrl,
       '-c',
@@ -271,64 +670,49 @@ export async function captureCameraSnapshot(
     return { ok: false, error: 'Ungültige RTSP-URL.' };
   }
 
+  const now = Date.now();
+  const exactKey = `${camera.id}:${quality}`;
+  const exactHub = sharedStreams.get(exactKey);
+  if (exactHub && !exactHub.closed && exactHub.lastFrame && now - exactHub.lastFrameAt < SNAPSHOT_FRESH_MS) {
+    return { ok: true, jpeg: exactHub.lastFrame };
+  }
+
+  // If another quality stream of the same camera is already active, reuse its fresh RAM frame
+  // instead of opening a second concurrent RTSP session that could overload the camera.
+  for (const hub of sharedStreams.values()) {
+    if (hub.cameraId === camera.id && !hub.closed && hub.lastFrame && now - hub.lastFrameAt < SNAPSHOT_FRESH_MS) {
+      return { ok: true, jpeg: hub.lastFrame };
+    }
+  }
+
+  // Brief cooldown after a failed connection attempt to avoid hammering a frozen/offline camera
+  const prevFail = recentFailures.get(streamUrl);
+  if (prevFail && now - prevFail.at < FAILURE_COOLDOWN_MS) {
+    return { ok: false, error: prevFail.error };
+  }
+
+  const hub = getOrStartSharedStream(camera, quality, ffmpegBin);
+  if (hub.lastFrame && Date.now() - hub.lastFrameAt < SNAPSHOT_FRESH_MS) {
+    scheduleIdleTeardown(hub);
+    return { ok: true, jpeg: hub.lastFrame };
+  }
+
   return new Promise((resolve) => {
-    const proc = spawn(
-      ffmpegBin,
-      [
-        '-hide_banner',
-        '-loglevel',
-        'error',
-        '-fflags',
-        'nobuffer',
-        '-flags',
-        'low_delay',
-        '-rtsp_transport',
-        'tcp',
-        '-i',
-        streamUrl,
-        '-an',
-        '-frames:v',
-        '1',
-        '-f',
-        'mjpeg',
-        '-q:v',
-        '4',
-        'pipe:1',
-      ],
-      { stdio: ['ignore', 'pipe', 'pipe'] }
-    );
-
-    const chunks: Buffer[] = [];
-    let errText = '';
+    let settled = false;
+    const finish = (res: { ok: true; jpeg: Buffer } | { ok: false; error: string }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      hub.waiters.delete(waiter);
+      scheduleIdleTeardown(hub);
+      resolve(res);
+    };
+    const waiter: FrameWaiter = (res) => finish(res);
     const timer = setTimeout(() => {
-      try {
-        proc.kill('SIGKILL');
-      } catch {
-        // ignore
-      }
-      resolve({ ok: false, error: 'Zeitüberschreitung beim Abrufen des Kamerabilds (10s).' });
-    }, 10000);
+      finish({ ok: false, error: 'Zeitüberschreitung beim Abrufen des Kamerabilds (10s).' });
+    }, START_TIMEOUT_MS);
 
-    proc.stdout.on('data', (c: Buffer) => chunks.push(c));
-    proc.stderr.on('data', (c: Buffer) => {
-      errText += c.toString('utf8');
-    });
-    proc.on('error', (err) => {
-      clearTimeout(timer);
-      resolve({ ok: false, error: err.message });
-    });
-    proc.on('close', (code) => {
-      clearTimeout(timer);
-      const buf = Buffer.concat(chunks);
-      if (code === 0 && buf.length > 200) {
-        resolve({ ok: true, jpeg: buf });
-      } else {
-        resolve({
-          ok: false,
-          error: errText.trim() || `Kein Kamerabild erhalten (ffmpeg exit ${code ?? -1}).`,
-        });
-      }
-    });
+    hub.waiters.add(waiter);
   });
 }
 
@@ -353,108 +737,28 @@ export function streamCameraMjpeg(
     return;
   }
 
-  const boundary = 'onehomeframe';
-  const proc = spawn(
-    ffmpegBin,
-    [
-      '-hide_banner',
-      '-loglevel',
-      'error',
-      '-fflags',
-      'nobuffer',
-      '-flags',
-      'low_delay',
-      '-rtsp_transport',
-      'tcp',
-      '-i',
-      streamUrl,
-      '-an',
-      '-f',
-      'mpjpeg',
-      '-boundary_tag',
-      boundary,
-      '-q:v',
-      quality === 'main' ? '5' : '6',
-      '-r',
-      quality === 'main' ? '12' : '10',
-      'pipe:1',
-    ],
-    { stdio: ['ignore', 'pipe', 'pipe'] }
-  );
+  const prevFail = recentFailures.get(streamUrl);
+  if (prevFail && Date.now() - prevFail.at < FAILURE_COOLDOWN_MS && !sharedStreams.has(`${camera.id}:${quality}`)) {
+    res.status(502).json({ ok: false, error: prevFail.error });
+    return;
+  }
 
-  let headersFlushed = false;
-  let errText = '';
+  const hub = getOrStartSharedStream(camera, quality, ffmpegBin);
+  hub.subscribers.add(res);
 
-  const startTimeout = setTimeout(() => {
-    if (!headersFlushed) {
-      cleanup();
-      if (!res.headersSent) {
-        res.status(504).json({ ok: false, error: 'Kamera liefert keine Frames (Zeitüberschreitung 10s).' });
-      }
-    }
-  }, 10000);
+  // Immediately deliver the latest cached RAM frame to newly attached viewers (instant start!)
+  if (hub.lastFrame && Date.now() - hub.lastFrameAt < STALE_FRAME_TIMEOUT_MS) {
+    flushMjpegHeaders(res);
+    writeMjpegFrameToClient(res, hub.lastFrame);
+  }
 
-  proc.stderr.on('data', (c: Buffer) => {
-    errText += c.toString('utf8');
-  });
-
-  proc.stdout.on('data', (chunk: Buffer) => {
-    if (!headersFlushed) {
-      headersFlushed = true;
-      clearTimeout(startTimeout);
-      res.socket?.setNoDelay(true);
-      res.writeHead(200, {
-        'Content-Type': `multipart/x-mixed-replace; boundary=${boundary}`,
-        'Cache-Control': 'no-cache, no-store, must-revalidate',
-        Pragma: 'no-cache',
-        Connection: 'keep-alive',
-        'X-Accel-Buffering': 'no',
-      });
-      res.flushHeaders?.();
-    }
-    if (!res.writableEnded) {
-      res.write(chunk);
-    }
-  });
-
-  const cleanup = () => {
-    clearTimeout(startTimeout);
-    try {
-      proc.kill('SIGTERM');
-    } catch {
-      // ignore
-    }
-    setTimeout(() => {
-      if (!proc.killed) {
-        try {
-          proc.kill('SIGKILL');
-        } catch {
-          // ignore
-        }
-      }
-    }, 800);
+  const onClientClose = () => {
+    hub.subscribers.delete(res);
+    scheduleIdleTeardown(hub);
   };
 
-  req.on('close', cleanup);
-  proc.on('close', (code) => {
-    clearTimeout(startTimeout);
-    if (!headersFlushed && !res.headersSent) {
-      res.status(502).json({
-        ok: false,
-        error: errText.trim() || `Kamera-Stream beendet (ffmpeg exit ${code ?? -1}).`,
-      });
-      return;
-    }
-    if (!res.writableEnded) res.end();
-  });
-  proc.on('error', (err) => {
-    clearTimeout(startTimeout);
-    if (!headersFlushed && !res.headersSent) {
-      res.status(502).json({ ok: false, error: err.message });
-      return;
-    }
-    if (!res.writableEnded) res.end();
-  });
+  req.on('close', onClientClose);
+  res.on('close', onClientClose);
 }
 
 export async function testCameraConnection(

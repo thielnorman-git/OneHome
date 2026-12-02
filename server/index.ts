@@ -67,9 +67,11 @@ import {
   canAccessCamera,
   captureCameraSnapshot,
   getCameraRecordingState,
+  getCameraStreamStats,
   listCameraRecordings,
   resolveFfmpegBinary,
   resolveRecordingFilePath,
+  shutdownAllCameraStreams,
   startCameraRecording,
   stopCameraRecording,
   streamCameraMjpeg,
@@ -1861,6 +1863,7 @@ app.get('/api/cameras', async (req, res) => {
   const runtimeList = await Promise.all(
     accessible.map(async (c) => {
       const recState = getCameraRecordingState(c.id);
+      const streamStats = getCameraStreamStats(c.id);
       const recs = await listCameraRecordings(c.id);
       return {
         config: ctx.isAdmin
@@ -1874,6 +1877,10 @@ app.get('/api/cameras', async (req, res) => {
         recording: recState.recording,
         recordingStartedAt: recState.startedAt,
         recordingsCount: recs.length,
+        sharedStreamActive: streamStats.sharedStreamActive,
+        activeViewers: streamStats.activeViewers,
+        activeQuality: streamStats.activeQuality,
+        lastFrameAgeMs: streamStats.lastFrameAgeMs,
       };
     })
   );
@@ -2094,3 +2101,10 @@ httpServer.on('upgrade', (req, socket, head) => {
   }
   socket.destroy();
 });
+
+const handleServerShutdown = () => {
+  shutdownAllCameraStreams();
+  process.exit(0);
+};
+process.once('SIGINT', handleServerShutdown);
+process.once('SIGTERM', handleServerShutdown);

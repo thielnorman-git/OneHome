@@ -301,6 +301,20 @@ export function CamerasView({
                           REC
                         </span>
                       )}
+                      {item.sharedStreamActive && (
+                        <span
+                          className="inline-flex items-center gap-1 rounded-full border border-cyan-500/35 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-semibold text-cyan-200"
+                          title={
+                            lang === 'de'
+                              ? 'Nur 1 geteilte RTSP-Verbindung zur Kamera aktiv (schont die Kamera)'
+                              : 'Single shared RTSP connection to camera active'
+                          }
+                        >
+                          {lang === 'de'
+                            ? `1 geteilter Stream${item.activeViewers ? ` · ${item.activeViewers} aktiv` : ''}`
+                            : `1 shared stream${item.activeViewers ? ` · ${item.activeViewers} active` : ''}`}
+                        </span>
+                      )}
                     </div>
                     {isAdmin && (
                       <div className="mt-0.5 inline-flex items-center gap-1 text-[10px] text-amber-300/90">
@@ -372,7 +386,11 @@ export function CamerasView({
 
                 {/* Video / Snapshot Viewport */}
                 <div className="relative aspect-video w-full bg-slate-950">
-                  {ffmpegAvailable && !streamErrors[cam.id] ? (
+                  {fullscreenCamId === cam.id ? (
+                    <div className="flex h-full items-center justify-center text-xs text-slate-400">
+                      <span>{lang === 'de' ? 'Im Vollbild geöffnet…' : 'Open in fullscreen…'}</span>
+                    </div>
+                  ) : ffmpegAvailable && !streamErrors[cam.id] ? (
                     <>
                       {!streamLoaded[cam.id] && (
                         <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-slate-400">
