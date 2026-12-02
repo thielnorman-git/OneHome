@@ -54,6 +54,7 @@ interface SharedCameraStream {
 
 const sharedStreams = new Map<string, SharedCameraStream>();
 const recentFailures = new Map<string, { at: number; error: string }>();
+const pendingCameraTeardowns = new Map<string, Promise<void>>();
 
 function extractMpjpegFrames(
   input: Buffer,
@@ -197,20 +198,49 @@ function terminateSharedStream(hub: SharedCameraStream, reason?: string): void {
   hub.subscribers.clear();
 
   const proc = hub.proc;
-  try {
-    proc.kill('SIGTERM');
-  } catch {
-    // ignore
-  }
-  setTimeout(() => {
-    if (!proc.killed) {
-      try {
-        proc.kill('SIGKILL');
-      } catch {
-        // ignore
-      }
+  const teardownDone = new Promise<void>((resolve) => {
+    if (proc.exitCode !== null || proc.killed) {
+      resolve();
+      return;
     }
-  }, 800);
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(killTimer);
+      resolve();
+    };
+    proc.once('exit', done);
+    proc.once('close', done);
+
+    // Send 'q' via stdin so FFmpeg gracefully sends RTSP TEARDOWN (critical on Windows
+    // where proc.kill('SIGTERM') hard-terminates the process without sending TEARDOWN,
+    // which can leave LIVE555 servers stuck with a dangling session).
+    try {
+      proc.stdin?.write('q\n');
+      proc.stdin?.end();
+    } catch {
+      // ignore if stdin already closed
+    }
+
+    const killTimer = setTimeout(() => {
+      if (proc.exitCode === null && !proc.killed) {
+        try {
+          proc.kill('SIGKILL');
+        } catch {
+          // ignore
+        }
+      }
+      done();
+    }, 1500);
+  });
+
+  pendingCameraTeardowns.set(hub.cameraId, teardownDone);
+  void teardownDone.finally(() => {
+    if (pendingCameraTeardowns.get(hub.cameraId) === teardownDone) {
+      pendingCameraTeardowns.delete(hub.cameraId);
+    }
+  });
 }
 
 function scheduleIdleTeardown(hub: SharedCameraStream): void {
@@ -223,19 +253,26 @@ function scheduleIdleTeardown(hub: SharedCameraStream): void {
   }, IDLE_GRACE_MS);
 }
 
-function stopIdleOtherQualities(cameraId: string, keepKey: string): void {
+function stopOtherQualitiesForCamera(cameraId: string, keepKey: string): void {
   for (const [k, existing] of sharedStreams.entries()) {
-    if (existing.cameraId === cameraId && k !== keepKey && existing.subscribers.size === 0 && existing.waiters.size === 0) {
+    if (existing.cameraId === cameraId && k !== keepKey) {
+      // Enforce strictly 1 RTSP session per camera to protect LIVE555/embedded RTSP servers
       terminateSharedStream(existing);
     }
   }
 }
 
-function getOrStartSharedStream(
+async function waitForPendingTeardown(cameraId: string): Promise<void> {
+  const pending = pendingCameraTeardowns.get(cameraId);
+  if (!pending) return;
+  await Promise.race([pending, new Promise<void>((r) => setTimeout(r, 1200))]);
+}
+
+async function getOrStartSharedStream(
   camera: CameraConfig,
   quality: CameraStreamQuality,
   ffmpegBin: string
-): SharedCameraStream {
+): Promise<SharedCameraStream> {
   const streamUrl = pickStreamUrl(camera, quality);
   const key = `${camera.id}:${quality}`;
   const existing = sharedStreams.get(key);
@@ -250,8 +287,20 @@ function getOrStartSharedStream(
     terminateSharedStream(existing);
   }
 
-  // Close any idle stream of the other quality on the same camera before opening a new RTSP session
-  stopIdleOtherQualities(camera.id, key);
+  // Strictly close any other quality stream on the same camera & wait for graceful RTSP TEARDOWN
+  // before opening a new RTSP session (prevents LIVE555 session exhaustion/hangs).
+  stopOtherQualitiesForCamera(camera.id, key);
+  await waitForPendingTeardown(camera.id);
+
+  // Re-check after awaiting teardown in case a concurrent caller already started this exact stream
+  const raced = sharedStreams.get(key);
+  if (raced && !raced.closed && raced.streamUrl === streamUrl) {
+    if (raced.idleTimer) {
+      clearTimeout(raced.idleTimer);
+      raced.idleTimer = null;
+    }
+    return raced;
+  }
 
   const proc = spawn(
     ffmpegBin,
@@ -280,7 +329,7 @@ function getOrStartSharedStream(
       quality === 'main' ? '10' : '8',
       'pipe:1',
     ],
-    { stdio: ['ignore', 'pipe', 'pipe'] }
+    { stdio: ['pipe', 'pipe', 'pipe'] }
   );
 
   const hub: SharedCameraStream = {
@@ -693,7 +742,7 @@ export async function captureCameraSnapshot(
     return { ok: false, error: prevFail.error };
   }
 
-  const hub = getOrStartSharedStream(camera, quality, ffmpegBin);
+  const hub = await getOrStartSharedStream(camera, quality, ffmpegBin);
   if (hub.lastFrame && Date.now() - hub.lastFrameAt < SNAPSHOT_FRESH_MS) {
     scheduleIdleTeardown(hub);
     return { ok: true, jpeg: hub.lastFrame };
@@ -745,22 +794,45 @@ export function streamCameraMjpeg(
     return;
   }
 
-  const hub = getOrStartSharedStream(camera, quality, ffmpegBin);
-  hub.subscribers.add(res);
-
-  // Immediately deliver the latest cached RAM frame to newly attached viewers (instant start!)
-  if (hub.lastFrame && Date.now() - hub.lastFrameAt < STALE_FRAME_TIMEOUT_MS) {
-    flushMjpegHeaders(res);
-    writeMjpegFrameToClient(res, hub.lastFrame);
-  }
-
-  const onClientClose = () => {
-    hub.subscribers.delete(res);
-    scheduleIdleTeardown(hub);
+  let aborted = false;
+  const markAborted = () => {
+    aborted = true;
   };
+  req.once('close', markAborted);
 
-  req.on('close', onClientClose);
-  res.on('close', onClientClose);
+  void getOrStartSharedStream(camera, quality, ffmpegBin)
+    .then((hub) => {
+      req.removeListener('close', markAborted);
+      if (aborted || req.destroyed || res.writableEnded) {
+        scheduleIdleTeardown(hub);
+        return;
+      }
+
+      hub.subscribers.add(res);
+
+      // Immediately deliver the latest cached RAM frame to newly attached viewers (instant start!)
+      if (hub.lastFrame && Date.now() - hub.lastFrameAt < STALE_FRAME_TIMEOUT_MS) {
+        flushMjpegHeaders(res);
+        writeMjpegFrameToClient(res, hub.lastFrame);
+      }
+
+      const onClientClose = () => {
+        hub.subscribers.delete(res);
+        scheduleIdleTeardown(hub);
+      };
+
+      req.on('close', onClientClose);
+      res.on('close', onClientClose);
+    })
+    .catch((err) => {
+      req.removeListener('close', markAborted);
+      if (!res.headersSent) {
+        res.status(502).json({
+          ok: false,
+          error: err instanceof Error ? err.message : 'Kamera-Stream konnte nicht gestartet werden.',
+        });
+      }
+    });
 }
 
 export async function testCameraConnection(
@@ -779,23 +851,41 @@ export async function testCameraConnection(
   const u = new URL(url.trim());
   const port = u.port ? Number(u.port) : u.protocol === 'rtsps:' ? 322 : 554;
 
-  const tcpReachable = await new Promise<boolean>((resolve) => {
-    const sock = net.connect({ host: u.hostname, port, timeout: 3000 });
+  const probe = await new Promise<{ tcpReachable: boolean; rtspResponded: boolean; statusLine?: string }>((resolve) => {
+    let tcpConnected = false;
+    let settled = false;
+    const finish = (res: { tcpReachable: boolean; rtspResponded: boolean; statusLine?: string }) => {
+      if (settled) return;
+      settled = true;
+      resolve(res);
+    };
+
+    const sock = net.connect({ host: u.hostname, port, timeout: 3500 });
     sock.on('connect', () => {
-      sock.destroy();
-      resolve(true);
+      tcpConnected = true;
+      if (u.protocol === 'rtsp:') {
+        sock.write(`OPTIONS ${u.toString()} RTSP/1.0\r\nCSeq: 1\r\nUser-Agent: OneHome\r\n\r\n`);
+      } else {
+        sock.end();
+        finish({ tcpReachable: true, rtspResponded: true });
+      }
+    });
+    sock.on('data', (chunk: Buffer) => {
+      const firstLine = chunk.toString('utf8').split(/\r?\n/)[0]?.trim() || '';
+      sock.end();
+      finish({ tcpReachable: true, rtspResponded: firstLine.startsWith('RTSP/'), statusLine: firstLine });
     });
     sock.on('timeout', () => {
       sock.destroy();
-      resolve(false);
+      finish({ tcpReachable: tcpConnected, rtspResponded: false });
     });
     sock.on('error', () => {
       sock.destroy();
-      resolve(false);
+      finish({ tcpReachable: tcpConnected, rtspResponded: false });
     });
   });
 
-  if (!tcpReachable) {
+  if (!probe.tcpReachable) {
     return {
       ok: false,
       tcpReachable: false,
@@ -804,12 +894,21 @@ export async function testCameraConnection(
     };
   }
 
+  if (u.protocol === 'rtsp:' && !probe.rtspResponded) {
+    return {
+      ok: false,
+      tcpReachable: true,
+      ffmpegAvailable: Boolean(ffmpegBin),
+      message: `Port ${u.hostname}:${port} ist offen, aber der RTSP-Dienst antwortet nicht (Timeout – ggf. Kamera neu starten).`,
+    };
+  }
+
   if (!ffmpegBin) {
     return {
       ok: true,
       tcpReachable: true,
       ffmpegAvailable: false,
-      message: `Kamera ${u.hostname}:${port} ist erreichbar! Hinweis: Für Live-Ansicht & Aufnahme im Browser bitte ffmpeg installieren (winget install Gyan.FFmpeg).`,
+      message: `Kamera ${u.hostname}:${port} antwortet (${probe.statusLine || 'OK'})! Hinweis: Für Live-Ansicht & Aufnahme im Browser bitte ffmpeg installieren (winget install Gyan.FFmpeg).`,
     };
   }
 
@@ -817,6 +916,6 @@ export async function testCameraConnection(
     ok: true,
     tcpReachable: true,
     ffmpegAvailable: true,
-    message: `Kamera ${u.hostname}:${port} erreichbar & ffmpeg bereit (${ffmpegBin}).`,
+    message: `Kamera ${u.hostname}:${port} bereit (${probe.statusLine || 'OK'}) & ffmpeg aktiv.`,
   };
 }
