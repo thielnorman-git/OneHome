@@ -22,6 +22,7 @@ import {
   ShoppingCart,
   Sun,
   Terminal,
+  TrainFront,
   Users,
   UtensilsCrossed,
 } from 'lucide-react';
@@ -40,6 +41,7 @@ import type {
   ServiceKind,
   SmartHomeActionRequest,
   TodoList,
+  TransitFeedSnapshot,
   WeatherForecastData,
 } from '@shared/types';
 import {
@@ -48,7 +50,9 @@ import {
   fetchHubDataApi,
   fetchSettings,
   fetchSnapshot,
+  fetchTransitAlertsApi,
   fetchWeatherApi,
+  refreshTransitAlertsApi,
   runAutomationNow,
   saveHubDataApi,
   saveSettings,
@@ -75,6 +79,7 @@ import { NetworkDevicesView } from './components/NetworkDevicesView';
 import { ServicesDashboardsView } from './components/ServicesDashboardsView';
 import { CalendarsView } from './components/CalendarsView';
 import { TimetablesView } from './components/TimetablesView';
+import { TransitAlertsView } from './components/TransitAlertsView';
 import { TodoListsView } from './components/TodoListsView';
 import { EmbeddedWebViewer } from './components/EmbeddedWebViewer';
 import {
@@ -103,6 +108,7 @@ const NAV_ITEMS: Array<{
   { id: 'smarthome', labelKey: 'nav.smarthome', icon: Home },
   { id: 'calendars', labelKey: 'nav.calendars', icon: Calendar },
   { id: 'timetables', labelKey: 'nav.timetables', icon: GraduationCap },
+  { id: 'transit', labelKey: 'nav.transit', icon: TrainFront },
   { id: 'meals', labelKey: 'nav.meals', icon: UtensilsCrossed },
   { id: 'shopping', labelKey: 'nav.shopping', icon: ShoppingCart },
   { id: 'todos', labelKey: 'nav.todos', icon: CheckSquare },
@@ -148,6 +154,8 @@ export default function App() {
   const [snapshot, setSnapshot] = useState<NetworkSnapshot | null>(null);
   const [settings, setSettings] = useState<IntegrationSettings | null>(null);
   const [weather, setWeather] = useState<WeatherForecastData | null>(null);
+  const [transitFeed, setTransitFeed] = useState<TransitFeedSnapshot | null>(null);
+  const [transitRefreshing, setTransitRefreshing] = useState(false);
   const [hub, setHub] = useState<HubData>(EMPTY_HUB);
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -218,11 +226,12 @@ export default function App() {
   }, []);
 
   const loadAuxData = useCallback(async (forceWeather = false) => {
-    const [cfg, w, h, authStatus] = await Promise.all([
+    const [cfg, w, h, authStatus, tr] = await Promise.all([
       fetchSettings().catch(() => null),
       fetchWeatherApi(forceWeather).catch(() => null),
       fetchHubDataApi().catch(() => null),
       fetchAdminAuthStatusApi().catch(() => ({ configured: true })),
+      fetchTransitAlertsApi(false).catch(() => null),
     ]);
     if (cfg) {
       setSettings(cfg);
@@ -238,7 +247,18 @@ export default function App() {
     }
     if (w !== undefined) setWeather(w);
     if (h) setHub(h);
+    if (tr) setTransitFeed(tr);
     setAdminPwdConfigured(authStatus.configured);
+  }, []);
+
+  const handleRefreshTransit = useCallback(async () => {
+    setTransitRefreshing(true);
+    try {
+      const fresh = await refreshTransitAlertsApi();
+      setTransitFeed(fresh);
+    } finally {
+      setTransitRefreshing(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -750,6 +770,7 @@ export default function App() {
       return (snapshot?.calendarEvents ?? []).filter(
         (e) => e.sourceType === 'webuntis' && new Date(e.end).getTime() >= Date.now()
       ).length;
+    if (id === 'transit') return transitFeed?.alerts.length;
     if (id === 'todos')
       return hub.todoLists.reduce((acc, l) => acc + l.items.filter((i) => !i.done).length, 0);
     if (id === 'meals')
@@ -768,6 +789,7 @@ export default function App() {
         <KioskView
           snapshot={snapshot}
           weather={weather}
+          transitFeed={transitFeed}
           todoLists={hub.todoLists}
           profiles={familyProfiles}
           activeProfile={activeProfile}
@@ -1095,6 +1117,7 @@ export default function App() {
                   <OverviewView
                     snapshot={snapshot}
                     weather={weather}
+                    transitFeed={transitFeed}
                     todoLists={hub.todoLists}
                     activeProfile={activeProfile}
                     hiddenServiceIds={hiddenServiceIds}
@@ -1164,6 +1187,16 @@ export default function App() {
                     activeProfile={activeProfile}
                     onSyncCalendars={handleSyncCalendars}
                     onSaveCalendarSource={handleSaveCalendarSource}
+                  />
+                )}
+                {tab === 'transit' && (
+                  <TransitAlertsView
+                    feed={transitFeed}
+                    refreshing={transitRefreshing}
+                    isAdmin={isAdmin}
+                    onRefresh={handleRefreshTransit}
+                    onOpenSettings={() => selectTab('settings')}
+                    onOpenInApp={(url, title) => setEmbeddedTarget({ url, title })}
                   />
                 )}
                 {tab === 'todos' && (

@@ -25,9 +25,11 @@ import type {
   KioskModuleId,
   NetworkSnapshot,
   TodoList,
+  TransitFeedSnapshot,
   WeatherForecastData,
 } from '@shared/types';
 import { WeatherWidget } from './WeatherWidget';
+import { TransitAlertsCompactWidget } from './TransitAlertsView';
 import { EventDetailModal } from './calendar/EventDetailModal';
 import { EmbeddedWebViewer } from './EmbeddedWebViewer';
 import { ProfileSwitcher } from './ProfileSwitcher';
@@ -35,6 +37,7 @@ import { useI18n } from '../i18n';
 
 const DEFAULT_KIOSK_LAYOUT: KioskModuleConfig[] = [
   { id: 'weather', visible: true, colSpan: 2 },
+  { id: 'transit', visible: true, colSpan: 1 },
   { id: 'smarthome', visible: true, colSpan: 1 },
   { id: 'calendars', visible: true, colSpan: 1 },
   { id: 'timetables', visible: true, colSpan: 1 },
@@ -45,6 +48,7 @@ const DEFAULT_KIOSK_LAYOUT: KioskModuleConfig[] = [
 interface KioskViewProps {
   snapshot: NetworkSnapshot;
   weather: WeatherForecastData | null;
+  transitFeed?: TransitFeedSnapshot | null;
   todoLists: TodoList[];
   profiles: FamilyProfile[];
   activeProfile: FamilyProfile | null;
@@ -61,6 +65,7 @@ interface KioskViewProps {
 export function KioskView({
   snapshot,
   weather,
+  transitFeed,
   todoLists,
   profiles,
   activeProfile,
@@ -166,6 +171,7 @@ export function KioskView({
 
   const moduleLabels: Record<KioskModuleId, string> = {
     weather: lang === 'de' ? 'Vollständiges Wetter' : 'Full Weather',
+    transit: lang === 'de' ? 'Nahverkehr & Störungen' : 'Public Transit Alerts',
     smarthome: 'Smart Home',
     calendars: t('nav.calendars'),
     timetables: t('nav.timetables'),
@@ -309,6 +315,18 @@ export function KioskView({
               return (
                 <div key={mod.id} className={spanClass}>
                   <WeatherWidget weather={weather} />
+                </div>
+              );
+            }
+
+            if (mod.id === 'transit') {
+              return (
+                <div key={mod.id} className={spanClass}>
+                  <TransitAlertsCompactWidget
+                    feed={transitFeed ?? null}
+                    limit={4}
+                    onOpenInApp={(url, title) => setEmbeddedTarget({ url, title })}
+                  />
                 </div>
               );
             }

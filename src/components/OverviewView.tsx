@@ -18,8 +18,16 @@ import {
   Sparkles,
   Wifi,
 } from 'lucide-react';
-import type { CalendarEvent, FamilyProfile, NetworkSnapshot, TodoList, WeatherForecastData } from '@shared/types';
+import type {
+  CalendarEvent,
+  FamilyProfile,
+  NetworkSnapshot,
+  TodoList,
+  TransitFeedSnapshot,
+  WeatherForecastData,
+} from '@shared/types';
 import { WeatherWidget } from './WeatherWidget';
+import { TransitAlertsCompactWidget } from './TransitAlertsView';
 import { EventDetailModal } from './calendar/EventDetailModal';
 import type { SmartHomeDrillView } from './SmartHomeView';
 import { getRoleLabel, ProfileAvatar } from './ProfileSwitcher';
@@ -32,6 +40,7 @@ export type NavTab =
   | 'services'
   | 'calendars'
   | 'timetables'
+  | 'transit'
   | 'todos'
   | 'media'
   | 'meals'
@@ -41,11 +50,12 @@ export type NavTab =
   | 'logs'
   | 'settings';
 
-const DEFAULT_OVERVIEW_ORDER = ['weather', 'rooms', 'calendars', 'dashboards', 'todos'];
+const DEFAULT_OVERVIEW_ORDER = ['weather', 'transit', 'rooms', 'calendars', 'dashboards', 'todos'];
 
 interface OverviewViewProps {
   snapshot: NetworkSnapshot;
   weather: WeatherForecastData | null;
+  transitFeed?: TransitFeedSnapshot | null;
   todoLists: TodoList[];
   activeProfile?: FamilyProfile | null;
   hiddenServiceIds: string[];
@@ -76,6 +86,7 @@ const SYSTEM_LABELS: Record<string, string> = {
 export function OverviewView({
   snapshot,
   weather,
+  transitFeed,
   todoLists,
   activeProfile,
   hiddenServiceIds,
@@ -232,6 +243,20 @@ export function OverviewView({
           onDrop: () => dropSection(id),
         }
       : {};
+
+    if (id === 'transit') {
+      return (
+        <div key={id} {...wrapProps}>
+          {renderReorderBar(id, idx, lang === 'de' ? 'Nahverkehr & Störungen' : 'Public Transit & Alerts')}
+          <TransitAlertsCompactWidget
+            feed={transitFeed ?? null}
+            limit={4}
+            onOpenFull={() => onNavigate('transit')}
+            onOpenInApp={onOpenInApp}
+          />
+        </div>
+      );
+    }
 
     if (id === 'weather') {
       return (

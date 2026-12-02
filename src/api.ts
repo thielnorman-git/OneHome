@@ -12,6 +12,11 @@ import type {
   MediaSearchResult,
   NetworkSnapshot,
   SmartHomeActionRequest,
+  SocialPlatform,
+  TransitFeedSnapshot,
+  TransitFilterConfig,
+  TransitMode,
+  TransitSeverity,
   WeatherForecastData,
 } from '@shared/types';
 
@@ -450,4 +455,66 @@ export async function verifyFamilyProfilePinApi(
     body: JSON.stringify({ pin }),
   });
   return (await res.json()) as { ok: boolean; error?: string };
+}
+
+// ── Public Transit Social Alerts (X/Twitter & Instagram) ─────────────────────
+
+export async function fetchTransitAlertsApi(force = false): Promise<TransitFeedSnapshot> {
+  const res = await fetch(force ? '/api/transit?force=1' : '/api/transit');
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as TransitFeedSnapshot;
+}
+
+export async function refreshTransitAlertsApi(): Promise<TransitFeedSnapshot> {
+  const res = await fetch('/api/transit/refresh', { method: 'POST' });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as TransitFeedSnapshot;
+}
+
+export async function searchTransitCatalogApi(
+  q: string,
+  platform: 'all' | SocialPlatform = 'all'
+): Promise<Array<{ platform: SocialPlatform; handle: string; label: string; operator: string; region: string }>> {
+  const res = await fetch(
+    `/api/transit/catalog?q=${encodeURIComponent(q)}&platform=${encodeURIComponent(platform)}`
+  );
+  if (!res.ok) return [];
+  const data = (await res.json()) as {
+    results?: Array<{ platform: SocialPlatform; handle: string; label: string; operator: string; region: string }>;
+  };
+  return data.results ?? [];
+}
+
+export async function testTransitFilterApi(
+  text: string,
+  filter?: TransitFilterConfig
+): Promise<{
+  ok: boolean;
+  result: {
+    relevant: boolean;
+    relevanceScore: number;
+    lines: string[];
+    modes: TransitMode[];
+    severity: TransitSeverity;
+    matchedKeywords: string[];
+    excludedBy?: string;
+  };
+}> {
+  const res = await fetch('/api/transit/test-filter', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, filter }),
+  });
+  return (await res.json()) as {
+    ok: boolean;
+    result: {
+      relevant: boolean;
+      relevanceScore: number;
+      lines: string[];
+      modes: TransitMode[];
+      severity: TransitSeverity;
+      matchedKeywords: string[];
+      excludedBy?: string;
+    };
+  };
 }

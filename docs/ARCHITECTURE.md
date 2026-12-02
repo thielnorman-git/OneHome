@@ -27,6 +27,7 @@ flowchart LR
 | `server/youtube.ts` | YouTube InnerTube Live-Suche, Account-Bibliothek & In-App Embed |
 | `server/recipesBring.ts` | Chefkoch-Suche/JSON-LD-Import (inkl. Zutaten & Kochanleitung) & Bring!-REST-API-Sync |
 | `server/weather.ts` | Open-Meteo Wetter & 6-Tage-Vorhersage inkl. Ortssuche |
+| `server/transitSocial.ts` | X/Twitter- & Instagram-ÖPNV-Kanal-Katalog, strikter ÖPNV-Relevanz-Filter (Linien/Verkehrsmittel/Severity/Excludes), Multi-Strategie-Fetcher & Cache-Fallback (`data/transit-cache.json`) |
 | `src/App.tsx` | Tab-basierte Haupt-Shell, globale Top-Bar, dauerhaft gemounteter Media-Host + Mini-Player, Familienprofil-Kontext & PIN-Auth, DE/EN-Kontext |
 | `src/theme.ts` / `src/index.css` | Zweistufiges Theme-System (`designPreset` + `colorMode` inkl. flackerfreiem Boot-Script & CSS-Tokens für alle 4 Presets in Hell & Dunkel) |
 | `src/components/` | Modulare Ansichten (`OverviewView`, `SmartHomeView`, `ThermostatDial`, `CalendarsView`, `TimetablesView`, `MealsRecipesView`, `ShoppingListView`, `FamilyProfilesView`, `ProfileSwitcher`, `MediaPlayerView`, `MediaMiniPlayer`, `TodoListsView`, `KioskView`, `SettingsView`) |
@@ -51,3 +52,4 @@ Alle Laufzeitdaten liegen im Verzeichnis `data/` (bzw. Docker-Volume `/app/data`
 - `GET /api/recipes/chefkoch/search`, `POST /api/recipes/chefkoch/import`: Chefkoch-Suche & Import inkl. Kochanleitung
 - `POST /api/bring/lists`, `POST /api/bring/sync`: Bring!-Listen & Artikel-Sync
 - `GET /api/weather`, `GET /api/weather/search`: Wetter & Vorhersage
+- `GET /api/transit`, `POST /api/transit/refresh`, `GET /api/transit/catalog`, `POST /api/transit/test-filter`: ÖPNV-Verkehrsmeldungen aus X/Instagram, Katalog-Suche & Filter-Test

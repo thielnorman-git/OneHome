@@ -66,12 +66,13 @@ export const DEFAULT_SETTINGS: IntegrationSettings = {
     language: 'de',
     adminPin: '',
     adminPasswordHash: '',
-    overviewOrder: ['weather', 'rooms', 'calendars', 'dashboards', 'todos'],
+    overviewOrder: ['weather', 'transit', 'rooms', 'calendars', 'dashboards', 'todos'],
     mediaBackgroundMode: 'mini_player',
     designPreset: 'default',
     colorMode: 'dark',
     kioskLayout: [
       { id: 'weather', visible: true, colSpan: 2 },
+      { id: 'transit', visible: true, colSpan: 1 },
       { id: 'smarthome', visible: true, colSpan: 1 },
       { id: 'calendars', visible: true, colSpan: 1 },
       { id: 'timetables', visible: true, colSpan: 1 },
@@ -99,6 +100,56 @@ export const DEFAULT_SETTINGS: IntegrationSettings = {
     password: '',
     listUuid: '',
     listName: '',
+  },
+  transitSocial: {
+    enabled: true,
+    channels: [
+      {
+        id: 'tr-sbahn-berlin-x',
+        platform: 'x',
+        handle: 'SBahnBerlin',
+        label: 'S-Bahn Berlin',
+        operator: 'S-Bahn Berlin GmbH',
+        region: 'Berlin / Brandenburg',
+        enabled: true,
+      },
+      {
+        id: 'tr-bvg-ubahn-x',
+        platform: 'x',
+        handle: 'BVG_Ubahn',
+        label: 'BVG U-Bahn',
+        operator: 'BVG',
+        region: 'Berlin',
+        enabled: true,
+      },
+      {
+        id: 'tr-vbb-x',
+        platform: 'x',
+        handle: 'VBB_Info',
+        label: 'VBB Verkehrsinfo',
+        operator: 'VBB',
+        region: 'Berlin / Brandenburg',
+        enabled: true,
+      },
+      {
+        id: 'tr-bvg-ig',
+        platform: 'instagram',
+        handle: 'bvg_weilwirdichlieben',
+        label: 'BVG (Instagram)',
+        operator: 'BVG',
+        region: 'Berlin',
+        enabled: true,
+      },
+    ],
+    filter: {
+      minRelevanceScore: 25,
+      includeKeywords: [],
+      excludeKeywords: ['gewinnspiel', 'verlosung', 'giveaway', 'stellenangebot', 'karriere', 'werbung', 'merch'],
+      maxAgeHours: 72,
+    },
+    xBearerToken: '',
+    instagramAccessToken: '',
+    nitterInstanceUrl: '',
   },
   homeAssistant: {
     enabled: false,
@@ -158,6 +209,17 @@ export async function loadSettings(): Promise<IntegrationSettings> {
       spotify: { ...DEFAULT_SETTINGS.spotify, ...parsed.spotify },
       youtube: { ...DEFAULT_SETTINGS.youtube, ...parsed.youtube },
       bring: { ...DEFAULT_SETTINGS.bring, ...parsed.bring },
+      transitSocial: {
+        ...DEFAULT_SETTINGS.transitSocial!,
+        ...parsed.transitSocial,
+        channels: Array.isArray(parsed.transitSocial?.channels)
+          ? parsed.transitSocial.channels
+          : DEFAULT_SETTINGS.transitSocial!.channels,
+        filter: {
+          ...DEFAULT_SETTINGS.transitSocial!.filter,
+          ...parsed.transitSocial?.filter,
+        },
+      },
       scanPorts: parsed.scanPorts?.length ? parsed.scanPorts : DEFAULT_SCAN_PORTS,
       autoScanIntervalSec:
         typeof parsed.autoScanIntervalSec === 'number'

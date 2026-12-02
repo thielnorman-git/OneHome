@@ -35,6 +35,7 @@ export function CommandPalette({
       { id: 'smarthome', label: t('nav.smarthome') },
       { id: 'calendars', label: t('nav.calendars') },
       { id: 'timetables', label: t('nav.timetables') },
+      { id: 'transit', label: t('nav.transit') },
       { id: 'todos', label: t('nav.todos') },
       { id: 'media', label: t('nav.media') },
       { id: 'meals', label: t('nav.meals') },

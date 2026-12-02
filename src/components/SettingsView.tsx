@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  CheckCircle2, Download, Monitor, Moon, Network, Palette, Plus, Save,
-  Settings2, Sun, Trash2, Upload, XCircle,
+  CheckCircle2, Download, Monitor, Moon, Network, Palette, Plus, Save, Search,
+  Settings2, Sun, TrainFront, Trash2, Upload, XCircle,
 } from 'lucide-react';
 import type {
   CalendarSource,
@@ -10,8 +10,18 @@ import type {
   IntegrationSettings,
   MediaBackgroundMode,
   ServiceKind,
+  SocialPlatform,
+  TransitSocialChannel,
 } from '@shared/types';
-import { fetchSettings, listBringListsApi, searchWeatherLocationsApi, testIntegrationConnection, updateAdminPasswordApi } from '../api';
+import {
+  fetchSettings,
+  listBringListsApi,
+  searchTransitCatalogApi,
+  searchWeatherLocationsApi,
+  testIntegrationConnection,
+  testTransitFilterApi,
+  updateAdminPasswordApi,
+} from '../api';
 import { useI18n } from '../i18n';
 import { HuePairingWidget } from './HuePairingWidget';
 import { HomeAssistantDialog } from './dialogs/HomeAssistantDialog';
@@ -76,8 +86,25 @@ export function SettingsView({ onSaveSettings, onApplyTheme }: SettingsViewProps
     Array<{ name: string; country?: string; admin1?: string; latitude: number; longitude: number }>
   >([]);
 
+  // Transit Social Channels (X/Twitter & Instagram) search & filter tester
+  const [transitQuery, setTransitQuery] = useState('');
+  const [transitPlatform, setTransitPlatform] = useState<'all' | SocialPlatform>('all');
+  const [transitCatalog, setTransitCatalog] = useState<
+    Array<{ platform: SocialPlatform; handle: string; label: string; operator: string; region: string }>
+  >([]);
+  const [filterTestText, setFilterTestText] = useState('');
+  const [filterTestResult, setFilterTestResult] = useState<{
+    relevant: boolean;
+    relevanceScore: number;
+    lines: string[];
+    severity: string;
+    matchedKeywords: string[];
+    excludedBy?: string;
+  } | null>(null);
+
   useEffect(() => {
     void fetchSettings().then((s) => setForm(s));
+    void searchTransitCatalogApi('', 'all').then(setTransitCatalog);
   }, []);
 
   if (!form) {
@@ -1276,6 +1303,379 @@ export function SettingsView({ onSaveSettings, onApplyTheme }: SettingsViewProps
           })}
         </div>
       </section>
+
+      {/* ── 3c. Transit & Traffic Social Channels (X / Instagram + ÖPNV Filter) */}
+      {(() => {
+        const ts = form.transitSocial ?? {
+          enabled: true,
+          channels: [],
+          filter: {
+            minRelevanceScore: 25,
+            includeKeywords: [],
+            excludeKeywords: ['gewinnspiel', 'verlosung', 'giveaway', 'stellenangebot', 'karriere', 'werbung'],
+            maxAgeHours: 72,
+          },
+          xBearerToken: '',
+          instagramAccessToken: '',
+          nitterInstanceUrl: '',
+        };
+        const patchTransit = (patch: Partial<typeof ts>) =>
+          setForm({ ...form, transitSocial: { ...ts, ...patch } });
+        const patchFilter = (patch: Partial<typeof ts.filter>) =>
+          patchTransit({ filter: { ...ts.filter, ...patch } });
+        const addChannel = (item: {
+          platform: SocialPlatform;
+          handle: string;
+          label: string;
+          operator?: string;
+          region?: string;
+        }) => {
+          const cleanHandle = item.handle.replace(/^@/, '').trim();
+          if (
+            ts.channels.some(
+              (c) => c.platform === item.platform && c.handle.toLowerCase() === cleanHandle.toLowerCase()
+            )
+          ) {
+            return;
+          }
+          const created: TransitSocialChannel = {
+            id: `tr-${item.platform}-${cleanHandle.toLowerCase()}-${Date.now().toString(36)}`,
+            platform: item.platform,
+            handle: cleanHandle,
+            label: item.label,
+            operator: item.operator,
+            region: item.region,
+            enabled: true,
+          };
+          patchTransit({ channels: [...ts.channels, created] });
+        };
+
+        return (
+          <section className="np-card space-y-5 rounded-2xl p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
+                  <TrainFront className="h-4 w-4" />
+                </div>
+                <div>
+                  <h2 className="text-base font-semibold text-white">
+                    {lang === 'de'
+                      ? 'ÖPNV- & Verkehrskanäle (X/Twitter & Instagram)'
+                      : 'Public Transit Channels (X/Twitter & Instagram)'}
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    {lang === 'de'
+                      ? 'Erfasse gezielt nur ÖPNV-/Störungsmeldungen (S-Bahn, U-Bahn, Tram, Bus, Regio, SEV) mit striktem Relevanz-Filter & Cache-Fallback.'
+                      : 'Capture only transit/disruption alerts (S-Bahn, Subway, Tram, Bus, Rail) with strict relevance filtering & cache fallback.'}
+                  </p>
+                </div>
+              </div>
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={ts.enabled}
+                  onChange={(e) => patchTransit({ enabled: e.target.checked })}
+                  className="h-4 w-4 rounded accent-cyan-500"
+                />
+                <span>{lang === 'de' ? 'Aktiv' : 'Enabled'}</span>
+              </label>
+            </div>
+
+            {/* Channel Search & Catalog Add */}
+            <div className="space-y-2.5 rounded-2xl border border-slate-800/80 bg-slate-950/60 p-3.5">
+              <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+                {lang === 'de'
+                  ? 'Verkehrsbetriebe suchen oder @Handle hinzufügen'
+                  : 'Search transit operators or add @handle'}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <div className="relative min-w-[200px] flex-1">
+                  <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={transitQuery}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setTransitQuery(val);
+                      void searchTransitCatalogApi(val, transitPlatform).then(setTransitCatalog);
+                    }}
+                    placeholder={lang === 'de' ? 'z. B. BVG, S-Bahn, VBB, MVG, HVV oder @Handle…' : 'e.g. BVG, S-Bahn, VBB, MVG, HVV or @handle…'}
+                    className="w-full rounded-xl border border-slate-800 bg-slate-900 py-1.5 pr-3 pl-8 text-xs text-white"
+                  />
+                </div>
+                <select
+                  value={transitPlatform}
+                  onChange={(e) => {
+                    const p = e.target.value as 'all' | SocialPlatform;
+                    setTransitPlatform(p);
+                    void searchTransitCatalogApi(transitQuery, p).then(setTransitCatalog);
+                  }}
+                  className="rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-200"
+                >
+                  <option value="all">{lang === 'de' ? 'X & Instagram' : 'X & Instagram'}</option>
+                  <option value="x">X / Twitter</option>
+                  <option value="instagram">Instagram</option>
+                </select>
+              </div>
+
+              <div className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto pt-1">
+                {transitCatalog.map((item) => {
+                  const exists = ts.channels.some(
+                    (c) => c.platform === item.platform && c.handle.toLowerCase() === item.handle.toLowerCase()
+                  );
+                  return (
+                    <button
+                      key={`${item.platform}-${item.handle}`}
+                      type="button"
+                      disabled={exists}
+                      onClick={() => addChannel(item)}
+                      className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11px] transition ${
+                        exists
+                          ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300 opacity-70'
+                          : 'border-slate-800 bg-slate-900 text-slate-200 hover:border-cyan-500/50'
+                      }`}
+                    >
+                      <span
+                        className={`rounded px-1 py-0.5 text-[9px] font-bold uppercase ${
+                          item.platform === 'x' ? 'bg-slate-800 text-slate-200' : 'bg-pink-500/20 text-pink-300'
+                        }`}
+                      >
+                        {item.platform === 'x' ? 'X' : 'IG'}
+                      </span>
+                      <span>{item.label}</span>
+                      <span className="text-slate-500">{exists ? '✓' : '+'}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Configured Channels */}
+            <div className="space-y-2">
+              <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+                {lang === 'de'
+                  ? `Aktive & konfigurierte Kanäle (${ts.channels.length})`
+                  : `Configured Channels (${ts.channels.length})`}
+              </div>
+              {ts.channels.map((ch) => (
+                <div
+                  key={ch.id}
+                  className="grid grid-cols-1 items-center gap-2 rounded-xl border border-slate-800 bg-slate-950/60 p-2.5 md:grid-cols-12"
+                >
+                  <label className="flex items-center gap-2 md:col-span-4">
+                    <input
+                      type="checkbox"
+                      checked={ch.enabled}
+                      onChange={(e) =>
+                        patchTransit({
+                          channels: ts.channels.map((c) =>
+                            c.id === ch.id ? { ...c, enabled: e.target.checked } : c
+                          ),
+                        })
+                      }
+                      className="h-4 w-4 accent-cyan-500"
+                    />
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${
+                        ch.platform === 'x' ? 'bg-slate-800 text-slate-200' : 'bg-pink-500/20 text-pink-300'
+                      }`}
+                    >
+                      {ch.platform === 'x' ? 'X' : 'IG'}
+                    </span>
+                    <span className="truncate text-xs font-semibold text-white">{ch.label}</span>
+                    <span className="truncate text-[11px] text-slate-500">@{ch.handle}</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={ch.rssBridgeUrl ?? ''}
+                    onChange={(e) =>
+                      patchTransit({
+                        channels: ts.channels.map((c) =>
+                          c.id === ch.id ? { ...c, rssBridgeUrl: e.target.value } : c
+                        ),
+                      })
+                    }
+                    placeholder={
+                      lang === 'de'
+                        ? 'Optional: RSS-Bridge / Nitter-Feed-URL für diesen Kanal'
+                        : 'Optional: RSS-Bridge / Nitter feed URL for this channel'
+                    }
+                    className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 font-mono text-[11px] text-slate-200 md:col-span-7"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      patchTransit({ channels: ts.channels.filter((c) => c.id !== ch.id) })
+                    }
+                    className="flex items-center justify-center rounded-lg p-1.5 text-slate-500 hover:bg-rose-500/10 hover:text-rose-400 md:col-span-1"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            {/* Strict ÖPNV Filter & Optional API Credentials */}
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <div className="space-y-2 rounded-2xl border border-slate-800/80 bg-slate-950/60 p-3.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-white">
+                    {lang === 'de' ? 'Mindest-Relevanz-Score' : 'Minimum Relevance Score'}
+                  </span>
+                  <span className="font-mono font-bold text-cyan-300">{ts.filter.minRelevanceScore}</span>
+                </div>
+                <input
+                  type="range"
+                  min={10}
+                  max={80}
+                  step={5}
+                  value={ts.filter.minRelevanceScore}
+                  onChange={(e) => patchFilter({ minRelevanceScore: Number(e.target.value) })}
+                  className="w-full"
+                />
+                <div className="grid grid-cols-1 gap-2 pt-1">
+                  <input
+                    type="text"
+                    value={ts.filter.includeKeywords.join(', ')}
+                    onChange={(e) =>
+                      patchFilter({
+                        includeKeywords: e.target.value
+                          .split(',')
+                          .map((s) => s.trim())
+                          .filter(Boolean),
+                      })
+                    }
+                    placeholder={
+                      lang === 'de'
+                        ? 'Favoriten-Linien / Stichwörter (z. B. S41, U2, M10)'
+                        : 'Priority lines / keywords (e.g. S41, U2, M10)'
+                    }
+                    className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                  />
+                  <input
+                    type="text"
+                    value={ts.filter.excludeKeywords.join(', ')}
+                    onChange={(e) =>
+                      patchFilter({
+                        excludeKeywords: e.target.value
+                          .split(',')
+                          .map((s) => s.trim())
+                          .filter(Boolean),
+                      })
+                    }
+                    placeholder={
+                      lang === 'de'
+                        ? 'Ausschluss-Wörter (z. B. gewinnspiel, werbung, karriere)'
+                        : 'Exclude words (e.g. giveaway, promotion, hiring)'
+                    }
+                    className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2 rounded-2xl border border-slate-800/80 bg-slate-950/60 p-3.5">
+                <div className="text-xs font-semibold text-white">
+                  {lang === 'de' ? 'Optionale Zugänge / RSS-Bridge' : 'Optional API Tokens / RSS Bridge'}
+                </div>
+                <input
+                  type="password"
+                  value={ts.xBearerToken ?? ''}
+                  onChange={(e) => patchTransit({ xBearerToken: e.target.value })}
+                  placeholder={lang === 'de' ? 'Optional: X API v2 Bearer Token' : 'Optional: X API v2 Bearer Token'}
+                  className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-white"
+                />
+                <input
+                  type="password"
+                  value={ts.instagramAccessToken ?? ''}
+                  onChange={(e) => patchTransit({ instagramAccessToken: e.target.value })}
+                  placeholder={lang === 'de' ? 'Optional: Instagram Graph Access Token' : 'Optional: Instagram Graph Access Token'}
+                  className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-white"
+                />
+                <input
+                  type="text"
+                  value={ts.nitterInstanceUrl ?? ''}
+                  onChange={(e) => patchTransit({ nitterInstanceUrl: e.target.value })}
+                  placeholder={lang === 'de' ? 'Optional: Nitter / RSS-Bridge URL (z. B. http://192.168.1.50:8080)' : 'Optional: Nitter / RSS-Bridge base URL'}
+                  className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-white"
+                />
+              </div>
+            </div>
+
+            {/* Interactive ÖPNV Relevance Filter Tester */}
+            <div className="space-y-2 rounded-2xl border border-slate-800/80 bg-slate-950/60 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-white">
+                  {lang === 'de' ? 'ÖPNV-Filter live testen' : 'Test Transit Relevance Filter'}
+                </span>
+                <div className="flex gap-1.5 text-[10px]">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFilterTestText(
+                        'S41/S42 Ringbahn: Störung wegen Weichenstörung am Ostkreuz, Verspätungen und einzelne Ausfälle.'
+                      )
+                    }
+                    className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-0.5 text-slate-300 hover:border-cyan-500/40"
+                  >
+                    {lang === 'de' ? 'Beispiel: Störung' : 'Sample: Disruption'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFilterTestText('Großes Gewinnspiel! Gewinne jetzt 2 Merch-Pakete — folge uns auf Instagram!')
+                    }
+                    className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-0.5 text-slate-300 hover:border-rose-500/40"
+                  >
+                    {lang === 'de' ? 'Beispiel: Werbung' : 'Sample: Promo'}
+                  </button>
+                </div>
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={filterTestText}
+                  onChange={(e) => setFilterTestText(e.target.value)}
+                  placeholder={lang === 'de' ? 'Beliebigen Post-Text testen…' : 'Paste any post text to test…'}
+                  className="flex-1 rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-white"
+                />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!filterTestText.trim()) return;
+                    const res = await testTransitFilterApi(filterTestText, ts.filter);
+                    if (res.ok) setFilterTestResult(res.result);
+                  }}
+                  className="rounded-xl bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400"
+                >
+                  {lang === 'de' ? 'Prüfen' : 'Test'}
+                </button>
+              </div>
+              {filterTestResult && (
+                <div
+                  className={`rounded-xl border px-3 py-2 text-xs ${
+                    filterTestResult.relevant
+                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
+                      : 'border-rose-500/40 bg-rose-500/10 text-rose-200'
+                  }`}
+                >
+                  <strong>
+                    {filterTestResult.relevant
+                      ? lang === 'de'
+                        ? '✓ Relevant (wird angezeigt)'
+                        : '✓ Relevant (shown)'
+                      : lang === 'de'
+                        ? '✕ Gefiltert (verworfen)'
+                        : '✕ Filtered out'}
+                  </strong>{' '}
+                  · Score: {filterTestResult.relevanceScore}
+                  {filterTestResult.lines.length > 0 && ` · Linien: ${filterTestResult.lines.join(', ')}`}
+                  {filterTestResult.excludedBy && ` · Exclude: "${filterTestResult.excludedBy}"`}
+                </div>
+              )}
+            </div>
+          </section>
+        );
+      })()}
 
       {/* ── 4. Pinned Web Services & Homelab Presets ─────────────────────────── */}
       <section className="np-card space-y-4 rounded-2xl p-5">

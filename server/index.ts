@@ -42,6 +42,12 @@ import {
   fetchYouTubeLibrary,
 } from './youtube.js';
 import {
+  evaluateTransitPost,
+  loadTransitCache,
+  searchTransitCatalog,
+  syncTransitSocialFeeds,
+} from './transitSocial.js';
+import {
   importChefkochRecipe,
   listBringLists,
   searchChefkochRecipes,
@@ -1450,12 +1456,76 @@ app.put('/api/settings', async (req, res) => {
     spotify: { ...currentSettings.spotify, ...body.spotify },
     youtube: { ...currentSettings.youtube, ...body.youtube },
     bring: { ...currentSettings.bring, ...body.bring },
+    transitSocial: body.transitSocial
+      ? {
+          ...(currentSettings.transitSocial ?? {
+            enabled: true,
+            channels: [],
+            filter: { minRelevanceScore: 25, includeKeywords: [], excludeKeywords: [], maxAgeHours: 72 },
+          }),
+          ...body.transitSocial,
+          filter: {
+            ...(currentSettings.transitSocial?.filter ?? {
+              minRelevanceScore: 25,
+              includeKeywords: [],
+              excludeKeywords: [],
+              maxAgeHours: 72,
+            }),
+            ...body.transitSocial.filter,
+          },
+        }
+      : currentSettings.transitSocial,
     automations: body.automations ?? currentSettings.automations,
     trustedMacs: body.trustedMacs ?? currentSettings.trustedMacs,
   });
   rescheduleAutoScan();
   void performFullRefresh(true);
   res.json({ ok: true, settings: currentSettings });
+});
+
+// ── Public Transit Social Feeds (X/Twitter & Instagram, strict ÖPNV filter) ─
+app.get('/api/transit', async (req, res) => {
+  const force = req.query.force === '1' || req.query.force === 'true';
+  if (force) {
+    const fresh = await syncTransitSocialFeeds(currentSettings.transitSocial);
+    res.json(fresh);
+    return;
+  }
+  const cached = await loadTransitCache();
+  res.json(cached);
+});
+
+app.post('/api/transit/refresh', async (_req, res) => {
+  const fresh = await syncTransitSocialFeeds(currentSettings.transitSocial);
+  logEvent(
+    'info',
+    'transit',
+    `Transit social sync: ${fresh.stats.relevantCount} relevant alerts (${fresh.stats.filteredOutCount} filtered out across ${fresh.stats.activeChannels} channels)`
+  );
+  res.json(fresh);
+});
+
+app.get('/api/transit/catalog', (req, res) => {
+  const q = typeof req.query.q === 'string' ? req.query.q : '';
+  const p = typeof req.query.platform === 'string' ? req.query.platform : 'all';
+  const platform = p === 'x' || p === 'instagram' ? p : 'all';
+  res.json({ ok: true, results: searchTransitCatalog(q, platform) });
+});
+
+app.post('/api/transit/test-filter', (req, res) => {
+  const { text, filter } = (req.body ?? {}) as {
+    text?: string;
+    filter?: NonNullable<IntegrationSettings['transitSocial']>['filter'];
+  };
+  const cfg = filter ??
+    currentSettings.transitSocial?.filter ?? {
+      minRelevanceScore: 25,
+      includeKeywords: [],
+      excludeKeywords: [],
+      maxAgeHours: 72,
+    };
+  const result = evaluateTransitPost(String(text ?? ''), cfg);
+  res.json({ ok: true, result });
 });
 
 const distDir = path.resolve(process.cwd(), 'dist');

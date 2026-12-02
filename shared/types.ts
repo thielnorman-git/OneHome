@@ -299,6 +299,7 @@ export type KioskModuleId =
   | 'smarthome'
   | 'calendars'
   | 'timetables'
+  | 'transit'
   | 'todos'
   | 'dashboards';
 
@@ -535,6 +536,80 @@ export interface MediaLibraryResponse {
   error?: string;
 }
 
+export type SocialPlatform = 'x' | 'instagram';
+export type TransitMode = 'sbahn' | 'ubahn' | 'tram' | 'bus' | 'regio' | 'ferry' | 'other';
+export type TransitSeverity = 'disruption' | 'delay' | 'construction' | 'info';
+
+export interface TransitSocialChannel {
+  id: string;
+  platform: SocialPlatform;
+  handle: string;
+  label: string;
+  operator?: string;
+  region?: string;
+  enabled: boolean;
+  rssBridgeUrl?: string;
+}
+
+export interface TransitFilterConfig {
+  minRelevanceScore: number;
+  includeKeywords: string[];
+  excludeKeywords: string[];
+  maxAgeHours: number;
+}
+
+export interface TransitSocialSettings {
+  enabled: boolean;
+  channels: TransitSocialChannel[];
+  filter: TransitFilterConfig;
+  xBearerToken?: string;
+  instagramAccessToken?: string;
+  nitterInstanceUrl?: string;
+}
+
+export interface TransitAlert {
+  id: string;
+  channelId: string;
+  channelLabel: string;
+  handle: string;
+  platform: SocialPlatform;
+  publishedAt: string;
+  summary: string;
+  url: string;
+  lines: string[];
+  modes: TransitMode[];
+  severity: TransitSeverity;
+  relevanceScore: number;
+  matchedKeywords: string[];
+  fromCache?: boolean;
+}
+
+export interface TransitChannelStatus {
+  channelId: string;
+  channelLabel: string;
+  handle: string;
+  platform: SocialPlatform;
+  status: 'ok' | 'cached' | 'rate_limited' | 'auth_required' | 'blocked' | 'error';
+  fetchedCount: number;
+  relevantCount: number;
+  filteredOutCount: number;
+  lastUpdated?: string;
+  messageDe?: string;
+  messageEn?: string;
+}
+
+export interface TransitFeedSnapshot {
+  updatedAt: string;
+  alerts: TransitAlert[];
+  channelStatuses: TransitChannelStatus[];
+  stats: {
+    totalScanned: number;
+    relevantCount: number;
+    filteredOutCount: number;
+    activeChannels: number;
+  };
+}
+
 export interface IntegrationSettings {
   /** Incremented when the schema changes so imports can warn on mismatch. */
   schemaVersion?: number;
@@ -548,6 +623,7 @@ export interface IntegrationSettings {
   spotify: SpotifySettings;
   youtube: YouTubeSettings;
   bring: BringSettings;
+  transitSocial?: TransitSocialSettings;
   homeAssistant: {
     enabled: boolean;
     url: string;
