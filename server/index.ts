@@ -66,16 +66,22 @@ import {
 import {
   canAccessCamera,
   captureCameraSnapshot,
+  clearMotionSnapshots,
+  getCameraMotionState,
   getCameraRecordingState,
   getCameraStreamStats,
   listCameraRecordings,
+  listMotionSnapshots,
+  normalizeMotionConfig,
   resolveFfmpegBinary,
+  resolveMotionSnapshotFilePath,
   resolveRecordingFilePath,
   shutdownAllCameraStreams,
   startCameraRecording,
   stopCameraRecording,
   streamCameraFmp4,
   streamCameraMjpeg,
+  syncMotionDetectors,
   testCameraConnection,
 } from './cameras.js';
 import {
@@ -1770,6 +1776,7 @@ app.put('/api/settings', async (req, res) => {
     deviceOverrides: body.deviceOverrides ?? currentSettings.deviceOverrides ?? {},
   });
   rescheduleAutoScan();
+  syncMotionDetectors(currentSettings.cameras);
   void performFullRefresh(true);
   res.json({ ok: true, settings: currentSettings });
 });
@@ -1865,7 +1872,11 @@ app.get('/api/cameras', async (req, res) => {
     accessible.map(async (c) => {
       const recState = getCameraRecordingState(c.id);
       const streamStats = getCameraStreamStats(c.id);
-      const recs = await listCameraRecordings(c.id);
+      const motionState = getCameraMotionState(c.id);
+      const [recs, motionSnaps] = await Promise.all([
+        listCameraRecordings(c.id),
+        listMotionSnapshots(c.id),
+      ]);
       return {
         config: ctx.isAdmin
           ? c
@@ -1884,6 +1895,10 @@ app.get('/api/cameras', async (req, res) => {
         lastFrameAgeMs: streamStats.lastFrameAgeMs,
         hasAudio: streamStats.hasAudio,
         streamFormat: streamStats.streamFormat,
+        motionActive: motionState.motionActive,
+        motionCount: motionSnaps.length,
+        lastMotionAt: motionState.lastMotionAt ?? motionSnaps[0]?.createdAt,
+        lastMotionScorePct: motionState.lastMotionScorePct ?? motionSnaps[0]?.scorePct,
       };
     })
   );
@@ -2015,6 +2030,109 @@ app.delete('/api/cameras/:id/recordings/:file', async (req, res) => {
   res.json({ ok: true });
 });
 
+app.post('/api/cameras/:id/motion/toggle', async (req, res) => {
+  const ctx = extractCameraAuthCtx(req);
+  if (!ctx.isAdmin) {
+    res.status(403).json({ ok: false, error: 'Nur im Admin-Modus erlaubt.' });
+    return;
+  }
+  const camSettings = currentSettings.cameras;
+  if (!camSettings) {
+    res.status(404).json({ ok: false, error: 'Keine Kameras konfiguriert.' });
+    return;
+  }
+  const camera = camSettings.cameras.find((c) => c.id === req.params.id);
+  if (!camera) {
+    res.status(404).json({ ok: false, error: 'Kamera nicht gefunden.' });
+    return;
+  }
+  const nextEnabled =
+    typeof (req.body as { enabled?: unknown })?.enabled === 'boolean'
+      ? Boolean((req.body as { enabled?: boolean }).enabled)
+      : !Boolean(camera.motionDetection?.enabled);
+
+  const nextMotion = normalizeMotionConfig({
+    ...camera.motionDetection,
+    enabled: nextEnabled,
+  });
+
+  currentSettings = await saveSettings({
+    ...currentSettings,
+    cameras: {
+      ...camSettings,
+      cameras: camSettings.cameras.map((c) =>
+        c.id === camera.id ? { ...c, motionDetection: nextMotion } : c
+      ),
+    },
+  });
+
+  syncMotionDetectors(currentSettings.cameras);
+  logEvent(
+    'info',
+    'cameras',
+    `Motion detection ${nextEnabled ? 'enabled' : 'disabled'} for "${camera.name}"`
+  );
+  res.json({ ok: true, enabled: nextEnabled, motionDetection: nextMotion });
+});
+
+app.get('/api/cameras/:id/motion/snapshots', async (req, res) => {
+  const ctx = extractCameraAuthCtx(req);
+  const camSettings = currentSettings.cameras;
+  const camera = (camSettings?.cameras ?? []).find((c) => c.id === req.params.id);
+  if (!camera || !canAccessCamera(camSettings, camera, ctx)) {
+    res.status(403).json({ ok: false, error: 'Zugriff verweigert.' });
+    return;
+  }
+  const snapshots = await listMotionSnapshots(camera.id);
+  res.json({ ok: true, snapshots });
+});
+
+app.get('/api/cameras/:id/motion/snapshots/:file', (req, res) => {
+  const ctx = extractCameraAuthCtx(req);
+  const camSettings = currentSettings.cameras;
+  const camera = (camSettings?.cameras ?? []).find((c) => c.id === req.params.id);
+  if (!camera || !canAccessCamera(camSettings, camera, ctx)) {
+    res.status(403).json({ ok: false, error: 'Zugriff verweigert.' });
+    return;
+  }
+  const fullPath = resolveMotionSnapshotFilePath(camera.id, req.params.file);
+  if (!fullPath || !fs.existsSync(fullPath)) {
+    res.status(404).json({ ok: false, error: 'Screenshot nicht gefunden.' });
+    return;
+  }
+  res.setHeader('Content-Type', 'image/jpeg');
+  res.setHeader('Cache-Control', 'private, max-age=3600');
+  if (req.query.download === '1') {
+    res.setHeader('Content-Disposition', `attachment; filename="${path.basename(fullPath)}"`);
+  }
+  res.sendFile(fullPath);
+});
+
+app.delete('/api/cameras/:id/motion/snapshots/:file', async (req, res) => {
+  const ctx = extractCameraAuthCtx(req);
+  if (!ctx.isAdmin) {
+    res.status(403).json({ ok: false, error: 'Nur im Admin-Modus erlaubt.' });
+    return;
+  }
+  const fullPath = resolveMotionSnapshotFilePath(req.params.id, req.params.file);
+  if (!fullPath || !fs.existsSync(fullPath)) {
+    res.status(404).json({ ok: false, error: 'Screenshot nicht gefunden.' });
+    return;
+  }
+  await fs.promises.unlink(fullPath);
+  res.json({ ok: true });
+});
+
+app.delete('/api/cameras/:id/motion/snapshots', async (req, res) => {
+  const ctx = extractCameraAuthCtx(req);
+  if (!ctx.isAdmin) {
+    res.status(403).json({ ok: false, error: 'Nur im Admin-Modus erlaubt.' });
+    return;
+  }
+  const deleted = await clearMotionSnapshots(req.params.id);
+  res.json({ ok: true, deleted });
+});
+
 app.post('/api/cameras/test', async (req, res) => {
   const { url, ffmpegPath } = (req.body ?? {}) as { url?: string; ffmpegPath?: string };
   const result = await testCameraConnection(
@@ -2101,6 +2219,13 @@ const httpServer = app.listen(PORT, () => {
   console.log(`NetworkPulse API listening on http://localhost:${PORT}`);
   logEvent('info', 'system', `NetworkPulse API started on port ${PORT}`);
   rescheduleAutoScan();
+  syncMotionDetectors(currentSettings.cameras, (ev) => {
+    logEvent(
+      'info',
+      'cameras',
+      `Motion detected on "${ev.cameraName}" (${ev.scorePct}%) -> saved ${ev.fileName}`
+    );
+  });
   void performFullRefresh();
 });
 

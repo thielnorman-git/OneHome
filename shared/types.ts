@@ -681,6 +681,18 @@ export interface TransitFeedSnapshot {
 export type CameraAccessMode = 'admin_only' | 'selected_profiles' | 'all_family';
 export type CameraStreamQuality = 'sub' | 'main';
 
+export interface CameraMotionConfig {
+  enabled: boolean;
+  /** 10 (wenig empfindlich) .. 100 (sehr empfindlich), Standard: 60 */
+  sensitivity: number;
+  /** Mindestabstand zwischen zwei Screenshots in Sekunden (Standard: 15) */
+  cooldownSec: number;
+  /** Prüfintervall in Sekunden (Standard: 2) */
+  checkIntervalSec: number;
+  /** Maximale Anzahl gespeicherter Motion-Screenshots pro Kamera (Standard: 50) */
+  maxSnapshots: number;
+}
+
 export interface CameraConfig {
   id: string;
   name: string;
@@ -695,6 +707,7 @@ export interface CameraConfig {
   showInKiosk: boolean;
   allowRecording: boolean;
   segmentSeconds: number;
+  motionDetection?: CameraMotionConfig;
 }
 
 export interface CameraSettings {
@@ -710,6 +723,14 @@ export interface CameraRecordingItem {
   url: string;
 }
 
+export interface CameraMotionSnapshotItem {
+  fileName: string;
+  sizeBytes: number;
+  createdAt: string;
+  scorePct?: number;
+  url: string;
+}
+
 export interface CameraRuntimeInfo {
   config: CameraConfig;
   recording: boolean;
@@ -721,6 +742,10 @@ export interface CameraRuntimeInfo {
   lastFrameAgeMs?: number;
   hasAudio?: boolean;
   streamFormat?: 'fmp4' | 'mjpeg';
+  motionActive?: boolean;
+  motionCount?: number;
+  lastMotionAt?: string;
+  lastMotionScorePct?: number;
 }
 
 export interface IntegrationSettings {

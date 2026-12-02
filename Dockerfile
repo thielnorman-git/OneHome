@@ -30,7 +30,7 @@ RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/dist-server ./dist-server
 
-RUN mkdir -p /app/data/recordings
+RUN mkdir -p /app/data/recordings /app/data/motion
 VOLUME ["/app/data"]
 
 EXPOSE 3100

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   Camera,
   Check,
@@ -7,6 +8,7 @@ import {
   Copy,
   Download,
   Film,
+  Image as ImageIcon,
   Maximize2,
   Pause,
   Play,
@@ -21,17 +23,22 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  CameraMotionSnapshotItem,
   CameraRecordingItem,
   CameraRuntimeInfo,
   CameraStreamQuality,
   FamilyProfile,
 } from '@shared/types';
 import {
+  clearCameraMotionSnapshotsApi,
+  deleteCameraMotionSnapshotApi,
   deleteCameraRecordingApi,
+  fetchCameraMotionSnapshotsApi,
   fetchCameraRecordingsApi,
   fetchCamerasApi,
   startCameraRecordingApi,
   stopCameraRecordingApi,
+  toggleCameraMotionApi,
 } from '../api';
 import { useI18n } from '../i18n';
 
@@ -73,6 +80,14 @@ export function CamerasView({
   const [recordingsByCam, setRecordingsByCam] = useState<Record<string, CameraRecordingItem[]>>({});
   const [expandedRecCam, setExpandedRecCam] = useState<string | null>(null);
   const [busyRecCam, setBusyRecCam] = useState<string | null>(null);
+  const [motionSnapsByCam, setMotionSnapsByCam] = useState<Record<string, CameraMotionSnapshotItem[]>>({});
+  const [expandedMotionCam, setExpandedMotionCam] = useState<string | null>(null);
+  const [busyMotionCam, setBusyMotionCam] = useState<string | null>(null);
+  const [lightboxSnap, setLightboxSnap] = useState<{
+    camId: string;
+    camName: string;
+    snap: CameraMotionSnapshotItem;
+  } | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
 
@@ -166,6 +181,61 @@ export function CamerasView({
     await deleteCameraRecordingApi(cameraId, fileName);
     const recs = await fetchCameraRecordingsApi(cameraId, { isAdmin, profileId });
     setRecordingsByCam((prev) => ({ ...prev, [cameraId]: recs }));
+    await loadCameras();
+  };
+
+  const handleToggleMotion = async (item: CameraRuntimeInfo) => {
+    setBusyMotionCam(item.config.id);
+    setActionMsg(null);
+    try {
+      const next = !Boolean(item.motionActive || item.config.motionDetection?.enabled);
+      const res = await toggleCameraMotionApi(item.config.id, next);
+      if (!res.ok) {
+        setActionMsg(res.error || (lang === 'de' ? 'Bewegungserkennung fehlgeschlagen.' : 'Motion toggle failed.'));
+      } else {
+        setActionMsg(
+          next
+            ? lang === 'de'
+              ? 'Bewegungserkennung aktiviert – erkannte Bewegungen werden automatisch als Screenshot gespeichert.'
+              : 'Motion detection enabled – detected motion will automatically save screenshots.'
+            : lang === 'de'
+              ? 'Bewegungserkennung deaktiviert.'
+              : 'Motion detection disabled.'
+        );
+      }
+      await loadCameras();
+    } finally {
+      setBusyMotionCam(null);
+    }
+  };
+
+  const refreshMotionSnapshots = async (cameraId: string) => {
+    const snaps = await fetchCameraMotionSnapshotsApi(cameraId, { isAdmin, profileId });
+    setMotionSnapsByCam((prev) => ({ ...prev, [cameraId]: snaps }));
+  };
+
+  const toggleMotionGallery = async (cameraId: string) => {
+    if (expandedMotionCam === cameraId) {
+      setExpandedMotionCam(null);
+      return;
+    }
+    setExpandedMotionCam(cameraId);
+    await refreshMotionSnapshots(cameraId);
+  };
+
+  const handleDeleteMotionSnap = async (cameraId: string, fileName: string) => {
+    await deleteCameraMotionSnapshotApi(cameraId, fileName);
+    if (lightboxSnap?.camId === cameraId && lightboxSnap.snap.fileName === fileName) {
+      setLightboxSnap(null);
+    }
+    await refreshMotionSnapshots(cameraId);
+    await loadCameras();
+  };
+
+  const handleClearMotionSnaps = async (cameraId: string) => {
+    await clearCameraMotionSnapshotsApi(cameraId);
+    if (lightboxSnap?.camId === cameraId) setLightboxSnap(null);
+    setMotionSnapsByCam((prev) => ({ ...prev, [cameraId]: [] }));
     await loadCameras();
   };
 
@@ -312,6 +382,21 @@ export function CamerasView({
                         <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] font-bold text-rose-300">
                           <Circle className="h-2 w-2 animate-pulse fill-rose-400 text-rose-400" />
                           REC
+                        </span>
+                      )}
+                      {item.motionActive && (
+                        <span
+                          className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-200"
+                          title={
+                            item.lastMotionAt
+                              ? `${lang === 'de' ? 'Letzte Bewegung' : 'Last motion'}: ${new Date(item.lastMotionAt).toLocaleString(locale)}`
+                              : lang === 'de'
+                                ? 'Bewegungserkennung überwacht Stream'
+                                : 'Motion detection monitoring stream'
+                          }
+                        >
+                          <Activity className="h-2.5 w-2.5 animate-pulse" />
+                          <span>{lang === 'de' ? 'Motion aktiv' : 'Motion on'}</span>
                         </span>
                       )}
                       {item.sharedStreamActive && !streamErrors[cam.id] && (
@@ -628,6 +713,47 @@ export function CamerasView({
                       </button>
                     )}
 
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        disabled={busyMotionCam === cam.id}
+                        onClick={() => void handleToggleMotion(item)}
+                        className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                          item.motionActive || cam.motionDetection?.enabled
+                            ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                            : 'border-slate-700 bg-slate-900 text-slate-200 hover:border-emerald-500/40 hover:text-emerald-200'
+                        }`}
+                      >
+                        <Activity className="h-3 w-3" />
+                        <span>
+                          {item.motionActive || cam.motionDetection?.enabled
+                            ? lang === 'de'
+                              ? 'Motion aktiv'
+                              : 'Motion On'
+                            : lang === 'de'
+                              ? 'Bewegungserkennung'
+                              : 'Motion Detect'}
+                        </span>
+                      </button>
+                    )}
+
+                    {(item.motionActive || (item.motionCount ?? 0) > 0) && (
+                      <button
+                        type="button"
+                        onClick={() => void toggleMotionGallery(cam.id)}
+                        className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition ${
+                          expandedMotionCam === cam.id
+                            ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                            : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                        }`}
+                      >
+                        <ImageIcon className="h-3 w-3 text-emerald-400" />
+                        <span>
+                          {lang === 'de' ? 'Bewegungs-Bilder' : 'Motion Snaps'} ({item.motionCount ?? 0})
+                        </span>
+                      </button>
+                    )}
+
                     {item.recordingsCount > 0 && (
                       <button
                         type="button"
@@ -668,6 +794,114 @@ export function CamerasView({
                     </div>
                   )}
                 </div>
+
+                {/* Expandable Motion Screenshots Gallery */}
+                {expandedMotionCam === cam.id && (
+                  <div className="space-y-2.5 border-t border-slate-800/80 bg-slate-950/60 p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-200">
+                        <Activity className="h-3.5 w-3.5 text-emerald-400" />
+                        <span>
+                          {lang === 'de'
+                            ? `Gespeicherte Bewegungs-Screenshots (${(motionSnapsByCam[cam.id] ?? []).length})`
+                            : `Saved Motion Screenshots (${(motionSnapsByCam[cam.id] ?? []).length})`}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void refreshMotionSnapshots(cam.id)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] text-slate-300 hover:text-white"
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                          <span>{lang === 'de' ? 'Neu laden' : 'Refresh'}</span>
+                        </button>
+                        {isAdmin && (motionSnapsByCam[cam.id] ?? []).length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => void handleClearMotionSnaps(cam.id)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2 py-1 text-[10px] font-semibold text-rose-300 hover:bg-rose-500/20"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            <span>{lang === 'de' ? 'Alle löschen' : 'Clear all'}</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {(motionSnapsByCam[cam.id] ?? []).length === 0 ? (
+                      <p className="text-[11px] text-slate-500">
+                        {lang === 'de'
+                          ? 'Noch keine Bewegungs-Screenshots gespeichert. Sobald Bewegung erkannt wird, erscheinen sie hier automatisch.'
+                          : 'No motion screenshots saved yet. Detected motion will appear here automatically.'}
+                      </p>
+                    ) : (
+                      <div className="grid max-h-72 grid-cols-2 gap-2 overflow-y-auto pr-1 sm:grid-cols-3 md:grid-cols-4">
+                        {(motionSnapsByCam[cam.id] ?? []).map((snap) => {
+                          const snapUrl = `${snap.url}?${authQuery()}`;
+                          return (
+                            <div
+                              key={snap.fileName}
+                              className="group overflow-hidden rounded-xl border border-slate-800 bg-slate-900/80 transition hover:border-cyan-500/45"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => setLightboxSnap({ camId: cam.id, camName: cam.name, snap })}
+                                className="relative block aspect-video w-full overflow-hidden bg-slate-950"
+                              >
+                                <img
+                                  src={snapUrl}
+                                  alt={snap.fileName}
+                                  loading="lazy"
+                                  className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                                />
+                                {snap.scorePct !== undefined && (
+                                  <span className="absolute top-1 right-1 rounded bg-emerald-500/90 px-1.5 py-0.5 font-mono text-[9px] font-bold text-slate-950">
+                                    {snap.scorePct}%
+                                  </span>
+                                )}
+                              </button>
+                              <div className="flex items-center justify-between gap-1 px-2 py-1.5">
+                                <div className="min-w-0">
+                                  <div className="truncate text-[10px] font-medium text-slate-200">
+                                    {new Date(snap.createdAt).toLocaleString(locale, {
+                                      day: '2-digit',
+                                      month: '2-digit',
+                                      hour: '2-digit',
+                                      minute: '2-digit',
+                                      second: '2-digit',
+                                    })}
+                                  </div>
+                                  <div className="text-[9px] text-slate-500">{formatBytes(snap.sizeBytes)}</div>
+                                </div>
+                                <div className="flex shrink-0 items-center gap-0.5">
+                                  <a
+                                    href={`${snap.url}?${authQuery({ download: '1' })}`}
+                                    download={snap.fileName}
+                                    className="rounded p-1 text-slate-400 hover:text-cyan-300"
+                                    title="Download"
+                                  >
+                                    <Download className="h-3 w-3" />
+                                  </a>
+                                  {isAdmin && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleDeleteMotionSnap(cam.id, snap.fileName)}
+                                      className="rounded p-1 text-slate-400 hover:text-rose-400"
+                                      title={lang === 'de' ? 'Löschen' : 'Delete'}
+                                    >
+                                      <Trash2 className="h-3 w-3" />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Expandable Recordings List */}
                 {expandedRecCam === cam.id && (
@@ -721,6 +955,68 @@ export function CamerasView({
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Motion Screenshot Lightbox Modal */}
+      {lightboxSnap && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4 backdrop-blur-sm"
+          onClick={() => setLightboxSnap(null)}
+        >
+          <div
+            className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl border border-slate-700 bg-slate-950"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-4 py-3">
+              <div className="flex flex-wrap items-center gap-2 text-sm font-bold text-white">
+                <Activity className="h-4 w-4 text-emerald-400" />
+                <span>{lightboxSnap.camName}</span>
+                <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] font-normal text-slate-300">
+                  {new Date(lightboxSnap.snap.createdAt).toLocaleString(locale)}
+                </span>
+                {lightboxSnap.snap.scorePct !== undefined && (
+                  <span className="rounded bg-emerald-500/20 px-2 py-0.5 font-mono text-[11px] text-emerald-300">
+                    {lightboxSnap.snap.scorePct}% {lang === 'de' ? 'Bewegung' : 'Motion'}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <a
+                  href={`${lightboxSnap.snap.url}?${authQuery({ download: '1' })}`}
+                  download={lightboxSnap.snap.fileName}
+                  className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-cyan-300 hover:bg-slate-800"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Download</span>
+                </a>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteMotionSnap(lightboxSnap.camId, lightboxSnap.snap.fileName)}
+                    className="inline-flex items-center gap-1 rounded-xl border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-xs text-rose-300 hover:bg-rose-500/20"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>{lang === 'de' ? 'Löschen' : 'Delete'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setLightboxSnap(null)}
+                  className="rounded-xl border border-slate-700 bg-slate-900 p-1.5 text-slate-300 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+            <div className="flex flex-1 items-center justify-center bg-black p-2">
+              <img
+                src={`${lightboxSnap.snap.url}?${authQuery()}`}
+                alt={lightboxSnap.snap.fileName}
+                className="max-h-[80vh] w-full object-contain"
+              />
+            </div>
+          </div>
         </div>
       )}
 

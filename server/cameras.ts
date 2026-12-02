@@ -6,12 +6,51 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import type { Request, Response } from 'express';
 import type {
   CameraConfig,
+  CameraMotionConfig,
+  CameraMotionSnapshotItem,
   CameraRecordingItem,
   CameraSettings,
   CameraStreamQuality,
 } from '../shared/types.js';
 
 const RECORDINGS_ROOT = path.resolve(process.cwd(), 'data', 'recordings');
+const MOTION_ROOT = path.resolve(process.cwd(), 'data', 'motion');
+const MOTION_W = 64;
+const MOTION_H = 36;
+const MOTION_PIXELS = MOTION_W * MOTION_H;
+const MOTION_RECONNECT_MS = 15_000;
+
+export const DEFAULT_MOTION_CONFIG: CameraMotionConfig = {
+  enabled: false,
+  sensitivity: 60,
+  cooldownSec: 15,
+  checkIntervalSec: 2,
+  maxSnapshots: 50,
+};
+
+interface MotionDetectorState {
+  camera: CameraConfig;
+  config: CameraMotionConfig;
+  ffmpegPath?: string;
+  timer: ReturnType<typeof setInterval> | null;
+  busy: boolean;
+  prevGray: Buffer | null;
+  lastAnalyzedAt: number;
+  lastTriggerAt: number;
+  lastMotionAt?: string;
+  lastMotionScorePct?: number;
+  lastReconnectAttemptAt: number;
+}
+
+type MotionEventCallback = (event: {
+  cameraId: string;
+  cameraName: string;
+  fileName: string;
+  scorePct: number;
+}) => void;
+
+const activeMotionDetectors = new Map<string, MotionDetectorState>();
+let motionEventCallback: MotionEventCallback | null = null;
 
 interface ActiveRecording {
   proc: ChildProcess;
@@ -362,8 +401,11 @@ function terminateSharedStream(hub: SharedCameraStream, reason?: string): void {
 
 function scheduleIdleTeardown(hub: SharedCameraStream): void {
   if (hub.closed || hub.subscribers.size > 0 || hub.waiters.size > 0) return;
+  // Keep the single shared fMP4 stream alive while Motion Detection is enabled for this camera
+  if (hub.format === 'fmp4' && activeMotionDetectors.has(hub.cameraId)) return;
   if (hub.idleTimer) clearTimeout(hub.idleTimer);
   hub.idleTimer = setTimeout(() => {
+    if (hub.format === 'fmp4' && activeMotionDetectors.has(hub.cameraId)) return;
     if (hub.subscribers.size === 0 && hub.waiters.size === 0) {
       terminateSharedStream(hub);
     }
@@ -692,11 +734,344 @@ export function getCameraStreamStats(cameraId: string): {
 }
 
 export function shutdownAllCameraStreams(): void {
+  for (const state of Array.from(activeMotionDetectors.values())) {
+    if (state.timer) clearInterval(state.timer);
+  }
+  activeMotionDetectors.clear();
   for (const hub of Array.from(sharedStreams.values())) {
     terminateSharedStream(hub);
   }
   for (const cameraId of Array.from(activeRecordings.keys())) {
     stopCameraRecording(cameraId);
+  }
+}
+
+export function normalizeMotionConfig(raw?: Partial<CameraMotionConfig>): CameraMotionConfig {
+  return {
+    enabled: Boolean(raw?.enabled),
+    sensitivity: Math.max(10, Math.min(100, Number(raw?.sensitivity ?? DEFAULT_MOTION_CONFIG.sensitivity) || 60)),
+    cooldownSec: Math.max(3, Math.min(300, Number(raw?.cooldownSec ?? DEFAULT_MOTION_CONFIG.cooldownSec) || 15)),
+    checkIntervalSec: Math.max(1, Math.min(30, Number(raw?.checkIntervalSec ?? DEFAULT_MOTION_CONFIG.checkIntervalSec) || 2)),
+    maxSnapshots: Math.max(5, Math.min(500, Number(raw?.maxSnapshots ?? DEFAULT_MOTION_CONFIG.maxSnapshots) || 50)),
+  };
+}
+
+function extractGrayFrameFromFmp4(
+  ffmpegBin: string,
+  initSegment: Buffer,
+  fragment: Buffer
+): Promise<Buffer | null> {
+  return new Promise((resolve) => {
+    const proc = spawn(
+      ffmpegBin,
+      [
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-f',
+        'mp4',
+        '-i',
+        'pipe:0',
+        '-frames:v',
+        '1',
+        '-vf',
+        `scale=${MOTION_W}:${MOTION_H},format=gray`,
+        '-f',
+        'rawvideo',
+        'pipe:1',
+      ],
+      { stdio: ['pipe', 'pipe', 'ignore'] }
+    );
+    const chunks: Buffer[] = [];
+    const timer = setTimeout(() => {
+      try {
+        proc.kill('SIGKILL');
+      } catch {
+        // ignore
+      }
+      resolve(null);
+    }, 3000);
+
+    proc.stdout.on('data', (c: Buffer) => chunks.push(c));
+    proc.on('error', () => {
+      clearTimeout(timer);
+      resolve(null);
+    });
+    proc.on('close', (code) => {
+      clearTimeout(timer);
+      const raw = Buffer.concat(chunks);
+      if (code === 0 && raw.length >= MOTION_PIXELS) {
+        resolve(raw.subarray(0, MOTION_PIXELS));
+      } else {
+        resolve(null);
+      }
+    });
+
+    try {
+      proc.stdin.end(Buffer.concat([initSegment, fragment]));
+    } catch {
+      // ignore
+    }
+  });
+}
+
+function computeMotionMetrics(
+  prev: Buffer,
+  curr: Buffer,
+  sensitivity: number
+): { scorePct: number; triggered: boolean } {
+  const s = Math.max(10, Math.min(100, sensitivity));
+  const pixelDelta = Math.round(38 - (s / 100) * 24); // 14 (high sens) .. 36 (low sens)
+  const minChangedPct = Math.max(0.8, 6.2 - (s / 100) * 5.2); // 1.0% .. 5.7%
+  const len = Math.min(prev.length, curr.length, MOTION_PIXELS);
+  let changed = 0;
+  for (let i = 0; i < len; i++) {
+    if (Math.abs(curr[i] - prev[i]) >= pixelDelta) {
+      changed++;
+    }
+  }
+  const scorePct = Number(((changed / Math.max(1, len)) * 100).toFixed(1));
+  return { scorePct, triggered: scorePct >= minChangedPct };
+}
+
+function formatMotionTimestamp(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}_${pad(date.getHours())}-${pad(date.getMinutes())}-${pad(date.getSeconds())}`;
+}
+
+async function saveMotionSnapshot(
+  cameraId: string,
+  jpeg: Buffer,
+  scorePct: number,
+  maxSnapshots: number
+): Promise<string> {
+  const safeId = cameraId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const dir = path.join(MOTION_ROOT, safeId);
+  await fsp.mkdir(dir, { recursive: true });
+  const stamp = formatMotionTimestamp(new Date());
+  const scoreTag = String(Math.round(scorePct)).padStart(2, '0');
+  const fileName = `motion_${stamp}_${scoreTag}pct.jpg`;
+  await fsp.writeFile(path.join(dir, fileName), jpeg);
+
+  // Enforce retention cap so disk/Docker volume never fills up
+  try {
+    const entries = await fsp.readdir(dir, { withFileTypes: true });
+    const files: Array<{ name: string; mtimeMs: number }> = [];
+    for (const ent of entries) {
+      if (!ent.isFile() || !/\.jpe?g$/i.test(ent.name)) continue;
+      const st = await fsp.stat(path.join(dir, ent.name));
+      files.push({ name: ent.name, mtimeMs: st.mtimeMs });
+    }
+    if (files.length > maxSnapshots) {
+      files.sort((a, b) => b.mtimeMs - a.mtimeMs);
+      for (const old of files.slice(maxSnapshots)) {
+        await fsp.unlink(path.join(dir, old.name)).catch(() => {});
+      }
+    }
+  } catch {
+    // ignore cleanup error
+  }
+  return fileName;
+}
+
+export async function listMotionSnapshots(cameraId: string): Promise<CameraMotionSnapshotItem[]> {
+  const safeId = cameraId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const dir = path.join(MOTION_ROOT, safeId);
+  try {
+    const entries = await fsp.readdir(dir, { withFileTypes: true });
+    const items: CameraMotionSnapshotItem[] = [];
+    for (const ent of entries) {
+      if (!ent.isFile() || !/\.jpe?g$/i.test(ent.name)) continue;
+      const full = path.join(dir, ent.name);
+      const stat = await fsp.stat(full);
+      const scoreMatch = ent.name.match(/_(\d+)pct\.jpe?g$/i);
+      items.push({
+        fileName: ent.name,
+        sizeBytes: stat.size,
+        createdAt: stat.mtime.toISOString(),
+        scorePct: scoreMatch ? Number(scoreMatch[1]) : undefined,
+        url: `/api/cameras/${encodeURIComponent(cameraId)}/motion/snapshots/${encodeURIComponent(ent.name)}`,
+      });
+    }
+    items.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    return items;
+  } catch {
+    return [];
+  }
+}
+
+export function resolveMotionSnapshotFilePath(cameraId: string, fileName: string): string | null {
+  const safeId = cameraId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const baseName = path.basename(fileName);
+  if (baseName !== fileName || !/^[a-zA-Z0-9._-]+\.jpe?g$/i.test(baseName)) {
+    return null;
+  }
+  const full = path.resolve(MOTION_ROOT, safeId, baseName);
+  if (!full.startsWith(path.resolve(MOTION_ROOT, safeId))) return null;
+  return full;
+}
+
+export async function clearMotionSnapshots(cameraId: string): Promise<number> {
+  const safeId = cameraId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const dir = path.join(MOTION_ROOT, safeId);
+  let deleted = 0;
+  try {
+    const entries = await fsp.readdir(dir, { withFileTypes: true });
+    for (const ent of entries) {
+      if (!ent.isFile() || !/\.jpe?g$/i.test(ent.name)) continue;
+      await fsp.unlink(path.join(dir, ent.name)).catch(() => {});
+      deleted++;
+    }
+  } catch {
+    // ignore
+  }
+  return deleted;
+}
+
+export function getCameraMotionState(cameraId: string): {
+  motionActive: boolean;
+  lastMotionAt?: string;
+  lastMotionScorePct?: number;
+} {
+  const st = activeMotionDetectors.get(cameraId);
+  return {
+    motionActive: Boolean(st),
+    lastMotionAt: st?.lastMotionAt,
+    lastMotionScorePct: st?.lastMotionScorePct,
+  };
+}
+
+async function runMotionDetectorTick(state: MotionDetectorState): Promise<void> {
+  if (state.busy || !activeMotionDetectors.has(state.camera.id)) return;
+  const ffmpegBin = resolveFfmpegBinary(state.ffmpegPath);
+  if (!ffmpegBin) return;
+
+  state.busy = true;
+  try {
+    // Reuse ANY active fMP4 shared stream for this camera first (0 extra RTSP connections!)
+    let hub: SharedCameraStream | undefined;
+    for (const h of sharedStreams.values()) {
+      if (h.cameraId === state.camera.id && !h.closed && h.format === 'fmp4') {
+        hub = h;
+        break;
+      }
+    }
+
+    if (!hub) {
+      const now = Date.now();
+      if (now - state.lastReconnectAttemptAt < MOTION_RECONNECT_MS) return;
+      state.lastReconnectAttemptAt = now;
+      const quality: CameraStreamQuality = state.camera.subStreamUrl?.trim() ? 'sub' : 'main';
+      hub = await getOrStartSharedStream(state.camera, quality, 'fmp4', ffmpegBin);
+    }
+
+    if (!hub || hub.closed || !hub.initSegment || !hub.latestFragment) return;
+    if (hub.lastFrameAt <= state.lastAnalyzedAt) return;
+    state.lastAnalyzedAt = hub.lastFrameAt;
+
+    const initSeg = hub.initSegment;
+    const frag = hub.latestFragment;
+    const gray = await extractGrayFrameFromFmp4(ffmpegBin, initSeg, frag);
+    if (!gray) return;
+
+    if (!state.prevGray) {
+      state.prevGray = gray;
+      return;
+    }
+
+    const { scorePct, triggered } = computeMotionMetrics(state.prevGray, gray, state.config.sensitivity);
+    state.prevGray = gray;
+
+    const now = Date.now();
+    if (triggered && now - state.lastTriggerAt >= state.config.cooldownSec * 1000) {
+      const snap = await extractJpegFromFmp4(ffmpegBin, initSeg, frag);
+      if (snap.ok) {
+        const fileName = await saveMotionSnapshot(
+          state.camera.id,
+          snap.jpeg,
+          scorePct,
+          state.config.maxSnapshots
+        );
+        state.lastTriggerAt = now;
+        state.lastMotionAt = new Date().toISOString();
+        state.lastMotionScorePct = scorePct;
+        motionEventCallback?.({
+          cameraId: state.camera.id,
+          cameraName: state.camera.name,
+          fileName,
+          scorePct,
+        });
+      }
+    }
+  } catch {
+    // keep detector resilient across transient camera blips
+  } finally {
+    state.busy = false;
+  }
+}
+
+export function syncMotionDetectors(
+  cameraSettings: CameraSettings | undefined,
+  onMotion?: MotionEventCallback
+): void {
+  if (onMotion) motionEventCallback = onMotion;
+
+  const desired = new Map<string, { camera: CameraConfig; config: CameraMotionConfig }>();
+  if (cameraSettings?.enabled) {
+    for (const cam of cameraSettings.cameras ?? []) {
+      const cfg = normalizeMotionConfig(cam.motionDetection);
+      if (cam.enabled && cfg.enabled && isValidRtspUrl(cam.mainStreamUrl)) {
+        desired.set(cam.id, { camera: cam, config: cfg });
+      }
+    }
+  }
+
+  // Stop detectors that were disabled or removed
+  for (const [camId, existing] of Array.from(activeMotionDetectors.entries())) {
+    if (!desired.has(camId)) {
+      if (existing.timer) clearInterval(existing.timer);
+      activeMotionDetectors.delete(camId);
+      // Allow any idle shared stream for this camera to tear down cleanly
+      for (const hub of sharedStreams.values()) {
+        if (hub.cameraId === camId) scheduleIdleTeardown(hub);
+      }
+    }
+  }
+
+  // Start or update desired detectors
+  for (const [camId, { camera, config }] of desired.entries()) {
+    const existing = activeMotionDetectors.get(camId);
+    const intervalMs = config.checkIntervalSec * 1000;
+    if (existing) {
+      const intervalChanged = existing.config.checkIntervalSec !== config.checkIntervalSec;
+      existing.camera = camera;
+      existing.config = config;
+      existing.ffmpegPath = cameraSettings?.ffmpegPath;
+      if (intervalChanged) {
+        if (existing.timer) clearInterval(existing.timer);
+        existing.timer = setInterval(() => {
+          void runMotionDetectorTick(existing);
+        }, intervalMs);
+      }
+      continue;
+    }
+
+    const state: MotionDetectorState = {
+      camera,
+      config,
+      ffmpegPath: cameraSettings?.ffmpegPath,
+      timer: null,
+      busy: false,
+      prevGray: null,
+      lastAnalyzedAt: 0,
+      lastTriggerAt: 0,
+      lastReconnectAttemptAt: 0,
+    };
+    activeMotionDetectors.set(camId, state);
+    state.timer = setInterval(() => {
+      void runMotionDetectorTick(state);
+    }, intervalMs);
+    void runMotionDetectorTick(state);
   }
 }
 

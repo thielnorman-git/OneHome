@@ -1,4 +1,5 @@
 import type {
+  CameraMotionSnapshotItem,
   CameraRecordingItem,
   CameraRuntimeInfo,
   ChefkochRecipe,
@@ -618,6 +619,50 @@ export async function deleteCameraRecordingApi(cameraId: string, fileName: strin
     { method: 'DELETE', headers: { 'x-onehome-admin': '1' } }
   );
   return (await res.json()) as { ok: boolean };
+}
+
+export async function toggleCameraMotionApi(
+  cameraId: string,
+  enabled: boolean
+): Promise<{ ok: boolean; enabled?: boolean; error?: string }> {
+  const res = await fetch(`/api/cameras/${encodeURIComponent(cameraId)}/motion/toggle?admin=1`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-onehome-admin': '1' },
+    body: JSON.stringify({ enabled }),
+  });
+  return (await res.json()) as { ok: boolean; enabled?: boolean; error?: string };
+}
+
+export async function fetchCameraMotionSnapshotsApi(
+  cameraId: string,
+  opts: { isAdmin?: boolean; profileId?: string }
+): Promise<CameraMotionSnapshotItem[]> {
+  const qs = new URLSearchParams();
+  if (opts.isAdmin) qs.set('admin', '1');
+  if (opts.profileId) qs.set('profileId', opts.profileId);
+  const res = await fetch(`/api/cameras/${encodeURIComponent(cameraId)}/motion/snapshots?${qs.toString()}`);
+  if (!res.ok) return [];
+  const data = (await res.json()) as { snapshots?: CameraMotionSnapshotItem[] };
+  return data.snapshots ?? [];
+}
+
+export async function deleteCameraMotionSnapshotApi(
+  cameraId: string,
+  fileName: string
+): Promise<{ ok: boolean }> {
+  const res = await fetch(
+    `/api/cameras/${encodeURIComponent(cameraId)}/motion/snapshots/${encodeURIComponent(fileName)}?admin=1`,
+    { method: 'DELETE', headers: { 'x-onehome-admin': '1' } }
+  );
+  return (await res.json()) as { ok: boolean };
+}
+
+export async function clearCameraMotionSnapshotsApi(cameraId: string): Promise<{ ok: boolean; deleted?: number }> {
+  const res = await fetch(`/api/cameras/${encodeURIComponent(cameraId)}/motion/snapshots?admin=1`, {
+    method: 'DELETE',
+    headers: { 'x-onehome-admin': '1' },
+  });
+  return (await res.json()) as { ok: boolean; deleted?: number };
 }
 
 export async function testCameraConnectionApi(

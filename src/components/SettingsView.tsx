@@ -2510,6 +2510,108 @@ export function SettingsView({
                       </label>
                     </div>
 
+                    {/* Motion Detection & Automatic Screenshots */}
+                    {(() => {
+                      const md = cam.motionDetection ?? {
+                        enabled: false,
+                        sensitivity: 60,
+                        cooldownSec: 15,
+                        checkIntervalSec: 2,
+                        maxSnapshots: 50,
+                      };
+                      const patchMotion = (patch: Partial<typeof md>) =>
+                        updateCam(cam.id, { motionDetection: { ...md, ...patch } });
+                      return (
+                        <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-white">
+                              <input
+                                type="checkbox"
+                                checked={md.enabled}
+                                onChange={(e) => patchMotion({ enabled: e.target.checked })}
+                                className="accent-emerald-500"
+                              />
+                              <span>
+                                {lang === 'de'
+                                  ? 'Bewegungserkennung (Motion Detection) & Auto-Screenshots'
+                                  : 'Motion Detection & Auto-Screenshots'}
+                              </span>
+                            </label>
+                            <span className="text-[10px] text-slate-400">
+                              {lang === 'de'
+                                ? 'Nutzt denselben geteilten Stream (keine 2. RTSP-Verbindung)'
+                                : 'Reuses single shared stream (no extra RTSP session)'}
+                            </span>
+                          </div>
+
+                          {md.enabled && (
+                            <div className="grid grid-cols-1 gap-2.5 pt-1 sm:grid-cols-4">
+                              <div>
+                                <label className="mb-1 flex items-center justify-between text-[10px] font-semibold text-slate-400 uppercase">
+                                  <span>{lang === 'de' ? 'Empfindlichkeit' : 'Sensitivity'}</span>
+                                  <span className="font-mono text-cyan-300">{md.sensitivity}%</span>
+                                </label>
+                                <input
+                                  type="range"
+                                  min={10}
+                                  max={100}
+                                  step={5}
+                                  value={md.sensitivity}
+                                  onChange={(e) => patchMotion({ sensitivity: Number(e.target.value) })}
+                                  className="w-full accent-emerald-400"
+                                />
+                              </div>
+                              <div>
+                                <label className="mb-1 block text-[10px] font-semibold text-slate-400 uppercase">
+                                  {lang === 'de' ? 'Cooldown (Sek.)' : 'Cooldown (sec)'}
+                                </label>
+                                <input
+                                  type="number"
+                                  min={3}
+                                  max={300}
+                                  value={md.cooldownSec}
+                                  onChange={(e) =>
+                                    patchMotion({ cooldownSec: Math.max(3, Number(e.target.value) || 15) })
+                                  }
+                                  className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1 font-mono text-xs text-white"
+                                />
+                              </div>
+                              <div>
+                                <label className="mb-1 block text-[10px] font-semibold text-slate-400 uppercase">
+                                  {lang === 'de' ? 'Intervall (Sek.)' : 'Interval (sec)'}
+                                </label>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={30}
+                                  value={md.checkIntervalSec}
+                                  onChange={(e) =>
+                                    patchMotion({ checkIntervalSec: Math.max(1, Number(e.target.value) || 2) })
+                                  }
+                                  className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1 font-mono text-xs text-white"
+                                />
+                              </div>
+                              <div>
+                                <label className="mb-1 block text-[10px] font-semibold text-slate-400 uppercase">
+                                  {lang === 'de' ? 'Max. Screenshots' : 'Max Screenshots'}
+                                </label>
+                                <input
+                                  type="number"
+                                  min={5}
+                                  max={500}
+                                  value={md.maxSnapshots}
+                                  onChange={(e) =>
+                                    patchMotion({ maxSnapshots: Math.max(5, Number(e.target.value) || 50) })
+                                  }
+                                  className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1 font-mono text-xs text-white"
+                                />
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+
                     {tRes && (
                       <div
                         className={`flex items-center gap-1.5 text-xs ${
