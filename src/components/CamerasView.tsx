@@ -301,7 +301,7 @@ export function CamerasView({
                           REC
                         </span>
                       )}
-                      {item.sharedStreamActive && (
+                      {item.sharedStreamActive && !streamErrors[cam.id] && (
                         <span
                           className="inline-flex items-center gap-1 rounded-full border border-cyan-500/35 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-semibold text-cyan-200"
                           title={
@@ -437,9 +437,22 @@ export function CamerasView({
                   )}
 
                   <div className="pointer-events-none absolute top-2.5 left-2.5 flex items-center gap-1.5">
-                    <span className="rounded-lg bg-black/70 px-2 py-0.5 font-mono text-[10px] font-semibold text-white backdrop-blur-sm">
-                      {isLive ? '● LIVE' : 'SNAP'} · {quality === 'main' ? '1080p' : '640×360'}
-                    </span>
+                    {streamErrors[cam.id] ? (
+                      <span className="rounded-lg bg-rose-500/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-rose-300 backdrop-blur-sm">
+                        ● OFFLINE · {quality === 'main' ? '1080p' : '640×360'}
+                      </span>
+                    ) : (
+                      <span className="rounded-lg bg-black/70 px-2 py-0.5 font-mono text-[10px] font-semibold text-white backdrop-blur-sm">
+                        {isLive
+                          ? streamLoaded[cam.id]
+                            ? '● LIVE'
+                            : lang === 'de'
+                              ? '○ VERBINDE'
+                              : '○ CONNECTING'
+                          : 'SNAP'}{' '}
+                        · {quality === 'main' ? '1080p' : '640×360'}
+                      </span>
+                    )}
                   </div>
                 </div>
 

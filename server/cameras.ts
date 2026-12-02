@@ -265,7 +265,7 @@ function getOrStartSharedStream(
       'low_delay',
       '-rtsp_transport',
       'tcp',
-      '-rw_timeout',
+      '-timeout',
       '10000000',
       '-i',
       streamUrl,
@@ -392,6 +392,8 @@ export function getCameraStreamStats(cameraId: string): {
 
   for (const hub of sharedStreams.values()) {
     if (hub.cameraId !== cameraId || hub.closed) continue;
+    // Only report the shared stream as active once at least one real frame has arrived
+    if (!hub.lastFrame) continue;
     sharedStreamActive = true;
     activeViewers += hub.subscribers.size;
     if (hub.subscribers.size > 0 || !activeQuality) {
@@ -597,7 +599,7 @@ export async function startCameraRecording(
       'error',
       '-rtsp_transport',
       'tcp',
-      '-rw_timeout',
+      '-timeout',
       '15000000',
       '-i',
       streamUrl,
