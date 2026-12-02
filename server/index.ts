@@ -44,6 +44,7 @@ import {
 import {
   evaluateTransitPost,
   loadTransitCache,
+  searchBvgStops,
   searchTransitCatalog,
   syncTransitSocialFeeds,
 } from './transitSocial.js';
@@ -1473,6 +1474,17 @@ app.put('/api/settings', async (req, res) => {
             }),
             ...body.transitSocial.filter,
           },
+          bvgApi: body.transitSocial.bvgApi
+            ? {
+                ...(currentSettings.transitSocial?.bvgApi ?? {
+                  enabled: true,
+                  baseUrl: 'https://v6.bvg.transport.rest',
+                  stops: [],
+                  durationMinutes: 60,
+                }),
+                ...body.transitSocial.bvgApi,
+              }
+            : currentSettings.transitSocial?.bvgApi,
         }
       : currentSettings.transitSocial,
     automations: body.automations ?? currentSettings.automations,
@@ -1486,13 +1498,20 @@ app.put('/api/settings', async (req, res) => {
 // ── Public Transit Social Feeds (X/Twitter & Instagram, strict ÖPNV filter) ─
 app.get('/api/transit', async (req, res) => {
   const force = req.query.force === '1' || req.query.force === 'true';
-  if (force) {
+  const cached = await loadTransitCache();
+  const isStale = !cached.departures?.length && !cached.alerts.length;
+  if (force || isStale) {
     const fresh = await syncTransitSocialFeeds(currentSettings.transitSocial);
     res.json(fresh);
     return;
   }
-  const cached = await loadTransitCache();
   res.json(cached);
+});
+
+app.get('/api/transit/stops', async (req, res) => {
+  const q = typeof req.query.q === 'string' ? req.query.q : '';
+  const stops = await searchBvgStops(q, currentSettings.transitSocial?.bvgApi?.baseUrl);
+  res.json({ ok: true, stops });
 });
 
 app.post('/api/transit/refresh', async (_req, res) => {

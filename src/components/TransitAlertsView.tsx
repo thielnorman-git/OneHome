@@ -31,9 +31,20 @@ export function lineBadgeStyle(line: string): string {
 }
 
 export function platformBadge(platform: SocialPlatform) {
+  if (platform === 'bvg_api') {
+    return { label: 'BVG / VBB API', cls: 'border-amber-500/50 bg-amber-500/20 text-amber-300' };
+  }
   return platform === 'x'
     ? { label: 'X', cls: 'border-slate-600 bg-slate-800 text-slate-200' }
     : { label: 'Instagram', cls: 'border-pink-500/40 bg-pink-500/15 text-pink-300' };
+}
+
+function formatDepartureCountdown(iso: string, lang: 'de' | 'en', locale: string): string {
+  const diffMin = Math.round((Date.parse(iso) - Date.now()) / 60000);
+  if (Number.isNaN(diffMin)) return '';
+  if (diffMin <= 0) return lang === 'de' ? 'jetzt' : 'now';
+  if (diffMin < 60) return lang === 'de' ? `in ${diffMin} Min.` : `in ${diffMin}m`;
+  return new Date(iso).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
 }
 
 export function severityMeta(sev: TransitSeverity, lang: 'de' | 'en') {
@@ -107,10 +118,31 @@ export function TransitAlertsView({
   const [platformFilter, setPlatformFilter] = useState<'all' | SocialPlatform>('all');
   const [channelFilter, setChannelFilter] = useState<string>('all');
   const [lineFilter, setLineFilter] = useState<string>('all');
+  const [stopFilter, setStopFilter] = useState<string>('all');
   const [query, setQuery] = useState('');
 
   const alerts = feed?.alerts ?? [];
+  const departures = feed?.departures ?? [];
   const statuses = feed?.channelStatuses ?? [];
+
+  const availableStops = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const d of departures) map.set(d.stopId, d.stopName);
+    return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
+  }, [departures]);
+
+  const filteredDepartures = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return departures
+      .filter((d) => {
+        if (stopFilter !== 'all' && d.stopId !== stopFilter) return false;
+        if (modeFilter !== 'all' && d.mode !== modeFilter) return false;
+        if (lineFilter !== 'all' && d.line !== lineFilter) return false;
+        if (q && !`${d.line} ${d.direction} ${d.stopName}`.toLowerCase().includes(q)) return false;
+        return true;
+      })
+      .slice(0, 16);
+  }, [departures, stopFilter, modeFilter, lineFilter, query]);
 
   const availableLines = useMemo(() => {
     const set = new Set<string>();
@@ -278,7 +310,8 @@ export function TransitAlertsView({
             onChange={(e) => setPlatformFilter(e.target.value as 'all' | SocialPlatform)}
             className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-200"
           >
-            <option value="all">{lang === 'de' ? 'Alle Plattformen' : 'All Platforms'}</option>
+            <option value="all">{lang === 'de' ? 'Alle Quellen' : 'All Sources'}</option>
+            <option value="bvg_api">BVG / VBB Live-API</option>
             <option value="x">X / Twitter</option>
             <option value="instagram">Instagram</option>
           </select>
@@ -345,6 +378,99 @@ export function TransitAlertsView({
           </div>
         )}
       </div>
+
+      {/* Live Departures Monitor (BVG / VBB API) */}
+      {departures.length > 0 && (
+        <section className="np-card space-y-3 rounded-3xl p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-300 uppercase">
+                BVG / VBB Live
+              </span>
+              <h3 className="text-sm font-bold text-white">
+                {lang === 'de' ? 'Echtzeit-Abfahrtsmonitor' : 'Live Departure Board'}
+              </h3>
+            </div>
+            {availableStops.length > 1 && (
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setStopFilter('all')}
+                  className={`rounded-xl border px-2.5 py-1 text-[11px] font-medium ${
+                    stopFilter === 'all'
+                      ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                      : 'border-slate-800 bg-slate-950 text-slate-400'
+                  }`}
+                >
+                  {lang === 'de' ? 'Alle Haltestellen' : 'All Stops'}
+                </button>
+                {availableStops.map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => setStopFilter(st.id)}
+                    className={`rounded-xl border px-2.5 py-1 text-[11px] font-medium ${
+                      stopFilter === st.id
+                        ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                        : 'border-slate-800 bg-slate-950 text-slate-300'
+                    }`}
+                  >
+                    {st.name}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+            {filteredDepartures.map((dep) => (
+              <div
+                key={dep.id}
+                className={`flex items-center justify-between gap-3 rounded-2xl border px-3.5 py-2.5 text-xs ${
+                  dep.cancelled
+                    ? 'border-rose-500/40 bg-rose-500/10'
+                    : 'border-slate-800/90 bg-slate-950/60'
+                }`}
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span
+                    className={`shrink-0 rounded-lg border px-2 py-0.5 font-mono text-[11px] font-bold ${lineBadgeStyle(
+                      dep.line
+                    )}`}
+                  >
+                    {dep.line}
+                  </span>
+                  <div className="min-w-0">
+                    <div className={`truncate font-semibold ${dep.cancelled ? 'text-rose-300 line-through' : 'text-white'}`}>
+                      {dep.direction}
+                    </div>
+                    <div className="truncate text-[10px] text-slate-400">
+                      {dep.stopName}
+                      {dep.platform ? ` · ${lang === 'de' ? 'Gleis/Steig' : 'Platform'} ${dep.platform}` : ''}
+                    </div>
+                  </div>
+                </div>
+                <div className="shrink-0 text-right tabular-nums">
+                  {dep.cancelled ? (
+                    <span className="rounded-md bg-rose-500/20 px-2 py-0.5 text-[10px] font-bold text-rose-300">
+                      {lang === 'de' ? 'Fällt aus' : 'Cancelled'}
+                    </span>
+                  ) : (
+                    <>
+                      <div className="font-semibold text-white">
+                        {formatDepartureCountdown(dep.when, lang, locale)}
+                      </div>
+                      {dep.delayMinutes > 0 && (
+                        <div className="font-mono text-[10px] text-amber-300">+{dep.delayMinutes} min</div>
+                      )}
+                    </>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Alerts List */}
       {filteredAlerts.length === 0 ? (
@@ -465,6 +591,7 @@ export function TransitAlertsCompactWidget({
 }) {
   const { lang, locale } = useI18n();
   const alerts = (feed?.alerts ?? []).slice(0, limit);
+  const nextDeps = (feed?.departures ?? []).slice(0, 4);
   const issues = (feed?.channelStatuses ?? []).filter((s) => s.status !== 'ok' && s.status !== 'cached');
 
   return (
@@ -491,6 +618,38 @@ export function TransitAlertsCompactWidget({
           </button>
         )}
       </div>
+
+      {nextDeps.length > 0 && (
+        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+          {nextDeps.map((dep) => (
+            <div
+              key={dep.id}
+              onClick={onOpenFull}
+              className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-950/60 px-2.5 py-2 text-xs transition hover:border-amber-500/40"
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <span
+                  className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-bold ${lineBadgeStyle(
+                    dep.line
+                  )}`}
+                >
+                  {dep.line}
+                </span>
+                <span className={`truncate font-medium ${dep.cancelled ? 'text-rose-300 line-through' : 'text-slate-100'}`}>
+                  {dep.direction}
+                </span>
+              </div>
+              <span className="shrink-0 font-mono text-[11px] text-amber-300 tabular-nums">
+                {dep.cancelled
+                  ? lang === 'de'
+                    ? 'Ausfall'
+                    : 'Canc.'
+                  : `${formatDepartureCountdown(dep.when, lang, locale)}${dep.delayMinutes > 0 ? ` +${dep.delayMinutes}` : ''}`}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
 
       {alerts.length === 0 ? (
         <div className="rounded-2xl border border-slate-800/80 bg-slate-950/60 px-3.5 py-3 text-xs text-slate-400">

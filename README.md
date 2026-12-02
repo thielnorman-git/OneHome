@@ -22,10 +22,10 @@
     - **Energiestände & Stromverbrauch**: Aktueller Verbrauch (`W`), Solar/Einspeisung (`W`), Netto-Bilanz, erfasste Energie (`kWh`), Tageskosten-Hochrechnung (einstellbarer `ct/kWh`-Tarif), Live-Leistungs-Sparkline, Top-Verbraucher-Balken und Raum-Aufschlüsselung.
     - **Batteriestände in `%`** (inkl. Bosch `BatteryLevel` & Hue `/sensors`) nach Raum gruppiert & sortiert (Umschalter für alle Batterien vs. niedrige ≤ 30 %).
     - **Nicht erreichbare / Offline-Geräte** nach Raum sortiert.
-- **Nahverkehr & ÖPNV-Störungen (X/Twitter & Instagram)**:
-  - Kanal-Verwaltung in den Settings mit Katalog-Suche (BVG, S-Bahn Berlin, VBB, MVG, HVV, RMV, KVB, DB Regio u. v. m.) oder eigenen `@Handles` + optionalen API-Tokens / RSS-Bridge-URLs.
-  - **Strikter ÖPNV-Relevanz-Filter**: Erkennt Linien (`S41`, `U2`, `M10`, `RE1`, `Bus 100`…), Verkehrsmittel und Störungs-/Bau-/Verspätungs-Muster, schließt Werbung/Gewinnspiele/Off-Topic konsequent aus und nutzt bei Rate-Limits oder Blockaden einen persistenten Cache (`data/transit-cache.json`) inkl. DE/EN-Statushinweisen.
-  - Integriert als eigener Tab (**Nahverkehr**), als sortierbares Bento-Widget in der **Übersicht** sowie als modulares Widget im **Kiosk-Modus** — filterbar nach Linie, Verkehrsmittel, Plattform & Kanal.
+- **Nahverkehr & ÖPNV-Störungen (BVG/VBB Live-API + X/Twitter & Instagram)**:
+  - **Offizielle BVG-/VBB-REST-API** (`v6.bvg.transport.rest` mit automatischem `v6.vbb.transport.rest`-Fallback, ohne API-Key): Live-Abfahrtsmonitor mit Echtzeit-Verspätungen, Ausfällen, Haltestellen-Suche und offiziellen Störungs-/Baustellenmeldungen.
+  - **X/Twitter & Instagram Kanal-Verwaltung** mit Katalog-Suche (BVG, S-Bahn Berlin, VBB, MVG, HVV, RMV, KVB, DB Regio u. v. m.) oder eigenen `@Handles` + striktem ÖPNV-Relevanz-Filter (erkennt Linien, Verkehrsmittel & Störungen, schließt Werbung/Gewinnspiele aus) und persistentem Cache (`data/transit-cache.json`).
+  - Integriert als eigener Tab (**Nahverkehr**), als sortierbares Bento-Widget in der **Übersicht** sowie als modulares Widget im **Kiosk-Modus**.
 - **Kalender & eigene View „Stundenpläne“**:
   - Mehrere Kalender (Google OAuth / ICS / CalDAV) gleichzeitig mit Sichtbarkeits-Toggles, Profil-Filter & Termin-Detailansicht.
   - Eigene **Stundenpläne**-Ansicht (WebUntis) im Mo–Fr-Raster inkl. Entfall-/Vertretungs-Markierung, Profil-Zuordnung und In-App Untis-Live-Ansicht.

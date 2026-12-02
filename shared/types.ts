@@ -536,13 +536,25 @@ export interface MediaLibraryResponse {
   error?: string;
 }
 
-export type SocialPlatform = 'x' | 'instagram';
+export type SocialPlatform = 'x' | 'instagram' | 'bvg_api';
 export type TransitMode = 'sbahn' | 'ubahn' | 'tram' | 'bus' | 'regio' | 'ferry' | 'other';
 export type TransitSeverity = 'disruption' | 'delay' | 'construction' | 'info';
 
+export interface TransitStopConfig {
+  id: string;
+  name: string;
+}
+
+export interface BvgApiSettings {
+  enabled: boolean;
+  baseUrl?: string;
+  stops: TransitStopConfig[];
+  durationMinutes?: number;
+}
+
 export interface TransitSocialChannel {
   id: string;
-  platform: SocialPlatform;
+  platform: 'x' | 'instagram';
   handle: string;
   label: string;
   operator?: string;
@@ -562,9 +574,25 @@ export interface TransitSocialSettings {
   enabled: boolean;
   channels: TransitSocialChannel[];
   filter: TransitFilterConfig;
+  bvgApi?: BvgApiSettings;
   xBearerToken?: string;
   instagramAccessToken?: string;
   nitterInstanceUrl?: string;
+}
+
+export interface TransitDeparture {
+  id: string;
+  stopId: string;
+  stopName: string;
+  line: string;
+  mode: TransitMode;
+  direction: string;
+  when: string;
+  plannedWhen?: string;
+  delayMinutes: number;
+  cancelled: boolean;
+  platform?: string;
+  remarks: string[];
 }
 
 export interface TransitAlert {
@@ -601,6 +629,7 @@ export interface TransitChannelStatus {
 export interface TransitFeedSnapshot {
   updatedAt: string;
   alerts: TransitAlert[];
+  departures?: TransitDeparture[];
   channelStatuses: TransitChannelStatus[];
   stats: {
     totalScanned: number;

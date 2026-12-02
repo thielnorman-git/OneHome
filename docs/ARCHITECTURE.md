@@ -52,4 +52,4 @@ Alle Laufzeitdaten liegen im Verzeichnis `data/` (bzw. Docker-Volume `/app/data`
 - `GET /api/recipes/chefkoch/search`, `POST /api/recipes/chefkoch/import`: Chefkoch-Suche & Import inkl. Kochanleitung
 - `POST /api/bring/lists`, `POST /api/bring/sync`: Bring!-Listen & Artikel-Sync
 - `GET /api/weather`, `GET /api/weather/search`: Wetter & Vorhersage
-- `GET /api/transit`, `POST /api/transit/refresh`, `GET /api/transit/catalog`, `POST /api/transit/test-filter`: ÖPNV-Verkehrsmeldungen aus X/Instagram, Katalog-Suche & Filter-Test
+- `GET /api/transit`, `POST /api/transit/refresh`, `GET /api/transit/stops`, `GET /api/transit/catalog`, `POST /api/transit/test-filter`: BVG/VBB Live-API (Abfahrten, Haltestellen-Suche & Störungen) + X/Instagram ÖPNV-Verkehrsmeldungen & Filter-Test

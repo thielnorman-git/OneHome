@@ -473,16 +473,25 @@ export async function refreshTransitAlertsApi(): Promise<TransitFeedSnapshot> {
 
 export async function searchTransitCatalogApi(
   q: string,
-  platform: 'all' | SocialPlatform = 'all'
-): Promise<Array<{ platform: SocialPlatform; handle: string; label: string; operator: string; region: string }>> {
+  platform: 'all' | 'x' | 'instagram' = 'all'
+): Promise<Array<{ platform: 'x' | 'instagram'; handle: string; label: string; operator: string; region: string }>> {
   const res = await fetch(
     `/api/transit/catalog?q=${encodeURIComponent(q)}&platform=${encodeURIComponent(platform)}`
   );
   if (!res.ok) return [];
   const data = (await res.json()) as {
-    results?: Array<{ platform: SocialPlatform; handle: string; label: string; operator: string; region: string }>;
+    results?: Array<{ platform: 'x' | 'instagram'; handle: string; label: string; operator: string; region: string }>;
   };
   return data.results ?? [];
+}
+
+export async function searchBvgStopsApi(
+  q: string
+): Promise<Array<{ id: string; name: string }>> {
+  const res = await fetch(`/api/transit/stops?q=${encodeURIComponent(q)}`);
+  if (!res.ok) return [];
+  const data = (await res.json()) as { stops?: Array<{ id: string; name: string }> };
+  return data.stops ?? [];
 }
 
 export async function testTransitFilterApi(

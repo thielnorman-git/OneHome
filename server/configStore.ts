@@ -147,6 +147,15 @@ export const DEFAULT_SETTINGS: IntegrationSettings = {
       excludeKeywords: ['gewinnspiel', 'verlosung', 'giveaway', 'stellenangebot', 'karriere', 'werbung', 'merch'],
       maxAgeHours: 72,
     },
+    bvgApi: {
+      enabled: true,
+      baseUrl: 'https://v6.bvg.transport.rest',
+      stops: [
+        { id: '900100003', name: 'S+U Alexanderplatz Bhf (Berlin)' },
+        { id: '900003201', name: 'S+U Berlin Hauptbahnhof' },
+      ],
+      durationMinutes: 60,
+    },
     xBearerToken: '',
     instagramAccessToken: '',
     nitterInstanceUrl: '',
@@ -218,6 +227,13 @@ export async function loadSettings(): Promise<IntegrationSettings> {
         filter: {
           ...DEFAULT_SETTINGS.transitSocial!.filter,
           ...parsed.transitSocial?.filter,
+        },
+        bvgApi: {
+          ...DEFAULT_SETTINGS.transitSocial!.bvgApi!,
+          ...parsed.transitSocial?.bvgApi,
+          stops: Array.isArray(parsed.transitSocial?.bvgApi?.stops)
+            ? parsed.transitSocial.bvgApi.stops
+            : DEFAULT_SETTINGS.transitSocial!.bvgApi!.stops,
         },
       },
       scanPorts: parsed.scanPorts?.length ? parsed.scanPorts : DEFAULT_SCAN_PORTS,

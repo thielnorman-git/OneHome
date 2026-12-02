@@ -4,12 +4,14 @@ import type {
   SocialPlatform,
   TransitAlert,
   TransitChannelStatus,
+  TransitDeparture,
   TransitFeedSnapshot,
   TransitFilterConfig,
   TransitMode,
   TransitSeverity,
   TransitSocialChannel,
   TransitSocialSettings,
+  TransitStopConfig,
 } from '../shared/types.js';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -19,7 +21,7 @@ const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 export interface TransitCatalogItem {
-  platform: SocialPlatform;
+  platform: 'x' | 'instagram';
   handle: string;
   label: string;
   operator: string;
@@ -56,7 +58,7 @@ export const TRANSIT_CHANNEL_CATALOG: TransitCatalogItem[] = [
 
 export function searchTransitCatalog(
   query: string,
-  platform: 'all' | SocialPlatform = 'all'
+  platform: 'all' | 'x' | 'instagram' = 'all'
 ): TransitCatalogItem[] {
   const q = query.trim().toLowerCase().replace(/^@/, '');
   const filtered = TRANSIT_CHANNEL_CATALOG.filter((item) => {
@@ -67,7 +69,7 @@ export function searchTransitCatalog(
 
   // If user typed a custom handle that isn't already in catalog, suggest adding it directly
   if (q && /^[a-z0-9._-]{2,40}$/i.test(q)) {
-    const platforms: SocialPlatform[] = platform === 'all' ? ['x', 'instagram'] : [platform];
+    const platforms: Array<'x' | 'instagram'> = platform === 'all' ? ['x', 'instagram'] : [platform];
     for (const p of platforms) {
       if (!filtered.some((f) => f.platform === p && f.handle.toLowerCase() === q)) {
         filtered.push({
@@ -718,6 +720,230 @@ async function fetchInstagramChannel(
   }
 }
 
+// ── BVG / VBB Public REST API (v6.bvg.transport.rest + v6.vbb.transport.rest) ─
+
+const BVG_API_ENDPOINTS = ['https://v6.bvg.transport.rest', 'https://v6.vbb.transport.rest'];
+
+function mapHafasProductToMode(product?: string, lineName = ''): TransitMode {
+  const p = (product ?? '').toLowerCase();
+  if (p === 'suburban' || /^S\d/i.test(lineName)) return 'sbahn';
+  if (p === 'subway' || /^U\d/i.test(lineName)) return 'ubahn';
+  if (p === 'tram' || /^(M\d|Tram)/i.test(lineName)) return 'tram';
+  if (p === 'bus' || /^(Bus|[XN]\d)/i.test(lineName)) return 'bus';
+  if (p === 'regional' || p === 'express' || /^(RE|RB|FEX|IC|ICE|EC)/i.test(lineName)) return 'regio';
+  if (p === 'ferry' || /^F\d/i.test(lineName)) return 'ferry';
+  return 'other';
+}
+
+async function fetchJsonFromBvgEndpoints<T>(
+  relPath: string,
+  customBaseUrl?: string
+): Promise<{ ok: true; data: T; baseUrl: string } | { ok: false; status: number; error: string }> {
+  const candidates = customBaseUrl?.trim()
+    ? [customBaseUrl.trim().replace(/\/+$/, ''), ...BVG_API_ENDPOINTS]
+    : BVG_API_ENDPOINTS;
+  const unique = Array.from(new Set(candidates));
+  let lastStatus = 0;
+  let lastError = 'Unreachable';
+
+  for (const base of unique) {
+    try {
+      const r = await fetchWithTimeout(`${base}${relPath}`, { headers: { Accept: 'application/json' } }, 8500);
+      lastStatus = r.status;
+      if (r.ok) {
+        const data = (await r.json()) as T;
+        return { ok: true, data, baseUrl: base };
+      }
+      lastError = `HTTP ${r.status}`;
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : 'Network error';
+    }
+  }
+  return { ok: false, status: lastStatus, error: lastError };
+}
+
+export async function searchBvgStops(
+  query: string,
+  customBaseUrl?: string
+): Promise<TransitStopConfig[]> {
+  const q = query.trim();
+  if (!q) {
+    return [
+      { id: '900100003', name: 'S+U Alexanderplatz Bhf (Berlin)' },
+      { id: '900003201', name: 'S+U Berlin Hauptbahnhof' },
+      { id: '900023201', name: 'S+U Zoologischer Garten Bhf (Berlin)' },
+      { id: '900120003', name: 'S Ostkreuz Bhf (Berlin)' },
+      { id: '900100001', name: 'S+U Friedrichstr. Bhf (Berlin)' },
+      { id: '900058101', name: 'S+U Südkreuz Bhf (Berlin)' },
+    ];
+  }
+  const res = await fetchJsonFromBvgEndpoints<
+    Array<{ type?: string; id?: string; name?: string }>
+  >(
+    `/locations?query=${encodeURIComponent(q)}&poi=false&addresses=false&results=10`,
+    customBaseUrl
+  );
+  if (!res.ok || !Array.isArray(res.data)) return [];
+  return res.data
+    .filter((item) => (item.type === 'stop' || item.type === 'station') && item.id && item.name)
+    .map((item) => ({ id: String(item.id), name: String(item.name) }));
+}
+
+interface HafasDepartureRaw {
+  tripId?: string;
+  stop?: { id?: string; name?: string };
+  when?: string | null;
+  plannedWhen?: string | null;
+  delay?: number | null;
+  cancelled?: boolean;
+  platform?: string | null;
+  plannedPlatform?: string | null;
+  direction?: string | null;
+  line?: { name?: string; product?: string; productName?: string };
+  remarks?: Array<{ type?: string; code?: string; summary?: string; text?: string }>;
+}
+
+async function fetchBvgApiData(settings: TransitSocialSettings): Promise<{
+  ok: boolean;
+  departures: TransitDeparture[];
+  alerts: TransitAlert[];
+  status: TransitChannelStatus;
+}> {
+  const bvgCfg = settings.bvgApi;
+  const stops = bvgCfg?.stops?.length
+    ? bvgCfg.stops
+    : [{ id: '900100003', name: 'S+U Alexanderplatz Bhf (Berlin)' }];
+  const duration = Math.max(15, Math.min(180, bvgCfg?.durationMinutes ?? 60));
+
+  const departures: TransitDeparture[] = [];
+  const alertsByKey = new Map<string, TransitAlert>();
+  let anyOk = false;
+  let lastErr = '';
+  let lastHttpStatus = 0;
+
+  await Promise.all(
+    stops.map(async (stop) => {
+      const res = await fetchJsonFromBvgEndpoints<
+        HafasDepartureRaw[] | { departures?: HafasDepartureRaw[] }
+      >(
+        `/stops/${encodeURIComponent(stop.id)}/departures?duration=${duration}&results=25&remarks=true`,
+        bvgCfg?.baseUrl
+      );
+      if (!res.ok) {
+        lastHttpStatus = res.status;
+        lastErr = res.error;
+        return;
+      }
+      anyOk = true;
+      const list = Array.isArray(res.data) ? res.data : res.data?.departures ?? [];
+      for (const dep of list) {
+        const lineName = String(dep.line?.name ?? dep.line?.productName ?? '').trim();
+        if (!lineName) continue;
+        const mode = mapHafasProductToMode(dep.line?.product, lineName);
+        const whenIso = dep.when || dep.plannedWhen || new Date().toISOString();
+        const delayMin = typeof dep.delay === 'number' ? Math.round(dep.delay / 60) : 0;
+        const cancelled = Boolean(dep.cancelled);
+        const remarkTexts: string[] = [];
+
+        for (const rm of dep.remarks ?? []) {
+          if (rm.type !== 'warning' && rm.type !== 'status') continue;
+          const txt = cleanPostText(rm.summary || rm.text || '');
+          if (!txt || txt.length < 8) continue;
+          remarkTexts.push(txt);
+
+          const alertKey = `${lineName}::${txt.slice(0, 90).toLowerCase()}`;
+          if (!alertsByKey.has(alertKey)) {
+            const lines = Array.from(new Set([lineName, ...extractTransitLines(txt)]));
+            const modes = detectTransitModes(txt, lines, dep.line?.product ?? '');
+            const sev = detectTransitSeverity(txt.toLowerCase());
+            alertsByKey.set(alertKey, {
+              id: `bvg-api-${Buffer.from(alertKey).toString('base64url').slice(0, 24)}`,
+              channelId: 'bvg-vbb-api',
+              channelLabel: 'BVG / VBB Live-API',
+              handle: 'bvg.transport.rest',
+              platform: 'bvg_api',
+              publishedAt: new Date().toISOString(),
+              summary: txt.length > 260 ? `${txt.slice(0, 257)}…` : txt,
+              url: 'https://www.bvg.de/de/verbindungen/verkehrsmeldungen',
+              lines,
+              modes,
+              severity: rm.type === 'warning' && sev === 'info' ? 'disruption' : sev,
+              relevanceScore: 95,
+              matchedKeywords: ['BVG/VBB Live-API'],
+              fromCache: false,
+            });
+          }
+        }
+
+        // Also surface cancelled trips as structured disruption alert
+        if (cancelled) {
+          const cancelText = `${lineName} → ${dep.direction ?? ''} (${stop.name}): Fahrt fällt aus.`;
+          const cKey = `cancel::${lineName}::${stop.id}`;
+          if (!alertsByKey.has(cKey)) {
+            alertsByKey.set(cKey, {
+              id: `bvg-cancel-${lineName}-${stop.id}`,
+              channelId: 'bvg-vbb-api',
+              channelLabel: 'BVG / VBB Live-API',
+              handle: 'bvg.transport.rest',
+              platform: 'bvg_api',
+              publishedAt: whenIso,
+              summary: cancelText,
+              url: 'https://www.bvg.de/de/verbindungen/verkehrsmeldungen',
+              lines: [lineName],
+              modes: [mode],
+              severity: 'disruption',
+              relevanceScore: 98,
+              matchedKeywords: ['Ausfall', 'BVG/VBB Live-API'],
+              fromCache: false,
+            });
+          }
+        }
+
+        departures.push({
+          id: dep.tripId ? `${stop.id}-${dep.tripId}` : `${stop.id}-${lineName}-${whenIso}`,
+          stopId: stop.id,
+          stopName: dep.stop?.name || stop.name,
+          line: lineName,
+          mode,
+          direction: String(dep.direction ?? '').trim() || '—',
+          when: whenIso,
+          plannedWhen: dep.plannedWhen || undefined,
+          delayMinutes: delayMin,
+          cancelled,
+          platform: dep.platform || dep.plannedPlatform || undefined,
+          remarks: Array.from(new Set(remarkTexts)).slice(0, 2),
+        });
+      }
+    })
+  );
+
+  departures.sort((a, b) => Date.parse(a.when) - Date.parse(b.when));
+  const alerts = Array.from(alertsByKey.values());
+
+  return {
+    ok: anyOk,
+    departures: departures.slice(0, 40),
+    alerts,
+    status: {
+      channelId: 'bvg-vbb-api',
+      channelLabel: 'BVG / VBB Live-API',
+      handle: 'bvg.transport.rest',
+      platform: 'bvg_api',
+      status: anyOk ? 'ok' : lastHttpStatus === 429 ? 'rate_limited' : 'error',
+      fetchedCount: departures.length,
+      relevantCount: alerts.length,
+      filteredOutCount: 0,
+      lastUpdated: new Date().toISOString(),
+      messageDe: anyOk
+        ? undefined
+        : `BVG/VBB-API aktuell nicht erreichbar (${lastErr}) — Cache-Fallback aktiv.`,
+      messageEn: anyOk
+        ? undefined
+        : `BVG/VBB API currently unreachable (${lastErr}) — using cached fallback.`,
+    },
+  };
+}
+
 // ── Cache Persistence (`data/transit-cache.json`) ────────────────────────────
 
 export async function loadTransitCache(): Promise<TransitFeedSnapshot> {
@@ -728,6 +954,7 @@ export async function loadTransitCache(): Promise<TransitFeedSnapshot> {
     return {
       updatedAt: parsed.updatedAt || new Date().toISOString(),
       alerts: Array.isArray(parsed.alerts) ? parsed.alerts : [],
+      departures: Array.isArray(parsed.departures) ? parsed.departures : [],
       channelStatuses: Array.isArray(parsed.channelStatuses) ? parsed.channelStatuses : [],
       stats: parsed.stats ?? {
         totalScanned: 0,
@@ -740,6 +967,7 @@ export async function loadTransitCache(): Promise<TransitFeedSnapshot> {
     return {
       updatedAt: new Date().toISOString(),
       alerts: [],
+      departures: [],
       channelStatuses: [],
       stats: { totalScanned: 0, relevantCount: 0, filteredOutCount: 0, activeChannels: 0 },
     };
@@ -760,6 +988,7 @@ export async function syncTransitSocialFeeds(
     return {
       updatedAt: new Date().toISOString(),
       alerts: [],
+      departures: [],
       channelStatuses: [],
       stats: { totalScanned: 0, relevantCount: 0, filteredOutCount: 0, activeChannels: 0 },
     };
@@ -770,10 +999,35 @@ export async function syncTransitSocialFeeds(
   const nowMs = Date.now();
 
   const allAlerts: TransitAlert[] = [];
+  let allDepartures: TransitDeparture[] = [];
   const channelStatuses: TransitChannelStatus[] = [];
   let totalScanned = 0;
   let totalFilteredOut = 0;
 
+  // 1. Official BVG / VBB REST API (live departures + official warnings/disruptions)
+  const bvgEnabled = settings.bvgApi?.enabled !== false;
+  if (bvgEnabled) {
+    const bvgRes = await fetchBvgApiData(settings);
+    if (bvgRes.ok) {
+      allDepartures = bvgRes.departures;
+      allAlerts.push(...bvgRes.alerts);
+      totalScanned += bvgRes.departures.length;
+      channelStatuses.push(bvgRes.status);
+    } else {
+      const cachedBvgAlerts = previousCache.alerts
+        .filter((a) => a.platform === 'bvg_api')
+        .map((a) => ({ ...a, fromCache: true }));
+      allAlerts.push(...cachedBvgAlerts);
+      allDepartures = previousCache.departures ?? [];
+      channelStatuses.push({
+        ...bvgRes.status,
+        status: cachedBvgAlerts.length > 0 || allDepartures.length > 0 ? 'cached' : bvgRes.status.status,
+        relevantCount: cachedBvgAlerts.length,
+      });
+    }
+  }
+
+  // 2. Configured X/Twitter & Instagram Social Channels (strict ÖPNV filter)
   await Promise.all(
     activeChannels.map(async (channel) => {
       const outcome =
@@ -833,7 +1087,6 @@ export async function syncTransitSocialFeeds(
           lastUpdated: new Date().toISOString(),
         });
       } else {
-        // Fallback to cached alerts for this channel
         const cachedForChannel = previousCache.alerts
           .filter((a) => a.channelId === channel.id)
           .map((a) => ({ ...a, fromCache: true }));
@@ -868,12 +1121,13 @@ export async function syncTransitSocialFeeds(
   const nextSnapshot: TransitFeedSnapshot = {
     updatedAt: new Date().toISOString(),
     alerts: sortedAlerts,
+    departures: allDepartures,
     channelStatuses,
     stats: {
       totalScanned,
       relevantCount: sortedAlerts.length,
       filteredOutCount: totalFilteredOut,
-      activeChannels: activeChannels.length,
+      activeChannels: activeChannels.length + (bvgEnabled ? 1 : 0),
     },
   };
 

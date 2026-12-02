@@ -16,6 +16,7 @@ import type {
 import {
   fetchSettings,
   listBringListsApi,
+  searchBvgStopsApi,
   searchTransitCatalogApi,
   searchWeatherLocationsApi,
   testIntegrationConnection,
@@ -88,10 +89,12 @@ export function SettingsView({ onSaveSettings, onApplyTheme }: SettingsViewProps
 
   // Transit Social Channels (X/Twitter & Instagram) search & filter tester
   const [transitQuery, setTransitQuery] = useState('');
-  const [transitPlatform, setTransitPlatform] = useState<'all' | SocialPlatform>('all');
+  const [transitPlatform, setTransitPlatform] = useState<'all' | 'x' | 'instagram'>('all');
   const [transitCatalog, setTransitCatalog] = useState<
-    Array<{ platform: SocialPlatform; handle: string; label: string; operator: string; region: string }>
+    Array<{ platform: 'x' | 'instagram'; handle: string; label: string; operator: string; region: string }>
   >([]);
+  const [stopQuery, setStopQuery] = useState('');
+  const [stopResults, setStopResults] = useState<Array<{ id: string; name: string }>>([]);
   const [filterTestText, setFilterTestText] = useState('');
   const [filterTestResult, setFilterTestResult] = useState<{
     relevant: boolean;
@@ -1324,7 +1327,7 @@ export function SettingsView({ onSaveSettings, onApplyTheme }: SettingsViewProps
         const patchFilter = (patch: Partial<typeof ts.filter>) =>
           patchTransit({ filter: { ...ts.filter, ...patch } });
         const addChannel = (item: {
-          platform: SocialPlatform;
+          platform: 'x' | 'instagram';
           handle: string;
           label: string;
           operator?: string;
@@ -1381,6 +1384,123 @@ export function SettingsView({ onSaveSettings, onApplyTheme }: SettingsViewProps
               </label>
             </div>
 
+            {/* Official BVG / VBB Live REST API (no API key needed) */}
+            {(() => {
+              const bvg = ts.bvgApi ?? {
+                enabled: true,
+                baseUrl: 'https://v6.bvg.transport.rest',
+                stops: [
+                  { id: '900100003', name: 'S+U Alexanderplatz Bhf (Berlin)' },
+                  { id: '900003201', name: 'S+U Berlin Hauptbahnhof' },
+                ],
+                durationMinutes: 60,
+              };
+              const patchBvg = (patch: Partial<typeof bvg>) =>
+                patchTransit({ bvgApi: { ...bvg, ...patch } });
+              return (
+                <div className="space-y-3 rounded-2xl border border-amber-500/30 bg-amber-500/5 p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-2 text-xs font-bold text-white">
+                        <span className="rounded-md border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300 uppercase">
+                          BVG / VBB API
+                        </span>
+                        <span>
+                          {lang === 'de'
+                            ? 'Live-Abfahrten & offizielle Störungen (ohne API-Key)'
+                            : 'Live Departures & Official Disruptions (no API key)'}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-slate-400">
+                        {lang === 'de'
+                          ? 'Nutzt v6.bvg.transport.rest (mit automatischem VBB-Fallback) für Echtzeit-Abfahrten, Ausfälle & Baustellen.'
+                          : 'Uses v6.bvg.transport.rest (with automatic VBB fallback) for real-time departures, cancellations & warnings.'}
+                      </p>
+                    </div>
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-200">
+                      <input
+                        type="checkbox"
+                        checked={bvg.enabled}
+                        onChange={(e) => patchBvg({ enabled: e.target.checked })}
+                        className="h-4 w-4 accent-amber-500"
+                      />
+                      <span>{lang === 'de' ? 'Aktiv' : 'Enabled'}</span>
+                    </label>
+                  </div>
+
+                  {/* Stop search */}
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={stopQuery}
+                      onChange={(e) => setStopQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void searchBvgStopsApi(stopQuery).then(setStopResults);
+                        }
+                      }}
+                      placeholder={
+                        lang === 'de'
+                          ? 'Haltestelle suchen (z. B. Alexanderplatz, Ostkreuz, Zoo)…'
+                          : 'Search stop/station (e.g. Alexanderplatz, Ostkreuz)…'
+                      }
+                      className="flex-1 rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void searchBvgStopsApi(stopQuery).then(setStopResults)}
+                      className="rounded-xl bg-amber-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+                    >
+                      {lang === 'de' ? 'Suchen' : 'Search'}
+                    </button>
+                  </div>
+
+                  {stopResults.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {stopResults.map((st) => {
+                        const already = bvg.stops.some((s) => s.id === st.id);
+                        return (
+                          <button
+                            key={st.id}
+                            type="button"
+                            disabled={already}
+                            onClick={() => patchBvg({ stops: [...bvg.stops, st] })}
+                            className={`rounded-xl border px-2.5 py-1 text-[11px] ${
+                              already
+                                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300 opacity-70'
+                                : 'border-slate-700 bg-slate-900 text-slate-200 hover:border-amber-500/50'
+                            }`}
+                          >
+                            {st.name} {already ? '✓' : '+'}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Selected stops */}
+                  <div className="flex flex-wrap gap-1.5">
+                    {bvg.stops.map((st) => (
+                      <span
+                        key={st.id}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/30 bg-slate-900 px-2.5 py-1 text-xs text-slate-200"
+                      >
+                        <span>{st.name}</span>
+                        <button
+                          type="button"
+                          onClick={() => patchBvg({ stops: bvg.stops.filter((s) => s.id !== st.id) })}
+                          className="text-slate-400 hover:text-rose-400"
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
+
             {/* Channel Search & Catalog Add */}
             <div className="space-y-2.5 rounded-2xl border border-slate-800/80 bg-slate-950/60 p-3.5">
               <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
@@ -1406,7 +1526,7 @@ export function SettingsView({ onSaveSettings, onApplyTheme }: SettingsViewProps
                 <select
                   value={transitPlatform}
                   onChange={(e) => {
-                    const p = e.target.value as 'all' | SocialPlatform;
+                    const p = e.target.value as 'all' | 'x' | 'instagram';
                     setTransitPlatform(p);
                     void searchTransitCatalogApi(transitQuery, p).then(setTransitCatalog);
                   }}
