@@ -1079,7 +1079,7 @@ export default function App() {
       <div
         className={
           kioskMode && snapshot
-            ? 'pointer-events-none fixed right-0 bottom-0 -z-10 h-[140px] w-[320px] overflow-hidden opacity-[0.005]'
+            ? 'pointer-events-none fixed right-0 bottom-0 -z-10 h-[220px] w-[360px] opacity-[0.02]'
             : 'flex min-h-screen flex-col text-slate-100'
         }
       >
@@ -1349,13 +1349,13 @@ export default function App() {
           )}
 
           <main className="flex-1 p-4 sm:p-6">
-            {/* Persistent MediaPlayerView: stays in-viewport (opacity 0.005) when backgrounded so Chromium/Edge never throttle Spotify/YouTube/Radio */}
+            {/* Persistent MediaPlayerView: stays unclipped in-viewport (opacity 0.02) when backgrounded so Chromium/Edge/Safari never throttle Spotify/YouTube/Radio */}
             {(mediaMounted || tab === 'media') && (
               <div
                 className={
                   isMediaViewVisible
                     ? 'block'
-                    : 'pointer-events-none fixed right-0 bottom-0 -z-10 h-[140px] w-[320px] overflow-hidden opacity-[0.005]'
+                    : 'pointer-events-none fixed right-0 bottom-0 -z-10 h-[220px] w-[360px] opacity-[0.02]'
                 }
               >
                 <MediaPlayerView

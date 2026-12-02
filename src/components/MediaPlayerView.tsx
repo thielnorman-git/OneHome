@@ -323,6 +323,20 @@ export function MediaPlayerView({
   const spotifyHostRef = useRef<HTMLDivElement>(null);
   const spotifyControllerRef = useRef<SpotifyEmbedController | null>(null);
   const spotifyLoadedUriRef = useRef<string | null>(null);
+  const userPausedRadioRef = useRef(false);
+  const radioSessionActiveRef = useRef(false);
+  const activeTabRef = useRef<'radio' | 'spotify' | 'youtube'>('spotify');
+  const radioReconnectTimerRef = useRef<number | null>(null);
+  const radioStallTimerRef = useRef<number | null>(null);
+  const radioReconnectAttemptsRef = useRef(0);
+
+  useEffect(() => {
+    radioSessionActiveRef.current = radioSessionActive;
+  }, [radioSessionActive]);
+
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
 
   const activeProfileName = activeProfile ? activeProfile.displayName || activeProfile.name : '';
   const personalSpotifyUrl = activeProfile?.personalSettings?.spotifyUrl?.trim();
@@ -515,12 +529,86 @@ export function MediaPlayerView({
     return () => window.removeEventListener('message', onMessage);
   }, [activeTab]);
 
+  const clearRadioTimers = useCallback(() => {
+    if (radioReconnectTimerRef.current !== null) {
+      window.clearTimeout(radioReconnectTimerRef.current);
+      radioReconnectTimerRef.current = null;
+    }
+    if (radioStallTimerRef.current !== null) {
+      window.clearTimeout(radioStallTimerRef.current);
+      radioStallTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleRadioReconnect = useCallback(
+    (reason?: string) => {
+      if (!radioSessionActiveRef.current || userPausedRadioRef.current || activeTabRef.current !== 'radio') {
+        return;
+      }
+      if (radioReconnectTimerRef.current !== null) return;
+      const attempt = radioReconnectAttemptsRef.current + 1;
+      if (attempt > 8) {
+        setPlayingRadio(false);
+        setPlayerError(
+          reason ||
+            (lang === 'de'
+              ? 'Radio-Stream nach mehreren Verbindungsversuchen abgebrochen. Klicke auf Play.'
+              : 'Radio stream disconnected after retries. Click Play to resume.')
+        );
+        return;
+      }
+      radioReconnectAttemptsRef.current = attempt;
+      const delayMs = Math.min(10000, attempt * 1800);
+      setPlayerError(
+        lang === 'de'
+          ? `Radio-Stream kurz unterbrochen – verbinde automatisch neu (${attempt}/8)…`
+          : `Radio stream interrupted – reconnecting automatically (${attempt}/8)…`
+      );
+      radioReconnectTimerRef.current = window.setTimeout(() => {
+        radioReconnectTimerRef.current = null;
+        if (!radioSessionActiveRef.current || userPausedRadioRef.current || activeTabRef.current !== 'radio') {
+          return;
+        }
+        const el = audioRef.current;
+        if (!el) return;
+        try {
+          el.load();
+          el.volume = volume;
+          el.muted = muted;
+          void el.play().catch(() => {
+            scheduleRadioReconnect();
+          });
+        } catch {
+          scheduleRadioReconnect();
+        }
+      }, delayMs);
+    },
+    [lang, muted, volume]
+  );
+
+  useEffect(() => {
+    const onOnline = () => {
+      if (radioSessionActiveRef.current && !userPausedRadioRef.current && activeTabRef.current === 'radio') {
+        radioReconnectAttemptsRef.current = 0;
+        scheduleRadioReconnect();
+      }
+    };
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      clearRadioTimers();
+    };
+  }, [scheduleRadioReconnect, clearRadioTimers]);
+
   const playPreset = (preset: MediaPreset) => {
+    clearRadioTimers();
+    radioReconnectAttemptsRef.current = 0;
     setActiveTab(preset.kind);
     setActivePreset(preset);
     setPlayerError(null);
     setEmbedStopped(false);
     if (preset.kind === 'radio') {
+      userPausedRadioRef.current = false;
       setEmbedSessionActive(false);
       setRadioSessionActive(true);
       setTimeout(() => {
@@ -541,6 +629,7 @@ export function MediaPlayerView({
         }
       }, 40);
     } else {
+      userPausedRadioRef.current = true;
       if (audioRef.current && playingRadio) {
         audioRef.current.pause();
         setPlayingRadio(false);
@@ -554,9 +643,14 @@ export function MediaPlayerView({
   const togglePlayRadio = useCallback(() => {
     if (!audioRef.current) return;
     if (playingRadio) {
+      userPausedRadioRef.current = true;
+      clearRadioTimers();
       audioRef.current.pause();
       setPlayingRadio(false);
     } else {
+      userPausedRadioRef.current = false;
+      clearRadioTimers();
+      radioReconnectAttemptsRef.current = 0;
       setPlayerError(null);
       setEmbedSessionActive(false);
       setRadioSessionActive(true);
@@ -569,7 +663,7 @@ export function MediaPlayerView({
           )
         );
     }
-  }, [playingRadio, lang]);
+  }, [playingRadio, lang, clearRadioTimers]);
 
   const togglePlayActive = useCallback(() => {
     if (activeTab === 'radio') {
@@ -615,6 +709,8 @@ export function MediaPlayerView({
   );
 
   const stopAllPlayback = useCallback(() => {
+    userPausedRadioRef.current = true;
+    clearRadioTimers();
     if (audioRef.current) {
       audioRef.current.pause();
     }
@@ -630,7 +726,7 @@ export function MediaPlayerView({
     setPlayingSpotify(false);
     setEmbedSessionActive(false);
     setEmbedStopped(true);
-  }, [sendYouTubeCmd]);
+  }, [sendYouTubeCmd, clearRadioTimers]);
 
   useEffect(() => {
     if (controllerRef) {
@@ -686,6 +782,38 @@ export function MediaPlayerView({
       muted,
       volume,
     });
+
+    // Register MediaSession metadata & playback state so browsers/OS do not suspend or throttle background playback
+    if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+      try {
+        const ms = navigator.mediaSession;
+        if (sessionActive && currentMedia) {
+          const isPlayingNow =
+            activeTab === 'radio'
+              ? playingRadio
+              : activeTab === 'youtube'
+                ? playingYouTube
+                : spotifyControlReady
+                  ? playingSpotify
+                  : true;
+          if (typeof MediaMetadata !== 'undefined') {
+            ms.metadata = new MediaMetadata({
+              title: currentMedia.title,
+              artist: currentMedia.subtitle || currentMedia.kind.toUpperCase(),
+              album: 'OneHome Media Player',
+            });
+          }
+          ms.playbackState = isPlayingNow ? 'playing' : 'paused';
+          ms.setActionHandler('play', () => togglePlayActive());
+          ms.setActionHandler('pause', () => togglePlayActive());
+          ms.setActionHandler('stop', () => stopAllPlayback());
+        } else {
+          ms.playbackState = 'none';
+        }
+      } catch {
+        // ignore browsers without full MediaSession support
+      }
+    }
   }, [
     activeTab,
     radioSessionActive,
@@ -699,6 +827,8 @@ export function MediaPlayerView({
     muted,
     volume,
     onPlaybackStateChange,
+    togglePlayActive,
+    stopAllPlayback,
   ]);
 
   const handleSearch = async (overrideScope?: 'all' | 'radio' | 'spotify' | 'youtube') => {
@@ -908,9 +1038,9 @@ export function MediaPlayerView({
   }, []);
 
   return (
-    <div className="space-y-5">
+    <div className={isViewVisible ? 'space-y-5' : ''}>
       {/* Unified Live Search + Quick Direct URL Bar */}
-      <div className="np-card space-y-3 rounded-3xl p-4">
+      <div className={isViewVisible ? 'np-card space-y-3 rounded-3xl p-4' : 'hidden'}>
         <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-12">
           <div className="flex flex-wrap items-center gap-2 lg:col-span-8">
             <div className="relative min-w-[200px] flex-1">
@@ -1084,7 +1214,13 @@ export function MediaPlayerView({
 
       {/* Personal Profile Quick Favorites (Spotify & YouTube) */}
       {(personalSpotifyUrl || personalYoutubeUrl) && activeProfile && (
-        <div className="np-card flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-cyan-500/30 px-4 py-2.5">
+        <div
+          className={
+            isViewVisible
+              ? 'np-card flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-cyan-500/30 px-4 py-2.5'
+              : 'hidden'
+          }
+        >
           <div className="flex items-center gap-2 text-xs font-semibold text-white">
             <Sparkles className="h-3.5 w-3.5 text-cyan-400" />
             <span>
@@ -1135,7 +1271,7 @@ export function MediaPlayerView({
       )}
 
       {/* Source Tabs */}
-      <div className="np-card flex flex-wrap items-center justify-between gap-3 rounded-3xl p-3">
+      <div className={isViewVisible ? 'np-card flex flex-wrap items-center justify-between gap-3 rounded-3xl p-3' : 'hidden'}>
         <div className="flex gap-2">
           {[
             { id: 'spotify' as const, label: t('media.spotify'), icon: Disc3 },
@@ -1204,11 +1340,40 @@ export function MediaPlayerView({
                 <audio
                   ref={audioRef}
                   src={currentMedia.url}
+                  preload="none"
                   onPlay={() => setPlayingRadio(true)}
+                  onPlaying={() => {
+                    clearRadioTimers();
+                    radioReconnectAttemptsRef.current = 0;
+                    setPlayingRadio(true);
+                    setPlayerError(null);
+                  }}
                   onPause={() => setPlayingRadio(false)}
+                  onEnded={() => {
+                    setPlayingRadio(false);
+                    scheduleRadioReconnect();
+                  }}
+                  onStalled={() => {
+                    if (radioStallTimerRef.current === null && radioSessionActiveRef.current && !userPausedRadioRef.current) {
+                      radioStallTimerRef.current = window.setTimeout(() => {
+                        radioStallTimerRef.current = null;
+                        if (audioRef.current && (audioRef.current.readyState < 3 || audioRef.current.paused)) {
+                          scheduleRadioReconnect();
+                        }
+                      }, 6000);
+                    }
+                  }}
                   onError={() => {
                     setPlayingRadio(false);
-                    setPlayerError('Radio stream unavailable or blocked by CORS/network.');
+                    if (radioSessionActiveRef.current && !userPausedRadioRef.current) {
+                      scheduleRadioReconnect(
+                        lang === 'de'
+                          ? 'Radio-Stream unterbrochen oder nicht erreichbar.'
+                          : 'Radio stream unavailable or blocked by CORS/network.'
+                      );
+                    } else {
+                      setPlayerError('Radio stream unavailable or blocked by CORS/network.');
+                    }
                   }}
                 />
               )}
@@ -1414,7 +1579,7 @@ export function MediaPlayerView({
         </div>
 
         {/* Right: Library & Saved Playlists */}
-        <div className="np-card space-y-4 rounded-3xl p-5 lg:col-span-5">
+        <div className={isViewVisible ? 'np-card space-y-4 rounded-3xl p-5 lg:col-span-5' : 'hidden'}>
           <div className="flex items-center justify-between gap-2">
             <div className="flex rounded-xl border border-slate-800 bg-slate-950 p-0.5 text-xs">
               {activeTab !== 'radio' && (
