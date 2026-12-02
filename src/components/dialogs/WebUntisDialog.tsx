@@ -73,6 +73,10 @@ export function WebUntisDialog({ source, onSave, onClose }: WebUntisDialogProps)
       password: local.password,
       ...(local.elementType ? { elementType: local.elementType } : {}),
       ...(local.elementId ? { elementId: local.elementId } : {}),
+      includeWeeksBack: local.includeWeeksBack ?? 6,
+      weeksAhead: local.weeksAhead ?? 3,
+      markCancelled: local.markCancelled !== false,
+      skipCancelled: local.skipCancelled === true,
     });
     setTestResult(res);
     setTesting(false);
@@ -88,13 +92,17 @@ export function WebUntisDialog({ source, onSave, onClose }: WebUntisDialogProps)
       school: schoolId,
       elementType: local.elementType || undefined,
       elementId: local.elementId || undefined,
+      includeWeeksBack: local.includeWeeksBack ?? 6,
+      weeksAhead: local.weeksAhead ?? 3,
+      markCancelled: local.markCancelled !== false,
+      skipCancelled: local.skipCancelled === true,
     });
     onClose();
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={onClose}>
-      <div className="w-full max-w-lg rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" onClick={onClose}>
+      <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <h2 className="mb-1 text-lg font-bold text-white">WebUntis Timetable</h2>
         <p className="mb-5 text-xs text-slate-400">Sync your class timetable from your school's WebUntis server.</p>
 
@@ -233,6 +241,68 @@ export function WebUntisDialog({ source, onSave, onClose }: WebUntisDialogProps)
               placeholder="z. B. 511"
               className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 font-mono text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500"
             />
+          </div>
+        </div>
+
+        {/* Sync Range & Cancellation Display */}
+        <div className="mb-4 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
+          <div className="mb-2.5 flex items-center justify-between">
+            <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+              Sync-Zeitraum &amp; Verlauf
+            </span>
+            <span className="text-[11px] text-emerald-400">Vergangene Tage werden behalten</span>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-slate-400">
+                Wochen zurück (Standard: 6)
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={24}
+                value={local.includeWeeksBack ?? 6}
+                onChange={(e) =>
+                  setLocal({ ...local, includeWeeksBack: Math.max(0, Math.min(24, Number(e.target.value) || 0)) })
+                }
+                className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 font-mono text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-slate-400">
+                Wochen voraus (Standard: 3)
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={16}
+                value={local.weeksAhead ?? 3}
+                onChange={(e) =>
+                  setLocal({ ...local, weeksAhead: Math.max(1, Math.min(16, Number(e.target.value) || 1)) })
+                }
+                className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 font-mono text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+              />
+            </div>
+          </div>
+          <div className="mt-3 space-y-2 text-xs text-slate-300">
+            <label className="flex cursor-pointer items-center gap-2">
+              <input
+                type="checkbox"
+                checked={local.skipCancelled !== true}
+                onChange={(e) => setLocal({ ...local, skipCancelled: !e.target.checked })}
+                className="h-4 w-4 rounded border-slate-600 bg-slate-800 text-cyan-500 focus:ring-cyan-500"
+              />
+              <span>Entfallene Stunden anzeigen (rot &amp; durchgestrichen)</span>
+            </label>
+            <label className="flex cursor-pointer items-center gap-2">
+              <input
+                type="checkbox"
+                checked={local.markCancelled !== false}
+                onChange={(e) => setLocal({ ...local, markCancelled: e.target.checked })}
+                className="h-4 w-4 rounded border-slate-600 bg-slate-800 text-cyan-500 focus:ring-cyan-500"
+              />
+              <span>Entfall im Titel mit <code className="text-rose-300">[ENTFALL]</code> markieren</span>
+            </label>
           </div>
         </div>
 

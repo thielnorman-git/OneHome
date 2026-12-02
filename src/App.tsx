@@ -1448,6 +1448,7 @@ export default function App() {
                   <TimetablesView
                     events={snapshot.calendarEvents}
                     sources={snapshot.calendarSources}
+                    webUntisData={snapshot.webUntisData ?? []}
                     activeProfile={activeProfile}
                     onSyncCalendars={handleSyncCalendars}
                   />

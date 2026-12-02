@@ -1,5 +1,6 @@
-import type { CalendarEvent, CalendarSource } from '../shared/types.js';
+import type { CalendarEvent, CalendarSource, WebUntisSourceExtras } from '../shared/types.js';
 import { fetchGoogleOAuthEvents } from './googleCalendar.js';
+import { fetchWebUntisSource } from './webuntis.js';
 
 function unfoldIcsLines(raw: string): string[] {
   const normalized = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
@@ -305,269 +306,14 @@ export function normalizeCalendarFeedUrl(raw: string): {
   return { url: parsed.toString() };
 }
 
-function formatUntisDate(d: Date): number {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return Number(`${y}${m}${day}`);
-}
-
-function untisDateTimeToIso(dateNum: number, timeNum: number): string {
-  const ds = String(dateNum);
-  const ts = String(timeNum).padStart(4, '0');
-  const y = Number(ds.slice(0, 4));
-  const m = Number(ds.slice(4, 6)) - 1;
-  const d = Number(ds.slice(6, 8));
-  const hh = Number(ts.slice(0, 2));
-  const mm = Number(ts.slice(2, 4));
-  return new Date(y, m, d, hh, mm, 0).toISOString();
-}
-
-interface UntisPeriod {
-  id: number;
-  date: number;
-  startTime: number;
-  endTime: number;
-  code?: 'cancelled' | 'irregular';
-  kl?: Array<{ name: string; longname?: string }>;
-  te?: Array<{ name: string; longname?: string }>;
-  su?: Array<{ name: string; longname?: string }>;
-  ro?: Array<{ name: string; longname?: string }>;
-}
-
-async function untisRpc<T>(endpoint: string, method: string, params: Record<string, unknown>, cookie?: string): Promise<{ result?: T; cookie?: string; error?: string }> {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    'User-Agent': 'OneHome/2.0',
-  };
-  if (cookie) headers['Cookie'] = cookie;
-
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      id: `np-${Date.now()}`,
-      method,
-      params,
-      jsonrpc: '2.0',
-    }),
-  });
-
-  const setCookie = res.headers.get('set-cookie');
-  const nextCookie = setCookie ? setCookie.split(';')[0] : cookie;
-  const json = (await res.json()) as { result?: T; error?: { message?: string } };
-  if (json.error) {
-    return { error: json.error.message || 'WebUntis RPC error', cookie: nextCookie };
-  }
-  return { result: json.result, cookie: nextCookie };
-}
-
-/**
- * Normalise a user-supplied WebUntis server URL.
- */
-function normalizeWebUntisUrl(raw: string): string {
-  const trimmed = raw.trim().replace(/\/+$/, '');
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  return `https://${trimmed}`;
-}
-
-/**
- * Derive a short school identifier from a WebUntis URL hostname when the
- * user left the school field empty.
- */
-function deriveSchoolId(normalizedUrl: string, explicitSchool: string): string {
-  if (explicitSchool.trim()) return explicitSchool.trim();
-  try {
-    const hostname = new URL(normalizedUrl).hostname;
-    return hostname.replace(/\.webuntis\.com$/i, '');
-  } catch {
-    return '';
-  }
-}
-
-async function fetchWebUntisSource(source: CalendarSource): Promise<{ events: CalendarEvent[]; error?: string }> {
-  if (!source.url) {
-    return { events: [], error: 'WebUntis server URL is required.' };
-  }
-
-  const baseUrl = normalizeWebUntisUrl(source.url);
-  const schoolId = deriveSchoolId(baseUrl, source.school ?? '');
-
-  if (!schoolId) {
-    return { events: [], error: 'WebUntis school identifier is required. Enter the short school name (e.g. "lasker-schule"), not the full domain.' };
-  }
-
-  const base = baseUrl.replace(/\/+$/, '');
-  const endpoint = `${base}/WebUntis/jsonrpc.do?school=${encodeURIComponent(schoolId)}`;
-  let cookie: string | undefined;
-
-  try {
-    if (!source.username || !source.password) {
-      return { events: [], error: 'WebUntis username and password are required for live timetable sync.' };
-    }
-
-    const auth = await untisRpc<{
-      sessionId: string;
-      personType: number;
-      personId: number;
-      klasseId?: number;
-    }>(endpoint, 'authenticate', {
-      user: source.username,
-      password: source.password,
-      client: 'OneHome',
-    });
-
-    if (auth.error || !auth.result) {
-      return { events: [], error: auth.error || 'WebUntis authentication failed' };
-    }
-    cookie = auth.cookie || `JSESSIONID=${auth.result.sessionId}`;
-
-    // Determine timetable element (explicit override -> valid auth personType 1..5 -> parent/klasseId fallback)
-    const validElementType = (t?: number): t is number =>
-      typeof t === 'number' && Number.isInteger(t) && t >= 1 && t <= 5;
-
-    let targetType: number | undefined;
-    let targetId: number | undefined;
-
-    if (validElementType(source.elementType) && typeof source.elementId === 'number' && source.elementId > 0) {
-      targetType = source.elementType;
-      targetId = source.elementId;
-    } else if (validElementType(auth.result.personType) && auth.result.personId > 0) {
-      targetType = auth.result.personType;
-      targetId = auth.result.personId;
-    } else if (typeof auth.result.klasseId === 'number' && auth.result.klasseId > 0) {
-      targetType = 1;
-      targetId = auth.result.klasseId;
-    } else {
-      // Parent / legal guardian accounts (personType 12) can query their linked children via WebUntis mobile/pageconfig API
-      try {
-        const cfgRes = await fetch(`${base}/WebUntis/api/rest/view/v1/mobile/data`, {
-          headers: {
-            Cookie: cookie,
-            Accept: 'application/json',
-            'User-Agent': 'OneHome/2.0',
-          },
-        });
-        if (cfgRes.ok) {
-          const cfgJson = (await cfgRes.json()) as {
-            userData?: {
-              elemType?: string;
-              elemId?: number;
-              children?: Array<{ id?: number; klasseId?: number }>;
-            };
-          };
-          const firstChild = cfgJson.userData?.children?.[0];
-          if (firstChild?.id && firstChild.id > 0) {
-            targetType = 5;
-            targetId = firstChild.id;
-          } else if (firstChild?.klasseId && firstChild.klasseId > 0) {
-            targetType = 1;
-            targetId = firstChild.klasseId;
-          }
-        }
-      } catch {
-        // ignore optional mobile endpoint probe
-      }
-
-      if (!targetType && source.className?.trim()) {
-        const kl = await untisRpc<Array<{ id: number; name: string; longname?: string }>>(
-          endpoint,
-          'getKlassen',
-          {},
-          cookie
-        );
-        const wanted = source.className.trim().toLowerCase();
-        const found = (kl.result ?? []).find(
-          (k) => k.name.toLowerCase() === wanted || (k.longname ?? '').toLowerCase() === wanted
-        );
-        if (found) {
-          targetType = 1;
-          targetId = found.id;
-        }
-      }
-    }
-
-    if (!targetType || !targetId) {
-      await untisRpc(endpoint, 'logout', {}, cookie).catch(() => {});
-      return {
-        events: [],
-        error: `WebUntis account returned personType ${auth.result.personType} (e.g. parent/guardian account). Please set Element Type (e.g. 1 = Class or 5 = Student) and Element ID (e.g. 511) in the WebUntis dialog.`,
-      };
-    }
-
-    const startDate = new Date();
-    const endDate = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
-
-    const tt = await untisRpc<UntisPeriod[]>(
-      endpoint,
-      'getTimetable',
-      {
-        options: {
-          element: {
-            id: targetId,
-            type: targetType,
-          },
-          startDate: formatUntisDate(startDate),
-          endDate: formatUntisDate(endDate),
-          showInfo: true,
-          klasseFields: ['id', 'name', 'longname'],
-          roomFields: ['id', 'name', 'longname'],
-          subjectFields: ['id', 'name', 'longname'],
-          teacherFields: ['id', 'name', 'longname'],
-        },
-      },
-      cookie
-    );
-
-    await untisRpc(endpoint, 'logout', {}, cookie).catch(() => {});
-
-    if (tt.error || !tt.result) {
-      return { events: [], error: tt.error || 'Could not fetch WebUntis timetable' };
-    }
-
-    const events: CalendarEvent[] = tt.result.map((p) => {
-      const subject = p.su?.map((s) => s.longname || s.name).join(', ') || 'Lesson';
-      const teacher = p.te?.map((t) => t.longname || t.name).join(', ');
-      const room = p.ro?.map((r) => r.name).join(', ');
-      const className = p.kl?.map((k) => k.name).join(', ');
-
-      return {
-        id: `${source.id}-${p.id}-${p.date}-${p.startTime}`,
-        sourceId: source.id,
-        sourceName: source.name,
-        sourceType: 'webuntis',
-        title: p.code === 'cancelled' ? `[Cancelled] ${subject}` : subject,
-        start: untisDateTimeToIso(p.date, p.startTime),
-        end: untisDateTimeToIso(p.date, p.endTime),
-        location: room ? `Room ${room}` : undefined,
-        description: [teacher ? `Teacher: ${teacher}` : '', className ? `Class: ${className}` : ''].filter(Boolean).join(' · '),
-        color: p.code === 'cancelled' ? '#f43f5e' : source.color,
-        meta: {
-          subject,
-          teacher,
-          room,
-          className,
-          code: p.code ?? 'regular',
-        },
-      };
-    });
-
-    events.sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime());
-    return { events };
-  } catch (err) {
-    return {
-      events: [],
-      error: `WebUntis sync failed: ${err instanceof Error ? err.message : 'network error'}`,
-    };
-  }
-}
-
 export async function syncAllCalendars(sources: CalendarSource[]): Promise<{
   events: CalendarEvent[];
   updatedSources: CalendarSource[];
+  webUntisData: WebUntisSourceExtras[];
 }> {
   const updatedSources: CalendarSource[] = [];
   const allEvents: CalendarEvent[] = [];
+  const webUntisData: WebUntisSourceExtras[] = [];
   const now = new Date().toISOString();
 
   await Promise.all(
@@ -640,6 +386,9 @@ export async function syncAllCalendars(sources: CalendarSource[]): Promise<{
       } else if (src.type === 'webuntis') {
         const res = await fetchWebUntisSource(src);
         allEvents.push(...res.events);
+        if (res.extras) {
+          webUntisData.push(res.extras);
+        }
         updatedSources.push({
           ...src,
           lastSynced: now,
@@ -653,5 +402,5 @@ export async function syncAllCalendars(sources: CalendarSource[]): Promise<{
   );
 
   allEvents.sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime());
-  return { events: allEvents, updatedSources };
+  return { events: allEvents, updatedSources, webUntisData };
 }

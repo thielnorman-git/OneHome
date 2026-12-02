@@ -204,6 +204,14 @@ export interface CalendarSource {
   elementType?: number;
   /** Optional WebUntis element ID override (e.g. 511) */
   elementId?: number;
+  /** WebUntis sync range: weeks into the past to fetch & retain (default: 6) */
+  includeWeeksBack?: number;
+  /** WebUntis sync range: weeks ahead to fetch (default: 3) */
+  weeksAhead?: number;
+  /** Prefix cancelled lessons with [ENTFALL] and mark red/strikethrough (default: true) */
+  markCancelled?: boolean;
+  /** Hide cancelled lessons completely instead of showing them struck through (default: false) */
+  skipCancelled?: boolean;
   lastSynced?: string;
   eventCount?: number;
   error?: string;
@@ -222,11 +230,126 @@ export interface CalendarEvent {
   description?: string;
   color: string;
   meta?: {
+    entryType?: 'lesson' | 'exam' | 'homework' | 'message';
     subject?: string;
     teacher?: string;
     room?: string;
     className?: string;
     code?: 'cancelled' | 'irregular' | 'regular';
+    substText?: string;
+    info?: string;
+    lsText?: string;
+    activityType?: string;
+    examType?: string;
+    grade?: string;
+    originalTeacher?: string;
+    originalRoom?: string;
+  };
+}
+
+export type WebUntisEndpointStatus = 'ok' | 'forbidden' | 'unavailable';
+
+export interface WebUntisHomeworkItem {
+  id: string;
+  sourceId: string;
+  sourceName: string;
+  subject: string;
+  text: string;
+  remark?: string;
+  teachers: string[];
+  /** YYYY-MM-DD when assigned */
+  date?: string;
+  /** YYYY-MM-DD due date */
+  dueDate: string;
+  completed: boolean;
+}
+
+export interface WebUntisExamItem {
+  id: string;
+  sourceId: string;
+  sourceName: string;
+  /** YYYY-MM-DD */
+  examDate: string;
+  /** HH:MM */
+  startTime?: string;
+  /** HH:MM */
+  endTime?: string;
+  subject: string;
+  examType?: string;
+  name?: string;
+  text?: string;
+  rooms: string[];
+  teachers: string[];
+  classes: string[];
+  grade?: string;
+}
+
+export interface WebUntisMessageItem {
+  id: string;
+  sourceId: string;
+  sourceName: string;
+  /** YYYY-MM-DD */
+  date: string;
+  sentDateTime?: string;
+  subject: string;
+  body: string;
+  sender?: string;
+  unread: boolean;
+  /** Dates (YYYY-MM-DD) referenced inside the message subject/body */
+  targetDates: string[];
+}
+
+export interface WebUntisAbsenceItem {
+  id: string;
+  sourceId: string;
+  sourceName: string;
+  /** YYYY-MM-DD */
+  startDate: string;
+  /** YYYY-MM-DD */
+  endDate: string;
+  /** HH:MM */
+  startTime?: string;
+  /** HH:MM */
+  endTime?: string;
+  reason?: string;
+  text?: string;
+  excuseStatus?: string;
+  isExcused?: boolean;
+  /** True when entry represents a tardiness / Verspätung */
+  isLate: boolean;
+  studentName?: string;
+}
+
+export interface WebUntisClassbookEntry {
+  id: string;
+  sourceId: string;
+  sourceName: string;
+  /** YYYY-MM-DD */
+  date: string;
+  category?: string;
+  reason?: string;
+  text: string;
+  subject?: string;
+  teacher?: string;
+}
+
+export interface WebUntisSourceExtras {
+  sourceId: string;
+  sourceName: string;
+  syncedAt: string;
+  rangeStart: string;
+  rangeEnd: string;
+  homeworks: WebUntisHomeworkItem[];
+  exams: WebUntisExamItem[];
+  messages: WebUntisMessageItem[];
+  absences: WebUntisAbsenceItem[];
+  classbookEntries: WebUntisClassbookEntry[];
+  capabilities: {
+    homeworks: WebUntisEndpointStatus;
+    exams: WebUntisEndpointStatus;
+    messages: WebUntisEndpointStatus;
+    absences: WebUntisEndpointStatus;
+    classbook: WebUntisEndpointStatus;
   };
 }
 
@@ -828,6 +951,7 @@ export interface NetworkSnapshot {
   services: WebService[];
   calendarEvents: CalendarEvent[];
   calendarSources: CalendarSource[];
+  webUntisData?: WebUntisSourceExtras[];
   automations: AutomationRule[];
   automationLogs: AutomationLogEntry[];
   history: TelemetryPoint[];

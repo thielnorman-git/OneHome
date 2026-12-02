@@ -97,6 +97,7 @@ import {
   listGoogleAccountCalendars,
 } from './googleCalendar.js';
 import { syncAllCalendars } from './calendars.js';
+import { buildWebUntisIcs, loadCachedWebUntisData } from './webuntis.js';
 import { appendHistoryPoint, loadHistory } from './historyStore.js';
 import { sendWakeOnLan } from './wol.js';
 import { evaluateAutomations } from './automations.js';
@@ -126,6 +127,7 @@ let scanProgress: ScanProgress = {
   warnings: [],
 };
 
+const initialUntisCache = await loadCachedWebUntisData(currentSettings.calendars);
 let snapshot: NetworkSnapshot = buildEmptySnapshot();
 
 function buildEmptySnapshot(): NetworkSnapshot {
@@ -135,8 +137,9 @@ function buildEmptySnapshot(): NetworkSnapshot {
     devices: [],
     smartHome: [],
     services: [],
-    calendarEvents: [],
-    calendarSources: [],
+    calendarEvents: initialUntisCache.events,
+    calendarSources: currentSettings.calendars,
+    webUntisData: initialUntisCache.extras,
     automations: currentSettings.automations,
     automationLogs: [],
     history: [],
@@ -548,6 +551,7 @@ async function performFullRefresh(force = false): Promise<void> {
       services,
       calendarEvents: cal.events,
       calendarSources: cal.updatedSources,
+      webUntisData: cal.webUntisData,
       automations: currentSettings.automations,
       automationLogs,
       history: liveHistory,
@@ -625,11 +629,64 @@ app.post('/api/calendars/sync', async (_req, res) => {
     ...snapshot,
     calendarEvents: cal.events,
     calendarSources: cal.updatedSources,
+    webUntisData: cal.webUntisData,
   };
   snapshot = { ...nextBase, stats: computeStats(nextBase) };
   broadcastSnapshot();
   await runAutomationPass();
-  res.json({ ok: true, calendarEvents: cal.events, calendarSources: cal.updatedSources });
+  res.json({
+    ok: true,
+    calendarEvents: cal.events,
+    calendarSources: cal.updatedSources,
+    webUntisData: cal.webUntisData,
+  });
+});
+
+app.get('/api/webuntis/:sourceId/export.ics', (req, res) => {
+  const { sourceId } = req.params;
+  const untisSources = currentSettings.calendars.filter((s) => s.type === 'webuntis' && s.enabled);
+
+  if (sourceId === 'all') {
+    const events = snapshot.calendarEvents.filter((e) => e.sourceType === 'webuntis');
+    const allExtras = snapshot.webUntisData ?? [];
+    const mergedExtras = {
+      sourceId: 'all',
+      sourceName: 'OneHome WebUntis',
+      syncedAt: new Date().toISOString(),
+      rangeStart: allExtras[0]?.rangeStart ?? '',
+      rangeEnd: allExtras[0]?.rangeEnd ?? '',
+      homeworks: allExtras.flatMap((x) => x.homeworks),
+      exams: allExtras.flatMap((x) => x.exams),
+      messages: allExtras.flatMap((x) => x.messages),
+      absences: allExtras.flatMap((x) => x.absences),
+      classbookEntries: allExtras.flatMap((x) => x.classbookEntries),
+      capabilities: {
+        homeworks: 'ok' as const,
+        exams: 'ok' as const,
+        messages: 'ok' as const,
+        absences: 'ok' as const,
+        classbook: 'ok' as const,
+      },
+    };
+    const ics = buildWebUntisIcs('OneHome Stundenpläne', events, mergedExtras);
+    res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+    res.setHeader('Content-Disposition', 'inline; filename="onehome-webuntis.ics"');
+    res.send(ics);
+    return;
+  }
+
+  const src = untisSources.find((s) => s.id === sourceId);
+  if (!src) {
+    res.status(404).json({ ok: false, error: 'WebUntis source not found' });
+    return;
+  }
+  const events = snapshot.calendarEvents.filter((e) => e.sourceId === src.id);
+  const extras = (snapshot.webUntisData ?? []).find((x) => x.sourceId === src.id);
+  const safeName = src.name.replace(/[^a-z0-9_-]+/gi, '_').toLowerCase() || 'webuntis';
+  const ics = buildWebUntisIcs(src.name, events, extras);
+  res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+  res.setHeader('Content-Disposition', `inline; filename="${safeName}.ics"`);
+  res.send(ics);
 });
 
 app.post('/api/smarthome/:id/toggle', async (req, res) => {
@@ -1688,9 +1745,20 @@ app.post('/api/settings/test', async (req, res) => {
       const source = payload as unknown as IntegrationSettings['calendars'][number];
       const result = await syncAllCalendars([{ ...source, enabled: true }]);
       const first = result.updatedSources[0];
+      const extras = result.webUntisData[0];
+      let okMsg = `Synced ${first?.eventCount ?? 0} events`;
+      if (extras) {
+        const parts = [`${first?.eventCount ?? 0} Einträge`];
+        if (extras.exams.length > 0) parts.push(`${extras.exams.length} Prüfungen`);
+        if (extras.homeworks.length > 0) parts.push(`${extras.homeworks.length} HA`);
+        if (extras.messages.length > 0) parts.push(`${extras.messages.length} Mitteilungen`);
+        if (extras.absences.length > 0) parts.push(`${extras.absences.length} Fehlzeiten`);
+        if (extras.classbookEntries.length > 0) parts.push(`${extras.classbookEntries.length} Klassenbuch`);
+        okMsg = `Synchronisiert: ${parts.join(' · ')}`;
+      }
       res.json({
         ok: !first?.error,
-        message: first?.error ? first.error : `Synced ${first?.eventCount ?? 0} upcoming events`,
+        message: first?.error ? first.error : okMsg,
       });
       return;
     }
