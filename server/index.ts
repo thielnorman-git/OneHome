@@ -56,7 +56,12 @@ import {
   sendItemsToBring,
 } from './recipesBring.js';
 import { runLanDiscovery } from './discovery.js';
-import { handleLanProxyRequest } from './lanProxy.js';
+import {
+  extractProxyOriginFromCookie,
+  extractProxyOriginFromReferer,
+  handleLanProxyRequest,
+  handleLanProxyUpgrade,
+} from './lanProxy.js';
 import {
   activateHueScene,
   executeSmartHomeAction,
@@ -1628,30 +1633,95 @@ app.post('/api/transit/test-filter', (req, res) => {
   res.json({ ok: true, result });
 });
 
-// ── Safe Same-Window LAN Reverse Proxy (bypasses X-Frame-Options & LAN self-signed certs) ─
-app.use('/api/lan-proxy/:encodedOrigin', (req, res) => {
+// ── Safe Same-Window LAN Reverse Proxy (bypasses X-Frame-Options, gzip, WS & LAN self-signed certs) ─
+function getAllowedProxyOrigins(): Set<string> {
   const allowed = new Set<string>();
-  for (const s of [...snapshot.services, ...currentSettings.customServices]) {
+  const rawUrls: string[] = [
+    ...snapshot.services.map((s) => s.url),
+    ...currentSettings.customServices.map((s) => s.url),
+  ];
+  if (currentSettings.homeAssistant?.url) rawUrls.push(currentSettings.homeAssistant.url);
+  if (currentSettings.fritzBox?.url) rawUrls.push(currentSettings.fritzBox.url);
+  for (const raw of rawUrls) {
     try {
-      allowed.add(new URL(s.url).origin);
+      allowed.add(new URL(raw).origin);
     } catch {
       // ignore invalid url
     }
   }
-  handleLanProxyRequest(req, res, allowed);
+  return allowed;
+}
+
+app.use('/api/lan-proxy/:encodedOrigin', (req, res) => {
+  void handleLanProxyRequest(req, res, getAllowedProxyOrigins(), snapshot.devices);
+});
+
+// Referer-based fallback for root-relative SPA requests coming from inside a proxied LAN iframe
+app.use((req, res, next) => {
+  if (req.path.startsWith('/api/lan-proxy/')) return next();
+  const refOrigin = extractProxyOriginFromReferer(req.headers.referer);
+  if (!refOrigin) return next();
+  if (req.method === 'GET' && req.headers['sec-fetch-dest'] === 'iframe') {
+    res.redirect(307, `/api/lan-proxy/${refOrigin}${req.originalUrl}`);
+    return;
+  }
+  void handleLanProxyRequest(
+    req,
+    res,
+    getAllowedProxyOrigins(),
+    snapshot.devices,
+    refOrigin,
+    req.originalUrl
+  );
 });
 
 const distDir = path.resolve(process.cwd(), 'dist');
 if (fs.existsSync(path.join(distDir, 'index.html'))) {
   app.use(express.static(distDir));
+}
+
+// Cookie-based fallback for chained ES module / XHR / iframe requests that miss OneHome's own dist/ files
+app.use((req, res, next) => {
+  if (req.path === '/' || req.path.startsWith('/api/lan-proxy/')) return next();
+  if (req.headers['sec-fetch-dest'] === 'document') return next();
+  const cookieOrigin = extractProxyOriginFromCookie(req.headers.cookie);
+  if (!cookieOrigin) return next();
+  if (req.method === 'GET' && req.headers['sec-fetch-dest'] === 'iframe') {
+    res.redirect(307, `/api/lan-proxy/${cookieOrigin}${req.originalUrl}`);
+    return;
+  }
+  void handleLanProxyRequest(
+    req,
+    res,
+    getAllowedProxyOrigins(),
+    snapshot.devices,
+    cookieOrigin,
+    req.originalUrl
+  );
+});
+
+if (fs.existsSync(path.join(distDir, 'index.html'))) {
   app.get('*', (_req, res) => {
     res.sendFile(path.join(distDir, 'index.html'));
   });
 }
 
-app.listen(PORT, () => {
+const httpServer = app.listen(PORT, () => {
   console.log(`NetworkPulse API listening on http://localhost:${PORT}`);
   logEvent('info', 'system', `NetworkPulse API started on port ${PORT}`);
   rescheduleAutoScan();
   void performFullRefresh();
+});
+
+httpServer.on('upgrade', (req, socket, head) => {
+  const urlStr = req.url ?? '';
+  if (
+    urlStr.startsWith('/api/lan-proxy/') ||
+    extractProxyOriginFromReferer(req.headers.referer) ||
+    extractProxyOriginFromCookie(req.headers.cookie)
+  ) {
+    void handleLanProxyUpgrade(req, socket, head, getAllowedProxyOrigins(), snapshot.devices);
+    return;
+  }
+  socket.destroy();
 });

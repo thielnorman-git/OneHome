@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, ExternalLink, Globe, RefreshCw, ShieldCheck } from 'lucide-react';
 import { useI18n } from '../i18n';
 
@@ -19,7 +19,14 @@ function isLanUrl(raw: string): boolean {
       const s = Number(h.split('.')[1]);
       return s >= 16 && s <= 31;
     }
-    return h.endsWith('.local') || h.endsWith('.lan') || h.endsWith('.home') || h.endsWith('.box');
+    if (!h.includes('.') && /^[a-z0-9-]+$/.test(h)) return true;
+    return (
+      h.endsWith('.local') ||
+      h.endsWith('.lan') ||
+      h.endsWith('.home') ||
+      h.endsWith('.box') ||
+      h.endsWith('.internal')
+    );
   } catch {
     return false;
   }
@@ -49,6 +56,10 @@ export function EmbeddedWebViewer({ url, title, onClose }: EmbeddedWebViewerProp
   const [reloadKey, setReloadKey] = useState(0);
   const canUseProxy = useMemo(() => isLanUrl(url), [url]);
   const [useProxy, setUseProxy] = useState<boolean>(() => isLanUrl(url));
+
+  useEffect(() => {
+    setUseProxy(isLanUrl(url));
+  }, [url]);
 
   const effectiveSrc = useMemo(() => {
     if (useProxy && canUseProxy) {
