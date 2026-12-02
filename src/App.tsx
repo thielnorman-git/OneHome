@@ -162,6 +162,7 @@ export default function App() {
     sessionActive: false,
     media: null,
     playingRadio: false,
+    playingYouTube: false,
     muted: false,
     volume: 0.75,
   });
@@ -784,7 +785,7 @@ export default function App() {
       <div
         className={
           kioskMode && snapshot
-            ? 'pointer-events-none fixed top-0 -left-[9999px] h-[540px] w-[960px] overflow-hidden opacity-0'
+            ? 'pointer-events-none fixed right-0 bottom-0 -z-10 h-[140px] w-[320px] overflow-hidden opacity-[0.005]'
             : 'flex min-h-screen flex-col text-slate-100'
         }
       >
@@ -1055,13 +1056,13 @@ export default function App() {
           )}
 
           <main className="flex-1 p-4 sm:p-6">
-            {/* Persistent MediaPlayerView: stays mounted across view, dashboard & Kiosk switches so Radio/Spotify/YouTube never drop */}
+            {/* Persistent MediaPlayerView: stays in-viewport (opacity 0.005) when backgrounded so Chromium/Edge never throttle Spotify/YouTube/Radio */}
             {(mediaMounted || tab === 'media') && (
               <div
                 className={
                   isMediaViewVisible
                     ? 'block'
-                    : 'pointer-events-none fixed top-0 -left-[9999px] h-[540px] w-[860px] overflow-hidden opacity-0'
+                    : 'pointer-events-none fixed right-0 bottom-0 -z-10 h-[140px] w-[320px] overflow-hidden opacity-[0.005]'
                 }
               >
                 <MediaPlayerView
@@ -1326,7 +1327,7 @@ export default function App() {
       {showMiniPlayer && (
         <MediaMiniPlayer
           state={mediaPlayback}
-          onToggleRadioPlay={() => mediaControllerRef.current?.toggleRadioPlay()}
+          onTogglePlay={() => mediaControllerRef.current?.togglePlay()}
           onToggleMute={() => mediaControllerRef.current?.toggleMute()}
           onChangeVolume={(v) => mediaControllerRef.current?.setVolume(v)}
           onStop={() => mediaControllerRef.current?.stopAll()}

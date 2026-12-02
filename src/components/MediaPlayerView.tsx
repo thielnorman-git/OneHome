@@ -43,12 +43,13 @@ export interface MediaPlaybackSnapshot {
   sessionActive: boolean;
   media: MediaPreset | null;
   playingRadio: boolean;
+  playingYouTube: boolean;
   muted: boolean;
   volume: number;
 }
 
 export interface MediaControllerHandle {
-  toggleRadioPlay: () => void;
+  togglePlay: () => void;
   toggleMute: () => void;
   setVolume: (v: number) => void;
   stopAll: () => void;
@@ -177,12 +178,12 @@ function toYouTubeEmbedUrl(raw: string): string | null {
       }
     }
     if (videoId) {
-      const qs = new URLSearchParams({ autoplay: '1', rel: '0' });
+      const qs = new URLSearchParams({ autoplay: '1', rel: '0', enablejsapi: '1' });
       if (listId) qs.set('list', listId);
       return `https://www.youtube.com/embed/${encodeURIComponent(videoId)}?${qs.toString()}`;
     }
     if (listId) {
-      return `https://www.youtube.com/embed/videoseries?list=${encodeURIComponent(listId)}&autoplay=1`;
+      return `https://www.youtube.com/embed/videoseries?list=${encodeURIComponent(listId)}&autoplay=1&enablejsapi=1`;
     }
     return null;
   } catch {
@@ -216,12 +217,16 @@ export function MediaPlayerView({
     () => presets.find((p) => p.kind === 'spotify') ?? STARTER_PRESETS.spotify[0]
   );
   const [playingRadio, setPlayingRadio] = useState(false);
+  const [radioSessionActive, setRadioSessionActive] = useState(false);
+  const [playingYouTube, setPlayingYouTube] = useState(true);
   const [embedSessionActive, setEmbedSessionActive] = useState(false);
   const [embedStopped, setEmbedStopped] = useState(false);
   const [muted, setMuted] = useState(false);
   const [volume, setVolume] = useState(0.75);
   const [playerError, setPlayerError] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
+  const youtubeIframeRef = useRef<HTMLIFrameElement>(null);
+  const spotifyIframeRef = useRef<HTMLIFrameElement>(null);
 
   // Unified Search state
   const [searchQuery, setSearchQuery] = useState('');
@@ -318,6 +323,17 @@ export function MediaPlayerView({
     setLoginModal(null);
   };
 
+  const sendYouTubeCmd = useCallback((func: string, args: unknown[] = []) => {
+    try {
+      youtubeIframeRef.current?.contentWindow?.postMessage(
+        JSON.stringify({ event: 'command', func, args }),
+        '*'
+      );
+    } catch {
+      // ignore cross-origin postMessage errors
+    }
+  }, []);
+
   const playPreset = (preset: MediaPreset) => {
     setActiveTab(preset.kind);
     setActivePreset(preset);
@@ -325,6 +341,7 @@ export function MediaPlayerView({
     setEmbedStopped(false);
     if (preset.kind === 'radio') {
       setEmbedSessionActive(false);
+      setRadioSessionActive(true);
       setTimeout(() => {
         if (audioRef.current) {
           audioRef.current.volume = volume;
@@ -347,7 +364,9 @@ export function MediaPlayerView({
         audioRef.current.pause();
         setPlayingRadio(false);
       }
+      setRadioSessionActive(false);
       setEmbedSessionActive(true);
+      if (preset.kind === 'youtube') setPlayingYouTube(true);
     }
   };
 
@@ -359,6 +378,7 @@ export function MediaPlayerView({
     } else {
       setPlayerError(null);
       setEmbedSessionActive(false);
+      setRadioSessionActive(true);
       void audioRef.current
         .play()
         .then(() => setPlayingRadio(true))
@@ -370,65 +390,120 @@ export function MediaPlayerView({
     }
   }, [playingRadio, lang]);
 
-  const toggleMuteRadio = useCallback(() => {
+  const togglePlayActive = useCallback(() => {
+    if (activeTab === 'radio') {
+      togglePlayRadio();
+      return;
+    }
+    if (activeTab === 'youtube') {
+      setPlayingYouTube((prev) => {
+        const next = !prev;
+        sendYouTubeCmd(next ? 'playVideo' : 'pauseVideo');
+        return next;
+      });
+    }
+  }, [activeTab, togglePlayRadio, sendYouTubeCmd]);
+
+  const toggleMuteActive = useCallback(() => {
     setMuted((prev) => {
       const next = !prev;
       if (audioRef.current) audioRef.current.muted = next;
+      if (activeTab === 'youtube') sendYouTubeCmd(next ? 'mute' : 'unMute');
       return next;
     });
-  }, []);
+  }, [activeTab, sendYouTubeCmd]);
 
-  const changeVolumeRadio = useCallback((v: number) => {
-    setVolume(v);
-    setMuted(v === 0);
-    if (audioRef.current) {
-      audioRef.current.volume = v;
-      audioRef.current.muted = v === 0;
-    }
-  }, []);
+  const changeVolumeActive = useCallback(
+    (v: number) => {
+      setVolume(v);
+      setMuted(v === 0);
+      if (audioRef.current) {
+        audioRef.current.volume = v;
+        audioRef.current.muted = v === 0;
+      }
+      if (activeTab === 'youtube') {
+        sendYouTubeCmd(v === 0 ? 'mute' : 'unMute');
+        sendYouTubeCmd('setVolume', [Math.round(v * 100)]);
+      }
+    },
+    [activeTab, sendYouTubeCmd]
+  );
 
   const stopAllPlayback = useCallback(() => {
     if (audioRef.current) {
       audioRef.current.pause();
     }
+    sendYouTubeCmd('stopVideo');
     setPlayingRadio(false);
+    setRadioSessionActive(false);
+    setPlayingYouTube(false);
     setEmbedSessionActive(false);
     setEmbedStopped(true);
-  }, []);
+  }, [sendYouTubeCmd]);
 
   useEffect(() => {
     if (controllerRef) {
       controllerRef.current = {
-        toggleRadioPlay: togglePlayRadio,
-        toggleMute: toggleMuteRadio,
-        setVolume: changeVolumeRadio,
+        togglePlay: togglePlayActive,
+        toggleMute: toggleMuteActive,
+        setVolume: changeVolumeActive,
         stopAll: stopAllPlayback,
       };
     }
-  }, [controllerRef, togglePlayRadio, toggleMuteRadio, changeVolumeRadio, stopAllPlayback]);
+  }, [controllerRef, togglePlayActive, toggleMuteActive, changeVolumeActive, stopAllPlayback]);
 
+  // Detect clicks inside cross-origin Spotify/YouTube iframes (parent mousedown/focus do not fire for cross-origin iframes)
+  useEffect(() => {
+    const onWindowBlur = () => {
+      const activeEl = document.activeElement;
+      if (activeEl && (activeEl === spotifyIframeRef.current || activeEl === youtubeIframeRef.current)) {
+        setEmbedStopped(false);
+        setEmbedSessionActive(true);
+        if (activeEl === youtubeIframeRef.current) setPlayingYouTube(true);
+      }
+    };
+    window.addEventListener('blur', onWindowBlur);
+    return () => window.removeEventListener('blur', onWindowBlur);
+  }, []);
+
+  // Automatically track active Spotify/YouTube embed session while user is on the Media view
   useEffect(() => {
     if (isViewVisible && embedStopped) {
       setEmbedStopped(false);
     }
+    if (isViewVisible && !embedStopped && (activeTab === 'spotify' || activeTab === 'youtube') && currentMedia) {
+      setEmbedSessionActive(true);
+    }
     if (!isViewVisible && backgroundMode === 'stop_on_leave') {
       stopAllPlayback();
     }
-  }, [isViewVisible, backgroundMode, embedStopped, stopAllPlayback]);
+  }, [isViewVisible, backgroundMode, embedStopped, activeTab, currentMedia, stopAllPlayback]);
 
   useEffect(() => {
     const sessionActive =
       activeTab === 'radio'
-        ? playingRadio
+        ? Boolean((radioSessionActive || playingRadio) && currentMedia)
         : Boolean(embedSessionActive && !embedStopped && currentMedia);
     onPlaybackStateChange?.({
       sessionActive,
       media: currentMedia,
       playingRadio,
+      playingYouTube,
       muted,
       volume,
     });
-  }, [activeTab, playingRadio, embedSessionActive, embedStopped, currentMedia, muted, volume, onPlaybackStateChange]);
+  }, [
+    activeTab,
+    radioSessionActive,
+    playingRadio,
+    playingYouTube,
+    embedSessionActive,
+    embedStopped,
+    currentMedia,
+    muted,
+    volume,
+    onPlaybackStateChange,
+  ]);
 
   const handleSearch = async (overrideScope?: 'all' | 'radio' | 'spotify' | 'youtube') => {
     const scopeToUse = overrideScope ?? searchScope;
@@ -977,13 +1052,14 @@ export function MediaPlayerView({
               </div>
               {spotifyEmbed && !embedStopped && (
                 <iframe
+                  ref={spotifyIframeRef}
                   key={spotifyEmbed}
                   title={currentMedia?.title ?? 'Spotify'}
                   src={spotifyEmbed}
                   width="100%"
                   height="430"
                   allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
-                  loading="lazy"
+                  loading="eager"
                   className="rounded-2xl border border-slate-800 bg-slate-950"
                 />
               )}
@@ -1022,6 +1098,7 @@ export function MediaPlayerView({
               {youtubeEmbed && !embedStopped && (
                 <div className="aspect-video w-full overflow-hidden rounded-2xl border border-slate-800 bg-black">
                   <iframe
+                    ref={youtubeIframeRef}
                     key={youtubeEmbed}
                     title={currentMedia?.title ?? 'YouTube'}
                     src={youtubeEmbed}

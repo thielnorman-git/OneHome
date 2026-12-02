@@ -4,7 +4,7 @@ import { useI18n } from '../i18n';
 
 interface MediaMiniPlayerProps {
   state: MediaPlaybackSnapshot;
-  onToggleRadioPlay: () => void;
+  onTogglePlay: () => void;
   onToggleMute: () => void;
   onChangeVolume: (v: number) => void;
   onStop: () => void;
@@ -13,7 +13,7 @@ interface MediaMiniPlayerProps {
 
 export function MediaMiniPlayer({
   state,
-  onToggleRadioPlay,
+  onTogglePlay,
   onToggleMute,
   onChangeVolume,
   onStop,
@@ -22,7 +22,7 @@ export function MediaMiniPlayer({
   const { lang } = useI18n();
   if (!state.sessionActive || !state.media) return null;
 
-  const { media, playingRadio, muted, volume } = state;
+  const { media, playingRadio, playingYouTube, muted, volume } = state;
   const kindMeta =
     media.kind === 'spotify'
       ? {
@@ -37,31 +37,34 @@ export function MediaMiniPlayer({
             icon: Tv,
           }
         : {
-            label: lang === 'de' ? 'Radio' : 'Radio',
+            label: 'Radio',
             badge: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/30',
             icon: Radio,
           };
 
   const Icon = kindMeta.icon;
   const isRadio = media.kind === 'radio';
+  const isYouTube = media.kind === 'youtube';
+  const hasDirectControls = isRadio || isYouTube;
+  const isPlaying = isRadio ? playingRadio : isYouTube ? playingYouTube : true;
 
   return (
     <div
       role="region"
       aria-label={lang === 'de' ? 'Mini-Player' : 'Mini Player'}
-      className="fixed right-4 bottom-4 left-4 z-40 mx-auto flex max-w-xl items-center justify-between gap-3 rounded-2xl border border-cyan-500/30 bg-slate-900/95 px-3.5 py-2.5 shadow-2xl shadow-black/60 backdrop-blur-md sm:left-auto sm:w-[440px]"
+      className="fixed right-4 bottom-4 left-4 z-50 mx-auto flex max-w-xl items-center justify-between gap-3 rounded-2xl border border-cyan-500/40 bg-slate-900/95 px-3.5 py-2.5 shadow-2xl shadow-black/60 backdrop-blur-md sm:left-auto sm:w-[460px]"
     >
       <button
         type="button"
         onClick={onOpenMediaView}
-        className="flex min-w-0 flex-1 items-center gap-3 text-left group"
+        className="group flex min-w-0 flex-1 items-center gap-3 text-left"
         title={lang === 'de' ? 'Mediaplayer öffnen' : 'Open Media Player'}
       >
         <div className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${kindMeta.badge}`}>
-          <Icon className={`h-5 w-5 ${isRadio && playingRadio ? 'animate-pulse' : ''}`} />
+          <Icon className={`h-5 w-5 ${isPlaying ? 'animate-pulse' : ''}`} />
           <span
             className={`absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full border-2 border-slate-900 ${
-              isRadio ? (playingRadio ? 'bg-emerald-400' : 'bg-slate-500') : 'bg-emerald-400'
+              isPlaying ? 'bg-emerald-400' : 'bg-slate-500'
             }`}
           />
         </div>
@@ -75,31 +78,31 @@ export function MediaMiniPlayer({
             </span>
           </div>
           <div className="mt-0.5 truncate text-[11px] text-slate-400">
-            {isRadio
-              ? playingRadio
+            {hasDirectControls
+              ? isPlaying
                 ? lang === 'de'
-                  ? 'Live-Stream läuft im Hintergrund'
-                  : 'Live stream playing in background'
+                  ? 'Läuft im Hintergrund'
+                  : 'Playing in background'
                 : lang === 'de'
-                  ? 'Pausiert'
-                  : 'Paused'
+                  ? 'Pausiert · Play zum Fortsetzen'
+                  : 'Paused · Click Play to resume'
               : lang === 'de'
-                ? 'Läuft im Hintergrund · Klick zum Öffnen'
-                : 'Playing in background · Click to open'}
+                ? 'Spotify im Hintergrund · Klick zum Steuern'
+                : 'Spotify in background · Click to control'}
           </div>
         </div>
       </button>
 
       <div className="flex shrink-0 items-center gap-1.5">
-        {isRadio && (
+        {hasDirectControls && (
           <>
             <button
               type="button"
-              onClick={onToggleRadioPlay}
-              aria-label={playingRadio ? 'Pause' : 'Play'}
+              onClick={onTogglePlay}
+              aria-label={isPlaying ? 'Pause' : 'Play'}
               className="flex h-8 w-8 items-center justify-center rounded-xl bg-cyan-500 text-slate-950 hover:bg-cyan-400"
             >
-              {playingRadio ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+              {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
             </button>
             <button
               type="button"
