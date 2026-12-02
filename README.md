@@ -27,9 +27,10 @@
   - **Offizielle BVG-/VBB-REST-API** (`v6.bvg.transport.rest` mit automatischem `v6.vbb.transport.rest`-Fallback, auf Deutsch, ohne API-Key): Live-Abfahrtsmonitor mit Echtzeit-Verspätungen, Ausfällen, Haltestellen-Suche (inkl. persönlicher Start-Haltestelle pro Profil) und offiziellen Störungs-/Baustellenmeldungen.
   - **Offene ÖPNV-Social-Feeds (Bluesky & Mastodon ohne Token)** sowie optionale X-/Instagram-Kanäle mit Katalog-Suche, striktem ÖPNV-Relevanz-Filter und persistentem Cache (`data/transit-cache.json`).
   - Integriert als eigener Tab (**Nahverkehr**), als sortierbares Bento-Widget in der **Übersicht** sowie als modulares Widget im **Kiosk-Modus**.
-- **RTSP-Kameras & Live-Streams (Admin-gesteuert)**:
+- **RTSP-Kameras, Audio & Bewegungserkennung (Admin-gesteuert)**:
   - Zugriffskontrolle im Admin-Bereich (*Nur Admin*, *Ausgewählte Profile* oder *Alle / Familie*) mit Schutz der RTSP-URLs für Nicht-Admins.
-  - **Geteilter Single-Connection Stream-Hub**: Alle Browser-Tabs, Vollbildansichten und RAM-Schnappschüsse teilen sich maximal **eine** RTSP-Verbindung pro Kamera (inkl. sauberem `TEARDOWN`, `-timeout 5000000`, Backpressure-Schutz, HD/SD-Umschaltung und verlustfreier `-c copy`-Segment-Aufnahme nach `data/recordings`).
+  - **Geteilter Single-Connection fMP4-Stream-Hub**: Live-Video über HTML5-`<video>` (H.264 `-c:v copy` ohne Neukodierung + optionales **AAC-Audio** mit Lautstärkeregler, automatischer MJPEG-Fallback, max. **1** RTSP-Verbindung pro Kamera inkl. sauberem `'q'`-`TEARDOWN`, `-timeout 5000000`, RAM-Schnappschüssen und verlustfreier Segment-Aufnahme nach `data/recordings`).
+  - **Bewegungserkennung (Motion Detection)**: Überwacht denselben geteilten Stream ohne zweite RTSP-Verbindung, speichert automatisch Screenshots nach `data/motion` (einstellbare Empfindlichkeit, Cooldown, Intervall & Auto-Bereinigung) inkl. Galerie & Vollbild-Lightbox.
 - **Persönliche Profilseite („Mein Profil“)**:
   - Jedes Familienmitglied pflegt eigene Spotify-/YouTube-Konten & Start-Favoriten, Start-Haltestelle mit Live-Abfahrten, Lieblingsessen und zugewiesene To-Do-Listen — die Mediaplayer-Bibliotheken & Favoriten sowie das Übersichts-Layout passen sich profilbezogen an.
 - **Kalender & eigene View „Stundenpläne“**:
@@ -81,11 +82,17 @@ docker compose up -d --build
 
 OneHome ist anschließend unter **`http://localhost:3100`** erreichbar. **`ffmpeg`** ist bereits im Docker-Image enthalten (sofort bereit für RTSP-Kameras, Schnappschüsse & Aufnahmen). Alle Konfigurationen, Zertifikate, Essenspläne, To-Dos, Kamera-Aufnahmen und Einstellungen werden dauerhaft im Named Volume `onehome_data` (`/app/data`) gespeichert.
 
-### 2. Linux mit Host-Netzwerk (für volle LAN-Auto-Discovery: ARP / mDNS / SSDP)
+### 2. Linux & Raspberry Pi Headless (mit Host-Netzwerk für volle LAN-Auto-Discovery: ARP / mDNS / SSDP)
+
+`node:22-alpine` unterstützt **ARM64 (Raspberry Pi 3/4/5, 64-Bit OS)** und **x86_64** nativ – inklusive gebündeltem `ffmpeg`:
 
 ```bash
+git clone https://github.com/thielnorman-git/OneHome.git
+cd OneHome
 docker compose -f docker-compose.yml -f docker-compose.linux-host.yml up -d --build
 ```
+
+Danach ist OneHome im Heimnetz unter **`http://<RASPBERRY-PI-IP>:3100`** bzw. **`http://onehome.local:3100`** erreichbar und startet nach jedem Neustart des Raspberry Pi automatisch wieder (`restart: unless-stopped`).
 
 > Hinweis für Windows (Docker Desktop): `network_mode: host` leitet Broadcast-Pakete unter WSL2 eingeschränkt weiter. Konfiguriere daher unter Windows im Admin-Bereich ggf. dein Ziel-Subnetz (z. B. `192.168.1.0/24`) oder die direkten Controller-IPs (Hue Bridge, Bosch SHC).
 
