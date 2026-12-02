@@ -4,6 +4,7 @@ import path from 'node:path';
 import express, { type Response } from 'express';
 import type {
   AutomationLogEntry,
+  DeviceCategory,
   FamilyProfile,
   FamilyProfilePayload,
   HubData,
@@ -179,12 +180,22 @@ function computeStats(data: Omit<NetworkSnapshot, 'stats'>): NetworkSnapshot['st
   };
 }
 
+function getDeviceOverrideKey(d: Pick<NetworkDevice, 'mac' | 'ip'>): string {
+  return d.mac ? d.mac.toUpperCase() : d.ip;
+}
+
 function applyTrustedFlags(devices: NetworkDevice[]): NetworkDevice[] {
   const trustedSet = new Set(currentSettings.trustedMacs.map((m) => m.toUpperCase()));
-  return devices.map((d) => ({
-    ...d,
-    trusted: d.isLocalHost || d.isGateway || (d.mac ? trustedSet.has(d.mac.toUpperCase()) : true),
-  }));
+  const overrides = currentSettings.deviceOverrides ?? {};
+  return devices.map((d) => {
+    const ov = overrides[getDeviceOverrideKey(d)] ?? overrides[d.ip];
+    return {
+      ...d,
+      category: ov?.category ?? d.category,
+      hostname: ov?.customName?.trim() ? ov.customName.trim() : d.hostname,
+      trusted: d.isLocalHost || d.isGateway || (d.mac ? trustedSet.has(d.mac.toUpperCase()) : true),
+    };
+  });
 }
 
 export function deduplicateServicesByIp(
@@ -557,6 +568,65 @@ app.post('/api/devices/:id/trust', async (req, res) => {
   snapshot = { ...nextBase, stats: computeStats(nextBase) };
   broadcastSnapshot();
   res.json({ ok: true, trusted: !exists, snapshot });
+});
+
+const VALID_DEVICE_CATEGORIES = new Set<DeviceCategory>([
+  'router',
+  'switch_ap',
+  'server_nas',
+  'smarthome',
+  'computer',
+  'mobile',
+  'media',
+  'printer',
+  'iot',
+  'system',
+  'unknown',
+]);
+
+app.patch('/api/devices/:id', async (req, res) => {
+  const device = snapshot.devices.find((d) => d.id === req.params.id);
+  if (!device) {
+    res.status(404).json({ ok: false, error: 'Device not found' });
+    return;
+  }
+  const { category, customName, reset } = (req.body ?? {}) as {
+    category?: DeviceCategory;
+    customName?: string;
+    reset?: boolean;
+  };
+  if (category !== undefined && !VALID_DEVICE_CATEGORIES.has(category)) {
+    res.status(400).json({ ok: false, error: 'Invalid device category' });
+    return;
+  }
+
+  const key = getDeviceOverrideKey(device);
+  const nextOverrides = { ...(currentSettings.deviceOverrides ?? {}) };
+  if (reset) {
+    delete nextOverrides[key];
+    delete nextOverrides[device.ip];
+  } else {
+    const prev = nextOverrides[key] ?? {};
+    nextOverrides[key] = {
+      category: category ?? prev.category ?? device.category,
+      customName:
+        customName !== undefined
+          ? customName.trim() || undefined
+          : prev.customName,
+    };
+  }
+
+  currentSettings = await saveSettings({ ...currentSettings, deviceOverrides: nextOverrides });
+  const updatedDevices = applyTrustedFlags(snapshot.devices);
+  const nextBase = { ...snapshot, devices: updatedDevices };
+  snapshot = { ...nextBase, stats: computeStats(nextBase) };
+  broadcastSnapshot();
+  logEvent('info', 'devices', `Updated device "${device.hostname || device.ip}" (${category ?? 'unchanged'})`);
+  res.json({
+    ok: true,
+    device: updatedDevices.find((d) => d.id === device.id),
+    snapshot,
+  });
 });
 
 app.post('/api/automations/:id/run', async (req, res) => {
@@ -1499,6 +1569,7 @@ app.put('/api/settings', async (req, res) => {
       : currentSettings.transitSocial,
     automations: body.automations ?? currentSettings.automations,
     trustedMacs: body.trustedMacs ?? currentSettings.trustedMacs,
+    deviceOverrides: body.deviceOverrides ?? currentSettings.deviceOverrides ?? {},
   });
   rescheduleAutoScan();
   void performFullRefresh(true);

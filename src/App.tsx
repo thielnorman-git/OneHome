@@ -33,6 +33,7 @@ import type {
   ColorMode,
   DashboardPrefs,
   DesignPreset,
+  DeviceCategory,
   FamilyProfile,
   HubData,
   IntegrationSettings,
@@ -66,6 +67,7 @@ import {
   toggleSmartHomeEntity,
   triggerScan,
   unlockAdminApi,
+  updateDeviceOverrideApi,
 } from './api';
 import { I18nContext, translate, type TranslationKey } from './i18n';
 import {
@@ -504,6 +506,34 @@ export default function App() {
       return;
     }
     if (res.snapshot) setSnapshot(res.snapshot);
+  };
+
+  const handleUpdateDevice = async (
+    id: string,
+    patch: { category?: DeviceCategory; customName?: string; reset?: boolean }
+  ) => {
+    const res = await updateDeviceOverrideApi(id, patch);
+    if (!res.ok) {
+      showToast(res.error || (lang === 'de' ? 'Gerät konnte nicht aktualisiert werden' : 'Could not update device'));
+      return;
+    }
+    if (res.snapshot) setSnapshot(res.snapshot);
+    showToast(lang === 'de' ? 'Gerätetyp gespeichert' : 'Device updated');
+  };
+
+  const handleToggleHiddenDeviceCategory = async (cat: DeviceCategory) => {
+    const current = settings ?? (await fetchSettings());
+    const set = new Set(current.dashboardPrefs?.hiddenDeviceCategories ?? []);
+    if (set.has(cat)) set.delete(cat);
+    else set.add(cat);
+    const saved = await saveSettings({
+      ...current,
+      dashboardPrefs: {
+        ...current.dashboardPrefs,
+        hiddenDeviceCategories: Array.from(set),
+      },
+    });
+    setSettings(saved);
   };
 
   const handleSaveRules = async (rules: AutomationRule[]) => {
@@ -1291,8 +1321,11 @@ export default function App() {
                 {tab === 'devices' && isAdmin && (
                   <NetworkDevicesView
                     devices={snapshot.devices}
+                    hiddenCategories={settings?.dashboardPrefs?.hiddenDeviceCategories ?? []}
                     onWakeOnLan={handleWakeOnLan}
                     onToggleTrust={handleToggleTrust}
+                    onUpdateDevice={handleUpdateDevice}
+                    onToggleHiddenCategory={handleToggleHiddenDeviceCategory}
                   />
                 )}
                 {tab === 'services' && (

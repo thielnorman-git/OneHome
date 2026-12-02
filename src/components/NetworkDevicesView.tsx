@@ -1,10 +1,15 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  Check,
+  Cog,
   Cpu,
+  Eye,
+  EyeOff,
   HardDrive,
   Laptop,
   Power,
   Printer,
+  RotateCcw,
   Router,
   Search,
   Server,
@@ -15,27 +20,54 @@ import {
   Wifi,
 } from 'lucide-react';
 import type { DeviceCategory, NetworkDevice } from '@shared/types';
+import { useI18n } from '../i18n';
 
 interface NetworkDevicesViewProps {
   devices: NetworkDevice[];
+  hiddenCategories?: DeviceCategory[];
   onWakeOnLan: (id: string) => void;
   onToggleTrust: (id: string) => void;
+  onUpdateDevice: (
+    id: string,
+    patch: { category?: DeviceCategory; customName?: string; reset?: boolean }
+  ) => Promise<void>;
+  onToggleHiddenCategory: (cat: DeviceCategory) => Promise<void>;
 }
 
-function CategoryBadge({ category }: { category: DeviceCategory }) {
-  const styles: Record<DeviceCategory, { label: string; cls: string }> = {
-    router: { label: 'Router', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' },
-    switch_ap: { label: 'Switch / AP', cls: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30' },
-    server_nas: { label: 'Server / NAS', cls: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30' },
-    smarthome: { label: 'Smart Home', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' },
-    computer: { label: 'Computer', cls: 'bg-sky-500/15 text-sky-300 border-sky-500/30' },
-    mobile: { label: 'Mobile', cls: 'bg-pink-500/15 text-pink-300 border-pink-500/30' },
-    media: { label: 'Media', cls: 'bg-violet-500/15 text-violet-300 border-violet-500/30' },
-    printer: { label: 'Printer', cls: 'bg-teal-500/15 text-teal-300 border-teal-500/30' },
-    iot: { label: 'IoT', cls: 'bg-lime-500/15 text-lime-300 border-lime-500/30' },
-    unknown: { label: 'Other', cls: 'bg-slate-700/40 text-slate-300 border-slate-700' },
+const ALL_CATEGORIES: DeviceCategory[] = [
+  'router',
+  'switch_ap',
+  'server_nas',
+  'smarthome',
+  'computer',
+  'mobile',
+  'media',
+  'printer',
+  'iot',
+  'system',
+  'unknown',
+];
+
+function getCategoryMeta(category: DeviceCategory, lang: 'de' | 'en'): { label: string; cls: string } {
+  const styles: Record<DeviceCategory, { de: string; en: string; cls: string }> = {
+    router: { de: 'Router', en: 'Router', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' },
+    switch_ap: { de: 'Switch / AP', en: 'Switch / AP', cls: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30' },
+    server_nas: { de: 'Server / NAS', en: 'Server / NAS', cls: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30' },
+    smarthome: { de: 'Smart Home', en: 'Smart Home', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' },
+    computer: { de: 'Computer', en: 'Computer', cls: 'bg-sky-500/15 text-sky-300 border-sky-500/30' },
+    mobile: { de: 'Mobilgerät', en: 'Mobile', cls: 'bg-pink-500/15 text-pink-300 border-pink-500/30' },
+    media: { de: 'Medien / TV', en: 'Media / TV', cls: 'bg-violet-500/15 text-violet-300 border-violet-500/30' },
+    printer: { de: 'Drucker', en: 'Printer', cls: 'bg-teal-500/15 text-teal-300 border-teal-500/30' },
+    iot: { de: 'IoT', en: 'IoT', cls: 'bg-lime-500/15 text-lime-300 border-lime-500/30' },
+    system: { de: 'Systemgerät', en: 'System Device', cls: 'bg-orange-500/15 text-orange-300 border-orange-500/30' },
+    unknown: { de: 'Sonstiges', en: 'Other', cls: 'bg-slate-700/40 text-slate-300 border-slate-700' },
   };
-  const cfg = styles[category];
+  const cfg = styles[category] ?? styles.unknown;
+  return { label: lang === 'de' ? cfg.de : cfg.en, cls: cfg.cls };
+}
+
+function CategoryBadge({ category, lang }: { category: DeviceCategory; lang: 'de' | 'en' }) {
+  const cfg = getCategoryMeta(category, lang);
   return (
     <span className={`inline-flex items-center rounded-lg border px-2 py-0.5 text-[11px] font-medium ${cfg.cls}`}>
       {cfg.label}
@@ -61,25 +93,54 @@ function CategoryIcon({ category }: { category: DeviceCategory }) {
       return <Tv className="h-4 w-4 text-violet-400" />;
     case 'printer':
       return <Printer className="h-4 w-4 text-teal-400" />;
+    case 'system':
+      return <Cog className="h-4 w-4 text-orange-400" />;
     default:
       return <HardDrive className="h-4 w-4 text-slate-400" />;
   }
 }
 
-export function NetworkDevicesView({ devices, onWakeOnLan, onToggleTrust }: NetworkDevicesViewProps) {
+export function NetworkDevicesView({
+  devices,
+  hiddenCategories = [],
+  onWakeOnLan,
+  onToggleTrust,
+  onUpdateDevice,
+  onToggleHiddenCategory,
+}: NetworkDevicesViewProps) {
+  const { lang } = useI18n();
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState<string>('ALL');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [showHiddenBar, setShowHiddenBar] = useState(false);
+
+  // Inspector edit draft
+  const [nameDraft, setNameDraft] = useState('');
+  const [catDraft, setCatDraft] = useState<DeviceCategory>('unknown');
+  const [savingId, setSavingId] = useState<string | null>(null);
 
   const selectedDevice = useMemo(
     () => devices.find((d) => d.id === selectedId) ?? null,
     [devices, selectedId]
   );
 
+  useEffect(() => {
+    if (selectedDevice) {
+      setNameDraft(selectedDevice.hostname || selectedDevice.ssdpInfo?.friendlyName || '');
+      setCatDraft(selectedDevice.category);
+    }
+  }, [selectedDevice?.id, selectedDevice?.hostname, selectedDevice?.category]);
+
+  const hiddenSet = useMemo(() => new Set(hiddenCategories), [hiddenCategories]);
+  const systemHidden = hiddenSet.has('system');
+  const systemCount = useMemo(() => devices.filter((d) => d.category === 'system').length, [devices]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return devices.filter((d) => {
-      if (category === 'UNTRUSTED' && d.trusted) return false;
+      // Hide globally hidden categories unless the user explicitly selected that specific category in the filter dropdown
+      if (category === 'ALL' && hiddenSet.has(d.category)) return false;
+      if (category === 'UNTRUSTED' && (d.trusted || hiddenSet.has(d.category))) return false;
       if (category !== 'ALL' && category !== 'UNTRUSTED' && d.category !== category) return false;
       if (q) {
         const hay = `${d.ip} ${d.mac ?? ''} ${d.hostname ?? ''} ${d.vendor ?? ''} ${d.openPorts.join(' ')}`.toLowerCase();
@@ -87,67 +148,170 @@ export function NetworkDevicesView({ devices, onWakeOnLan, onToggleTrust }: Netw
       }
       return true;
     });
-  }, [devices, search, category]);
+  }, [devices, search, category, hiddenSet]);
 
-  const untrustedCount = devices.filter((d) => d.mac && !d.trusted).length;
+  const untrustedCount = devices.filter((d) => d.mac && !d.trusted && !hiddenSet.has(d.category)).length;
+  const hiddenDeviceCount = devices.filter((d) => hiddenSet.has(d.category)).length;
+
+  const handleQuickCategoryChange = async (devId: string, nextCat: DeviceCategory) => {
+    setSavingId(devId);
+    try {
+      await onUpdateDevice(devId, { category: nextCat });
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  const handleSaveInspector = async () => {
+    if (!selectedDevice) return;
+    setSavingId(selectedDevice.id);
+    try {
+      await onUpdateDevice(selectedDevice.id, {
+        category: catDraft,
+        customName: nameDraft.trim(),
+      });
+    } finally {
+      setSavingId(null);
+    }
+  };
 
   return (
     <div className="space-y-5">
       {/* Toolbar */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-slate-800/80 bg-slate-900/60 p-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="relative flex-1">
-          <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-500" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by IP, MAC, hostname, vendor, or open port..."
-            className="w-full rounded-xl border border-slate-800 bg-slate-950 py-2 pr-3 pl-9 text-sm text-slate-100 placeholder-slate-500 focus:border-cyan-500/60 focus:outline-none"
-          />
+      <div className="np-card space-y-3 rounded-2xl p-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-500" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={
+                lang === 'de'
+                  ? 'Nach IP, MAC, Name, Hersteller oder Port suchen…'
+                  : 'Search by IP, MAC, hostname, vendor, or open port…'
+              }
+              className="w-full rounded-xl border border-slate-800 bg-slate-950 py-2 pr-3 pl-9 text-sm text-slate-100 placeholder-slate-500 focus:border-cyan-500/60 focus:outline-none"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Quick 1-click toggle: Hide System Devices */}
+            <button
+              type="button"
+              onClick={() => void onToggleHiddenCategory('system')}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                systemHidden
+                  ? 'border-orange-500/50 bg-orange-500/15 text-orange-200'
+                  : 'border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-700'
+              }`}
+            >
+              {systemHidden ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              <span>
+                {systemHidden
+                  ? lang === 'de'
+                    ? `Systemgeräte ausgeblendet (${systemCount})`
+                    : `System devices hidden (${systemCount})`
+                  : lang === 'de'
+                    ? `Systemgeräte ausblenden (${systemCount})`
+                    : `Hide system devices (${systemCount})`}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowHiddenBar((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                showHiddenBar || hiddenCategories.length > 0
+                  ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-200'
+                  : 'border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-700'
+              }`}
+            >
+              <Cog className="h-3.5 w-3.5" />
+              <span>
+                {lang === 'de' ? 'Kategorien ausblenden' : 'Hide categories'}
+                {hiddenDeviceCount > 0 ? ` (${hiddenDeviceCount})` : ''}
+              </span>
+            </button>
+
+            <select
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+              className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-200 focus:border-cyan-500/60 focus:outline-none"
+            >
+              <option value="ALL">
+                {lang === 'de' ? `Alle sichtbaren (${filtered.length})` : `All visible (${filtered.length})`}
+              </option>
+              <option value="UNTRUSTED">
+                {lang === 'de' ? `Neu / Nicht vertraut (${untrustedCount})` : `Untrusted / New (${untrustedCount})`}
+              </option>
+              {ALL_CATEGORIES.map((cat) => (
+                <option key={cat} value={cat}>
+                  {getCategoryMeta(cat, lang).label}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
-        <select
-          value={category}
-          onChange={(e) => setCategory(e.target.value)}
-          className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-200 focus:border-cyan-500/60 focus:outline-none"
-        >
-          <option value="ALL">All Categories ({devices.length})</option>
-          <option value="UNTRUSTED">Untrusted / New ({untrustedCount})</option>
-          <option value="router">Routers</option>
-          <option value="switch_ap">Switches &amp; APs</option>
-          <option value="server_nas">Servers &amp; NAS</option>
-          <option value="smarthome">Smart Home</option>
-          <option value="computer">Computers</option>
-          <option value="media">Media</option>
-          <option value="printer">Printers</option>
-          <option value="unknown">Other</option>
-        </select>
+
+        {/* Category Visibility Pills */}
+        {showHiddenBar && (
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-800/70 pt-3">
+            <span className="mr-1 text-[11px] font-semibold text-slate-400">
+              {lang === 'de' ? 'Sichtbarkeit pro Kategorie:' : 'Category visibility:'}
+            </span>
+            {ALL_CATEGORIES.map((cat) => {
+              const hidden = hiddenSet.has(cat);
+              const count = devices.filter((d) => d.category === cat).length;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => void onToggleHiddenCategory(cat)}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11px] font-medium transition ${
+                    hidden
+                      ? 'border-slate-800 bg-slate-950 text-slate-500 line-through'
+                      : 'border-slate-700 bg-slate-900 text-slate-200 hover:border-cyan-500/40'
+                  }`}
+                >
+                  {hidden ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3 text-cyan-400" />}
+                  <span>{getCategoryMeta(cat, lang).label}</span>
+                  <span className="font-mono text-[10px] opacity-75">{count}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Table + Inspector */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-        <div className="overflow-hidden rounded-2xl border border-slate-800/80 bg-slate-900/60 xl:col-span-8">
+        <div className="np-card overflow-hidden rounded-2xl xl:col-span-8">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead className="border-b border-slate-800 bg-slate-950/70 text-xs tracking-wider text-slate-400 uppercase">
                 <tr>
-                  <th className="px-4 py-3">Device</th>
+                  <th className="px-4 py-3">{lang === 'de' ? 'Gerät' : 'Device'}</th>
                   <th className="px-4 py-3">IP / MAC</th>
-                  <th className="px-4 py-3">Category</th>
-                  <th className="px-4 py-3">Trust</th>
+                  <th className="px-4 py-3">{lang === 'de' ? 'Gerätetyp (editierbar)' : 'Type (editable)'}</th>
+                  <th className="px-4 py-3">{lang === 'de' ? 'Vertrauen' : 'Trust'}</th>
                   <th className="px-4 py-3">Ports</th>
-                  <th className="px-4 py-3 text-right">Actions</th>
+                  <th className="px-4 py-3 text-right">{lang === 'de' ? 'Aktionen' : 'Actions'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
                 {filtered.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
-                      No matching network devices discovered.
+                      {lang === 'de'
+                        ? 'Keine passenden Netzwerkgeräte sichtbar.'
+                        : 'No matching network devices visible.'}
                     </td>
                   </tr>
                 ) : (
                   filtered.map((dev) => {
                     const isSelected = selectedDevice?.id === dev.id;
+                    const meta = getCategoryMeta(dev.category, lang);
                     return (
                       <tr
                         key={dev.id}
@@ -178,7 +342,7 @@ export function NetworkDevicesView({ devices, onWakeOnLan, onToggleTrust }: Netw
                                 )}
                               </div>
                               <div className="truncate text-xs text-slate-400">
-                                {dev.vendor || 'Unknown Vendor'}
+                                {dev.vendor || (lang === 'de' ? 'Unbekannter Hersteller' : 'Unknown Vendor')}
                                 {dev.latencyMs !== undefined ? ` · ${dev.latencyMs} ms` : ''}
                               </div>
                             </div>
@@ -188,8 +352,22 @@ export function NetworkDevicesView({ devices, onWakeOnLan, onToggleTrust }: Netw
                           <div className="text-slate-100">{dev.ip}</div>
                           <div className="text-slate-500">{dev.mac || '—'}</div>
                         </td>
-                        <td className="px-4 py-3">
-                          <CategoryBadge category={dev.category} />
+                        <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                          <select
+                            aria-label={lang === 'de' ? 'Gerätetyp ändern' : 'Change device type'}
+                            value={dev.category}
+                            disabled={savingId === dev.id}
+                            onChange={(e) =>
+                              void handleQuickCategoryChange(dev.id, e.target.value as DeviceCategory)
+                            }
+                            className={`cursor-pointer rounded-lg border px-2 py-1 text-[11px] font-semibold focus:outline-none ${meta.cls}`}
+                          >
+                            {ALL_CATEGORIES.map((c) => (
+                              <option key={c} value={c} className="bg-slate-900 text-slate-100">
+                                {getCategoryMeta(c, lang).label}
+                              </option>
+                            ))}
+                          </select>
                         </td>
                         <td className="px-4 py-3">
                           {dev.mac ? (
@@ -208,11 +386,11 @@ export function NetworkDevicesView({ devices, onWakeOnLan, onToggleTrust }: Netw
                             >
                               {dev.trusted ? (
                                 <>
-                                  <ShieldCheck className="h-3 w-3" /> Trusted
+                                  <ShieldCheck className="h-3 w-3" /> {lang === 'de' ? 'Vertraut' : 'Trusted'}
                                 </>
                               ) : (
                                 <>
-                                  <ShieldAlert className="h-3 w-3" /> New
+                                  <ShieldAlert className="h-3 w-3" /> {lang === 'de' ? 'Neu' : 'New'}
                                 </>
                               )}
                             </button>
@@ -259,38 +437,95 @@ export function NetworkDevicesView({ devices, onWakeOnLan, onToggleTrust }: Netw
           </div>
         </div>
 
-        {/* Device Inspector */}
-        <div className="rounded-2xl border border-slate-800/80 bg-slate-900/60 p-5 xl:col-span-4">
+        {/* Device Inspector + Editor */}
+        <div className="np-card rounded-2xl p-5 xl:col-span-4">
           {selectedDevice ? (
             <div className="space-y-4">
               <div className="flex items-start justify-between gap-2">
-                <div>
-                  <h3 className="text-base font-semibold text-white">
+                <div className="min-w-0">
+                  <h3 className="truncate text-base font-semibold text-white">
                     {selectedDevice.hostname || selectedDevice.ssdpInfo?.friendlyName || selectedDevice.ip}
                   </h3>
-                  <p className="text-xs text-slate-400">{selectedDevice.vendor || 'Unknown Vendor'}</p>
+                  <p className="text-xs text-slate-400">
+                    {selectedDevice.vendor || (lang === 'de' ? 'Unbekannter Hersteller' : 'Unknown Vendor')}
+                  </p>
                 </div>
-                <CategoryBadge category={selectedDevice.category} />
+                <CategoryBadge category={selectedDevice.category} lang={lang} />
+              </div>
+
+              {/* Edit Device Name & Type */}
+              <div className="space-y-2.5 rounded-xl border border-cyan-500/25 bg-slate-950/70 p-3.5 text-xs">
+                <div className="text-[10px] font-semibold tracking-wider text-cyan-300 uppercase">
+                  {lang === 'de' ? 'Gerät bearbeiten (persistent)' : 'Edit Device (persistent)'}
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-slate-400">
+                    {lang === 'de' ? 'Anzeigename' : 'Display Name'}
+                  </label>
+                  <input
+                    type="text"
+                    value={nameDraft}
+                    onChange={(e) => setNameDraft(e.target.value)}
+                    placeholder={selectedDevice.ip}
+                    className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-slate-400">
+                    {lang === 'de' ? 'Gerätetyp / Kategorie' : 'Device Type / Category'}
+                  </label>
+                  <select
+                    value={catDraft}
+                    onChange={(e) => setCatDraft(e.target.value as DeviceCategory)}
+                    className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+                  >
+                    {ALL_CATEGORIES.map((c) => (
+                      <option key={c} value={c}>
+                        {getCategoryMeta(c, lang).label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={savingId === selectedDevice.id}
+                    onClick={() => void handleSaveInspector()}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    <span>{lang === 'de' ? 'Speichern' : 'Save'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingId === selectedDevice.id}
+                    onClick={() => void onUpdateDevice(selectedDevice.id, { reset: true })}
+                    title={lang === 'de' ? 'Manuelle Zuordnung zurücksetzen' : 'Reset manual override'}
+                    className="inline-flex items-center justify-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-300 hover:text-white"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
 
               <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/70 p-3.5 text-xs">
                 <div className="flex justify-between">
-                  <span className="text-slate-400">IPv4 Address</span>
+                  <span className="text-slate-400">IPv4</span>
                   <span className="font-mono text-slate-100">{selectedDevice.ip}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-400">MAC Address</span>
-                  <span className="font-mono text-slate-100">{selectedDevice.mac || 'Unavailable'}</span>
+                  <span className="text-slate-400">MAC</span>
+                  <span className="font-mono text-slate-100">{selectedDevice.mac || '—'}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-400">Latency</span>
+                  <span className="text-slate-400">{lang === 'de' ? 'Latenz' : 'Latency'}</span>
                   <span className="font-mono text-emerald-400">
                     {selectedDevice.latencyMs !== undefined ? `${selectedDevice.latencyMs} ms` : '—'}
                   </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-400">Discovery</span>
-                  <span className="font-mono uppercase text-cyan-300">
+                  <span className="font-mono text-cyan-300 uppercase">
                     {selectedDevice.discoveryMethods.join(', ')}
                   </span>
                 </div>
@@ -301,22 +536,30 @@ export function NetworkDevicesView({ devices, onWakeOnLan, onToggleTrust }: Netw
                   <button
                     type="button"
                     onClick={() => onWakeOnLan(selectedDevice.id)}
-                    className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-cyan-500/15 border border-cyan-500/30 px-3 py-2 text-xs font-semibold text-cyan-300 hover:bg-cyan-500/25"
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-cyan-500/30 bg-cyan-500/15 px-3 py-2 text-xs font-semibold text-cyan-300 hover:bg-cyan-500/25"
                   >
-                    <Power className="h-3.5 w-3.5" /> Send Wake-on-LAN
+                    <Power className="h-3.5 w-3.5" /> Wake-on-LAN
                   </button>
                   <button
                     type="button"
                     onClick={() => onToggleTrust(selectedDevice.id)}
                     className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700"
                   >
-                    {selectedDevice.trusted ? 'Untrust' : 'Trust MAC'}
+                    {selectedDevice.trusted
+                      ? lang === 'de'
+                        ? 'Entziehen'
+                        : 'Untrust'
+                      : lang === 'de'
+                        ? 'Vertrauen'
+                        : 'Trust MAC'}
                   </button>
                 </div>
               )}
 
               <div>
-                <h4 className="mb-2 text-xs font-semibold tracking-wider text-slate-400 uppercase">Open TCP Ports</h4>
+                <h4 className="mb-2 text-xs font-semibold tracking-wider text-slate-400 uppercase">
+                  {lang === 'de' ? 'Offene TCP-Ports' : 'Open TCP Ports'}
+                </h4>
                 <div className="flex flex-wrap gap-1.5">
                   {selectedDevice.openPorts.length ? (
                     selectedDevice.openPorts.map((p) => (
@@ -328,7 +571,7 @@ export function NetworkDevicesView({ devices, onWakeOnLan, onToggleTrust }: Netw
                       </span>
                     ))
                   ) : (
-                    <span className="text-xs text-slate-500">None probed open</span>
+                    <span className="text-xs text-slate-500">—</span>
                   )}
                 </div>
               </div>
@@ -336,7 +579,7 @@ export function NetworkDevicesView({ devices, onWakeOnLan, onToggleTrust }: Netw
               {selectedDevice.mdnsServices.length > 0 && (
                 <div>
                   <h4 className="mb-2 text-xs font-semibold tracking-wider text-slate-400 uppercase">
-                    mDNS / Bonjour Services
+                    mDNS / Bonjour
                   </h4>
                   <div className="flex flex-wrap gap-1.5">
                     {selectedDevice.mdnsServices.map((svc) => (
@@ -353,14 +596,11 @@ export function NetworkDevicesView({ devices, onWakeOnLan, onToggleTrust }: Netw
 
               {selectedDevice.ssdpInfo && (
                 <div>
-                  <h4 className="mb-2 text-xs font-semibold tracking-wider text-slate-400 uppercase">SSDP / UPnP Info</h4>
+                  <h4 className="mb-2 text-xs font-semibold tracking-wider text-slate-400 uppercase">SSDP / UPnP</h4>
                   <div className="space-y-1 rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs text-slate-300">
                     {selectedDevice.ssdpInfo.friendlyName && <p>Name: {selectedDevice.ssdpInfo.friendlyName}</p>}
                     {selectedDevice.ssdpInfo.manufacturer && <p>Manufacturer: {selectedDevice.ssdpInfo.manufacturer}</p>}
                     {selectedDevice.ssdpInfo.modelName && <p>Model: {selectedDevice.ssdpInfo.modelName}</p>}
-                    {selectedDevice.ssdpInfo.server && (
-                      <p className="truncate text-slate-400">Server: {selectedDevice.ssdpInfo.server}</p>
-                    )}
                   </div>
                 </div>
               )}
@@ -368,7 +608,11 @@ export function NetworkDevicesView({ devices, onWakeOnLan, onToggleTrust }: Netw
           ) : (
             <div className="flex h-full min-h-[220px] flex-col items-center justify-center text-center text-sm text-slate-400">
               <Server className="mb-2 h-8 w-8 text-slate-600" />
-              <p>Select any device in the table to inspect MAC vendor, Wake-on-LAN, mDNS records, SSDP metadata, and open ports.</p>
+              <p>
+                {lang === 'de'
+                  ? 'Wähle ein Gerät in der Tabelle aus, um Name, Gerätetyp, Ports und Details zu bearbeiten.'
+                  : 'Select any device in the table to edit its name, type, ports, and metadata.'}
+              </p>
             </div>
           )}
         </div>

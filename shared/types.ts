@@ -8,7 +8,13 @@ export type DeviceCategory =
   | 'media'
   | 'printer'
   | 'iot'
+  | 'system'
   | 'unknown';
+
+export interface DeviceOverride {
+  category?: DeviceCategory;
+  customName?: string;
+}
 
 export type DiscoveryMethod = 'arp' | 'mdns' | 'ssdp' | 'portscan' | 'manual' | 'integration';
 
@@ -336,6 +342,7 @@ export interface DashboardPrefs {
   colorMode?: ColorMode;
   navLayout?: NavLayout;
   tabStyle?: TabStyle;
+  hiddenDeviceCategories?: DeviceCategory[];
   mediaAccounts?: {
     spotifyConnected?: boolean;
     spotifyProvider?: 'spotify' | 'google' | 'apple' | 'facebook';
@@ -657,6 +664,7 @@ export interface IntegrationSettings {
   automationCooldownMin: number;
   scanPorts: number[];
   trustedMacs: string[];
+  deviceOverrides?: Record<string, DeviceOverride>;
   weather: WeatherSettings;
   dashboardPrefs: DashboardPrefs;
   spotify: SpotifySettings;

@@ -1,6 +1,7 @@
 import type {
   ChefkochRecipe,
   DebugLogEntry,
+  DeviceCategory,
   DiscoveredBoschController,
   DiscoveredGoogleCalendar,
   DiscoveredHueBridge,
@@ -76,6 +77,18 @@ export async function toggleDeviceTrust(
 ): Promise<{ ok: boolean; trusted?: boolean; snapshot?: NetworkSnapshot; error?: string }> {
   const res = await fetch(`/api/devices/${encodeURIComponent(id)}/trust`, { method: 'POST' });
   return (await res.json()) as { ok: boolean; trusted?: boolean; snapshot?: NetworkSnapshot; error?: string };
+}
+
+export async function updateDeviceOverrideApi(
+  id: string,
+  payload: { category?: DeviceCategory; customName?: string; reset?: boolean }
+): Promise<{ ok: boolean; snapshot?: NetworkSnapshot; error?: string }> {
+  const res = await fetch(`/api/devices/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return (await res.json()) as { ok: boolean; snapshot?: NetworkSnapshot; error?: string };
 }
 
 export async function runAutomationNow(id: string): Promise<{ ok: boolean; snapshot?: NetworkSnapshot }> {

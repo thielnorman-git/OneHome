@@ -52,6 +52,7 @@ export const DEFAULT_SETTINGS: IntegrationSettings = {
   automationCooldownMin: 15,
   scanPorts: DEFAULT_SCAN_PORTS,
   trustedMacs: [],
+  deviceOverrides: {},
   weather: {
     enabled: true,
     locationName: 'Berlin',
@@ -72,6 +73,7 @@ export const DEFAULT_SETTINGS: IntegrationSettings = {
     colorMode: 'dark',
     navLayout: 'top',
     tabStyle: 'classic',
+    hiddenDeviceCategories: [],
     kioskHiddenRooms: [],
     kioskLayout: [
       { id: 'weather', visible: true, colSpan: 2 },
@@ -253,6 +255,10 @@ export async function loadSettings(): Promise<IntegrationSettings> {
           ? parsed.automationCooldownMin
           : DEFAULT_SETTINGS.automationCooldownMin,
       trustedMacs: parsed.trustedMacs ?? [],
+      deviceOverrides:
+        parsed.deviceOverrides && typeof parsed.deviceOverrides === 'object'
+          ? parsed.deviceOverrides
+          : {},
       customServices: parsed.customServices ?? [],
       calendars: parsed.calendars ?? [],
       automations: parsed.automations?.length ? parsed.automations : DEFAULT_AUTOMATIONS,
