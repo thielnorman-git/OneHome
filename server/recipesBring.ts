@@ -1,7 +1,7 @@
 import type { BringSettings, ChefkochRecipe } from '../shared/types.js';
 import { logEvent } from './logger.js';
 
-const USER_AGENT = 'NetworkPulse-SmartHomeHub/1.0 (+https://localhost)';
+const USER_AGENT = 'OneHome-FamilyHub/2.0 (+https://localhost)';
 
 function extractChefkochId(input: string): string | null {
   const trimmed = input.trim();

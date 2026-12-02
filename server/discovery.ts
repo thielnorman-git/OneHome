@@ -213,7 +213,7 @@ function probeHttpEndpoint(ip: string, port: number, preferHttps: boolean, timeo
         timeout: timeoutMs,
         rejectUnauthorized: false,
         headers: {
-          'User-Agent': 'NetworkPulse/1.0',
+          'User-Agent': 'OneHome/2.0',
           Accept: 'text/html,application/json,*/*',
         },
       },

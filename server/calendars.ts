@@ -338,7 +338,7 @@ interface UntisPeriod {
 async function untisRpc<T>(endpoint: string, method: string, params: Record<string, unknown>, cookie?: string): Promise<{ result?: T; cookie?: string; error?: string }> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    'User-Agent': 'NetworkPulse/1.0',
+    'User-Agent': 'OneHome/2.0',
   };
   if (cookie) headers['Cookie'] = cookie;
 
@@ -409,7 +409,7 @@ async function fetchWebUntisSource(source: CalendarSource): Promise<{ events: Ca
     const auth = await untisRpc<{ sessionId: string; personType: number; personId: number }>(endpoint, 'authenticate', {
       user: source.username,
       password: source.password,
-      client: 'NetworkPulse',
+      client: 'OneHome',
     });
 
     if (auth.error || !auth.result) {
@@ -509,7 +509,7 @@ export async function syncAllCalendars(sources: CalendarSource[]): Promise<{
           const controller = new AbortController();
           const timer = setTimeout(() => controller.abort(), 8000);
           const headers: Record<string, string> = {
-            'User-Agent': 'NetworkPulse/1.0',
+            'User-Agent': 'OneHome/2.0',
             Accept: 'text/calendar, text/plain, */*',
           };
           if (src.username && src.password) {

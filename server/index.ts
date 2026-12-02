@@ -869,7 +869,7 @@ app.get('/api/google/oauth/callback', async (req, res) => {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.send(`<!doctype html><html><body style="background:#020617;color:#e2e8f0;font-family:sans-serif;padding:24px">
       <h3>${payload.ok ? 'Google Calendar Connected' : 'Authorization Failed'}</h3>
-      <p>${payload.ok ? 'You can close this window and return to NetworkPulse.' : String(payload.error || 'Error')}</p>
+      <p>${payload.ok ? 'You can close this window and return to OneHome.' : String(payload.error || 'Error')}</p>
       <script>
         if (window.opener) {
           window.opener.postMessage(${json}, '*');
@@ -2216,8 +2216,8 @@ if (fs.existsSync(path.join(distDir, 'index.html'))) {
 }
 
 const httpServer = app.listen(PORT, () => {
-  console.log(`NetworkPulse API listening on http://localhost:${PORT}`);
-  logEvent('info', 'system', `NetworkPulse API started on port ${PORT}`);
+  console.log(`OneHome API listening on http://localhost:${PORT}`);
+  logEvent('info', 'system', `OneHome API started on port ${PORT}`);
   rescheduleAutoScan();
   syncMotionDetectors(currentSettings.cameras, (ev) => {
     logEvent(

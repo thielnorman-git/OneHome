@@ -72,7 +72,7 @@ function derUtcTime(date: Date): Buffer {
  * restrictions that cause Java/JSSE servers (Bosch SHC) to reject self-signed certs
  * with TLS Alert 42 (bad_certificate).
  */
-export function generateBoschClientCertificate(commonName = 'NetworkPulse'): {
+export function generateBoschClientCertificate(commonName = 'OneHome'): {
   certPem: string;
   keyPem: string;
 } {
@@ -87,10 +87,10 @@ export function generateBoschClientCertificate(commonName = 'NetworkPulse'): {
     derOid([0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b]),
     derNode(0x05, Buffer.alloc(0))
   );
-  // Subject & Issuer: CN=<commonName>, O=NetworkPulse, C=DE
+  // Subject & Issuer: CN=<commonName>, O=OneHome, C=DE
   const name = derSequence(
     derSet(derSequence(derOid([0x55, 0x04, 0x06]), derNode(0x13, Buffer.from('DE', 'ascii')))),
-    derSet(derSequence(derOid([0x55, 0x04, 0x0a]), derNode(0x0c, Buffer.from('NetworkPulse', 'utf8')))),
+    derSet(derSequence(derOid([0x55, 0x04, 0x0a]), derNode(0x0c, Buffer.from('OneHome', 'utf8')))),
     derSet(derSequence(derOid([0x55, 0x04, 0x03]), derNode(0x0c, Buffer.from(commonName, 'utf8'))))
   );
   const now = new Date(Date.now() - 24 * 60 * 60 * 1000); // 1 day back to tolerate clock skew
@@ -353,7 +353,7 @@ export async function attemptBoschPairing(params: {
   const sysPw = params.systemPassword;
   const cleanId = (params.clientId || 'network-pulse').trim().replace(/[^a-zA-Z0-9_-]/g, '_');
   const clientId = cleanId.startsWith('oss_') ? cleanId : `oss_${cleanId}`;
-  const clientName = (params.clientName || 'NetworkPulse').trim();
+  const clientName = (params.clientName || 'OneHome').trim();
 
   if (!ip) {
     return { status: 'error', message: 'Controller IP address is required.' };

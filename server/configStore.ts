@@ -232,7 +232,7 @@ export const DEFAULT_SETTINGS: IntegrationSettings = {
     controllerIp: '',
     systemPassword: '',
     clientId: 'network-pulse',
-    clientName: 'NetworkPulse',
+    clientName: 'OneHome',
     clientCertPem: '',
     clientKeyPem: '',
     paired: false,
