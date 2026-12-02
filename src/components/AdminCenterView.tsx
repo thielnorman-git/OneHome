@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import type {
   AutomationRule,
+  CalendarSource,
   ColorMode,
   DesignPreset,
   DeviceCategory,
@@ -28,6 +29,7 @@ import type {
   NetworkSnapshot,
   ServiceKind,
   TabStyle,
+  TodoList,
 } from '@shared/types';
 import { useI18n } from '../i18n';
 import { NetworkDevicesView } from './NetworkDevicesView';
@@ -35,8 +37,16 @@ import { ServicesDashboardsView } from './ServicesDashboardsView';
 import { AutomationsView } from './AutomationsView';
 import { AdminLogsView } from './AdminLogsView';
 import { SettingsView } from './SettingsView';
+import { FamilyProfilesView } from './FamilyProfilesView';
 
-export type AdminSection = 'dashboard' | 'settings' | 'devices' | 'services' | 'automations' | 'logs';
+export type AdminSection =
+  | 'dashboard'
+  | 'family'
+  | 'settings'
+  | 'devices'
+  | 'services'
+  | 'automations'
+  | 'logs';
 
 interface AdminCenterViewProps {
   isAdmin: boolean;
@@ -45,8 +55,12 @@ interface AdminCenterViewProps {
   onSelectSection: (section: AdminSection) => void;
   onUnlock: (password: string) => Promise<{ ok: boolean; error?: string }>;
   onLock: () => void;
+  profiles: FamilyProfile[];
   activeProfile: FamilyProfile | null;
   adminProfiles: FamilyProfile[];
+  calendarSources: CalendarSource[];
+  todoLists: TodoList[];
+  onProfilesChanged: (profiles: FamilyProfile[]) => void;
   onSwitchToProfile: (profileId: string | '') => void;
   snapshot: NetworkSnapshot;
   settings: IntegrationSettings | null;
@@ -82,8 +96,12 @@ export function AdminCenterView({
   onSelectSection,
   onUnlock,
   onLock,
+  profiles,
   activeProfile,
   adminProfiles,
+  calendarSources,
+  todoLists,
+  onProfilesChanged,
   onSwitchToProfile,
   snapshot,
   settings,
@@ -146,6 +164,17 @@ export function AdminCenterView({
     badge?: number;
     accent: string;
   }> = [
+    {
+      id: 'family',
+      title: lang === 'de' ? 'Familienprofile & Rollen' : 'Family Profiles & Roles',
+      desc:
+        lang === 'de'
+          ? 'Profile anlegen, Rollen & Berechtigungen, 4-stellige PINs, Kalender, Stundenpläne & To-Do-Listen verknüpfen'
+          : 'Manage profiles, roles & permissions, 4-digit PINs, calendars, timetables & to-do lists',
+      icon: Users,
+      badge: profiles.length,
+      accent: 'text-pink-400 bg-pink-500/15 border-pink-500/30',
+    },
     {
       id: 'settings',
       title: lang === 'de' ? 'Einstellungen & Design' : 'Settings & Design',
@@ -345,6 +374,12 @@ export function AdminCenterView({
     badge?: number;
   }> = [
     { id: 'dashboard', label: lang === 'de' ? 'Übersicht' : 'Overview', icon: LayoutGrid },
+    {
+      id: 'family',
+      label: lang === 'de' ? 'Familienprofile' : 'Family Profiles',
+      icon: Users,
+      badge: profiles.length,
+    },
     { id: 'settings', label: lang === 'de' ? 'Einstellungen' : 'Settings', icon: Settings },
     {
       id: 'devices',
@@ -611,6 +646,17 @@ export function AdminCenterView({
             })}
           </div>
         </div>
+      )}
+
+      {section === 'family' && (
+        <FamilyProfilesView
+          profiles={profiles}
+          activeProfile={activeProfile}
+          calendarSources={calendarSources}
+          todoLists={todoLists}
+          onProfilesChanged={onProfilesChanged}
+          onRequestSelectProfile={onSwitchToProfile}
+        />
       )}
 
       {section === 'devices' && (

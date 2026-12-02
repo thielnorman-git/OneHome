@@ -98,7 +98,6 @@ import {
 import { MediaMiniPlayer } from './components/MediaMiniPlayer';
 import { MealsRecipesView } from './components/MealsRecipesView';
 import { ShoppingListView } from './components/ShoppingListView';
-import { FamilyProfilesView } from './components/FamilyProfilesView';
 import { PinPadModal, ProfileSwitcher } from './components/ProfileSwitcher';
 import { AdminCenterView, type AdminSection } from './components/AdminCenterView';
 import { CommandPalette } from './components/CommandPalette';
@@ -118,7 +117,6 @@ const PRIMARY_NAV_ITEMS: Array<{
   { id: 'shopping', labelKey: 'nav.shopping', icon: ShoppingCart },
   { id: 'todos', labelKey: 'nav.todos', icon: CheckSquare },
   { id: 'media', labelKey: 'nav.media', icon: Music },
-  { id: 'family', labelKey: 'nav.family', icon: Users },
   { id: 'services', labelKey: 'nav.services', icon: Globe },
 ];
 
@@ -127,6 +125,7 @@ const ADMIN_SUB_ITEMS: Array<{
   labelKey: TranslationKey;
   icon: typeof Settings;
 }> = [
+  { id: 'family', labelKey: 'nav.family', icon: Users },
   { id: 'settings', labelKey: 'nav.settings', icon: Settings },
   { id: 'devices', labelKey: 'nav.devices', icon: Server },
   { id: 'services', labelKey: 'nav.services', icon: Globe },
@@ -134,7 +133,7 @@ const ADMIN_SUB_ITEMS: Array<{
   { id: 'logs', labelKey: 'nav.logs', icon: Terminal },
 ];
 
-const ADMIN_SUBTAB_IDS = new Set<NavTab>(['devices', 'automations', 'logs', 'settings']);
+const ADMIN_SUBTAB_IDS = new Set<NavTab>(['family', 'devices', 'automations', 'logs', 'settings']);
 
 const EMPTY_HUB: HubData = {
   mealPlan: [],
@@ -1231,13 +1230,15 @@ export default function App() {
                         const Icon = sub.icon;
                         const active = tab === 'admin' && adminSection === sub.id;
                         const badge =
-                          sub.id === 'devices'
-                            ? snapshot?.stats.totalDevices
-                            : sub.id === 'services'
-                              ? snapshot?.services.length
-                              : sub.id === 'automations'
-                                ? snapshot?.automations.filter((r) => r.enabled).length
-                                : undefined;
+                          sub.id === 'family'
+                            ? familyProfiles.length
+                            : sub.id === 'devices'
+                              ? snapshot?.stats.totalDevices
+                              : sub.id === 'services'
+                                ? snapshot?.services.length
+                                : sub.id === 'automations'
+                                  ? snapshot?.automations.filter((r) => r.enabled).length
+                                  : undefined;
                         return (
                           <button
                             key={sub.id}
@@ -1433,16 +1434,6 @@ export default function App() {
                     onSaveHub={handleSaveHub}
                   />
                 )}
-                {tab === 'family' && (
-                  <FamilyProfilesView
-                    profiles={familyProfiles}
-                    activeProfile={activeProfile}
-                    calendarSources={snapshot.calendarSources}
-                    todoLists={hub.todoLists}
-                    onProfilesChanged={handleProfilesChanged}
-                    onRequestSelectProfile={requestSelectProfile}
-                  />
-                )}
                 {tab === 'admin' && (
                   <AdminCenterView
                     isAdmin={isAdmin}
@@ -1451,8 +1442,12 @@ export default function App() {
                     onSelectSection={setAdminSection}
                     onUnlock={handleUnlockAdminDirect}
                     onLock={handleLockAdmin}
+                    profiles={familyProfiles}
                     activeProfile={activeProfile}
                     adminProfiles={familyProfiles.filter((p) => p.permissions.canAccessAdmin)}
+                    calendarSources={snapshot.calendarSources}
+                    todoLists={hub.todoLists}
+                    onProfilesChanged={handleProfilesChanged}
                     onSwitchToProfile={requestSelectProfile}
                     snapshot={snapshot}
                     settings={settings}
