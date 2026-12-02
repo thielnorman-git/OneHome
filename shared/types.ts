@@ -200,6 +200,10 @@ export interface CalendarSource {
   username?: string;
   password?: string;
   className?: string;
+  /** Optional WebUntis element override (1=Class, 2=Teacher, 3=Subject, 4=Room, 5=Student) — required for parent accounts (personType=12) */
+  elementType?: number;
+  /** Optional WebUntis element ID override (e.g. 511) */
+  elementId?: number;
   lastSynced?: string;
   eventCount?: number;
   error?: string;

@@ -71,6 +71,8 @@ export function WebUntisDialog({ source, onSave, onClose }: WebUntisDialogProps)
       school: schoolId,
       username: local.username,
       password: local.password,
+      ...(local.elementType ? { elementType: local.elementType } : {}),
+      ...(local.elementId ? { elementId: local.elementId } : {}),
     });
     setTestResult(res);
     setTesting(false);
@@ -80,7 +82,13 @@ export function WebUntisDialog({ source, onSave, onClose }: WebUntisDialogProps)
     if (!validate()) return;
     const normalizedUrl = normalizeUrl(local.url ?? '');
     const schoolId = deriveSchoolId(normalizedUrl, local.school ?? '');
-    onSave({ ...local, url: normalizedUrl, school: schoolId });
+    onSave({
+      ...local,
+      url: normalizedUrl,
+      school: schoolId,
+      elementType: local.elementType || undefined,
+      elementId: local.elementId || undefined,
+    });
     onClose();
   };
 
@@ -105,7 +113,7 @@ export function WebUntisDialog({ source, onSave, onClose }: WebUntisDialogProps)
         <div className="mb-4">
           <label className="mb-1 flex items-center text-xs font-semibold uppercase tracking-wide text-slate-400">
             Server URL
-            <HelpTip text="The WebUntis host for your school. Example: 'herak.webuntis.com' or 'https://herak.webuntis.com'. Do NOT include /WebUntis/ — NetworkPulse adds it automatically." />
+            <HelpTip text="The WebUntis host for your school. Example: 'herak.webuntis.com' or 'https://herak.webuntis.com'. Do NOT include /WebUntis/ — OneHome adds it automatically." />
           </label>
           <input
             type="text"
@@ -125,7 +133,7 @@ export function WebUntisDialog({ source, onSave, onClose }: WebUntisDialogProps)
         <div className="mb-4">
           <label className="mb-1 flex items-center text-xs font-semibold uppercase tracking-wide text-slate-400">
             School Identifier
-            <HelpTip text="The short internal WebUntis school name — NOT the full domain. It is usually visible in the WebUntis login URL or app. If left blank, NetworkPulse derives it from the server URL hostname." />
+            <HelpTip text="The short internal WebUntis school name — NOT the full domain. It is usually visible in the WebUntis login URL or app. If left blank, OneHome derives it from the server URL hostname." />
           </label>
           <input
             type="text"
@@ -156,7 +164,7 @@ export function WebUntisDialog({ source, onSave, onClose }: WebUntisDialogProps)
               <p className="mt-1.5">You can find the school identifier in your WebUntis login page URL:<br />
                 <code className="text-cyan-300">https://herak.webuntis.com/WebUntis/?school=<strong>lasker-schule</strong></code>
               </p>
-              <p className="mt-1.5 text-slate-400">If your school is on its own subdomain (e.g. <code>lasker-schule.webuntis.com</code>), leave this field blank — NetworkPulse will derive <code className="text-cyan-300">lasker-schule</code> automatically.</p>
+              <p className="mt-1.5 text-slate-400">If your school is on its own subdomain (e.g. <code>lasker-schule.webuntis.com</code>), leave this field blank — OneHome will derive <code className="text-cyan-300">lasker-schule</code> automatically.</p>
             </div>
           )}
         </div>
@@ -184,6 +192,47 @@ export function WebUntisDialog({ source, onSave, onClose }: WebUntisDialogProps)
               className={`w-full rounded-lg border bg-slate-800 px-3 py-2 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500 ${errors.password ? 'border-rose-500' : 'border-slate-700'}`}
             />
             {errors.password && <p className="mt-1 text-xs text-rose-400">{errors.password}</p>}
+          </div>
+        </div>
+
+        {/* Optional Element Type & Element ID (for Parent/Guardian accounts or direct class timetables) */}
+        <div className="mb-4 grid grid-cols-2 gap-3">
+          <div>
+            <label className="mb-1 flex items-center text-xs font-semibold uppercase tracking-wide text-slate-400">
+              Element Type (optional)
+              <HelpTip text="Required for Parent/Guardian accounts (personType 12) or when selecting a specific class directly: 1 = Class (Klasse), 5 = Student (Schüler), 2 = Teacher, 4 = Room." />
+            </label>
+            <select
+              value={local.elementType ?? ''}
+              onChange={(e) => {
+                const v = e.target.value ? Number(e.target.value) : undefined;
+                setLocal({ ...local, elementType: v });
+              }}
+              className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+            >
+              <option value="">Auto (Account default)</option>
+              <option value="1">1 — Klasse (Class)</option>
+              <option value="5">5 — Schüler (Student)</option>
+              <option value="2">2 — Lehrer (Teacher)</option>
+              <option value="4">4 — Raum (Room)</option>
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-400">
+              Element ID (optional)
+            </label>
+            <input
+              type="number"
+              min={1}
+              value={local.elementId ?? ''}
+              onChange={(e) => {
+                const raw = e.target.value.trim();
+                const parsed = raw ? Number(raw) : undefined;
+                setLocal({ ...local, elementId: parsed && parsed > 0 ? parsed : undefined });
+              }}
+              placeholder="z. B. 511"
+              className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 font-mono text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+            />
           </div>
         </div>
 

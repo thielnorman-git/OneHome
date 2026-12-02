@@ -406,7 +406,12 @@ async function fetchWebUntisSource(source: CalendarSource): Promise<{ events: Ca
       return { events: [], error: 'WebUntis username and password are required for live timetable sync.' };
     }
 
-    const auth = await untisRpc<{ sessionId: string; personType: number; personId: number }>(endpoint, 'authenticate', {
+    const auth = await untisRpc<{
+      sessionId: string;
+      personType: number;
+      personId: number;
+      klasseId?: number;
+    }>(endpoint, 'authenticate', {
       user: source.username,
       password: source.password,
       client: 'OneHome',
@@ -417,6 +422,79 @@ async function fetchWebUntisSource(source: CalendarSource): Promise<{ events: Ca
     }
     cookie = auth.cookie || `JSESSIONID=${auth.result.sessionId}`;
 
+    // Determine timetable element (explicit override -> valid auth personType 1..5 -> parent/klasseId fallback)
+    const validElementType = (t?: number): t is number =>
+      typeof t === 'number' && Number.isInteger(t) && t >= 1 && t <= 5;
+
+    let targetType: number | undefined;
+    let targetId: number | undefined;
+
+    if (validElementType(source.elementType) && typeof source.elementId === 'number' && source.elementId > 0) {
+      targetType = source.elementType;
+      targetId = source.elementId;
+    } else if (validElementType(auth.result.personType) && auth.result.personId > 0) {
+      targetType = auth.result.personType;
+      targetId = auth.result.personId;
+    } else if (typeof auth.result.klasseId === 'number' && auth.result.klasseId > 0) {
+      targetType = 1;
+      targetId = auth.result.klasseId;
+    } else {
+      // Parent / legal guardian accounts (personType 12) can query their linked children via WebUntis mobile/pageconfig API
+      try {
+        const cfgRes = await fetch(`${base}/WebUntis/api/rest/view/v1/mobile/data`, {
+          headers: {
+            Cookie: cookie,
+            Accept: 'application/json',
+            'User-Agent': 'OneHome/2.0',
+          },
+        });
+        if (cfgRes.ok) {
+          const cfgJson = (await cfgRes.json()) as {
+            userData?: {
+              elemType?: string;
+              elemId?: number;
+              children?: Array<{ id?: number; klasseId?: number }>;
+            };
+          };
+          const firstChild = cfgJson.userData?.children?.[0];
+          if (firstChild?.id && firstChild.id > 0) {
+            targetType = 5;
+            targetId = firstChild.id;
+          } else if (firstChild?.klasseId && firstChild.klasseId > 0) {
+            targetType = 1;
+            targetId = firstChild.klasseId;
+          }
+        }
+      } catch {
+        // ignore optional mobile endpoint probe
+      }
+
+      if (!targetType && source.className?.trim()) {
+        const kl = await untisRpc<Array<{ id: number; name: string; longname?: string }>>(
+          endpoint,
+          'getKlassen',
+          {},
+          cookie
+        );
+        const wanted = source.className.trim().toLowerCase();
+        const found = (kl.result ?? []).find(
+          (k) => k.name.toLowerCase() === wanted || (k.longname ?? '').toLowerCase() === wanted
+        );
+        if (found) {
+          targetType = 1;
+          targetId = found.id;
+        }
+      }
+    }
+
+    if (!targetType || !targetId) {
+      await untisRpc(endpoint, 'logout', {}, cookie).catch(() => {});
+      return {
+        events: [],
+        error: `WebUntis account returned personType ${auth.result.personType} (e.g. parent/guardian account). Please set Element Type (e.g. 1 = Class or 5 = Student) and Element ID (e.g. 511) in the WebUntis dialog.`,
+      };
+    }
+
     const startDate = new Date();
     const endDate = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
 
@@ -426,8 +504,8 @@ async function fetchWebUntisSource(source: CalendarSource): Promise<{ events: Ca
       {
         options: {
           element: {
-            id: auth.result.personId,
-            type: auth.result.personType,
+            id: targetId,
+            type: targetType,
           },
           startDate: formatUntisDate(startDate),
           endDate: formatUntisDate(endDate),
