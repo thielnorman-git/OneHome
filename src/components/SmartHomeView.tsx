@@ -23,11 +23,13 @@ import {
   Sun,
   Thermometer,
   ToggleLeft,
+  Video,
   WifiOff,
   Wrench,
   Zap,
 } from 'lucide-react';
 import type {
+  FamilyProfile,
   HueScene,
   SmartHomeActionRequest,
   SmartHomeDomain,
@@ -37,11 +39,13 @@ import type {
 import { Sparkline } from './Sparkline';
 import { HuePairingWidget } from './HuePairingWidget';
 import { ThermostatDial } from './ThermostatDial';
+import { CamerasView } from './CamerasView';
 import { useI18n } from '../i18n';
 
 export type SmartHomeDrillView =
   | { kind: 'overview' }
   | { kind: 'scenes' }
+  | { kind: 'cameras' }
   | { kind: 'system'; source: string }
   | { kind: 'room'; room: string }
   | { kind: 'maintenance' }
@@ -52,6 +56,10 @@ interface SmartHomeViewProps {
   hueScenes?: HueScene[];
   history: TelemetryPoint[];
   initialDrill?: SmartHomeDrillView | null;
+  isAdmin?: boolean;
+  activeProfile?: FamilyProfile | null;
+  accessibleCamerasCount?: number;
+  onOpenCameraAdminSettings?: () => void;
   onAction: (id: string, action: SmartHomeActionRequest) => void;
   onRoomLights: (room: string, state: 'on' | 'off', brightness?: number) => void;
   onActivateScene?: (sceneId: string, groupId?: string) => void;
@@ -119,6 +127,10 @@ export function SmartHomeView({
   hueScenes = [],
   history,
   initialDrill,
+  isAdmin = false,
+  activeProfile = null,
+  accessibleCamerasCount = 0,
+  onOpenCameraAdminSettings,
   onAction,
   onRoomLights,
   onActivateScene,
@@ -826,14 +838,16 @@ export function SmartHomeView({
     });
   }, [entities, drill, onlyControllable, selectedSource, selectedDomain, search]);
 
-  const activeTopTab: 'rooms' | 'scenes' | 'devices' | 'maintenance' =
+  const activeTopTab: 'rooms' | 'scenes' | 'cameras' | 'devices' | 'maintenance' =
     drill.kind === 'scenes'
       ? 'scenes'
-      : drill.kind === 'maintenance'
-        ? 'maintenance'
-        : drill.kind === 'all' || drill.kind === 'system'
-          ? 'devices'
-          : 'rooms';
+      : drill.kind === 'cameras'
+        ? 'cameras'
+        : drill.kind === 'maintenance'
+          ? 'maintenance'
+          : drill.kind === 'all' || drill.kind === 'system'
+            ? 'devices'
+            : 'rooms';
 
   return (
     <div className="space-y-5">
@@ -876,6 +890,26 @@ export function SmartHomeView({
                 <span>{lang === 'de' ? 'Szenen' : 'Scenes'}</span>
                 <span className="rounded bg-slate-900/80 px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
                   {hueScenes.length}
+                </span>
+              </button>
+            )}
+
+            {accessibleCamerasCount > 0 && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTopTab === 'cameras'}
+                onClick={() => setDrill({ kind: 'cameras' })}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+                  activeTopTab === 'cameras'
+                    ? 'border-sky-500/50 bg-sky-500/15 text-sky-200'
+                    : 'border-transparent text-slate-400 hover:bg-slate-900/70 hover:text-white'
+                }`}
+              >
+                <Video className="h-3.5 w-3.5" />
+                <span>{lang === 'de' ? 'Kameras' : 'Cameras'}</span>
+                <span className="rounded bg-slate-900/80 px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
+                  {accessibleCamerasCount}
                 </span>
               </button>
             )}
@@ -1332,6 +1366,15 @@ export function SmartHomeView({
             </div>
           )}
         </div>
+      )}
+
+      {/* ── VIEW 3b: CAMERAS (Only shown when cameras are authorized for active user/admin) */}
+      {drill.kind === 'cameras' && (
+        <CamerasView
+          isAdmin={isAdmin}
+          activeProfile={activeProfile}
+          onOpenAdminSettings={onOpenCameraAdminSettings}
+        />
       )}
 
       {/* ── VIEW 4: ALL DEVICES / SYSTEM FILTER VIEW ──────────────────────────── */}

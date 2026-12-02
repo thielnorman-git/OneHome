@@ -64,6 +64,18 @@ import {
   handleLanProxyUpgrade,
 } from './lanProxy.js';
 import {
+  canAccessCamera,
+  captureCameraSnapshot,
+  getCameraRecordingState,
+  listCameraRecordings,
+  resolveFfmpegBinary,
+  resolveRecordingFilePath,
+  startCameraRecording,
+  stopCameraRecording,
+  streamCameraMjpeg,
+  testCameraConnection,
+} from './cameras.js';
+import {
   activateHueScene,
   executeSmartHomeAction,
   fetchHomeAssistantEntities,
@@ -1741,6 +1753,15 @@ app.put('/api/settings', async (req, res) => {
             : currentSettings.transitSocial?.bvgApi,
         }
       : currentSettings.transitSocial,
+    cameras: body.cameras
+      ? {
+          ...(currentSettings.cameras ?? { enabled: true, ffmpegPath: '', cameras: [] }),
+          ...body.cameras,
+          cameras: Array.isArray(body.cameras.cameras)
+            ? body.cameras.cameras
+            : currentSettings.cameras?.cameras ?? [],
+        }
+      : currentSettings.cameras,
     automations: body.automations ?? currentSettings.automations,
     trustedMacs: body.trustedMacs ?? currentSettings.trustedMacs,
     deviceOverrides: body.deviceOverrides ?? currentSettings.deviceOverrides ?? {},
@@ -1816,6 +1837,169 @@ app.post('/api/transit/test-filter', (req, res) => {
     };
   const result = evaluateTransitPost(String(text ?? ''), cfg);
   res.json({ ok: true, result });
+});
+
+// ── Admin-Controlled RTSP Cameras (Live MJPEG, Snapshot & Lossless Recording) ─
+function extractCameraAuthCtx(req: express.Request): { isAdmin: boolean; profileId?: string } {
+  const isAdmin = req.query.admin === '1' || req.headers['x-onehome-admin'] === '1';
+  const rawProfile =
+    typeof req.query.profileId === 'string'
+      ? req.query.profileId
+      : typeof req.headers['x-onehome-profile'] === 'string'
+        ? req.headers['x-onehome-profile']
+        : currentSettings.dashboardPrefs?.activeProfileId;
+  return { isAdmin, profileId: rawProfile?.trim() || undefined };
+}
+
+app.get('/api/cameras', async (req, res) => {
+  const ctx = extractCameraAuthCtx(req);
+  const camSettings = currentSettings.cameras;
+  const ffmpegBin = resolveFfmpegBinary(camSettings?.ffmpegPath);
+  const allCams = camSettings?.cameras ?? [];
+  const accessible = allCams.filter((c) => canAccessCamera(camSettings, c, ctx));
+
+  const runtimeList = await Promise.all(
+    accessible.map(async (c) => {
+      const recState = getCameraRecordingState(c.id);
+      const recs = await listCameraRecordings(c.id);
+      return {
+        config: ctx.isAdmin
+          ? c
+          : {
+              ...c,
+              // Hide raw unauthenticated RTSP URLs from non-admin clients
+              mainStreamUrl: '',
+              subStreamUrl: '',
+            },
+        recording: recState.recording,
+        recordingStartedAt: recState.startedAt,
+        recordingsCount: recs.length,
+      };
+    })
+  );
+
+  res.json({
+    ok: true,
+    enabled: Boolean(camSettings?.enabled),
+    ffmpegAvailable: Boolean(ffmpegBin),
+    ffmpegPath: ctx.isAdmin ? ffmpegBin ?? '' : '',
+    cameras: runtimeList,
+  });
+});
+
+app.get('/api/cameras/:id/stream', (req, res) => {
+  const ctx = extractCameraAuthCtx(req);
+  const camSettings = currentSettings.cameras;
+  const camera = (camSettings?.cameras ?? []).find((c) => c.id === req.params.id);
+  if (!camera || !canAccessCamera(camSettings, camera, ctx)) {
+    res.status(403).json({ ok: false, error: 'Zugriff auf diese Kamera ist nicht freigegeben.' });
+    return;
+  }
+  const quality = req.query.quality === 'main' ? 'main' : req.query.quality === 'sub' ? 'sub' : camera.defaultQuality;
+  streamCameraMjpeg(camera, quality, req, res, camSettings?.ffmpegPath);
+});
+
+app.get('/api/cameras/:id/snapshot', async (req, res) => {
+  const ctx = extractCameraAuthCtx(req);
+  const camSettings = currentSettings.cameras;
+  const camera = (camSettings?.cameras ?? []).find((c) => c.id === req.params.id);
+  if (!camera || !canAccessCamera(camSettings, camera, ctx)) {
+    res.status(403).json({ ok: false, error: 'Zugriff auf diese Kamera ist nicht freigegeben.' });
+    return;
+  }
+  const quality = req.query.quality === 'main' ? 'main' : req.query.quality === 'sub' ? 'sub' : camera.defaultQuality;
+  const result = await captureCameraSnapshot(camera, quality, camSettings?.ffmpegPath);
+  if (!result.ok) {
+    res.status(502).json({ ok: false, error: result.error });
+    return;
+  }
+  res.setHeader('Content-Type', 'image/jpeg');
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.query.download === '1') {
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    res.setHeader('Content-Disposition', `attachment; filename="${camera.id}-${stamp}.jpg"`);
+  }
+  res.send(result.jpeg);
+});
+
+app.post('/api/cameras/:id/recording/start', async (req, res) => {
+  const ctx = extractCameraAuthCtx(req);
+  const camSettings = currentSettings.cameras;
+  const camera = (camSettings?.cameras ?? []).find((c) => c.id === req.params.id);
+  if (!camera || !ctx.isAdmin || !camSettings?.enabled || !camera.enabled || !camera.allowRecording) {
+    res.status(403).json({ ok: false, error: 'Aufnahme ist nur im Admin-Modus für freigegebene Kameras erlaubt.' });
+    return;
+  }
+  const result = await startCameraRecording(camera, camSettings.ffmpegPath);
+  if (!result.ok) {
+    res.status(500).json(result);
+    return;
+  }
+  logEvent('info', 'cameras', `Started lossless segment recording for "${camera.name}"`);
+  res.json(result);
+});
+
+app.post('/api/cameras/:id/recording/stop', (req, res) => {
+  const ctx = extractCameraAuthCtx(req);
+  if (!ctx.isAdmin) {
+    res.status(403).json({ ok: false, error: 'Nur im Admin-Modus erlaubt.' });
+    return;
+  }
+  const result = stopCameraRecording(req.params.id);
+  logEvent('info', 'cameras', `Stopped recording for camera ${req.params.id}`);
+  res.json(result);
+});
+
+app.get('/api/cameras/:id/recordings', async (req, res) => {
+  const ctx = extractCameraAuthCtx(req);
+  const camSettings = currentSettings.cameras;
+  const camera = (camSettings?.cameras ?? []).find((c) => c.id === req.params.id);
+  if (!camera || !canAccessCamera(camSettings, camera, ctx)) {
+    res.status(403).json({ ok: false, error: 'Zugriff verweigert.' });
+    return;
+  }
+  const recordings = await listCameraRecordings(camera.id);
+  res.json({ ok: true, recordings });
+});
+
+app.get('/api/cameras/:id/recordings/:file', (req, res) => {
+  const ctx = extractCameraAuthCtx(req);
+  const camSettings = currentSettings.cameras;
+  const camera = (camSettings?.cameras ?? []).find((c) => c.id === req.params.id);
+  if (!camera || !canAccessCamera(camSettings, camera, ctx)) {
+    res.status(403).json({ ok: false, error: 'Zugriff verweigert.' });
+    return;
+  }
+  const fullPath = resolveRecordingFilePath(camera.id, req.params.file);
+  if (!fullPath || !fs.existsSync(fullPath)) {
+    res.status(404).json({ ok: false, error: 'Aufnahme nicht gefunden.' });
+    return;
+  }
+  res.sendFile(fullPath);
+});
+
+app.delete('/api/cameras/:id/recordings/:file', async (req, res) => {
+  const ctx = extractCameraAuthCtx(req);
+  if (!ctx.isAdmin) {
+    res.status(403).json({ ok: false, error: 'Nur im Admin-Modus erlaubt.' });
+    return;
+  }
+  const fullPath = resolveRecordingFilePath(req.params.id, req.params.file);
+  if (!fullPath || !fs.existsSync(fullPath)) {
+    res.status(404).json({ ok: false, error: 'Aufnahme nicht gefunden.' });
+    return;
+  }
+  await fs.promises.unlink(fullPath);
+  res.json({ ok: true });
+});
+
+app.post('/api/cameras/test', async (req, res) => {
+  const { url, ffmpegPath } = (req.body ?? {}) as { url?: string; ffmpegPath?: string };
+  const result = await testCameraConnection(
+    String(url ?? ''),
+    ffmpegPath ?? currentSettings.cameras?.ffmpegPath
+  );
+  res.json(result);
 });
 
 // ── Safe Same-Window LAN Reverse Proxy (bypasses X-Frame-Options, gzip, WS & LAN self-signed certs) ─

@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  ArrowDown, ArrowUp, CheckCircle2, Download, LayoutPanelLeft, LayoutPanelTop,
+  AlertTriangle, ArrowDown, ArrowUp, CheckCircle2, Download, LayoutPanelLeft, LayoutPanelTop,
   Monitor, Moon, Network, Palette, Plus, Save, Search,
-  Settings2, Sun, TrainFront, Trash2, Upload, XCircle,
+  Settings2, Shield, Sun, TrainFront, Trash2, Upload, Video, XCircle,
 } from 'lucide-react';
 import type {
   CalendarSource,
+  CameraAccessMode,
+  CameraConfig,
+  CameraStreamQuality,
   ColorMode,
   DesignPreset,
+  FamilyProfile,
   IntegrationSettings,
   KioskModuleConfig,
   MediaBackgroundMode,
@@ -22,6 +26,7 @@ import {
   searchBvgStopsApi,
   searchTransitCatalogApi,
   searchWeatherLocationsApi,
+  testCameraConnectionApi,
   testIntegrationConnection,
   testTransitFilterApi,
   updateAdminPasswordApi,
@@ -42,6 +47,7 @@ import {
 
 interface SettingsViewProps {
   smartHomeRooms?: Array<{ room: string; count: number }>;
+  profiles?: FamilyProfile[];
   onSaveSettings: (next: IntegrationSettings) => Promise<void>;
   onUpdateAppearance?: (patch: {
     designPreset?: DesignPreset;
@@ -63,7 +69,12 @@ const HOMELAB_PRESETS: Array<{ name: string; url: string; kind: ServiceKind }> =
   { name: 'Jellyfin', url: 'http://192.168.178.30:8096', kind: 'media' },
 ];
 
-export function SettingsView({ smartHomeRooms = [], onSaveSettings, onUpdateAppearance }: SettingsViewProps) {
+export function SettingsView({
+  smartHomeRooms = [],
+  profiles = [],
+  onSaveSettings,
+  onUpdateAppearance,
+}: SettingsViewProps) {
   const { lang } = useI18n();
   const [form, setForm] = useState<IntegrationSettings | null>(null);
   const [saving, setSaving] = useState(false);
@@ -2192,6 +2203,336 @@ export function SettingsView({ smartHomeRooms = [], onSaveSettings, onUpdateAppe
           <p className="text-xs text-slate-500">No pinned services yet. Click a preset above or add manually.</p>
         )}
       </section>
+
+      {/* ── 5b. RTSP Cameras & Access Control ──────────────────────────────── */}
+      {(() => {
+        const camSettings = form.cameras ?? {
+          enabled: true,
+          ffmpegPath: '',
+          cameras: [],
+        };
+        const patchCamSettings = (patch: Partial<typeof camSettings>) =>
+          setForm({ ...form, cameras: { ...camSettings, ...patch } });
+        const updateCam = (id: string, patch: Partial<CameraConfig>) =>
+          patchCamSettings({
+            cameras: camSettings.cameras.map((c) => (c.id === id ? { ...c, ...patch } : c)),
+          });
+        const addCam = () => {
+          const created: CameraConfig = {
+            id: `cam-${Date.now().toString(36)}`,
+            name: lang === 'de' ? `Kamera ${camSettings.cameras.length + 1}` : `Camera ${camSettings.cameras.length + 1}`,
+            room: '',
+            enabled: true,
+            mainStreamUrl: 'rtsp://192.168.178.22:8554/main',
+            subStreamUrl: 'rtsp://192.168.178.22:8554/sub',
+            defaultQuality: 'sub',
+            accessMode: 'admin_only',
+            allowedProfileIds: [],
+            showOnOverview: false,
+            showInKiosk: false,
+            allowRecording: true,
+            segmentSeconds: 600,
+          };
+          patchCamSettings({ cameras: [...camSettings.cameras, created] });
+        };
+
+        return (
+          <section className="np-card space-y-4 rounded-2xl p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-cyan-500/15 text-cyan-400">
+                  <Video className="h-4 w-4" />
+                </div>
+                <div>
+                  <h2 className="text-base font-semibold text-white">
+                    {lang === 'de'
+                      ? 'Kameras & RTSP-Webcams (Zugriffssteuerung)'
+                      : 'Cameras & RTSP Webcams (Access Control)'}
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    {lang === 'de'
+                      ? 'Steuere zentral im Admin-Bereich, wer auf welche lokale RTSP-Kamera (Sub-/Hauptstream, Schnappschuss & verlustfreie Aufnahme) zugreifen darf.'
+                      : 'Centrally control who can view or record local RTSP cameras (sub/main stream, snapshots & lossless recording).'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3">
+                <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={camSettings.enabled}
+                    onChange={(e) => patchCamSettings({ enabled: e.target.checked })}
+                    className="h-4 w-4 accent-cyan-500"
+                  />
+                  <span>{lang === 'de' ? 'Kameras aktiv' : 'Cameras enabled'}</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={addCam}
+                  className="inline-flex items-center gap-1 rounded-xl bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>{lang === 'de' ? 'Kamera hinzufügen' : 'Add Camera'}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-start gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-[11px] text-amber-200">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+              <span>
+                {lang === 'de'
+                  ? 'Sicherheitshinweis: Lokale RTSP-Streams ohne Passwort sind im Heimnetz unverschlüsselt. OneHome verbirgt die RTSP-URLs vor normalen Profilen und prüft den eingestellten Zugriffsmodus serverseitig.'
+                  : 'Security notice: Unauthenticated LAN RTSP streams are unencrypted. OneHome hides raw RTSP URLs from non-admin profiles and enforces access server-side.'}
+              </span>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-slate-400">
+                {lang === 'de'
+                  ? 'Optionaler ffmpeg-Pfad (leer lassen für automatische Erkennung)'
+                  : 'Optional ffmpeg binary path (leave empty for auto-detect)'}
+              </label>
+              <input
+                type="text"
+                value={camSettings.ffmpegPath ?? ''}
+                onChange={(e) => patchCamSettings({ ffmpegPath: e.target.value })}
+                placeholder="C:\ffmpeg\bin\ffmpeg.exe"
+                className="w-full max-w-md rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-200"
+              />
+            </div>
+
+            <div className="space-y-4">
+              {camSettings.cameras.map((cam) => {
+                const testKey = `cam-${cam.id}`;
+                const tRes = testResults[testKey];
+                return (
+                  <div
+                    key={cam.id}
+                    className="space-y-3 rounded-2xl border border-slate-800 bg-slate-950/60 p-4"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-white">
+                          <input
+                            type="checkbox"
+                            checked={cam.enabled}
+                            onChange={(e) => updateCam(cam.id, { enabled: e.target.checked })}
+                            className="h-4 w-4 accent-cyan-500"
+                          />
+                          <span>{lang === 'de' ? 'Aktiv' : 'Enabled'}</span>
+                        </label>
+                        <input
+                          type="text"
+                          value={cam.name}
+                          onChange={(e) => updateCam(cam.id, { name: e.target.value })}
+                          placeholder="Name"
+                          className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white"
+                        />
+                        <input
+                          type="text"
+                          value={cam.room ?? ''}
+                          onChange={(e) => updateCam(cam.id, { room: e.target.value })}
+                          placeholder={lang === 'de' ? 'Raum / Ort' : 'Room / Location'}
+                          className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs text-slate-200"
+                        />
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const res = await testCameraConnectionApi(
+                              cam.subStreamUrl || cam.mainStreamUrl,
+                              camSettings.ffmpegPath
+                            );
+                            setTestResults((p) => ({
+                              ...p,
+                              [testKey]: { ok: res.ok, message: res.message },
+                            }));
+                          }}
+                          className="rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25"
+                        >
+                          {lang === 'de' ? 'Verbindung testen' : 'Test Connection'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            patchCamSettings({
+                              cameras: camSettings.cameras.filter((c) => c.id !== cam.id),
+                            })
+                          }
+                          className="rounded-lg p-1.5 text-slate-500 hover:bg-rose-500/10 hover:text-rose-400"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-[10px] font-semibold text-slate-400 uppercase">
+                          {lang === 'de' ? 'Hauptstream (1080p / Aufnahme)' : 'Main Stream (1080p / Recording)'}
+                        </label>
+                        <input
+                          type="text"
+                          value={cam.mainStreamUrl}
+                          onChange={(e) => updateCam(cam.id, { mainStreamUrl: e.target.value })}
+                          placeholder="rtsp://192.168.178.22:8554/main"
+                          className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[10px] font-semibold text-slate-400 uppercase">
+                          {lang === 'de' ? 'Substream (640×360 / Vorschau)' : 'Substream (640×360 / Preview)'}
+                        </label>
+                        <input
+                          type="text"
+                          value={cam.subStreamUrl ?? ''}
+                          onChange={(e) => updateCam(cam.id, { subStreamUrl: e.target.value })}
+                          placeholder="rtsp://192.168.178.22:8554/sub"
+                          className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-white"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Access Control & Options */}
+                    <div className="grid grid-cols-1 gap-3 border-t border-slate-800/70 pt-3 md:grid-cols-3">
+                      <div>
+                        <label className="mb-1 flex items-center gap-1 text-[10px] font-semibold text-amber-300 uppercase">
+                          <Shield className="h-3 w-3" />
+                          <span>{lang === 'de' ? 'Zugriffssteuerung' : 'Access Control'}</span>
+                        </label>
+                        <select
+                          value={cam.accessMode}
+                          onChange={(e) =>
+                            updateCam(cam.id, { accessMode: e.target.value as CameraAccessMode })
+                          }
+                          className="w-full rounded-lg border border-amber-500/40 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-amber-100"
+                        >
+                          <option value="admin_only">
+                            {lang === 'de' ? 'Nur Admin (gesperrt für Familie)' : 'Admin only'}
+                          </option>
+                          <option value="selected_profiles">
+                            {lang === 'de' ? 'Nur ausgewählte Familienprofile' : 'Selected profiles only'}
+                          </option>
+                          <option value="all_family">
+                            {lang === 'de' ? 'Alle Familienmitglieder' : 'All family members'}
+                          </option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="mb-1 block text-[10px] font-semibold text-slate-400 uppercase">
+                          {lang === 'de' ? 'Standard-Stream' : 'Default Stream'}
+                        </label>
+                        <select
+                          value={cam.defaultQuality}
+                          onChange={(e) =>
+                            updateCam(cam.id, { defaultQuality: e.target.value as CameraStreamQuality })
+                          }
+                          className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-200"
+                        >
+                          <option value="sub">Substream (640×360, sparsam)</option>
+                          <option value="main">Hauptstream (1920×1080 HD)</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="mb-1 block text-[10px] font-semibold text-slate-400 uppercase">
+                          {lang === 'de' ? 'Aufnahme-Segment (Sek.)' : 'Recording Segment (sec)'}
+                        </label>
+                        <input
+                          type="number"
+                          min={30}
+                          max={3600}
+                          value={cam.segmentSeconds ?? 600}
+                          onChange={(e) =>
+                            updateCam(cam.id, {
+                              segmentSeconds: Math.max(30, Number(e.target.value) || 600),
+                            })
+                          }
+                          className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-white"
+                        />
+                      </div>
+                    </div>
+
+                    {cam.accessMode === 'selected_profiles' && (
+                      <div className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-900/60 p-2.5">
+                        <div className="text-[10px] font-semibold text-slate-400 uppercase">
+                          {lang === 'de' ? 'Freigegebene Profile:' : 'Allowed Profiles:'}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {profiles.map((p) => {
+                            const allowed = cam.allowedProfileIds.includes(p.id);
+                            return (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() => {
+                                  const next = allowed
+                                    ? cam.allowedProfileIds.filter((id) => id !== p.id)
+                                    : [...cam.allowedProfileIds, p.id];
+                                  updateCam(cam.id, { allowedProfileIds: next });
+                                }}
+                                className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                                  allowed
+                                    ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                                    : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
+                                }`}
+                              >
+                                {p.displayName || p.name} {allowed ? '✓' : ''}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap gap-4 pt-1 text-xs text-slate-300">
+                      <label className="inline-flex cursor-pointer items-center gap-1.5">
+                        <input
+                          type="checkbox"
+                          checked={cam.showOnOverview}
+                          onChange={(e) => updateCam(cam.id, { showOnOverview: e.target.checked })}
+                          className="accent-cyan-500"
+                        />
+                        <span>{lang === 'de' ? 'Auf Übersicht anzeigen' : 'Show on Overview'}</span>
+                      </label>
+                      <label className="inline-flex cursor-pointer items-center gap-1.5">
+                        <input
+                          type="checkbox"
+                          checked={cam.allowRecording}
+                          onChange={(e) => updateCam(cam.id, { allowRecording: e.target.checked })}
+                          className="accent-rose-500"
+                        />
+                        <span>{lang === 'de' ? 'Aufzeichnen im Admin erlauben (-c copy)' : 'Allow Admin Recording (-c copy)'}</span>
+                      </label>
+                    </div>
+
+                    {tRes && (
+                      <div
+                        className={`flex items-center gap-1.5 text-xs ${
+                          tRes.ok ? 'text-emerald-300' : 'text-rose-300'
+                        }`}
+                      >
+                        {tRes.ok ? <CheckCircle2 className="h-3.5 w-3.5" /> : <XCircle className="h-3.5 w-3.5" />}
+                        <span>{tRes.message}</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {camSettings.cameras.length === 0 && (
+                <p className="text-xs text-slate-500">
+                  {lang === 'de' ? 'Noch keine Kameras konfiguriert.' : 'No cameras configured yet.'}
+                </p>
+              )}
+            </div>
+          </section>
+        );
+      })()}
 
       {/* ── Save bar ─────────────────────────────────────────────────────────── */}
       <div className="flex items-center justify-end gap-3 pb-6">

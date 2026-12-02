@@ -16,6 +16,7 @@ import {
   Terminal,
   Unlock,
   Users,
+  Video,
 } from 'lucide-react';
 import type {
   AutomationRule,
@@ -38,10 +39,12 @@ import { AutomationsView } from './AutomationsView';
 import { AdminLogsView } from './AdminLogsView';
 import { SettingsView } from './SettingsView';
 import { FamilyProfilesView } from './FamilyProfilesView';
+import { CamerasView } from './CamerasView';
 
 export type AdminSection =
   | 'dashboard'
   | 'family'
+  | 'cameras'
   | 'settings'
   | 'devices'
   | 'services'
@@ -174,6 +177,17 @@ export function AdminCenterView({
       icon: Users,
       badge: profiles.length,
       accent: 'text-pink-400 bg-pink-500/15 border-pink-500/30',
+    },
+    {
+      id: 'cameras',
+      title: lang === 'de' ? 'Kameras & Webcams' : 'Cameras & Webcams',
+      desc:
+        lang === 'de'
+          ? 'Live-Ansicht (Sub-/HD-Stream), Schnappschüsse, verlustfreie Segment-Aufnahme & Zugriffssteuerung'
+          : 'Live view (Sub/HD stream), snapshots, lossless segmented recording & access control',
+      icon: Video,
+      badge: settings?.cameras?.cameras?.length ?? 0,
+      accent: 'text-sky-400 bg-sky-500/15 border-sky-500/30',
     },
     {
       id: 'settings',
@@ -379,6 +393,12 @@ export function AdminCenterView({
       label: lang === 'de' ? 'Familienprofile' : 'Family Profiles',
       icon: Users,
       badge: profiles.length,
+    },
+    {
+      id: 'cameras',
+      label: lang === 'de' ? 'Kameras' : 'Cameras',
+      icon: Video,
+      badge: settings?.cameras?.cameras?.length ?? 0,
     },
     { id: 'settings', label: lang === 'de' ? 'Einstellungen' : 'Settings', icon: Settings },
     {
@@ -694,9 +714,18 @@ export function AdminCenterView({
 
       {section === 'logs' && <AdminLogsView />}
 
+      {section === 'cameras' && (
+        <CamerasView
+          isAdmin={true}
+          activeProfile={activeProfile}
+          onOpenAdminSettings={() => onSelectSection('settings')}
+        />
+      )}
+
       {section === 'settings' && (
         <SettingsView
           smartHomeRooms={smartHomeRooms}
+          profiles={profiles}
           onSaveSettings={onSaveSettings}
           onUpdateAppearance={onUpdateAppearance}
         />

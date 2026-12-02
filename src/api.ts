@@ -1,4 +1,6 @@
 import type {
+  CameraRecordingItem,
+  CameraRuntimeInfo,
   ChefkochRecipe,
   DebugLogEntry,
   DeviceCategory,
@@ -553,6 +555,86 @@ export async function fetchStopDeparturesApi(
   if (!res.ok) return [];
   const data = (await res.json()) as { departures?: TransitFeedSnapshot['departures'] };
   return data.departures ?? [];
+}
+
+// ── Admin-Controlled RTSP Cameras ─────────────────────────────────────────────
+
+export async function fetchCamerasApi(opts: {
+  isAdmin?: boolean;
+  profileId?: string;
+}): Promise<{
+  ok: boolean;
+  enabled: boolean;
+  ffmpegAvailable: boolean;
+  ffmpegPath?: string;
+  cameras: CameraRuntimeInfo[];
+}> {
+  const qs = new URLSearchParams();
+  if (opts.isAdmin) qs.set('admin', '1');
+  if (opts.profileId) qs.set('profileId', opts.profileId);
+  const res = await fetch(`/api/cameras?${qs.toString()}`);
+  if (!res.ok) return { ok: false, enabled: false, ffmpegAvailable: false, cameras: [] };
+  return (await res.json()) as {
+    ok: boolean;
+    enabled: boolean;
+    ffmpegAvailable: boolean;
+    ffmpegPath?: string;
+    cameras: CameraRuntimeInfo[];
+  };
+}
+
+export async function startCameraRecordingApi(cameraId: string): Promise<{ ok: boolean; error?: string }> {
+  const res = await fetch(`/api/cameras/${encodeURIComponent(cameraId)}/recording/start?admin=1`, {
+    method: 'POST',
+    headers: { 'x-onehome-admin': '1' },
+  });
+  return (await res.json()) as { ok: boolean; error?: string };
+}
+
+export async function stopCameraRecordingApi(cameraId: string): Promise<{ ok: boolean; stopped?: boolean }> {
+  const res = await fetch(`/api/cameras/${encodeURIComponent(cameraId)}/recording/stop?admin=1`, {
+    method: 'POST',
+    headers: { 'x-onehome-admin': '1' },
+  });
+  return (await res.json()) as { ok: boolean; stopped?: boolean };
+}
+
+export async function fetchCameraRecordingsApi(
+  cameraId: string,
+  opts: { isAdmin?: boolean; profileId?: string }
+): Promise<CameraRecordingItem[]> {
+  const qs = new URLSearchParams();
+  if (opts.isAdmin) qs.set('admin', '1');
+  if (opts.profileId) qs.set('profileId', opts.profileId);
+  const res = await fetch(`/api/cameras/${encodeURIComponent(cameraId)}/recordings?${qs.toString()}`);
+  if (!res.ok) return [];
+  const data = (await res.json()) as { recordings?: CameraRecordingItem[] };
+  return data.recordings ?? [];
+}
+
+export async function deleteCameraRecordingApi(cameraId: string, fileName: string): Promise<{ ok: boolean }> {
+  const res = await fetch(
+    `/api/cameras/${encodeURIComponent(cameraId)}/recordings/${encodeURIComponent(fileName)}?admin=1`,
+    { method: 'DELETE', headers: { 'x-onehome-admin': '1' } }
+  );
+  return (await res.json()) as { ok: boolean };
+}
+
+export async function testCameraConnectionApi(
+  url: string,
+  ffmpegPath?: string
+): Promise<{ ok: boolean; tcpReachable: boolean; ffmpegAvailable: boolean; message: string }> {
+  const res = await fetch('/api/cameras/test', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url, ffmpegPath }),
+  });
+  return (await res.json()) as {
+    ok: boolean;
+    tcpReachable: boolean;
+    ffmpegAvailable: boolean;
+    message: string;
+  };
 }
 
 export async function testTransitFilterApi(

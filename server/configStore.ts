@@ -196,6 +196,27 @@ export const DEFAULT_SETTINGS: IntegrationSettings = {
     instagramAccessToken: '',
     nitterInstanceUrl: '',
   },
+  cameras: {
+    enabled: true,
+    ffmpegPath: '',
+    cameras: [
+      {
+        id: 'cam-lan-1',
+        name: 'Heimnetz-Webcam',
+        room: 'Eingang / Zuhause',
+        enabled: true,
+        mainStreamUrl: 'rtsp://192.168.178.22:8554/main',
+        subStreamUrl: 'rtsp://192.168.178.22:8554/sub',
+        defaultQuality: 'sub',
+        accessMode: 'admin_only',
+        allowedProfileIds: [],
+        showOnOverview: false,
+        showInKiosk: false,
+        allowRecording: true,
+        segmentSeconds: 600,
+      },
+    ],
+  },
   homeAssistant: {
     enabled: false,
     url: 'http://homeassistant.local:8123',
@@ -296,6 +317,15 @@ export async function loadSettings(): Promise<IntegrationSettings> {
         }
         return mergedTs;
       })(),
+      cameras: parsed.cameras
+        ? {
+            ...DEFAULT_SETTINGS.cameras!,
+            ...parsed.cameras,
+            cameras: Array.isArray(parsed.cameras.cameras)
+              ? parsed.cameras.cameras
+              : DEFAULT_SETTINGS.cameras!.cameras,
+          }
+        : DEFAULT_SETTINGS.cameras,
       scanPorts: parsed.scanPorts?.length ? parsed.scanPorts : DEFAULT_SCAN_PORTS,
       autoScanIntervalSec:
         typeof parsed.autoScanIntervalSec === 'number'

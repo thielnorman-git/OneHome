@@ -32,6 +32,7 @@ import type {
 } from '@shared/types';
 import { WeatherWidget } from './WeatherWidget';
 import { TransitAlertsCompactWidget } from './TransitAlertsView';
+import { CamerasView } from './CamerasView';
 import { EventDetailModal } from './calendar/EventDetailModal';
 import type { SmartHomeDrillView } from './SmartHomeView';
 import { useI18n } from '../i18n';
@@ -801,6 +802,13 @@ export function OverviewView({
       )}
 
       {visibleOrderedIds.map((id, idx) => renderSection(id, idx))}
+
+      <CamerasView
+        isAdmin={isAdmin}
+        activeProfile={activeProfile ?? null}
+        compact
+        onlyOverviewEnabled
+      />
 
       {selectedEvent && (
         <EventDetailModal event={selectedEvent} onClose={() => setSelectedEvent(null)} />

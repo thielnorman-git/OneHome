@@ -673,6 +673,45 @@ export interface TransitFeedSnapshot {
   };
 }
 
+export type CameraAccessMode = 'admin_only' | 'selected_profiles' | 'all_family';
+export type CameraStreamQuality = 'sub' | 'main';
+
+export interface CameraConfig {
+  id: string;
+  name: string;
+  room?: string;
+  enabled: boolean;
+  mainStreamUrl: string;
+  subStreamUrl?: string;
+  defaultQuality: CameraStreamQuality;
+  accessMode: CameraAccessMode;
+  allowedProfileIds: string[];
+  showOnOverview: boolean;
+  showInKiosk: boolean;
+  allowRecording: boolean;
+  segmentSeconds: number;
+}
+
+export interface CameraSettings {
+  enabled: boolean;
+  ffmpegPath?: string;
+  cameras: CameraConfig[];
+}
+
+export interface CameraRecordingItem {
+  fileName: string;
+  sizeBytes: number;
+  createdAt: string;
+  url: string;
+}
+
+export interface CameraRuntimeInfo {
+  config: CameraConfig;
+  recording: boolean;
+  recordingStartedAt?: string;
+  recordingsCount: number;
+}
+
 export interface IntegrationSettings {
   /** Incremented when the schema changes so imports can warn on mismatch. */
   schemaVersion?: number;
@@ -688,6 +727,7 @@ export interface IntegrationSettings {
   youtube: YouTubeSettings;
   bring: BringSettings;
   transitSocial?: TransitSocialSettings;
+  cameras?: CameraSettings;
   homeAssistant: {
     enabled: boolean;
     url: string;

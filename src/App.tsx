@@ -26,6 +26,7 @@ import {
   TrainFront,
   Users,
   UtensilsCrossed,
+  Video,
 } from 'lucide-react';
 import type {
   AppLanguage,
@@ -127,6 +128,7 @@ const ADMIN_SUB_ITEMS: Array<{
   icon: typeof Settings;
 }> = [
   { id: 'family', labelKey: 'nav.family', icon: Users },
+  { id: 'cameras', labelKey: 'nav.cameras', icon: Video },
   { id: 'settings', labelKey: 'nav.settings', icon: Settings },
   { id: 'devices', labelKey: 'nav.devices', icon: Server },
   { id: 'services', labelKey: 'nav.services', icon: Globe },
@@ -915,6 +917,21 @@ export default function App() {
       .sort((a, b) => b.count - a.count || a.room.localeCompare(b.room));
   }, [snapshot?.smartHome, lang]);
 
+  const accessibleCamerasCount = useMemo(() => {
+    const camCfg = settings?.cameras;
+    if (!camCfg?.enabled) return 0;
+    return (camCfg.cameras ?? []).filter((c) => {
+      if (!c.enabled) return false;
+      if (isAdmin) return true;
+      if (c.accessMode === 'admin_only') return false;
+      if (c.accessMode === 'all_family') return true;
+      if (c.accessMode === 'selected_profiles') {
+        return Boolean(activeProfile && c.allowedProfileIds.includes(activeProfile.id));
+      }
+      return false;
+    }).length;
+  }, [settings?.cameras, isAdmin, activeProfile]);
+
   const kioskMediaWidgetVisible = useMemo(() => {
     const kl = settings?.dashboardPrefs?.kioskLayout;
     if (!kl?.length) return true;
@@ -1262,7 +1279,9 @@ export default function App() {
                         const badge =
                           sub.id === 'family'
                             ? familyProfiles.length
-                            : sub.id === 'devices'
+                            : sub.id === 'cameras'
+                              ? settings?.cameras?.cameras?.length ?? 0
+                              : sub.id === 'devices'
                               ? snapshot?.stats.totalDevices
                               : sub.id === 'services'
                                 ? snapshot?.services.length
@@ -1396,6 +1415,10 @@ export default function App() {
                     hueScenes={snapshot.hueScenes}
                     history={snapshot.history}
                     initialDrill={smartHomeDrill}
+                    isAdmin={isAdmin}
+                    activeProfile={activeProfile}
+                    accessibleCamerasCount={accessibleCamerasCount}
+                    onOpenCameraAdminSettings={() => openAdminArea('settings')}
                     onAction={handleSmartAction}
                     onRoomLights={handleRoomLights}
                     onActivateScene={handleActivateScene}
