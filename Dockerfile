@@ -1,4 +1,4 @@
-# OneHome ... just another Smart Home Central
+# OneHome ... just another Family Hub
 # Multi-stage Dockerfile for Windows (Docker Desktop / WSL2) and Linux
 
 FROM node:22-alpine AS builder
@@ -21,8 +21,8 @@ ENV NODE_ENV=production
 ENV PORT=3100
 ENV TZ=Europe/Berlin
 
-# Optional network utilities for LAN discovery on Linux containers
-RUN apk add --no-cache iputils tzdata
+# Network utilities for LAN discovery + ffmpeg for RTSP camera streams, snapshots & recordings
+RUN apk add --no-cache ffmpeg iputils tzdata
 
 COPY package*.json ./
 RUN npm ci --omit=dev && npm cache clean --force
@@ -30,7 +30,7 @@ RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/dist-server ./dist-server
 
-RUN mkdir -p /app/data
+RUN mkdir -p /app/data/recordings
 VOLUME ["/app/data"]
 
 EXPOSE 3100

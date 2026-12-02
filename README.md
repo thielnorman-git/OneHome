@@ -23,15 +23,20 @@
     - **Energiestände & Stromverbrauch**: Aktueller Verbrauch (`W`), Solar/Einspeisung (`W`), Netto-Bilanz, erfasste Energie (`kWh`), Tageskosten-Hochrechnung (einstellbarer `ct/kWh`-Tarif), Live-Leistungs-Sparkline, Top-Verbraucher-Balken und Raum-Aufschlüsselung.
     - **Batteriestände in `%`** (inkl. Bosch `BatteryLevel` & Hue `/sensors`) nach Raum gruppiert & sortiert (Umschalter für alle Batterien vs. niedrige ≤ 30 %).
     - **Nicht erreichbare / Offline-Geräte** nach Raum sortiert.
-- **Nahverkehr & ÖPNV-Störungen (BVG/VBB Live-API + X/Twitter & Instagram)**:
-  - **Offizielle BVG-/VBB-REST-API** (`v6.bvg.transport.rest` mit automatischem `v6.vbb.transport.rest`-Fallback, ohne API-Key): Live-Abfahrtsmonitor mit Echtzeit-Verspätungen, Ausfällen, Haltestellen-Suche und offiziellen Störungs-/Baustellenmeldungen.
-  - **X/Twitter & Instagram Kanal-Verwaltung** mit Katalog-Suche (BVG, S-Bahn Berlin, VBB, MVG, HVV, RMV, KVB, DB Regio u. v. m.) oder eigenen `@Handles` + striktem ÖPNV-Relevanz-Filter (erkennt Linien, Verkehrsmittel & Störungen, schließt Werbung/Gewinnspiele aus) und persistentem Cache (`data/transit-cache.json`).
+- **Nahverkehr & ÖPNV-Störungen (BVG/VBB Live-API + Bluesky & Mastodon)**:
+  - **Offizielle BVG-/VBB-REST-API** (`v6.bvg.transport.rest` mit automatischem `v6.vbb.transport.rest`-Fallback, auf Deutsch, ohne API-Key): Live-Abfahrtsmonitor mit Echtzeit-Verspätungen, Ausfällen, Haltestellen-Suche (inkl. persönlicher Start-Haltestelle pro Profil) und offiziellen Störungs-/Baustellenmeldungen.
+  - **Offene ÖPNV-Social-Feeds (Bluesky & Mastodon ohne Token)** sowie optionale X-/Instagram-Kanäle mit Katalog-Suche, striktem ÖPNV-Relevanz-Filter und persistentem Cache (`data/transit-cache.json`).
   - Integriert als eigener Tab (**Nahverkehr**), als sortierbares Bento-Widget in der **Übersicht** sowie als modulares Widget im **Kiosk-Modus**.
+- **RTSP-Kameras & Live-Streams (Admin-gesteuert)**:
+  - Zugriffskontrolle im Admin-Bereich (*Nur Admin*, *Ausgewählte Profile* oder *Alle / Familie*) mit Schutz der RTSP-URLs für Nicht-Admins.
+  - **Geteilter Single-Connection Stream-Hub**: Alle Browser-Tabs, Vollbildansichten und RAM-Schnappschüsse teilen sich maximal **eine** RTSP-Verbindung pro Kamera (inkl. sauberem `TEARDOWN`, `-timeout 5000000`, Backpressure-Schutz, HD/SD-Umschaltung und verlustfreier `-c copy`-Segment-Aufnahme nach `data/recordings`).
+- **Persönliche Profilseite („Mein Profil“)**:
+  - Jedes Familienmitglied pflegt eigene Spotify-/YouTube-Konten & Start-Favoriten, Start-Haltestelle mit Live-Abfahrten, Lieblingsessen und zugewiesene To-Do-Listen — die Mediaplayer-Bibliotheken & Favoriten sowie das Übersichts-Layout passen sich profilbezogen an.
 - **Kalender & eigene View „Stundenpläne“**:
-  - Mehrere Kalender (Google OAuth / ICS / CalDAV) gleichzeitig mit Sichtbarkeits-Toggles, Profil-Filter & Termin-Detailansicht.
+  - Mehrere Kalender (Google OAuth / ICS / CalDAV) gleichzeitig mit Sichtbarkeits-Toggles, Profil-Filter & Termin-Detailansicht (Quellen-Konfiguration geschützt im Admin-Bereich).
   - Eigene **Stundenpläne**-Ansicht (WebUntis) im Mo–Fr-Raster inkl. Entfall-/Vertretungs-Markierung, Profil-Zuordnung und In-App Untis-Live-Ansicht.
 - **Essen & Rezepte**:
-  - Gemeinsamer Hauptmenüpunkt für **Essenskalender** (KW-Navigation, Morgens / Mittags / Abends, editier- und löschbar), **eigenes Rezeptbuch**, **Chefkoch.de-Suche & URL-Import** sowie **Wochenvorlage** und **Familien-Essenswünsche**.
+  - **Visueller Essenskalender** als echter **Monats- und Wochenkalender (Mo–So)** mit Rezeptbildern direkt in den Kalendertagen, Tages-Detailkarten (Foto, Zeit, Portionen, Zutaten-Chips, Anleitungsvorschau & Schnellauswahl aus dem Rezeptbuch), **eigenem Rezeptbuch**, **Chefkoch.de-Suche & URL-Import** sowie **Wochenvorlage** und **Familien-Essenswünschen**.
   - **Kochanleitung**: Klick auf einen Essensplan-Eintrag oder ein Rezept öffnet direkt das Rezept-Modal mit Zutaten-Checkliste, direkter Übernahme in die Einkaufsliste oder **Bring!**, und vollständiger Kochanleitung.
 - **Separate Einkaufsliste**:
   - Eigener Hauptmenüpunkt mit lokalisierten Kategorien, Inline-Bearbeitung, Auswahl-Checkboxen für direkten **Bring!**-Sync sowie 1-Klick-Zutatenübernahme aus dem aktuellen Essenskalender und dem Rezeptbuch.
@@ -74,7 +79,7 @@ npm start
 docker compose up -d --build
 ```
 
-OneHome ist anschließend unter **`http://localhost:3100`** erreichbar. Alle Konfigurationen, Zertifikate, Essenspläne, To-Dos und Einstellungen werden dauerhaft im Named Volume `onehome_data` (`/app/data`) gespeichert.
+OneHome ist anschließend unter **`http://localhost:3100`** erreichbar. **`ffmpeg`** ist bereits im Docker-Image enthalten (sofort bereit für RTSP-Kameras, Schnappschüsse & Aufnahmen). Alle Konfigurationen, Zertifikate, Essenspläne, To-Dos, Kamera-Aufnahmen und Einstellungen werden dauerhaft im Named Volume `onehome_data` (`/app/data`) gespeichert.
 
 ### 2. Linux mit Host-Netzwerk (für volle LAN-Auto-Discovery: ARP / mDNS / SSDP)
 

@@ -4,7 +4,9 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: onehome-central
+    init: true
     restart: unless-stopped
+    stop_grace_period: 10s
     ports:
       - "3100:3100"
     environment:
@@ -17,6 +19,7 @@ services:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3100/api/admin/auth/status"]
       interval: 30s
       timeout: 5s
+      start_period: 15s
       retries: 3
 
 volumes:
