@@ -478,6 +478,8 @@ export interface MediaPreset {
   title: string;
   subtitle?: string;
   url: string;
+  /** Optional owner profile ID; omitted/empty means shared family favorite. */
+  profileId?: string;
 }
 
 export interface TodoItem {

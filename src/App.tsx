@@ -1371,6 +1371,7 @@ export default function App() {
                   onPlaybackStateChange={setMediaPlayback}
                   onSavePresets={(mediaPresets) => handleSaveHub({ mediaPresets })}
                   onUpdateMediaAccounts={handleUpdateMediaAccounts}
+                  onOpenMyProfile={() => selectTab('profile')}
                 />
               </div>
             )}

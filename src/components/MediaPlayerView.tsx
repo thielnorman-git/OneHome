@@ -14,6 +14,7 @@ import {
   Sparkles,
   Trash2,
   Tv,
+  User,
   Volume2,
   VolumeX,
   X,
@@ -65,6 +66,7 @@ interface MediaPlayerViewProps {
   onPlaybackStateChange?: (state: MediaPlaybackSnapshot) => void;
   onSavePresets: (next: MediaPreset[]) => Promise<void>;
   onUpdateMediaAccounts?: (next: NonNullable<DashboardPrefs['mediaAccounts']>) => Promise<void>;
+  onOpenMyProfile?: () => void;
 }
 
 const STARTER_PRESETS: Record<'spotify' | 'youtube', MediaPreset[]> = {
@@ -199,12 +201,15 @@ export function MediaPlayerView({
   controllerRef,
   onPlaybackStateChange,
   onSavePresets,
+  onOpenMyProfile,
 }: MediaPlayerViewProps) {
   const { t, lang } = useI18n();
   const [activeTab, setActiveTab] = useState<'radio' | 'spotify' | 'youtube'>('spotify');
   const [rightPanelTab, setRightPanelTab] = useState<'library' | 'presets'>('library');
+  const [presetScope, setPresetScope] = useState<'all' | 'personal'>('all');
+  const [saveAsPersonal, setSaveAsPersonal] = useState(true);
   const [activePreset, setActivePreset] = useState<MediaPreset | null>(
-    () => presets.find((p) => p.kind === 'spotify') ?? STARTER_PRESETS.spotify[0]
+    () => presets.find((p) => p.kind === 'spotify' && !p.profileId) ?? presets.find((p) => p.kind === 'spotify') ?? STARTER_PRESETS.spotify[0]
   );
   const [playingRadio, setPlayingRadio] = useState(false);
   const [radioSessionActive, setRadioSessionActive] = useState(false);
@@ -218,8 +223,18 @@ export function MediaPlayerView({
   const youtubeIframeRef = useRef<HTMLIFrameElement>(null);
   const spotifyIframeRef = useRef<HTMLIFrameElement>(null);
 
+  const activeProfileName = activeProfile ? activeProfile.displayName || activeProfile.name : '';
   const personalSpotifyUrl = activeProfile?.personalSettings?.spotifyUrl?.trim();
   const personalYoutubeUrl = activeProfile?.personalSettings?.youtubeUrl?.trim();
+  const spotifyProfileConnected = Boolean(activeProfile?.personalSettings?.spotifyConnected);
+  const spotifyProfileProvider = activeProfile?.personalSettings?.spotifyProvider;
+  const youtubeProfileConnected = Boolean(activeProfile?.personalSettings?.youtubeConnected);
+
+  useEffect(() => {
+    if (!activeProfile) {
+      setPresetScope('all');
+    }
+  }, [activeProfile]);
 
   useEffect(() => {
     if (!externalPlayRequest) return;
@@ -270,14 +285,66 @@ export function MediaPlayerView({
     void loadLibraries();
   }, [loadLibraries]);
 
-  const savedForTab = useMemo(() => presets.filter((p) => p.kind === activeTab), [presets, activeTab]);
+  const personalPresetsForTab = useMemo(
+    () =>
+      activeProfile
+        ? presets.filter((p) => p.kind === activeTab && p.profileId === activeProfile.id)
+        : [],
+    [presets, activeTab, activeProfile]
+  );
+
+  const familyPresetsForTab = useMemo(
+    () => presets.filter((p) => p.kind === activeTab && !p.profileId),
+    [presets, activeTab]
+  );
+
+  const profileStartPreset = useMemo<MediaPreset | null>(() => {
+    if (!activeProfile) return null;
+    if (activeTab === 'spotify' && personalSpotifyUrl) {
+      if (personalPresetsForTab.some((p) => p.url === personalSpotifyUrl)) return null;
+      return {
+        id: `profile-start-spotify-${activeProfile.id}`,
+        kind: 'spotify',
+        title: activeProfile.personalSettings?.spotifyLabel || (lang === 'de' ? 'Mein Spotify-Favorit' : 'My Spotify Favorite'),
+        subtitle: `${activeProfileName} · ${lang === 'de' ? 'Profil-Favorit' : 'Profile Favorite'}`,
+        url: personalSpotifyUrl,
+        profileId: activeProfile.id,
+      };
+    }
+    if (activeTab === 'youtube' && personalYoutubeUrl) {
+      if (personalPresetsForTab.some((p) => p.url === personalYoutubeUrl)) return null;
+      return {
+        id: `profile-start-youtube-${activeProfile.id}`,
+        kind: 'youtube',
+        title: activeProfile.personalSettings?.youtubeLabel || (lang === 'de' ? 'Mein YouTube-Favorit' : 'My YouTube Favorite'),
+        subtitle: `${activeProfileName} · ${lang === 'de' ? 'Profil-Favorit' : 'Profile Favorite'}`,
+        url: personalYoutubeUrl,
+        profileId: activeProfile.id,
+      };
+    }
+    return null;
+  }, [activeProfile, activeProfileName, activeTab, personalSpotifyUrl, personalYoutubeUrl, personalPresetsForTab, lang]);
+
+  const savedForTab = useMemo(() => {
+    if (!activeProfile) return familyPresetsForTab;
+    if (presetScope === 'personal') return personalPresetsForTab;
+    return [...personalPresetsForTab, ...familyPresetsForTab];
+  }, [activeProfile, presetScope, personalPresetsForTab, familyPresetsForTab]);
+
   const currentMedia = useMemo(() => {
-    if (activePreset && activePreset.kind === activeTab) return activePreset;
+    if (
+      activePreset &&
+      activePreset.kind === activeTab &&
+      (!activePreset.profileId || activePreset.profileId === activeProfile?.id)
+    ) {
+      return activePreset;
+    }
+    if (profileStartPreset) return profileStartPreset;
     if (savedForTab.length > 0) return savedForTab[0];
     if (activeTab === 'spotify') return STARTER_PRESETS.spotify[0];
     if (activeTab === 'youtube') return STARTER_PRESETS.youtube[0];
     return null;
-  }, [activePreset, activeTab, savedForTab]);
+  }, [activePreset, activeTab, activeProfile?.id, profileStartPreset, savedForTab]);
 
   const sendYouTubeCmd = useCallback((func: string, args: unknown[] = []) => {
     try {
@@ -521,8 +588,9 @@ export function MediaPlayerView({
     }
   };
 
-  const handleSaveSearchItem = async (item: MediaSearchResult) => {
-    if (presets.some((p) => p.url === item.url)) return;
+  const handleSaveSearchItem = async (item: Pick<MediaPreset, 'kind' | 'title' | 'subtitle' | 'url'>) => {
+    const targetProfileId = activeProfile && saveAsPersonal ? activeProfile.id : undefined;
+    if (presets.some((p) => p.url === item.url && (p.profileId ?? '') === (targetProfileId ?? ''))) return;
     await onSavePresets([
       ...presets,
       {
@@ -531,6 +599,7 @@ export function MediaPlayerView({
         title: item.title,
         subtitle: item.subtitle,
         url: item.url,
+        ...(targetProfileId ? { profileId: targetProfileId } : {}),
       },
     ]);
   };
@@ -555,12 +624,14 @@ export function MediaPlayerView({
       }
     }
 
+    const targetProfileId = activeProfile && saveAsPersonal ? activeProfile.id : undefined;
     const item: MediaPreset = {
       id: `${kind}-${Date.now()}`,
       kind,
       title,
       subtitle,
       url: resolvedUrl,
+      ...(targetProfileId ? { profileId: targetProfileId } : {}),
     };
     await onSavePresets([...presets, item]);
     playPreset(item);
@@ -731,6 +802,15 @@ export function MediaPlayerView({
                     <button
                       type="button"
                       onClick={() => void handleSaveSearchItem(res)}
+                      title={
+                        activeProfile && saveAsPersonal
+                          ? lang === 'de'
+                            ? `Zu Favoriten von ${activeProfileName} hinzufügen`
+                            : `Add to ${activeProfileName}'s favorites`
+                          : lang === 'de'
+                            ? 'Zu Familien-Favoriten hinzufügen'
+                            : 'Add to family favorites'
+                      }
                       className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
                     >
                       +
@@ -1051,6 +1131,68 @@ export function MediaPlayerView({
             )}
           </div>
 
+          {/* Active Profile & Account Status Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-[11px]">
+            <div className="flex min-w-0 items-center gap-2">
+              {activeProfile ? (
+                <>
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-cyan-500/30 bg-cyan-500/15 text-xs">
+                    {activeProfile.avatar || <User className="h-3.5 w-3.5 text-cyan-300" />}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="truncate font-semibold text-white">{activeProfileName}</div>
+                    {activeTab !== 'radio' && (
+                      <div className="truncate text-[10px] text-slate-400">
+                        {activeTab === 'spotify'
+                          ? spotifyProfileConnected
+                            ? `Spotify${spotifyProfileProvider ? ` · ${spotifyProfileProvider[0].toUpperCase()}${spotifyProfileProvider.slice(1)}` : ''} · ${lang === 'de' ? 'Angemeldet' : 'Signed in'}`
+                            : lang === 'de'
+                              ? 'Spotify nicht verbunden'
+                              : 'Spotify not connected'
+                          : youtubeProfileConnected
+                            ? `YouTube · ${lang === 'de' ? 'Angemeldet' : 'Signed in'}`
+                            : lang === 'de'
+                              ? 'YouTube nicht verbunden'
+                              : 'YouTube not connected'}
+                      </div>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <User className="h-4 w-4 shrink-0 text-slate-400" />
+                  <span className="font-medium text-slate-300">
+                    {lang === 'de' ? 'Familien-Ansicht (Geteilte Favoriten)' : 'Family View (Shared Favorites)'}
+                  </span>
+                </>
+              )}
+            </div>
+
+            {activeProfile && onOpenMyProfile && (
+              <button
+                type="button"
+                onClick={onOpenMyProfile}
+                className={`shrink-0 rounded-lg border px-2 py-1 text-[10px] font-semibold transition ${
+                  activeTab !== 'radio' &&
+                  ((activeTab === 'spotify' && !spotifyProfileConnected) ||
+                    (activeTab === 'youtube' && !youtubeProfileConnected))
+                    ? 'border-cyan-500/40 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25'
+                    : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-600 hover:text-white'
+                }`}
+              >
+                {activeTab !== 'radio' &&
+                ((activeTab === 'spotify' && !spotifyProfileConnected) ||
+                  (activeTab === 'youtube' && !youtubeProfileConnected))
+                  ? lang === 'de'
+                    ? 'Im Profil verbinden →'
+                    : 'Connect in Profile →'
+                  : lang === 'de'
+                    ? 'Profil-Konto'
+                    : 'Profile Account'}
+              </button>
+            )}
+          </div>
+
           {activeTab !== 'radio' && rightPanelTab === 'library' ? (
             <div className="max-h-[430px] space-y-3 overflow-y-auto pr-1">
               {/* Live Library Filter Input */}
@@ -1113,23 +1255,70 @@ export function MediaPlayerView({
                   );
                 })}
 
-              {/* Personal Saved Playlists & Favorites (always available & filterable) */}
+              {/* Personal Profile Library & Family Favorites (filterable) */}
               {(() => {
                 const lf = libraryFilter.trim().toLowerCase();
-                const savedFiltered = lf
-                  ? savedForTab.filter((it) => `${it.title} ${it.subtitle ?? ''}`.toLowerCase().includes(lf))
-                  : savedForTab;
+                const personalCombined = [
+                  ...(profileStartPreset ? [profileStartPreset] : []),
+                  ...personalPresetsForTab,
+                ];
+                const personalFiltered = lf
+                  ? personalCombined.filter((it) => `${it.title} ${it.subtitle ?? ''}`.toLowerCase().includes(lf))
+                  : personalCombined;
+                const familyFiltered = lf
+                  ? familyPresetsForTab.filter((it) => `${it.title} ${it.subtitle ?? ''}`.toLowerCase().includes(lf))
+                  : familyPresetsForTab;
                 const starterFiltered = lf
                   ? STARTER_PRESETS[activeTab].filter((it) => `${it.title} ${it.subtitle ?? ''}`.toLowerCase().includes(lf))
                   : STARTER_PRESETS[activeTab];
                 return (
                   <div className="space-y-3">
-                    {savedFiltered.length > 0 && (
+                    {activeProfile && personalFiltered.length > 0 && (
                       <div className="space-y-1.5">
-                        <div className="text-[11px] font-semibold tracking-wider text-cyan-300 uppercase">
-                          {lang === 'de' ? 'Meine gespeicherten Playlists & Titel' : 'My Saved Playlists & Tracks'}
+                        <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-cyan-300 uppercase">
+                          <User className="h-3 w-3" />
+                          <span>
+                            {lang === 'de'
+                              ? `Bibliothek von ${activeProfileName}`
+                              : `${activeProfileName}'s Library`}
+                          </span>
                         </div>
-                        {savedFiltered.map((item) => (
+                        {personalFiltered.map((item) => {
+                          const isProfileStart = item.id === profileStartPreset?.id;
+                          return (
+                            <div
+                              key={item.id}
+                              onClick={() => playPreset(item)}
+                              className={`flex cursor-pointer items-center justify-between gap-2 rounded-2xl border p-2.5 transition ${
+                                currentMedia?.url === item.url
+                                  ? 'border-cyan-500/50 bg-cyan-500/10'
+                                  : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="truncate text-xs font-semibold text-white">{item.title}</span>
+                                  {isProfileStart && (
+                                    <span className="shrink-0 rounded bg-cyan-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-cyan-200">
+                                      {lang === 'de' ? 'Start' : 'Pinned'}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="truncate text-[10px] text-slate-400">{item.subtitle || item.url}</div>
+                              </div>
+                              <Play className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {familyFiltered.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-semibold tracking-wider text-slate-300 uppercase">
+                          {lang === 'de' ? 'Familien-Favoriten' : 'Family Favorites'}
+                        </div>
+                        {familyFiltered.map((item) => (
                           <div
                             key={item.id}
                             onClick={() => playPreset(item)}
@@ -1164,11 +1353,10 @@ export function MediaPlayerView({
                           </span>
                         </div>
                         {starterFiltered.map((item) => (
-                          <button
+                          <div
                             key={item.id}
-                            type="button"
                             onClick={() => playPreset(item)}
-                            className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 text-left text-xs transition ${
+                            className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs transition ${
                               currentMedia?.url === item.url
                                 ? 'border-cyan-500/50 bg-cyan-500/10 text-white'
                                 : 'border-slate-800 bg-slate-900/70 text-slate-200 hover:border-cyan-500/40'
@@ -1178,8 +1366,29 @@ export function MediaPlayerView({
                               <div className="truncate font-medium">{item.title}</div>
                               {item.subtitle && <div className="truncate text-[10px] text-slate-400">{item.subtitle}</div>}
                             </div>
-                            <Play className="h-3 w-3 shrink-0 text-cyan-400" />
-                          </button>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleSaveSearchItem(item);
+                                }}
+                                title={
+                                  activeProfile && saveAsPersonal
+                                    ? lang === 'de'
+                                      ? `Für ${activeProfileName} speichern`
+                                      : `Save for ${activeProfileName}`
+                                    : lang === 'de'
+                                      ? 'Als Familien-Favorit speichern'
+                                      : 'Save as family favorite'
+                                }
+                                className="rounded-md border border-slate-700 bg-slate-800/80 p-1 text-slate-300 hover:border-cyan-500/40 hover:text-cyan-200"
+                              >
+                                <Plus className="h-3 w-3" />
+                              </button>
+                              <Play className="h-3 w-3 text-cyan-400" />
+                            </div>
+                          </div>
                         ))}
                       </div>
                     )}
@@ -1190,9 +1399,68 @@ export function MediaPlayerView({
           ) : (
             /* Saved Presets & Add New */
             <>
+              {activeProfile && (
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <div className="flex rounded-xl border border-slate-800 bg-slate-950 p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setPresetScope('all')}
+                      className={`rounded-lg px-2.5 py-1 font-semibold transition ${
+                        presetScope === 'all' ? 'bg-cyan-500/20 text-cyan-200' : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {lang === 'de' ? 'Meine & Familie' : 'Mine & Family'} ({personalPresetsForTab.length + familyPresetsForTab.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPresetScope('personal')}
+                      className={`rounded-lg px-2.5 py-1 font-semibold transition ${
+                        presetScope === 'personal' ? 'bg-cyan-500/20 text-cyan-200' : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {lang === 'de' ? `Nur ${activeProfileName}` : `Only ${activeProfileName}`} ({personalPresetsForTab.length})
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className="max-h-60 space-y-2 overflow-y-auto pr-1">
+                {profileStartPreset && (
+                  <div
+                    onClick={() => playPreset(profileStartPreset)}
+                    className={`flex cursor-pointer items-center justify-between gap-2 rounded-2xl border p-3 transition ${
+                      currentMedia?.url === profileStartPreset.url
+                        ? 'border-cyan-500/50 bg-cyan-500/10'
+                        : 'border-cyan-500/25 bg-cyan-500/5 hover:border-cyan-500/40'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-xs font-semibold text-white">{profileStartPreset.title}</span>
+                        <span className="shrink-0 rounded bg-cyan-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-cyan-200">
+                          {lang === 'de' ? 'Profil-Start' : 'Profile Pin'}
+                        </span>
+                      </div>
+                      <div className="truncate text-[11px] text-slate-400">{profileStartPreset.url}</div>
+                    </div>
+                    {onOpenMyProfile && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenMyProfile();
+                        }}
+                        className="shrink-0 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-semibold text-slate-300 hover:text-white"
+                      >
+                        {lang === 'de' ? 'Profil' : 'Profile'}
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 {savedForTab.map((item) => {
                   const selected = currentMedia?.id === item.id;
+                  const isPersonal = Boolean(activeProfile && item.profileId === activeProfile.id);
                   return (
                     <div
                       key={item.id}
@@ -1204,7 +1472,18 @@ export function MediaPlayerView({
                       }`}
                     >
                       <div className="min-w-0">
-                        <div className="truncate text-xs font-semibold text-white">{item.title}</div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-xs font-semibold text-white">{item.title}</span>
+                          <span
+                            className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-semibold ${
+                              isPersonal
+                                ? 'bg-cyan-500/20 text-cyan-200'
+                                : 'bg-slate-800 text-slate-400'
+                            }`}
+                          >
+                            {isPersonal ? activeProfileName : lang === 'de' ? 'Familie' : 'Family'}
+                          </span>
+                        </div>
                         <div className="truncate text-[11px] text-slate-400">{item.subtitle || item.url}</div>
                       </div>
                       <button
@@ -1220,10 +1499,46 @@ export function MediaPlayerView({
                     </div>
                   );
                 })}
+
+                {savedForTab.length === 0 && !profileStartPreset && (
+                  <div className="rounded-2xl border border-dashed border-slate-800 px-3 py-5 text-center text-xs text-slate-500">
+                    {activeProfile && presetScope === 'personal'
+                      ? lang === 'de'
+                        ? `Noch keine persönlichen Favoriten für ${activeProfileName}.`
+                        : `No personal favorites for ${activeProfileName} yet.`
+                      : lang === 'de'
+                        ? 'Noch keine Favoriten gespeichert.'
+                        : 'No favorites saved yet.'}
+                  </div>
+                )}
               </div>
 
               <div className="space-y-2 border-t border-slate-800 pt-4">
-                <div className="text-xs font-semibold text-slate-300">{t('media.addPreset')}</div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-semibold text-slate-300">{t('media.addPreset')}</div>
+                  {activeProfile && (
+                    <div className="flex rounded-lg border border-slate-800 bg-slate-950 p-0.5 text-[10px]">
+                      <button
+                        type="button"
+                        onClick={() => setSaveAsPersonal(true)}
+                        className={`rounded-md px-2 py-0.5 font-semibold transition ${
+                          saveAsPersonal ? 'bg-cyan-500/20 text-cyan-200' : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {lang === 'de' ? `Für ${activeProfileName}` : `For ${activeProfileName}`}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSaveAsPersonal(false)}
+                        className={`rounded-md px-2 py-0.5 font-semibold transition ${
+                          !saveAsPersonal ? 'bg-cyan-500/20 text-cyan-200' : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {lang === 'de' ? 'Familie' : 'Family'}
+                      </button>
+                    </div>
+                  )}
+                </div>
                 <input
                   type="text"
                   value={newUrl}
