@@ -31,17 +31,28 @@ const FAILURE_COOLDOWN_MS = 4_000;
 const MAX_FRAME_BUFFER_BYTES = 4 * 1024 * 1024;
 const CLIENT_BACKPRESSURE_BYTES = 512 * 1024;
 
+type StreamFormat = 'fmp4' | 'mjpeg';
 type FrameWaiter = (result: { ok: true; jpeg: Buffer } | { ok: false; error: string }) => void;
 
 interface SharedCameraStream {
   key: string;
   cameraId: string;
   quality: CameraStreamQuality;
+  format: StreamFormat;
   streamUrl: string;
+  ffmpegBin: string;
   proc: ChildProcess;
   subscribers: Set<Response>;
   waiters: Set<FrameWaiter>;
+  // MJPEG cached frame
   lastFrame: Buffer | null;
+  // fMP4 cached initialization segment (ftyp+moov) & latest keyframe fragment (moof+mdat)
+  ftypBox: Buffer | null;
+  moovBox: Buffer | null;
+  initSegment: Buffer | null;
+  pendingMoof: Buffer | null;
+  latestFragment: Buffer | null;
+  hasAudio: boolean;
   lastFrameAt: number;
   lastError: string;
   frameBuffer: Buffer;
@@ -139,6 +150,110 @@ function flushMjpegHeaders(res: Response): void {
   res.flushHeaders?.();
 }
 
+function flushFmp4Headers(res: Response, initSegment: Buffer): boolean {
+  if (res.writableEnded || res.destroyed) return false;
+  if (!res.headersSent) {
+    res.socket?.setNoDelay(true);
+    res.writeHead(200, {
+      'Content-Type': 'video/mp4',
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
+      Pragma: 'no-cache',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    res.flushHeaders?.();
+    try {
+      res.write(initSegment);
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+function writeFmp4FragmentToClient(res: Response, initSegment: Buffer, fragment: Buffer): boolean {
+  if (!flushFmp4Headers(res, initSegment)) return false;
+  if (res.writableEnded || res.destroyed) return false;
+  // Drop fragments for slow/stalled clients so they never stall FFmpeg or the camera
+  if (res.writableLength > CLIENT_BACKPRESSURE_BYTES * 2) return true;
+  try {
+    res.write(fragment);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function extractMp4Boxes(input: Buffer): { boxes: Array<{ type: string; data: Buffer }>; remainder: Buffer } {
+  const boxes: Array<{ type: string; data: Buffer }> = [];
+  let buf = input;
+
+  while (buf.length >= 8) {
+    const size = buf.readUInt32BE(0);
+    const type = buf.subarray(4, 8).toString('ascii');
+    if (size < 8 || size > 16 * 1024 * 1024) {
+      // Corrupt/resync guard
+      buf = Buffer.alloc(0);
+      break;
+    }
+    if (buf.length < size) {
+      break;
+    }
+    boxes.push({ type, data: Buffer.from(buf.subarray(0, size)) });
+    buf = buf.subarray(size);
+  }
+
+  return { boxes, remainder: buf };
+}
+
+function extractJpegFromFmp4(
+  ffmpegBin: string,
+  initSegment: Buffer,
+  fragment: Buffer
+): Promise<{ ok: true; jpeg: Buffer } | { ok: false; error: string }> {
+  return new Promise((resolve) => {
+    const proc = spawn(
+      ffmpegBin,
+      ['-hide_banner', '-loglevel', 'error', '-f', 'mp4', '-i', 'pipe:0', '-frames:v', '1', '-f', 'mjpeg', '-q:v', '4', 'pipe:1'],
+      { stdio: ['pipe', 'pipe', 'pipe'] }
+    );
+    const chunks: Buffer[] = [];
+    let errText = '';
+    const timer = setTimeout(() => {
+      try {
+        proc.kill('SIGKILL');
+      } catch {
+        // ignore
+      }
+      resolve({ ok: false, error: 'Snapshot-Konvertierung aus fMP4-Cache abgelaufen.' });
+    }, 4000);
+
+    proc.stdout.on('data', (c: Buffer) => chunks.push(c));
+    proc.stderr.on('data', (c: Buffer) => {
+      errText += c.toString('utf8');
+    });
+    proc.on('error', (err) => {
+      clearTimeout(timer);
+      resolve({ ok: false, error: err.message });
+    });
+    proc.on('close', (code) => {
+      clearTimeout(timer);
+      const jpeg = Buffer.concat(chunks);
+      if (code === 0 && jpeg.length > 200) {
+        resolve({ ok: true, jpeg });
+      } else {
+        resolve({ ok: false, error: errText.trim() || `Snapshot-Extraktion fehlgeschlagen (exit ${code ?? -1}).` });
+      }
+    });
+
+    try {
+      proc.stdin.end(Buffer.concat([initSegment, fragment]));
+    } catch {
+      // ignore
+    }
+  });
+}
+
 function writeMjpegFrameToClient(res: Response, jpeg: Buffer): boolean {
   if (res.writableEnded || res.destroyed) return false;
   // Drop frames for slow/stalled clients so they never create backpressure on ffmpeg/camera
@@ -171,7 +286,7 @@ function terminateSharedStream(hub: SharedCameraStream, reason?: string): void {
   }
 
   const errMsg = reason || hub.lastError.trim() || 'Kamera-Stream beendet.';
-  if (!hub.lastFrame && reason) {
+  if (hub.lastFrameAt === 0 && reason) {
     recentFailures.set(hub.streamUrl, { at: Date.now(), error: errMsg });
   }
 
@@ -217,8 +332,10 @@ function terminateSharedStream(hub: SharedCameraStream, reason?: string): void {
     // where proc.kill('SIGTERM') hard-terminates the process without sending TEARDOWN,
     // which can leave LIVE555 servers stuck with a dangling session).
     try {
-      proc.stdin?.write('q\n');
-      proc.stdin?.end();
+      if (proc.stdin?.writable) {
+        proc.stdin.write('q\n');
+        proc.stdin.end();
+      }
     } catch {
       // ignore if stdin already closed
     }
@@ -271,10 +388,11 @@ async function waitForPendingTeardown(cameraId: string): Promise<void> {
 async function getOrStartSharedStream(
   camera: CameraConfig,
   quality: CameraStreamQuality,
+  format: StreamFormat,
   ffmpegBin: string
 ): Promise<SharedCameraStream> {
   const streamUrl = pickStreamUrl(camera, quality);
-  const key = `${camera.id}:${quality}`;
+  const key = `${camera.id}:${quality}:${format}`;
   const existing = sharedStreams.get(key);
   if (existing && !existing.closed && existing.streamUrl === streamUrl) {
     if (existing.idleTimer) {
@@ -287,7 +405,7 @@ async function getOrStartSharedStream(
     terminateSharedStream(existing);
   }
 
-  // Strictly close any other quality stream on the same camera & wait for graceful RTSP TEARDOWN
+  // Strictly close any other quality/format stream on the same camera & wait for graceful RTSP TEARDOWN
   // before opening a new RTSP session (prevents LIVE555 session exhaustion/hangs).
   stopOtherQualitiesForCamera(camera.id, key);
   await waitForPendingTeardown(camera.id);
@@ -302,45 +420,87 @@ async function getOrStartSharedStream(
     return raced;
   }
 
-  const proc = spawn(
-    ffmpegBin,
-    [
-      '-hide_banner',
-      '-loglevel',
-      'error',
-      '-fflags',
-      'nobuffer',
-      '-flags',
-      'low_delay',
-      '-rtsp_transport',
-      'tcp',
-      '-timeout',
-      '5000000',
-      '-i',
-      streamUrl,
-      '-an',
-      '-f',
-      'mpjpeg',
-      '-boundary_tag',
-      STREAM_BOUNDARY,
-      '-q:v',
-      quality === 'main' ? '5' : '6',
-      '-r',
-      quality === 'main' ? '10' : '8',
-      'pipe:1',
-    ],
-    { stdio: ['pipe', 'pipe', 'pipe'] }
-  );
+  const ffmpegArgs =
+    format === 'fmp4'
+      ? [
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-fflags',
+          'nobuffer+genpts',
+          '-flags',
+          'low_delay',
+          '-rtsp_transport',
+          'tcp',
+          '-timeout',
+          '5000000',
+          '-i',
+          streamUrl,
+          '-map',
+          '0:v:0',
+          '-map',
+          '0:a:0?',
+          '-c:v',
+          'copy',
+          '-c:a',
+          'aac',
+          '-b:a',
+          '64k',
+          '-ar',
+          '44100',
+          '-ac',
+          '1',
+          '-movflags',
+          'frag_keyframe+empty_moov+default_base_moof',
+          '-f',
+          'mp4',
+          'pipe:1',
+        ]
+      : [
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-fflags',
+          'nobuffer',
+          '-flags',
+          'low_delay',
+          '-rtsp_transport',
+          'tcp',
+          '-timeout',
+          '5000000',
+          '-i',
+          streamUrl,
+          '-an',
+          '-f',
+          'mpjpeg',
+          '-boundary_tag',
+          STREAM_BOUNDARY,
+          '-q:v',
+          quality === 'main' ? '5' : '6',
+          '-r',
+          quality === 'main' ? '10' : '8',
+          'pipe:1',
+        ];
+
+  const proc = spawn(ffmpegBin, ffmpegArgs, { stdio: ['pipe', 'pipe', 'pipe'] });
 
   const hub: SharedCameraStream = {
     key,
     cameraId: camera.id,
     quality,
+    format,
     streamUrl,
+    ffmpegBin,
     proc,
     subscribers: new Set(),
     waiters: new Set(),
     lastFrame: null,
+    ftypBox: null,
+    moovBox: null,
+    initSegment: null,
+    pendingMoof: null,
+    latestFragment: null,
+    hasAudio: false,
     lastFrameAt: 0,
     lastError: '',
     frameBuffer: Buffer.alloc(0),
@@ -354,7 +514,7 @@ async function getOrStartSharedStream(
   sharedStreams.set(key, hub);
 
   hub.startTimer = setTimeout(() => {
-    if (!hub.lastFrame && !hub.closed) {
+    if (hub.lastFrameAt === 0 && !hub.closed) {
       terminateSharedStream(hub, 'Kamera liefert keine Frames (Zeitüberschreitung 10s).');
     }
   }, START_TIMEOUT_MS);
@@ -373,6 +533,68 @@ async function getOrStartSharedStream(
   proc.stdout.on('data', (chunk: Buffer) => {
     if (hub.closed) return;
     hub.frameBuffer = hub.frameBuffer.length > 0 ? Buffer.concat([hub.frameBuffer, chunk]) : chunk;
+
+    if (hub.format === 'fmp4') {
+      const { boxes, remainder } = extractMp4Boxes(hub.frameBuffer);
+      hub.frameBuffer = remainder;
+      if (boxes.length === 0) return;
+
+      for (const box of boxes) {
+        if (box.type === 'ftyp') {
+          hub.ftypBox = box.data;
+          if (hub.moovBox) hub.initSegment = Buffer.concat([hub.ftypBox, hub.moovBox]);
+        } else if (box.type === 'moov') {
+          hub.moovBox = box.data;
+          hub.hasAudio = box.data.includes(Buffer.from('soun'));
+          if (hub.ftypBox) hub.initSegment = Buffer.concat([hub.ftypBox, hub.moovBox]);
+        } else if (box.type === 'moof') {
+          hub.pendingMoof = box.data;
+        } else if (box.type === 'mdat' && hub.pendingMoof && hub.initSegment) {
+          const fragment = Buffer.concat([hub.pendingMoof, box.data]);
+          hub.pendingMoof = null;
+          hub.latestFragment = fragment;
+          hub.lastFrameAt = Date.now();
+
+          if (hub.startTimer) {
+            clearTimeout(hub.startTimer);
+            hub.startTimer = null;
+          }
+          recentFailures.delete(hub.streamUrl);
+
+          if (hub.waiters.size > 0) {
+            const snapshotWaiters = Array.from(hub.waiters);
+            hub.waiters.clear();
+            const initSeg = hub.initSegment;
+            void extractJpegFromFmp4(hub.ffmpegBin, initSeg, fragment).then((snapRes) => {
+              if (snapRes.ok) {
+                hub.lastFrame = snapRes.jpeg;
+              }
+              for (const waiter of snapshotWaiters) {
+                try {
+                  waiter(snapRes);
+                } catch {
+                  // ignore
+                }
+              }
+            });
+          }
+
+          for (const client of Array.from(hub.subscribers)) {
+            const ok = writeFmp4FragmentToClient(client, hub.initSegment, fragment);
+            if (!ok) {
+              hub.subscribers.delete(client);
+            }
+          }
+        }
+      }
+
+      if (hub.lastFrameAt > 0 && hub.subscribers.size === 0 && hub.waiters.size === 0 && !hub.idleTimer) {
+        scheduleIdleTeardown(hub);
+      }
+      return;
+    }
+
+    // MJPEG mode
     const { frames, remainder } = extractMpjpegFrames(hub.frameBuffer, STREAM_BOUNDARY);
     hub.frameBuffer = remainder;
 
@@ -433,20 +655,26 @@ export function getCameraStreamStats(cameraId: string): {
   activeViewers: number;
   activeQuality?: CameraStreamQuality;
   lastFrameAgeMs?: number;
+  hasAudio?: boolean;
+  streamFormat?: StreamFormat;
 } {
   let activeViewers = 0;
   let sharedStreamActive = false;
   let activeQuality: CameraStreamQuality | undefined;
+  let streamFormat: StreamFormat | undefined;
+  let hasAudio: boolean | undefined;
   let freshestAt = 0;
 
   for (const hub of sharedStreams.values()) {
     if (hub.cameraId !== cameraId || hub.closed) continue;
-    // Only report the shared stream as active once at least one real frame has arrived
-    if (!hub.lastFrame) continue;
+    // Only report the shared stream as active once at least one real frame/fragment has arrived
+    if (hub.lastFrameAt === 0) continue;
     sharedStreamActive = true;
     activeViewers += hub.subscribers.size;
     if (hub.subscribers.size > 0 || !activeQuality) {
       activeQuality = hub.quality;
+      streamFormat = hub.format;
+      hasAudio = hub.hasAudio;
     }
     if (hub.lastFrameAt > freshestAt) {
       freshestAt = hub.lastFrameAt;
@@ -458,6 +686,8 @@ export function getCameraStreamStats(cameraId: string): {
     activeViewers,
     activeQuality,
     lastFrameAgeMs: freshestAt > 0 ? Math.max(0, Date.now() - freshestAt) : undefined,
+    hasAudio,
+    streamFormat,
   };
 }
 
@@ -652,8 +882,18 @@ export async function startCameraRecording(
       '5000000',
       '-i',
       streamUrl,
-      '-c',
+      '-map',
+      '0:v:0',
+      '-map',
+      '0:a:0?',
+      '-c:v',
       'copy',
+      '-c:a',
+      'aac',
+      '-b:a',
+      '64k',
+      '-ar',
+      '44100',
       '-f',
       'segment',
       '-segment_time',
@@ -722,17 +962,29 @@ export async function captureCameraSnapshot(
   }
 
   const now = Date.now();
-  const exactKey = `${camera.id}:${quality}`;
-  const exactHub = sharedStreams.get(exactKey);
-  if (exactHub && !exactHub.closed && exactHub.lastFrame && now - exactHub.lastFrameAt < SNAPSHOT_FRESH_MS) {
-    return { ok: true, jpeg: exactHub.lastFrame };
-  }
+  // Prefer any already-active stream of this camera (exact quality first) to avoid opening a 2nd RTSP session
+  const candidateHubs = [
+    sharedStreams.get(`${camera.id}:${quality}:fmp4`),
+    sharedStreams.get(`${camera.id}:${quality}:mjpeg`),
+    ...Array.from(sharedStreams.values()).filter((h) => h.cameraId === camera.id),
+  ];
 
-  // If another quality stream of the same camera is already active, reuse its fresh RAM frame
-  // instead of opening a second concurrent RTSP session that could overload the camera.
-  for (const hub of sharedStreams.values()) {
-    if (hub.cameraId === camera.id && !hub.closed && hub.lastFrame && now - hub.lastFrameAt < SNAPSHOT_FRESH_MS) {
+  for (const hub of candidateHubs) {
+    if (!hub || hub.closed) continue;
+    if (hub.format === 'mjpeg' && hub.lastFrame && now - hub.lastFrameAt < SNAPSHOT_FRESH_MS) {
       return { ok: true, jpeg: hub.lastFrame };
+    }
+    if (
+      hub.format === 'fmp4' &&
+      hub.initSegment &&
+      hub.latestFragment &&
+      now - hub.lastFrameAt < SNAPSHOT_FRESH_MS
+    ) {
+      const snap = await extractJpegFromFmp4(ffmpegBin, hub.initSegment, hub.latestFragment);
+      if (snap.ok) {
+        hub.lastFrame = snap.jpeg;
+        return snap;
+      }
     }
   }
 
@@ -742,10 +994,11 @@ export async function captureCameraSnapshot(
     return { ok: false, error: prevFail.error };
   }
 
-  const hub = await getOrStartSharedStream(camera, quality, ffmpegBin);
-  if (hub.lastFrame && Date.now() - hub.lastFrameAt < SNAPSHOT_FRESH_MS) {
+  // Start the shared fMP4 stream so switching to Live immediately reuses the warm RTSP connection
+  const hub = await getOrStartSharedStream(camera, quality, 'fmp4', ffmpegBin);
+  if (hub.initSegment && hub.latestFragment && Date.now() - hub.lastFrameAt < SNAPSHOT_FRESH_MS) {
     scheduleIdleTeardown(hub);
-    return { ok: true, jpeg: hub.lastFrame };
+    return extractJpegFromFmp4(ffmpegBin, hub.initSegment, hub.latestFragment);
   }
 
   return new Promise((resolve) => {
@@ -767,9 +1020,10 @@ export async function captureCameraSnapshot(
   });
 }
 
-export function streamCameraMjpeg(
+function attachClientToSharedStream(
   camera: CameraConfig,
   quality: CameraStreamQuality,
+  format: StreamFormat,
   req: Request,
   res: Response,
   customFfmpegPath?: string
@@ -788,8 +1042,9 @@ export function streamCameraMjpeg(
     return;
   }
 
+  const key = `${camera.id}:${quality}:${format}`;
   const prevFail = recentFailures.get(streamUrl);
-  if (prevFail && Date.now() - prevFail.at < FAILURE_COOLDOWN_MS && !sharedStreams.has(`${camera.id}:${quality}`)) {
+  if (prevFail && Date.now() - prevFail.at < FAILURE_COOLDOWN_MS && !sharedStreams.has(key)) {
     res.status(502).json({ ok: false, error: prevFail.error });
     return;
   }
@@ -800,7 +1055,7 @@ export function streamCameraMjpeg(
   };
   req.once('close', markAborted);
 
-  void getOrStartSharedStream(camera, quality, ffmpegBin)
+  void getOrStartSharedStream(camera, quality, format, ffmpegBin)
     .then((hub) => {
       req.removeListener('close', markAborted);
       if (aborted || req.destroyed || res.writableEnded) {
@@ -810,8 +1065,12 @@ export function streamCameraMjpeg(
 
       hub.subscribers.add(res);
 
-      // Immediately deliver the latest cached RAM frame to newly attached viewers (instant start!)
-      if (hub.lastFrame && Date.now() - hub.lastFrameAt < STALE_FRAME_TIMEOUT_MS) {
+      // Immediately deliver the latest cached RAM frame/fragment to newly attached viewers (instant start!)
+      if (hub.format === 'fmp4') {
+        if (hub.initSegment && hub.latestFragment && Date.now() - hub.lastFrameAt < STALE_FRAME_TIMEOUT_MS) {
+          writeFmp4FragmentToClient(res, hub.initSegment, hub.latestFragment);
+        }
+      } else if (hub.lastFrame && Date.now() - hub.lastFrameAt < STALE_FRAME_TIMEOUT_MS) {
         flushMjpegHeaders(res);
         writeMjpegFrameToClient(res, hub.lastFrame);
       }
@@ -833,6 +1092,26 @@ export function streamCameraMjpeg(
         });
       }
     });
+}
+
+export function streamCameraFmp4(
+  camera: CameraConfig,
+  quality: CameraStreamQuality,
+  req: Request,
+  res: Response,
+  customFfmpegPath?: string
+): void {
+  attachClientToSharedStream(camera, quality, 'fmp4', req, res, customFfmpegPath);
+}
+
+export function streamCameraMjpeg(
+  camera: CameraConfig,
+  quality: CameraStreamQuality,
+  req: Request,
+  res: Response,
+  customFfmpegPath?: string
+): void {
+  attachClientToSharedStream(camera, quality, 'mjpeg', req, res, customFfmpegPath);
 }
 
 export async function testCameraConnection(

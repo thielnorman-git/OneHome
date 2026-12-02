@@ -719,6 +719,8 @@ export interface CameraRuntimeInfo {
   activeViewers?: number;
   activeQuality?: CameraStreamQuality;
   lastFrameAgeMs?: number;
+  hasAudio?: boolean;
+  streamFormat?: 'fmp4' | 'mjpeg';
 }
 
 export interface IntegrationSettings {

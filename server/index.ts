@@ -74,6 +74,7 @@ import {
   shutdownAllCameraStreams,
   startCameraRecording,
   stopCameraRecording,
+  streamCameraFmp4,
   streamCameraMjpeg,
   testCameraConnection,
 } from './cameras.js';
@@ -1881,6 +1882,8 @@ app.get('/api/cameras', async (req, res) => {
         activeViewers: streamStats.activeViewers,
         activeQuality: streamStats.activeQuality,
         lastFrameAgeMs: streamStats.lastFrameAgeMs,
+        hasAudio: streamStats.hasAudio,
+        streamFormat: streamStats.streamFormat,
       };
     })
   );
@@ -1892,6 +1895,18 @@ app.get('/api/cameras', async (req, res) => {
     ffmpegPath: ctx.isAdmin ? ffmpegBin ?? '' : '',
     cameras: runtimeList,
   });
+});
+
+app.get('/api/cameras/:id/live.mp4', (req, res) => {
+  const ctx = extractCameraAuthCtx(req);
+  const camSettings = currentSettings.cameras;
+  const camera = (camSettings?.cameras ?? []).find((c) => c.id === req.params.id);
+  if (!camera || !canAccessCamera(camSettings, camera, ctx)) {
+    res.status(403).json({ ok: false, error: 'Zugriff auf diese Kamera ist nicht freigegeben.' });
+    return;
+  }
+  const quality = req.query.quality === 'main' ? 'main' : req.query.quality === 'sub' ? 'sub' : camera.defaultQuality;
+  streamCameraFmp4(camera, quality, req, res, camSettings?.ffmpegPath);
 });
 
 app.get('/api/cameras/:id/stream', (req, res) => {

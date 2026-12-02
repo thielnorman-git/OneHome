@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Camera,
@@ -16,6 +16,8 @@ import {
   Square,
   Trash2,
   Video,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import type {
@@ -63,6 +65,10 @@ export function CamerasView({
   const [snapNonces, setSnapNonces] = useState<Record<string, number>>({});
   const [streamErrors, setStreamErrors] = useState<Record<string, boolean>>({});
   const [streamLoaded, setStreamLoaded] = useState<Record<string, boolean>>({});
+  const [fallbackMjpeg, setFallbackMjpeg] = useState<Record<string, boolean>>({});
+  const [mutedByCam, setMutedByCam] = useState<Record<string, boolean>>({});
+  const [volumeByCam, setVolumeByCam] = useState<Record<string, number>>({});
+  const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
   const [fullscreenCamId, setFullscreenCamId] = useState<string | null>(null);
   const [recordingsByCam, setRecordingsByCam] = useState<Record<string, CameraRecordingItem[]>>({});
   const [expandedRecCam, setExpandedRecCam] = useState<string | null>(null);
@@ -263,7 +269,14 @@ export function CamerasView({
             const quality = qualities[cam.id] ?? cam.defaultQuality ?? 'sub';
             const isLive = Boolean(liveActive[cam.id]);
             const snapNonce = snapNonces[cam.id] ?? 0;
+            const useMjpeg = Boolean(fallbackMjpeg[cam.id]);
+            const isMuted = mutedByCam[cam.id] ?? true;
+            const volume = volumeByCam[cam.id] ?? 0.8;
             const hasSub = Boolean(cam.subStreamUrl || !isAdmin);
+            const liveFmp4Src = `/api/cameras/${encodeURIComponent(cam.id)}/live.mp4?${authQuery({
+              quality,
+              t: String(snapNonce),
+            })}`;
             const mediaSrc = isLive
               ? `/api/cameras/${encodeURIComponent(cam.id)}/stream?${authQuery({ quality })}`
               : `/api/cameras/${encodeURIComponent(cam.id)}/snapshot?${authQuery({
@@ -313,6 +326,27 @@ export function CamerasView({
                           {lang === 'de'
                             ? `1 geteilter Stream${item.activeViewers ? ` · ${item.activeViewers} aktiv` : ''}`
                             : `1 shared stream${item.activeViewers ? ` · ${item.activeViewers} active` : ''}`}
+                        </span>
+                      )}
+                      {item.sharedStreamActive && item.streamFormat === 'fmp4' && !streamErrors[cam.id] && (
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                            item.hasAudio
+                              ? 'border border-emerald-500/35 bg-emerald-500/15 text-emerald-200'
+                              : 'border border-slate-700 bg-slate-900 text-slate-400'
+                          }`}
+                        >
+                          {item.hasAudio ? (
+                            <>
+                              <Volume2 className="h-2.5 w-2.5" />
+                              <span>{lang === 'de' ? 'Audio aktiv' : 'Audio on'}</span>
+                            </>
+                          ) : (
+                            <>
+                              <VolumeX className="h-2.5 w-2.5" />
+                              <span>{lang === 'de' ? 'Kein RTSP-Audio' : 'No RTSP audio'}</span>
+                            </>
+                          )}
                         </span>
                       )}
                     </div>
@@ -398,17 +432,47 @@ export function CamerasView({
                           <span>{lang === 'de' ? 'Verbinde mit Kamera…' : 'Connecting to camera…'}</span>
                         </div>
                       )}
-                      <img
-                        key={`${cam.id}-${isLive ? 'live' : 'snap'}-${quality}-${snapNonce}`}
-                        src={mediaSrc}
-                        alt={cam.name}
-                        onLoad={() => setStreamLoaded((p) => ({ ...p, [cam.id]: true }))}
-                        onError={() => {
-                          setStreamLoaded((p) => ({ ...p, [cam.id]: false }));
-                          setStreamErrors((p) => ({ ...p, [cam.id]: true }));
-                        }}
-                        className="h-full w-full object-contain"
-                      />
+                      {isLive && !useMjpeg ? (
+                        <video
+                          ref={(el) => {
+                            videoRefs.current[cam.id] = el;
+                            if (el) {
+                              el.muted = isMuted;
+                              el.volume = volume;
+                            }
+                          }}
+                          key={`${cam.id}-fmp4-${quality}-${snapNonce}`}
+                          src={liveFmp4Src}
+                          autoPlay
+                          muted={isMuted}
+                          playsInline
+                          onLoadedData={() => setStreamLoaded((p) => ({ ...p, [cam.id]: true }))}
+                          onPlaying={() => setStreamLoaded((p) => ({ ...p, [cam.id]: true }))}
+                          onError={(e) => {
+                            const code = e.currentTarget.error?.code;
+                            // Fall back to MJPEG only if the browser cannot decode the video codec (e.g. H.265)
+                            if (code === MediaError.MEDIA_ERR_DECODE && !fallbackMjpeg[cam.id]) {
+                              setFallbackMjpeg((p) => ({ ...p, [cam.id]: true }));
+                              return;
+                            }
+                            setStreamLoaded((p) => ({ ...p, [cam.id]: false }));
+                            setStreamErrors((p) => ({ ...p, [cam.id]: true }));
+                          }}
+                          className="h-full w-full object-contain"
+                        />
+                      ) : (
+                        <img
+                          key={`${cam.id}-${isLive ? 'mjpeg' : 'snap'}-${quality}-${snapNonce}`}
+                          src={mediaSrc}
+                          alt={cam.name}
+                          onLoad={() => setStreamLoaded((p) => ({ ...p, [cam.id]: true }))}
+                          onError={() => {
+                            setStreamLoaded((p) => ({ ...p, [cam.id]: false }));
+                            setStreamErrors((p) => ({ ...p, [cam.id]: true }));
+                          }}
+                          className="h-full w-full object-contain"
+                        />
+                      )}
                     </>
                   ) : (
                     <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
@@ -459,6 +523,61 @@ export function CamerasView({
                 {/* Action Footer */}
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 px-4 py-3 text-xs">
                   <div className="flex flex-wrap items-center gap-1.5">
+                    {isLive && !useMjpeg && (
+                      <div className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-2 py-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextMuted = !isMuted;
+                            setMutedByCam((p) => ({ ...p, [cam.id]: nextMuted }));
+                            const el = videoRefs.current[cam.id];
+                            if (el) {
+                              el.muted = nextMuted;
+                              if (!nextMuted && el.volume === 0) {
+                                el.volume = 0.8;
+                                setVolumeByCam((p) => ({ ...p, [cam.id]: 0.8 }));
+                              }
+                            }
+                          }}
+                          title={
+                            isMuted
+                              ? lang === 'de'
+                                ? 'Ton einschalten'
+                                : 'Unmute audio'
+                              : lang === 'de'
+                                ? 'Stummschalten'
+                                : 'Mute audio'
+                          }
+                          className="text-slate-300 hover:text-cyan-300"
+                        >
+                          {isMuted || volume === 0 ? (
+                            <VolumeX className="h-3.5 w-3.5 text-slate-400" />
+                          ) : (
+                            <Volume2 className="h-3.5 w-3.5 text-emerald-400" />
+                          )}
+                        </button>
+                        <input
+                          type="range"
+                          aria-label={lang === 'de' ? 'Kamera-Lautstärke' : 'Camera Volume'}
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          value={isMuted ? 0 : volume}
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            setVolumeByCam((p) => ({ ...p, [cam.id]: v }));
+                            setMutedByCam((p) => ({ ...p, [cam.id]: v === 0 }));
+                            const el = videoRefs.current[cam.id];
+                            if (el) {
+                              el.volume = v;
+                              el.muted = v === 0;
+                            }
+                          }}
+                          className="w-16 cursor-pointer accent-cyan-400"
+                        />
+                      </div>
+                    )}
+
                     {!isLive && (
                       <button
                         type="button"
@@ -632,13 +751,26 @@ export function CamerasView({
               </button>
             </div>
             <div className="flex flex-1 items-center justify-center bg-black">
-              <img
-                src={`/api/cameras/${encodeURIComponent(fullscreenItem.config.id)}/stream?${authQuery({
-                  quality: 'main',
-                })}`}
-                alt={fullscreenItem.config.name}
-                className="max-h-[82vh] w-full object-contain"
-              />
+              {fallbackMjpeg[fullscreenItem.config.id] ? (
+                <img
+                  src={`/api/cameras/${encodeURIComponent(fullscreenItem.config.id)}/stream?${authQuery({
+                    quality: 'main',
+                  })}`}
+                  alt={fullscreenItem.config.name}
+                  className="max-h-[82vh] w-full object-contain"
+                />
+              ) : (
+                <video
+                  src={`/api/cameras/${encodeURIComponent(fullscreenItem.config.id)}/live.mp4?${authQuery({
+                    quality: 'main',
+                  })}`}
+                  autoPlay
+                  muted={mutedByCam[fullscreenItem.config.id] ?? true}
+                  controls
+                  playsInline
+                  className="max-h-[82vh] w-full object-contain"
+                />
+              )}
             </div>
           </div>
         </div>
