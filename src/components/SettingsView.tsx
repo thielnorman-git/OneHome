@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  CheckCircle2, Download, Monitor, Moon, Network, Palette, Plus, Save, Search,
+  ArrowDown, ArrowUp, CheckCircle2, Download, LayoutPanelLeft, LayoutPanelTop,
+  Monitor, Moon, Network, Palette, Plus, Save, Search,
   Settings2, Sun, TrainFront, Trash2, Upload, XCircle,
 } from 'lucide-react';
 import type {
@@ -8,9 +9,11 @@ import type {
   ColorMode,
   DesignPreset,
   IntegrationSettings,
+  KioskModuleConfig,
   MediaBackgroundMode,
+  NavLayout,
   ServiceKind,
-  SocialPlatform,
+  TabStyle,
   TransitSocialChannel,
 } from '@shared/types';
 import {
@@ -24,6 +27,7 @@ import {
   updateAdminPasswordApi,
 } from '../api';
 import { useI18n } from '../i18n';
+import { getKioskModuleLabel, normalizeKioskLayout } from './KioskView';
 import { HuePairingWidget } from './HuePairingWidget';
 import { HomeAssistantDialog } from './dialogs/HomeAssistantDialog';
 import { WebUntisDialog } from './dialogs/WebUntisDialog';
@@ -37,8 +41,14 @@ import {
 } from './dialogs/ImportConfirmDialog';
 
 interface SettingsViewProps {
+  smartHomeRooms?: Array<{ room: string; count: number }>;
   onSaveSettings: (next: IntegrationSettings) => Promise<void>;
-  onApplyTheme?: (preset: DesignPreset, colorMode: ColorMode) => Promise<void>;
+  onUpdateAppearance?: (patch: {
+    designPreset?: DesignPreset;
+    colorMode?: ColorMode;
+    navLayout?: NavLayout;
+    tabStyle?: TabStyle;
+  }) => Promise<void>;
 }
 
 const COLORS = ['#06b6d4', '#10b981', '#f59e0b', '#a855f7', '#ec4899', '#3b82f6'];
@@ -53,7 +63,7 @@ const HOMELAB_PRESETS: Array<{ name: string; url: string; kind: ServiceKind }> =
   { name: 'Jellyfin', url: 'http://192.168.178.30:8096', kind: 'media' },
 ];
 
-export function SettingsView({ onSaveSettings, onApplyTheme }: SettingsViewProps) {
+export function SettingsView({ smartHomeRooms = [], onSaveSettings, onUpdateAppearance }: SettingsViewProps) {
   const { lang } = useI18n();
   const [form, setForm] = useState<IntegrationSettings | null>(null);
   const [saving, setSaving] = useState(false);
@@ -994,7 +1004,7 @@ export function SettingsView({ onSaveSettings, onApplyTheme }: SettingsViewProps
         )}
       </section>
 
-      {/* ── 3a. Design & Appearance (Preset + Color Mode) ─────────────────── */}
+      {/* ── 3a. Design, Layout & Navigation ─────────────────────────────────── */}
       <section className="np-card space-y-5 rounded-2xl p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -1003,17 +1013,19 @@ export function SettingsView({ onSaveSettings, onApplyTheme }: SettingsViewProps
             </div>
             <div>
               <h2 className="text-base font-semibold text-white">
-                {lang === 'de' ? 'Design & Erscheinungsbild' : 'Design & Appearance'}
+                {lang === 'de' ? 'Design, Layout & Navigation' : 'Design, Layout & Navigation'}
               </h2>
               <p className="text-xs text-slate-400">
                 {lang === 'de'
-                  ? 'Wähle Design-Preset und Farbmodus getrennt — Änderungen werden sofort und ohne Neuladen übernommen.'
-                  : 'Choose Design Preset and Color Mode independently — changes apply instantly without reload.'}
+                  ? 'Konfiguriere Navigations-Layout, Registerkarten-Stil, CSS-Preset und Farbmodus unabhängig — sofort live & persistent.'
+                  : 'Configure navigation layout, tab style, CSS preset and color mode independently — live & persistent.'}
               </p>
             </div>
           </div>
           {((form.dashboardPrefs?.designPreset ?? 'default') !== 'default' ||
-            (form.dashboardPrefs?.colorMode ?? 'dark') !== 'dark') && (
+            (form.dashboardPrefs?.colorMode ?? 'dark') !== 'dark' ||
+            (form.dashboardPrefs?.navLayout ?? 'top') !== 'top' ||
+            (form.dashboardPrefs?.tabStyle ?? 'classic') !== 'classic') && (
             <button
               type="button"
               onClick={() => {
@@ -1023,9 +1035,16 @@ export function SettingsView({ onSaveSettings, onApplyTheme }: SettingsViewProps
                     ...form.dashboardPrefs,
                     designPreset: 'default',
                     colorMode: 'dark',
+                    navLayout: 'top',
+                    tabStyle: 'classic',
                   },
                 });
-                void onApplyTheme?.('default', 'dark');
+                void onUpdateAppearance?.({
+                  designPreset: 'default',
+                  colorMode: 'dark',
+                  navLayout: 'top',
+                  tabStyle: 'classic',
+                });
               }}
               className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-cyan-500/40 hover:text-cyan-300"
             >
@@ -1034,10 +1053,148 @@ export function SettingsView({ onSaveSettings, onApplyTheme }: SettingsViewProps
           )}
         </div>
 
-        {/* Step 1: Design Preset */}
+        {/* 1. Navigation Layout (Top Tabs vs. Left Sidebar) */}
         <div className="space-y-2.5">
           <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-            {lang === 'de' ? '1. Design-Preset' : '1. Design Preset'}
+            {lang === 'de' ? '1. Navigations-Layout' : '1. Navigation Layout'}
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {(
+              [
+                {
+                  id: 'top' as NavLayout,
+                  icon: LayoutPanelTop,
+                  title: lang === 'de' ? 'Navigation oben (Registerkarten / Tabs)' : 'Top Navigation (Horizontal Tabs)',
+                  desc:
+                    lang === 'de'
+                      ? 'Persistente horizontale Tab-Leiste unter der Kopfleiste — maximale Breite für Inhalte.'
+                      : 'Persistent horizontal tab bar below the header — full viewport width for content.',
+                },
+                {
+                  id: 'left' as NavLayout,
+                  icon: LayoutPanelLeft,
+                  title: lang === 'de' ? 'Navigation links (Sidebar / vertikale Tabs)' : 'Left Navigation (Sidebar / Vertical Tabs)',
+                  desc:
+                    lang === 'de'
+                      ? 'Persistente linke vertikale Navigationsleiste für Widescreen-Monitore & Tablets.'
+                      : 'Persistent left vertical navigation sidebar ideal for widescreen displays & tablets.',
+                },
+              ] as const
+            ).map((opt) => {
+              const Icon = opt.icon;
+              const active = (form.dashboardPrefs?.navLayout ?? 'top') === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setForm({
+                      ...form,
+                      dashboardPrefs: { ...form.dashboardPrefs, navLayout: opt.id },
+                    });
+                    void onUpdateAppearance?.({ navLayout: opt.id });
+                  }}
+                  className={`flex items-start gap-3 rounded-2xl border p-3.5 text-left transition ${
+                    active
+                      ? 'border-cyan-500/70 bg-cyan-500/10 ring-1 ring-cyan-500/35'
+                      : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
+                  }`}
+                >
+                  <div
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                      active ? 'bg-cyan-500/20 text-cyan-300' : 'bg-slate-900 text-slate-400'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-white">{opt.title}</span>
+                      <span
+                        className={`h-3.5 w-3.5 shrink-0 rounded-full border-2 ${
+                          active ? 'border-cyan-400 bg-cyan-400' : 'border-slate-600'
+                        }`}
+                      />
+                    </div>
+                    <p className="mt-1 text-[11px] leading-relaxed text-slate-400">{opt.desc}</p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* 2. Registerkarten / Tab Style */}
+        <div className="space-y-2.5">
+          <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+            {lang === 'de' ? '2. Registerkarten- / Tab-Stil' : '2. Tab / Navigation Style'}
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            {(
+              [
+                {
+                  id: 'classic' as TabStyle,
+                  title: lang === 'de' ? 'Klassische Registerkarten' : 'Classic Tabs',
+                  desc:
+                    lang === 'de'
+                      ? 'Klare Reiter mit markanter aktiver Akzentlinie (Standard).'
+                      : 'Clean register tabs with clear active accent underline/indicator (Default).',
+                },
+                {
+                  id: 'pills' as TabStyle,
+                  title: lang === 'de' ? 'Pill-Tabs' : 'Pill Tabs',
+                  desc:
+                    lang === 'de'
+                      ? 'Weich abgerundete Pill-Schaltflächen mit deutlicher Hervorhebung.'
+                      : 'Softly rounded pill-shaped tabs with high visibility.',
+                },
+                {
+                  id: 'compact' as TabStyle,
+                  title: lang === 'de' ? 'Kompakte Icon+Text-Leiste' : 'Compact Icon+Text Bar',
+                  desc:
+                    lang === 'de'
+                      ? 'Platzsparende Leiste für viele Tabs ohne horizontales Scrollen.'
+                      : 'Space-saving compact bar showing more tabs at once.',
+                },
+              ] as const
+            ).map((opt) => {
+              const active = (form.dashboardPrefs?.tabStyle ?? 'classic') === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setForm({
+                      ...form,
+                      dashboardPrefs: { ...form.dashboardPrefs, tabStyle: opt.id },
+                    });
+                    void onUpdateAppearance?.({ tabStyle: opt.id });
+                  }}
+                  className={`flex flex-col justify-between rounded-2xl border p-3.5 text-left transition ${
+                    active
+                      ? 'border-cyan-500/70 bg-cyan-500/10 ring-1 ring-cyan-500/35'
+                      : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-white">{opt.title}</span>
+                    <span
+                      className={`h-3.5 w-3.5 shrink-0 rounded-full border-2 ${
+                        active ? 'border-cyan-400 bg-cyan-400' : 'border-slate-600'
+                      }`}
+                    />
+                  </div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-slate-400">{opt.desc}</p>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* 3. Design Preset */}
+        <div className="space-y-2.5">
+          <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+            {lang === 'de' ? '3. CSS-Design-Preset' : '3. CSS Design Preset'}
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {(
@@ -1102,7 +1259,7 @@ export function SettingsView({ onSaveSettings, onApplyTheme }: SettingsViewProps
                         designPreset: preset.id,
                       },
                     });
-                    void onApplyTheme?.(preset.id, currentMode);
+                    void onUpdateAppearance?.({ designPreset: preset.id });
                   }}
                   className={`flex flex-col justify-between rounded-2xl border p-3.5 text-left transition ${
                     active
@@ -1143,10 +1300,10 @@ export function SettingsView({ onSaveSettings, onApplyTheme }: SettingsViewProps
           </div>
         </div>
 
-        {/* Step 2: Color Mode */}
+        {/* 4. Color Mode */}
         <div className="space-y-2.5">
           <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-            {lang === 'de' ? '2. Farbmodus (Hell / Dunkel)' : '2. Color Mode (Light / Dark)'}
+            {lang === 'de' ? '4. Farbmodus (Hell / Dunkel / Auto)' : '4. Color Mode (Light / Dark / Auto)'}
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             {(
@@ -1196,7 +1353,7 @@ export function SettingsView({ onSaveSettings, onApplyTheme }: SettingsViewProps
                         colorMode: opt.id,
                       },
                     });
-                    void onApplyTheme?.(currentPreset, opt.id);
+                    void onUpdateAppearance?.({ colorMode: opt.id });
                   }}
                   className={`flex items-start gap-3 rounded-2xl border p-3.5 text-left transition ${
                     active
@@ -1228,6 +1385,129 @@ export function SettingsView({ onSaveSettings, onApplyTheme }: SettingsViewProps
           </div>
         </div>
       </section>
+
+      {/* ── 3a-kiosk. Kiosk Mode Widgets & Visible Rooms ────────────────────── */}
+      {(() => {
+        const kLayout = normalizeKioskLayout(form.dashboardPrefs?.kioskLayout);
+        const hiddenRooms = form.dashboardPrefs?.kioskHiddenRooms ?? [];
+        const hiddenRoomSet = new Set(hiddenRooms);
+        const updateKiosk = (next: KioskModuleConfig[]) =>
+          setForm({ ...form, dashboardPrefs: { ...form.dashboardPrefs, kioskLayout: next } });
+        const moveKiosk = (idx: number, dir: -1 | 1) => {
+          const target = idx + dir;
+          if (target < 0 || target >= kLayout.length) return;
+          const copy = [...kLayout];
+          [copy[idx], copy[target]] = [copy[target], copy[idx]];
+          updateKiosk(copy);
+        };
+        const toggleRoom = (roomName: string) => {
+          const set = new Set(hiddenRooms);
+          if (set.has(roomName)) set.delete(roomName);
+          else set.add(roomName);
+          setForm({
+            ...form,
+            dashboardPrefs: { ...form.dashboardPrefs, kioskHiddenRooms: Array.from(set) },
+          });
+        };
+
+        return (
+          <section className="np-card space-y-4 rounded-2xl p-5">
+            <div>
+              <h2 className="text-base font-semibold text-white">
+                {lang === 'de' ? 'Kiosk-Modus: Widgets & sichtbare Räume' : 'Kiosk Mode: Widgets & Visible Rooms'}
+              </h2>
+              <p className="text-xs text-slate-400">
+                {lang === 'de'
+                  ? 'Lege fest, welche dedizierten Kiosk-Widgets (Raum-Lichter, Szenen, Heizung, Kalender, Stundenplan, Essensplan, ÖPNV, Mini-Player) und welche Licht-Räume im Kiosk erscheinen.'
+                  : 'Choose which dedicated Kiosk widgets (Room Lighting, Scenes, Heating, Calendar, Timetable, Meals, Transit, Mini-Player) and rooms appear in Kiosk mode.'}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {kLayout.map((mod, idx) => (
+                <div
+                  key={mod.id}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs"
+                >
+                  <label className="flex min-w-0 items-center gap-2 text-slate-200">
+                    <input
+                      type="checkbox"
+                      checked={mod.visible}
+                      onChange={(e) =>
+                        updateKiosk(
+                          kLayout.map((m) => (m.id === mod.id ? { ...m, visible: e.target.checked } : m))
+                        )
+                      }
+                      className="h-4 w-4 accent-cyan-500"
+                    />
+                    <span className="truncate font-medium">{getKioskModuleLabel(mod.id, lang)}</span>
+                  </label>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateKiosk(
+                          kLayout.map((m) =>
+                            m.id === mod.id ? { ...m, colSpan: m.colSpan === 2 ? 1 : 2 } : m
+                          )
+                        )
+                      }
+                      className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-[10px] text-slate-300"
+                    >
+                      {mod.colSpan === 2 ? '2 Sp.' : '1 Sp.'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={idx === 0}
+                      onClick={() => moveKiosk(idx, -1)}
+                      className="rounded-lg border border-slate-700 bg-slate-900 p-1 text-slate-300 disabled:opacity-30"
+                    >
+                      <ArrowUp className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={idx === kLayout.length - 1}
+                      onClick={() => moveKiosk(idx, 1)}
+                      className="rounded-lg border border-slate-700 bg-slate-900 p-1 text-slate-300 disabled:opacity-30"
+                    >
+                      <ArrowDown className="h-3 w-3" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {smartHomeRooms.length > 0 && (
+              <div className="space-y-2 border-t border-slate-800/80 pt-3">
+                <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+                  {lang === 'de'
+                    ? 'Sichtbare Beleuchtungs-Räume im Kiosk (Raum-Kacheln statt Einzellampen)'
+                    : 'Visible Lighting Rooms in Kiosk (Room Tiles instead of single lamps)'}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {smartHomeRooms.map((rm) => {
+                    const visible = !hiddenRoomSet.has(rm.room);
+                    return (
+                      <button
+                        key={rm.room}
+                        type="button"
+                        onClick={() => toggleRoom(rm.room)}
+                        className={`rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                          visible
+                            ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                            : 'border-slate-800 bg-slate-950 text-slate-500 line-through'
+                        }`}
+                      >
+                        {rm.room} ({rm.count})
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </section>
+        );
+      })()}
 
       {/* ── 3b. Media Player & Background Playback ─────────────────────────── */}
       <section className="np-card space-y-4 rounded-2xl p-5">

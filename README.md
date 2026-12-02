@@ -7,9 +7,10 @@
 
 ## Highlights & Funktionen
 
-- **Tab-basiertes Layout & zweistufige Designauswahl**:
-  - Persistente Haupt-Tab-Leiste (DE/EN) für alle Ansichten (*Übersicht, Smart Home, Kalender, Stundenpläne, Essen & Rezepte, Einkaufsliste, To-Dos, Medien, Familienprofile, Dienste*) — globale Elemente (Familienprofil-Wechsler, Farbmodus, DE/EN, Kiosk-Modus, persistenter Mini-Player) bleiben außerhalb des Tab-Inhalts.
-  - Getrennte Einstellung in den Settings für **Design-Preset** (`Aktuelles Bento-Design` als Standard, `Kiosk High-Contrast`, `Warm Family Soft`, `Compact Dense`) und **Farbmodus** (`System / Auto`, `Hell`, `Dunkel`) mit flackerfreiem Live-Wechsel und Persistenz.
+- **Design-, Layout- & Navigationsauswahl**:
+  - **Navigations-Layout**: Sofort umschaltbar zwischen **Navigation oben (Registerkarten / Tabs)** und **Navigation links (Sidebar / vertikale Tabs)** — globale Elemente (Familienprofil-Wechsler, Farbmodus, DE/EN, Kiosk-Modus, persistenter Mini-Player) bleiben außerhalb des Tab-Inhalts.
+  - **Registerkarten- / Tab-Stil**: Wählbar zwischen *Klassische Registerkarten*, *Pill-Tabs* und *Kompakte Icon+Text-Leiste*.
+  - **CSS-Presets + Farbmodus**: Getrennte Auswahl für **Design-Preset** (`Aktuelles Bento-Design` als Standard, `Kiosk High-Contrast`, `Warm Family Soft`, `Compact Dense`) und **Farbmodus** (`System / Auto`, `Hell`, `Dunkel`) — flackerfrei live & persistent gespeichert.
 - **Übersicht (Bento-Dashboard)**: Vollständiges Wetter & 6-Tage-Vorhersage (Open-Meteo), klickbare Raum- & Szenen-Kacheln, Multi-Kalender-Vorschau, To-Do-Übersicht, deduplizierte HTTPS-Dashboards (Port 443 vor Port 80) — per Drag & Drop / Hoch-Runter frei sortierbar.
 - **Familienverwaltung & Rollen**:
   - Modernes Profil- & Rollen-System (**Admin / Elternteil**, **Mitglied / Jugendlicher**, **Kind / Kiosk-Nutzer**) mit Vollname, Anzeigename, Emoji oder Initialen-Badge, eigener Profilfarbe und optionalem **4-stelligem PIN-Schutz** (SHA-256 gehasht).
@@ -41,7 +42,7 @@
   - **Spotify & YouTube**: Anwenderfreundliche Konto-Anmeldung über **Google**, **Apple-ID**, **Facebook** oder E-Mail ohne Developer-Keys, Live-Suche, Quellen-Filter & In-App-Player.
   - **Internetradio**: Radio-Browser-Live-Suche & HTML5-Stream-Player.
 - **Alles im selben Fenster**: Alle Dashboards, Dienste, Spotify, YouTube und Untis öffnen direkt innerhalb der Hauptansicht.
-- **Modularer Kiosk-Modus**: Vollbild-API, Auto-Hide-Steuerung, vollständiges Wetter und konfigurierbare Module (Sichtbarkeit, Reihenfolge, 1/2-Spalten-Breite).
+- **Modularer Kiosk-Modus mit dedizierten Kiosk-Widgets**: Vollbild-API, Auto-Hide-Steuerung, Profil-Umschalter mit PIN-Exit-Schutz und touch-optimierten Kiosk-Widgets (**Raum-Licht-Kacheln** mit zentralem Ein/Aus & Schnell-Dimmer statt Einzellampen, Szenen-Schnellwahl, Heizung/Raumtemperatur, Kalender heute, Stundenplan heute, Essensplan heute, ÖPNV-Abfahrten & Störungen, Kiosk Mini-Player) — Widget-Reihenfolge & sichtbare Räume direkt in den Settings und im Kiosk konfigurierbar.
 - **Sicherheit & Sprache**: Passwortgeschützter Admin-Bereich (SHA-256), Debug-Log-Viewer und vollständige **DE / EN**-Lokalisierung.
 
 ---

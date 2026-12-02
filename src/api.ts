@@ -55,12 +55,13 @@ export async function sendSmartHomeAction(
 
 export async function setRoomLights(
   room: string,
-  state: 'on' | 'off'
+  state: 'on' | 'off',
+  brightness?: number
 ): Promise<{ ok: boolean; count?: number; snapshot?: NetworkSnapshot }> {
   const res = await fetch(`/api/smarthome/room/${encodeURIComponent(room)}/lights`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ state }),
+    body: JSON.stringify(typeof brightness === 'number' ? { brightness } : { state }),
   });
   return (await res.json()) as { ok: boolean; count?: number; snapshot?: NetworkSnapshot };
 }

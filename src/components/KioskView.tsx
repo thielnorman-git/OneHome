@@ -4,16 +4,31 @@ import {
   ArrowUp,
   Calendar,
   CheckSquare,
+  Disc3,
   ExternalLink,
   Eye,
   EyeOff,
+  Flame,
   GraduationCap,
+  Lightbulb,
   Maximize,
   Minimize,
   Minimize2,
+  Minus,
+  Music,
+  Pause,
+  Play,
+  Plus,
   Power,
+  Radio,
   SlidersHorizontal,
+  Sparkles,
+  Square,
   Thermometer,
+  Tv,
+  UtensilsCrossed,
+  Volume2,
+  VolumeX,
   Wifi,
   X,
   Zap,
@@ -21,62 +36,130 @@ import {
 import type {
   CalendarEvent,
   FamilyProfile,
+  HubData,
   KioskModuleConfig,
   KioskModuleId,
   NetworkSnapshot,
-  TodoList,
+  SmartHomeActionRequest,
   TransitFeedSnapshot,
   WeatherForecastData,
 } from '@shared/types';
 import { WeatherWidget } from './WeatherWidget';
 import { TransitAlertsCompactWidget } from './TransitAlertsView';
+import type { MediaPlaybackSnapshot } from './MediaPlayerView';
 import { EventDetailModal } from './calendar/EventDetailModal';
 import { EmbeddedWebViewer } from './EmbeddedWebViewer';
 import { ProfileSwitcher } from './ProfileSwitcher';
+import { toLocalDateKey } from './calendar/calendarUtils';
 import { useI18n } from '../i18n';
 
-const DEFAULT_KIOSK_LAYOUT: KioskModuleConfig[] = [
+export const DEFAULT_KIOSK_LAYOUT: KioskModuleConfig[] = [
   { id: 'weather', visible: true, colSpan: 2 },
-  { id: 'transit', visible: true, colSpan: 1 },
-  { id: 'smarthome', visible: true, colSpan: 1 },
+  { id: 'rooms', visible: true, colSpan: 1 },
+  { id: 'scenes', visible: true, colSpan: 1 },
+  { id: 'climate', visible: true, colSpan: 1 },
   { id: 'calendars', visible: true, colSpan: 1 },
   { id: 'timetables', visible: true, colSpan: 1 },
-  { id: 'todos', visible: true, colSpan: 1 },
-  { id: 'dashboards', visible: true, colSpan: 2 },
+  { id: 'meals', visible: true, colSpan: 1 },
+  { id: 'transit', visible: true, colSpan: 1 },
+  { id: 'media', visible: true, colSpan: 1 },
+  { id: 'todos', visible: false, colSpan: 1 },
+  { id: 'dashboards', visible: false, colSpan: 2 },
 ];
+
+export function normalizeKioskLayout(raw?: KioskModuleConfig[]): KioskModuleConfig[] {
+  const base = (raw?.length ? raw : DEFAULT_KIOSK_LAYOUT).map((m) =>
+    // Migrate legacy single-lamp 'smarthome' widget to grouped room tiles 'rooms'
+    m.id === 'smarthome' ? { ...m, id: 'rooms' as KioskModuleId } : m
+  );
+  const seen = new Set<KioskModuleId>();
+  const deduped: KioskModuleConfig[] = [];
+  for (const m of base) {
+    if (!seen.has(m.id)) {
+      seen.add(m.id);
+      deduped.push(m);
+    }
+  }
+  for (const def of DEFAULT_KIOSK_LAYOUT) {
+    if (!seen.has(def.id)) {
+      seen.add(def.id);
+      deduped.push(def);
+    }
+  }
+  return deduped;
+}
+
+export function getKioskModuleLabel(id: KioskModuleId, lang: 'de' | 'en'): string {
+  const map: Record<KioskModuleId, [string, string]> = {
+    weather: ['Wetter & Vorhersage', 'Weather & Forecast'],
+    rooms: ['Raum-Lichter (Kacheln)', 'Room Lighting Tiles'],
+    scenes: ['Szenen-Schnellwahl', 'Quick Scenes'],
+    climate: ['Heizung & Raumtemperatur', 'Heating & Climate'],
+    calendars: ['Kalender-Tagesübersicht', 'Today’s Calendar'],
+    timetables: ['Stundenplan heute', 'Today’s Timetable'],
+    meals: ['Essensplan heute', 'Today’s Meal Plan'],
+    transit: ['ÖPNV-Abfahrten & Störungen', 'Transit & Disruptions'],
+    media: ['Kiosk Mini-Player', 'Kiosk Mini-Player'],
+    todos: ['To-Do-Listen', 'To-Do Lists'],
+    dashboards: ['Dienste & Dashboards', 'Services & Dashboards'],
+    smarthome: ['Raum-Lichter (Kacheln)', 'Room Lighting Tiles'],
+  };
+  const pair = map[id] ?? [id, id];
+  return lang === 'de' ? pair[0] : pair[1];
+}
 
 interface KioskViewProps {
   snapshot: NetworkSnapshot;
   weather: WeatherForecastData | null;
   transitFeed?: TransitFeedSnapshot | null;
-  todoLists: TodoList[];
+  hub: HubData;
   profiles: FamilyProfile[];
   activeProfile: FamilyProfile | null;
   hiddenServiceIds: string[];
   visibleCalendarIds: string[];
   kioskLayout?: KioskModuleConfig[];
+  kioskHiddenRooms?: string[];
+  mediaPlayback?: MediaPlaybackSnapshot;
+  onMediaTogglePlay?: () => void;
+  onMediaToggleMute?: () => void;
+  onMediaChangeVolume?: (v: number) => void;
+  onMediaStop?: () => void;
+  onOpenMediaFromKiosk?: () => void;
   onRequestSelectProfile: (profileId: string | '') => void;
   onUpdateKioskLayout?: (next: KioskModuleConfig[]) => Promise<void>;
+  onUpdateKioskHiddenRooms?: (next: string[]) => Promise<void>;
   onToggleCalendarVisibility: (id: string) => void;
   onExitKiosk: () => void;
-  onToggleEntity: (id: string) => void;
+  onRoomLights: (room: string, state: 'on' | 'off', brightness?: number) => Promise<void>;
+  onActivateScene: (sceneId: string, groupId?: string) => Promise<void>;
+  onSmartAction: (id: string, action: SmartHomeActionRequest) => Promise<void>;
 }
 
 export function KioskView({
   snapshot,
   weather,
   transitFeed,
-  todoLists,
+  hub,
   profiles,
   activeProfile,
   hiddenServiceIds,
   visibleCalendarIds,
   kioskLayout,
+  kioskHiddenRooms = [],
+  mediaPlayback,
+  onMediaTogglePlay,
+  onMediaToggleMute,
+  onMediaChangeVolume,
+  onMediaStop,
+  onOpenMediaFromKiosk,
   onRequestSelectProfile,
   onUpdateKioskLayout,
+  onUpdateKioskHiddenRooms,
   onToggleCalendarVisibility,
   onExitKiosk,
-  onToggleEntity,
+  onRoomLights,
+  onActivateScene,
+  onSmartAction,
 }: KioskViewProps) {
   const { t, locale, lang } = useI18n();
   const [now, setNow] = useState(() => new Date());
@@ -86,17 +169,12 @@ export function KioskView({
   const [selectedEvent, setSelectedEvent] = useState<CalendarEvent | null>(null);
   const [showCustomize, setShowCustomize] = useState(false);
   const [embeddedTarget, setEmbeddedTarget] = useState<{ url: string; title: string } | null>(null);
+  const [dimmerRoom, setDimmerRoom] = useState<string | null>(null);
+  const [roomBrightnessDraft, setRoomBrightnessDraft] = useState<Record<string, number>>({});
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const layout = useMemo(() => {
-    const base = kioskLayout?.length ? kioskLayout : DEFAULT_KIOSK_LAYOUT;
-    const map = new Map(base.map((m) => [m.id, m]));
-    const result: KioskModuleConfig[] = [...base];
-    for (const def of DEFAULT_KIOSK_LAYOUT) {
-      if (!map.has(def.id)) result.push(def);
-    }
-    return result;
-  }, [kioskLayout]);
+  const layout = useMemo(() => normalizeKioskLayout(kioskLayout), [kioskLayout]);
+  const todayKey = toLocalDateKey(now);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 1000);
@@ -120,10 +198,9 @@ export function KioskView({
       setControlsVisible(true);
       if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
       if (autoHideControls && !showCustomize) {
-        hideTimerRef.current = setTimeout(() => setControlsVisible(false), 4000);
+        hideTimerRef.current = setTimeout(() => setControlsVisible(false), 4500);
       }
     };
-
     scheduleHide();
     const onActivity = () => scheduleHide();
     window.addEventListener('mousemove', onActivity);
@@ -138,11 +215,8 @@ export function KioskView({
   }, [autoHideControls, showCustomize]);
 
   const toggleFullscreen = () => {
-    if (document.fullscreenElement) {
-      void document.exitFullscreen?.();
-    } else {
-      void document.documentElement.requestFullscreen?.().catch(() => {});
-    }
+    if (document.fullscreenElement) void document.exitFullscreen?.();
+    else void document.documentElement.requestFullscreen?.().catch(() => {});
   };
 
   const handleExit = () => {
@@ -150,9 +224,7 @@ export function KioskView({
       onExitKiosk();
       return;
     }
-    if (document.fullscreenElement) {
-      void document.exitFullscreen?.().catch(() => {});
-    }
+    if (document.fullscreenElement) void document.exitFullscreen?.().catch(() => {});
     onExitKiosk();
   };
 
@@ -169,52 +241,118 @@ export function KioskView({
     void onUpdateKioskLayout?.(next);
   };
 
-  const moduleLabels: Record<KioskModuleId, string> = {
-    weather: lang === 'de' ? 'Vollständiges Wetter' : 'Full Weather',
-    transit: lang === 'de' ? 'Nahverkehr & Störungen' : 'Public Transit Alerts',
-    smarthome: 'Smart Home',
-    calendars: t('nav.calendars'),
-    timetables: t('nav.timetables'),
-    todos: t('nav.todos'),
-    dashboards: t('hub.dashboards.title'),
+  const toggleHiddenRoom = (roomName: string) => {
+    const set = new Set(kioskHiddenRooms);
+    if (set.has(roomName)) set.delete(roomName);
+    else set.add(roomName);
+    void onUpdateKioskHiddenRooms?.(Array.from(set));
   };
 
+  // ── 1. Grouped Room Lighting Tiles (NO individual lamps listed!) ────────────
+  const allLightRooms = useMemo(() => {
+    const map = new Map<
+      string,
+      { room: string; total: number; onCount: number; dimmable: boolean; avgBrightness: number }
+    >();
+    for (const e of snapshot.smartHome) {
+      if (!e.controllable || e.domain !== 'light') continue;
+      const room = e.room || (lang === 'de' ? 'Allgemein' : 'General');
+      const cur = map.get(room) ?? { room, total: 0, onCount: 0, dimmable: false, avgBrightness: 0 };
+      cur.total += 1;
+      const isOn = e.state === 'on';
+      if (isOn) cur.onCount += 1;
+      if (typeof e.attributes.brightness === 'number' || e.source === 'hue' || e.source === 'home_assistant') {
+        cur.dimmable = true;
+      }
+      if (isOn && typeof e.attributes.brightness === 'number') {
+        cur.avgBrightness += e.attributes.brightness;
+      }
+      map.set(room, cur);
+    }
+    return Array.from(map.values())
+      .map((r) => ({
+        ...r,
+        avgBrightness: r.onCount > 0 ? Math.round(r.avgBrightness / r.onCount) || 100 : 0,
+      }))
+      .sort((a, b) => b.total - a.total || a.room.localeCompare(b.room));
+  }, [snapshot.smartHome, lang]);
+
+  const hiddenRoomSet = useMemo(() => new Set(kioskHiddenRooms), [kioskHiddenRooms]);
+  const visibleLightRooms = useMemo(
+    () => allLightRooms.filter((r) => !hiddenRoomSet.has(r.room)),
+    [allLightRooms, hiddenRoomSet]
+  );
+
+  // ── 2. Climate / Heating Tiles ──────────────────────────────────────────────
+  const climateEntities = useMemo(
+    () => snapshot.smartHome.filter((e) => e.domain === 'climate' && e.controllable),
+    [snapshot.smartHome]
+  );
+  const tempSensors = useMemo(
+    () =>
+      snapshot.smartHome.filter(
+        (e) => e.domain !== 'climate' && e.unit === '°C' && typeof e.numericValue === 'number'
+      ),
+    [snapshot.smartHome]
+  );
+
+  // ── 3. Calendars (Today + Upcoming) ─────────────────────────────────────────
   const activeCalFilter = visibleCalendarIds.length > 0 ? new Set(visibleCalendarIds) : null;
-  const upcomingCalendars = snapshot.calendarEvents
-    .filter((ev) => {
-      if (ev.sourceType === 'webuntis') return false;
-      if (activeCalFilter && !activeCalFilter.has(ev.sourceId)) return false;
-      return new Date(ev.end).getTime() >= Date.now();
-    })
-    .slice(0, 6);
+  const calendarList = useMemo(
+    () =>
+      snapshot.calendarEvents
+        .filter((ev) => {
+          if (ev.sourceType === 'webuntis') return false;
+          if (activeCalFilter && !activeCalFilter.has(ev.sourceId)) return false;
+          return new Date(ev.end).getTime() >= Date.now();
+        })
+        .slice(0, 6),
+    [snapshot.calendarEvents, activeCalFilter]
+  );
 
-  const assignedUntisSet =
-    activeProfile && activeProfile.assignedTimetableIds.length > 0
-      ? new Set(activeProfile.assignedTimetableIds)
-      : null;
-  const upcomingUntis = snapshot.calendarEvents
-    .filter((ev) => {
+  // ── 4. Today's WebUntis Timetable (profile-aware) ───────────────────────────
+  const todayLessons = useMemo(() => {
+    const assignedUntis =
+      activeProfile && activeProfile.assignedTimetableIds.length > 0
+        ? new Set(activeProfile.assignedTimetableIds)
+        : null;
+    const allUntis = snapshot.calendarEvents.filter((ev) => {
       if (ev.sourceType !== 'webuntis') return false;
-      if (assignedUntisSet && !assignedUntisSet.has(ev.sourceId)) return false;
-      return new Date(ev.end).getTime() >= Date.now();
-    })
-    .slice(0, 6);
+      if (assignedUntis && !assignedUntis.has(ev.sourceId)) return false;
+      return true;
+    });
+    const forToday = allUntis.filter((ev) => toLocalDateKey(new Date(ev.start)) === todayKey);
+    if (forToday.length > 0) return { isToday: true, items: forToday.slice(0, 8) };
+    return {
+      isToday: false,
+      items: allUntis.filter((ev) => new Date(ev.end).getTime() >= Date.now()).slice(0, 6),
+    };
+  }, [snapshot.calendarEvents, activeProfile, todayKey]);
 
-  const assignedTodoSet =
-    activeProfile && activeProfile.assignedTodoListIds.length > 0
-      ? new Set(activeProfile.assignedTodoListIds)
-      : null;
-  const filteredTodoLists = assignedTodoSet
-    ? todoLists.filter((l) => assignedTodoSet.has(l.id))
-    : todoLists;
-  const openTodos = (filteredTodoLists.length > 0 ? filteredTodoLists : todoLists)
-    .flatMap((l) => l.items.filter((i) => !i.done).map((it) => ({ ...it, listName: l.name, color: l.color })))
-    .slice(0, 8);
+  // ── 5. Today's Meal Plan ────────────────────────────────────────────────────
+  const todayMeal = useMemo(() => {
+    const calEntry = hub.mealCalendar?.[todayKey];
+    if (calEntry && (calEntry.breakfast || calEntry.lunch || calEntry.dinner)) return calEntry;
+    const jsDay = now.getDay();
+    const monIdx = jsDay === 0 ? 6 : jsDay - 1;
+    return hub.mealPlan[monIdx] ?? null;
+  }, [hub.mealCalendar, hub.mealPlan, todayKey, now]);
 
-  const switches = snapshot.smartHome.filter((e) => e.controllable).slice(0, 8);
-  const sensors = snapshot.smartHome.filter((e) => !e.controllable && e.numericValue !== undefined).slice(0, 4);
+  // ── 6. To-Dos & Dashboards ──────────────────────────────────────────────────
+  const openTodos = useMemo(() => {
+    const assigned =
+      activeProfile && activeProfile.assignedTodoListIds.length > 0
+        ? new Set(activeProfile.assignedTodoListIds)
+        : null;
+    const lists = assigned ? hub.todoLists.filter((l) => assigned.has(l.id)) : hub.todoLists;
+    return (lists.length > 0 ? lists : hub.todoLists)
+      .flatMap((l) => l.items.filter((i) => !i.done).map((it) => ({ ...it, listName: l.name, color: l.color })))
+      .slice(0, 8);
+  }, [hub.todoLists, activeProfile]);
+
   const hiddenSvcSet = new Set(hiddenServiceIds);
   const dashboards = snapshot.services.filter((s) => !hiddenSvcSet.has(s.id)).slice(0, 8);
+  const hueScenes = snapshot.hueScenes ?? [];
 
   if (embeddedTarget) {
     return (
@@ -229,7 +367,7 @@ export function KioskView({
   }
 
   return (
-    <div className="min-h-screen bg-slate-950 p-6 text-slate-100 select-none">
+    <div className="min-h-screen p-5 text-slate-100 select-none sm:p-6">
       {/* Kiosk Top Bar */}
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-slate-800/80 pb-4">
         <div>
@@ -244,7 +382,7 @@ export function KioskView({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           {profiles.length > 0 && (
             <ProfileSwitcher
               profiles={profiles}
@@ -277,7 +415,7 @@ export function KioskView({
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-200 hover:bg-slate-800"
             >
               <SlidersHorizontal className="h-3.5 w-3.5 text-cyan-400" />
-              <span>{lang === 'de' ? 'Kiosk anpassen' : 'Customize'}</span>
+              <span>{lang === 'de' ? 'Kiosk-Widgets' : 'Kiosk Widgets'}</span>
             </button>
             <button
               type="button"
@@ -304,13 +442,14 @@ export function KioskView({
         </div>
       </div>
 
-      {/* Modular Kiosk Grid */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+      {/* Modular Touch-Optimized Kiosk Grid */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         {layout
           .filter((m) => m.visible)
           .map((mod) => {
             const spanClass = mod.colSpan === 2 ? 'lg:col-span-2' : 'lg:col-span-1';
 
+            // ── Weather ─────────────────────────────────────────────────────
             if (mod.id === 'weather') {
               return (
                 <div key={mod.id} className={spanClass}>
@@ -319,6 +458,447 @@ export function KioskView({
               );
             }
 
+            // ── Grouped Room Lighting Tiles (NO individual lamps) ───────────
+            if (mod.id === 'rooms') {
+              const totalOn = visibleLightRooms.reduce((s, r) => s + r.onCount, 0);
+              return (
+                <section key={mod.id} className={`np-card space-y-3.5 rounded-3xl p-5 ${spanClass}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Lightbulb className="h-4 w-4 text-amber-400" />
+                      <h3 className="text-sm font-bold text-white">
+                        {lang === 'de' ? 'Beleuchtung nach Raum' : 'Room Lighting'}
+                      </h3>
+                      <span className="rounded-lg bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-300 tabular-nums">
+                        {totalOn} {lang === 'de' ? 'an' : 'on'}
+                      </span>
+                    </div>
+                    {totalOn > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => void onRoomLights('ALL', 'off')}
+                        className="rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-slate-300 hover:border-rose-500/40 hover:text-rose-300"
+                      >
+                        {lang === 'de' ? 'Alle aus' : 'All off'}
+                      </button>
+                    )}
+                  </div>
+
+                  {visibleLightRooms.length === 0 ? (
+                    <p className="text-xs text-slate-500">
+                      {lang === 'de' ? 'Keine Licht-Räume sichtbar.' : 'No lighting rooms visible.'}
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      {visibleLightRooms.map((rm) => {
+                        const anyOn = rm.onCount > 0;
+                        const isDimOpen = dimmerRoom === rm.room;
+                        const curBri = roomBrightnessDraft[rm.room] ?? (rm.avgBrightness || 80);
+                        return (
+                          <div
+                            key={rm.room}
+                            className={`rounded-2xl border p-4 transition ${
+                              anyOn
+                                ? 'border-amber-400/50 bg-amber-500/10'
+                                : 'border-slate-800 bg-slate-950/60'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-3">
+                              <div className="min-w-0">
+                                <div className="truncate text-sm font-bold text-white">{rm.room}</div>
+                                <div className="mt-0.5 text-xs text-slate-400">
+                                  {anyOn
+                                    ? lang === 'de'
+                                      ? `${rm.onCount} von ${rm.total} Lichtern an`
+                                      : `${rm.onCount} of ${rm.total} lights on`
+                                    : lang === 'de'
+                                      ? `Alle aus (${rm.total})`
+                                      : `All off (${rm.total})`}
+                                </div>
+                              </div>
+
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                {rm.dimmable && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setDimmerRoom(isDimOpen ? null : rm.room)}
+                                    title={lang === 'de' ? 'Schnell-Dimmer' : 'Quick dimmer'}
+                                    className={`rounded-xl border p-2.5 text-xs transition ${
+                                      isDimOpen
+                                        ? 'border-cyan-500/50 bg-cyan-500/20 text-cyan-200'
+                                        : 'border-slate-700 bg-slate-900 text-slate-300 hover:text-white'
+                                    }`}
+                                  >
+                                    <SlidersHorizontal className="h-4 w-4" />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => void onRoomLights(rm.room, anyOn ? 'off' : 'on')}
+                                  aria-label={`${rm.room} ${anyOn ? 'off' : 'on'}`}
+                                  className={`flex h-11 w-11 items-center justify-center rounded-2xl border transition active:scale-95 ${
+                                    anyOn
+                                      ? 'border-amber-400 bg-amber-500 text-slate-950 shadow-lg shadow-amber-500/20'
+                                      : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-cyan-500/40'
+                                  }`}
+                                >
+                                  <Power className="h-5 w-5" />
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* Optional Quick Room Dimmer */}
+                            {rm.dimmable && isDimOpen && (
+                              <div className="mt-3 space-y-2 border-t border-slate-800/70 pt-3">
+                                <div className="flex items-center justify-between text-[11px] text-slate-400">
+                                  <span>{lang === 'de' ? 'Raum-Helligkeit' : 'Room Brightness'}</span>
+                                  <span className="font-mono font-bold text-amber-300">{curBri}%</span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min={5}
+                                  max={100}
+                                  step={5}
+                                  value={curBri}
+                                  onChange={(e) =>
+                                    setRoomBrightnessDraft((prev) => ({
+                                      ...prev,
+                                      [rm.room]: Number(e.target.value),
+                                    }))
+                                  }
+                                  onMouseUp={(e) =>
+                                    void onRoomLights(rm.room, 'on', Number((e.target as HTMLInputElement).value))
+                                  }
+                                  onTouchEnd={(e) =>
+                                    void onRoomLights(rm.room, 'on', Number((e.target as HTMLInputElement).value))
+                                  }
+                                  className="w-full"
+                                />
+                                <div className="flex gap-1.5">
+                                  {[25, 50, 75, 100].map((pct) => (
+                                    <button
+                                      key={pct}
+                                      type="button"
+                                      onClick={() => {
+                                        setRoomBrightnessDraft((prev) => ({ ...prev, [rm.room]: pct }));
+                                        void onRoomLights(rm.room, 'on', pct);
+                                      }}
+                                      className="flex-1 rounded-lg border border-slate-700 bg-slate-900 py-1 font-mono text-[10px] font-semibold text-slate-200 hover:border-amber-400/60"
+                                    >
+                                      {pct}%
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              );
+            }
+
+            // ── Quick Scenes ────────────────────────────────────────────────
+            if (mod.id === 'scenes') {
+              return (
+                <section key={mod.id} className={`np-card space-y-3 rounded-3xl p-5 ${spanClass}`}>
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="h-4 w-4 text-cyan-400" />
+                    <h3 className="text-sm font-bold text-white">
+                      {lang === 'de' ? 'Szenen-Schnellwahl' : 'Quick Scenes'}
+                    </h3>
+                  </div>
+                  {hueScenes.length === 0 ? (
+                    <p className="text-xs text-slate-500">
+                      {lang === 'de' ? 'Keine Hue-Szenen verfügbar.' : 'No scenes available.'}
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                      {hueScenes.slice(0, 9).map((sc) => (
+                        <button
+                          key={sc.id}
+                          type="button"
+                          onClick={() => void onActivateScene(sc.id, sc.groupId)}
+                          className="flex flex-col items-start rounded-2xl border border-slate-800 bg-slate-950/70 p-3.5 text-left transition hover:border-cyan-500/50 hover:bg-cyan-500/10 active:scale-95"
+                        >
+                          <span className="truncate text-xs font-bold text-white">{sc.name}</span>
+                          {sc.room && <span className="mt-0.5 truncate text-[10px] text-slate-400">{sc.room}</span>}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              );
+            }
+
+            // ── Heating & Room Temperature ──────────────────────────────────
+            if (mod.id === 'climate') {
+              return (
+                <section key={mod.id} className={`np-card space-y-3 rounded-3xl p-5 ${spanClass}`}>
+                  <div className="flex items-center gap-2">
+                    <Thermometer className="h-4 w-4 text-orange-400" />
+                    <h3 className="text-sm font-bold text-white">
+                      {lang === 'de' ? 'Heizung & Raumtemperatur' : 'Heating & Room Climate'}
+                    </h3>
+                  </div>
+
+                  {climateEntities.length === 0 && tempSensors.length === 0 ? (
+                    <p className="text-xs text-slate-500">
+                      {lang === 'de' ? 'Keine Thermostate oder Temperatursensoren gefunden.' : 'No thermostats or temperature sensors found.'}
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      {climateEntities.slice(0, 6).map((cl) => {
+                        const target =
+                          typeof cl.attributes.targetTemperature === 'number'
+                            ? cl.attributes.targetTemperature
+                            : cl.numericValue ?? 20;
+                        const current =
+                          typeof cl.attributes.currentTemperature === 'number'
+                            ? cl.attributes.currentTemperature
+                            : undefined;
+                        const heating = cl.state === 'heat' || (current !== undefined && target > current + 0.3);
+                        return (
+                          <div
+                            key={cl.id}
+                            className={`rounded-2xl border p-3.5 ${
+                              heating
+                                ? 'border-orange-500/40 bg-orange-500/10'
+                                : 'border-slate-800 bg-slate-950/60'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="truncate text-xs font-bold text-white">{cl.room || cl.name}</div>
+                                <div className="text-[11px] text-slate-400">
+                                  {current !== undefined
+                                    ? `${lang === 'de' ? 'Ist' : 'Now'}: ${current.toFixed(1)}°C`
+                                    : cl.name}
+                                </div>
+                              </div>
+                              {heating && <Flame className="h-4 w-4 shrink-0 text-orange-400" />}
+                            </div>
+                            <div className="mt-3 flex items-center justify-between gap-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void onSmartAction(cl.id, {
+                                    action: 'set_temperature',
+                                    value: Math.max(5, Math.round((target - 0.5) * 2) / 2),
+                                  })
+                                }
+                                className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-700 bg-slate-900 text-white hover:border-cyan-400 active:scale-95"
+                              >
+                                <Minus className="h-4 w-4" />
+                              </button>
+                              <span className="font-mono text-xl font-bold text-white tabular-nums">
+                                {target.toFixed(1)}°C
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void onSmartAction(cl.id, {
+                                    action: 'set_temperature',
+                                    value: Math.min(30, Math.round((target + 0.5) * 2) / 2),
+                                  })
+                                }
+                                className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-700 bg-slate-900 text-white hover:border-orange-400 active:scale-95"
+                              >
+                                <Plus className="h-4 w-4" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                      {climateEntities.length === 0 &&
+                        tempSensors.slice(0, 4).map((s) => (
+                          <div key={s.id} className="rounded-2xl border border-slate-800 bg-slate-950/60 p-3.5">
+                            <div className="truncate text-xs text-slate-400">{s.room || s.name}</div>
+                            <div className="mt-1 font-mono text-2xl font-bold text-white tabular-nums">
+                              {s.numericValue}°C
+                            </div>
+                          </div>
+                        ))}
+                    </div>
+                  )}
+                </section>
+              );
+            }
+
+            // ── Today's Calendar ────────────────────────────────────────────
+            if (mod.id === 'calendars') {
+              return (
+                <section key={mod.id} className={`np-card space-y-3 rounded-3xl p-5 ${spanClass}`}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Calendar className="h-4 w-4 text-cyan-400" />
+                      <h3 className="text-sm font-bold text-white">
+                        {lang === 'de' ? 'Kalender-Tagesübersicht' : 'Today’s Calendar'}
+                      </h3>
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {snapshot.calendarSources
+                        .filter((s) => s.type !== 'webuntis')
+                        .map((src) => {
+                          const active = visibleCalendarIds.length === 0 || visibleCalendarIds.includes(src.id);
+                          return (
+                            <button
+                              key={src.id}
+                              type="button"
+                              onClick={() => onToggleCalendarVisibility(src.id)}
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] ${
+                                active
+                                  ? 'border-slate-700 bg-slate-900 text-slate-200'
+                                  : 'border-slate-800/60 bg-slate-950/40 text-slate-500 opacity-50'
+                              }`}
+                            >
+                              <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: src.color }} />
+                              <span>{src.name}</span>
+                            </button>
+                          );
+                        })}
+                    </div>
+                  </div>
+                  {calendarList.length === 0 ? (
+                    <p className="text-xs text-slate-500">{t('kiosk.noEvents')}</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {calendarList.map((ev) => {
+                        const isToday = toLocalDateKey(new Date(ev.start)) === todayKey;
+                        return (
+                          <button
+                            key={ev.id}
+                            type="button"
+                            onClick={() => setSelectedEvent(ev)}
+                            className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5 text-left transition hover:border-cyan-500/40"
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <span className="h-8 w-1 shrink-0 rounded-full" style={{ backgroundColor: ev.color }} />
+                              <div className="min-w-0">
+                                <div className="truncate text-sm font-semibold text-white">{ev.title}</div>
+                                <div className="truncate text-xs text-slate-400">
+                                  {ev.sourceName}
+                                  {ev.location ? ` · ${ev.location}` : ''}
+                                </div>
+                              </div>
+                            </div>
+                            <span className="shrink-0 font-mono text-xs text-cyan-300 tabular-nums">
+                              {isToday
+                                ? new Date(ev.start).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
+                                : new Date(ev.start).toLocaleDateString(locale, { weekday: 'short', day: '2-digit', month: '2-digit' })}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              );
+            }
+
+            // ── Today's Timetable (WebUntis) ────────────────────────────────
+            if (mod.id === 'timetables') {
+              return (
+                <section key={mod.id} className={`np-card space-y-3 rounded-3xl p-5 ${spanClass}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <GraduationCap className="h-4 w-4 text-amber-400" />
+                      <h3 className="text-sm font-bold text-white">
+                        {todayLessons.isToday
+                          ? lang === 'de'
+                            ? 'Stundenplan heute'
+                            : 'Today’s Timetable'
+                          : lang === 'de'
+                            ? 'Nächste Schulstunden'
+                            : 'Upcoming Lessons'}
+                      </h3>
+                    </div>
+                    {activeProfile && (
+                      <span className="rounded-lg bg-slate-900 px-2 py-0.5 text-[10px] text-slate-300">
+                        {activeProfile.displayName || activeProfile.name}
+                      </span>
+                    )}
+                  </div>
+                  {todayLessons.items.length === 0 ? (
+                    <p className="text-xs text-slate-500">
+                      {lang === 'de' ? 'Heute kein Unterricht eingetragen.' : 'No classes scheduled today.'}
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {todayLessons.items.map((ev) => {
+                        const cancelled = ev.meta?.code === 'cancelled';
+                        return (
+                          <button
+                            key={ev.id}
+                            type="button"
+                            onClick={() => setSelectedEvent(ev)}
+                            className={`flex items-center justify-between gap-2 rounded-2xl border px-3 py-2.5 text-left ${
+                              cancelled
+                                ? 'border-rose-500/40 bg-rose-500/10'
+                                : 'border-slate-800 bg-slate-950/60 hover:border-amber-500/40'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className={`truncate text-xs font-bold ${cancelled ? 'text-rose-300 line-through' : 'text-white'}`}>
+                                {ev.meta?.subject || ev.title}
+                              </div>
+                              <div className="truncate text-[10px] text-slate-400">
+                                {ev.meta?.room ? `${lang === 'de' ? 'Raum' : 'Room'} ${ev.meta.room}` : ev.sourceName}
+                              </div>
+                            </div>
+                            <span className="shrink-0 font-mono text-[11px] text-amber-300 tabular-nums">
+                              {new Date(ev.start).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              );
+            }
+
+            // ── Today's Meal Plan ───────────────────────────────────────────
+            if (mod.id === 'meals') {
+              return (
+                <section key={mod.id} className={`np-card space-y-3 rounded-3xl p-5 ${spanClass}`}>
+                  <div className="flex items-center gap-2">
+                    <UtensilsCrossed className="h-4 w-4 text-rose-400" />
+                    <h3 className="text-sm font-bold text-white">
+                      {lang === 'de' ? 'Essensplan heute' : 'Today’s Meal Plan'}
+                    </h3>
+                  </div>
+                  {!todayMeal ? (
+                    <p className="text-xs text-slate-500">
+                      {lang === 'de' ? 'Für heute sind keine Mahlzeiten geplant.' : 'No meals planned for today.'}
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                      {(
+                        [
+                          [lang === 'de' ? 'Morgens' : 'Breakfast', todayMeal.breakfast],
+                          [lang === 'de' ? 'Mittags' : 'Lunch', todayMeal.lunch],
+                          [lang === 'de' ? 'Abends' : 'Dinner', todayMeal.dinner],
+                        ] as const
+                      ).map(([slotLabel, mealText]) => (
+                        <div key={slotLabel} className="rounded-2xl border border-slate-800 bg-slate-950/60 p-3">
+                          <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                            {slotLabel}
+                          </div>
+                          <div className="mt-1 text-sm font-semibold text-white">
+                            {mealText || '—'}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              );
+            }
+
+            // ── Public Transit Departures & Disruptions ─────────────────────
             if (mod.id === 'transit') {
               return (
                 <div key={mod.id} className={spanClass}>
@@ -331,208 +911,159 @@ export function KioskView({
               );
             }
 
-            if (mod.id === 'smarthome') {
+            // ── Dedicated Kiosk Mini-Player Widget ──────────────────────────
+            if (mod.id === 'media') {
+              const m = mediaPlayback?.media;
+              const active = Boolean(mediaPlayback?.sessionActive && m);
+              const isRadio = m?.kind === 'radio';
+              const isYt = m?.kind === 'youtube';
+              const isPlaying = isRadio ? mediaPlayback?.playingRadio : isYt ? mediaPlayback?.playingYouTube : active;
+              const MediaIcon = m?.kind === 'spotify' ? Disc3 : m?.kind === 'youtube' ? Tv : m?.kind === 'radio' ? Radio : Music;
               return (
-                <div key={mod.id} className={`space-y-3 ${spanClass}`}>
-                  {sensors.length > 0 && (
-                    <div className="grid grid-cols-2 gap-3">
-                      {sensors.map((s) => (
-                        <div key={s.id} className="np-card rounded-3xl p-4">
-                          <div className="flex items-center gap-1.5 text-xs text-slate-400">
-                            <Thermometer className="h-3.5 w-3.5 text-cyan-400" />
-                            <span className="truncate">{s.name}</span>
+                <section key={mod.id} className={`np-card space-y-3 rounded-3xl p-5 ${spanClass}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Music className="h-4 w-4 text-cyan-400" />
+                      <h3 className="text-sm font-bold text-white">
+                        {lang === 'de' ? 'Kiosk Mini-Player' : 'Kiosk Mini-Player'}
+                      </h3>
+                    </div>
+                    {onOpenMediaFromKiosk && (
+                      <button
+                        type="button"
+                        onClick={onOpenMediaFromKiosk}
+                        className="text-xs font-medium text-cyan-400 hover:underline"
+                      >
+                        {lang === 'de' ? 'Mediathek öffnen' : 'Open Media'}
+                      </button>
+                    )}
+                  </div>
+
+                  {!active || !m ? (
+                    <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
+                      <span className="text-xs text-slate-400">
+                        {lang === 'de' ? 'Aktuell läuft keine Wiedergabe.' : 'Nothing playing right now.'}
+                      </span>
+                      {onOpenMediaFromKiosk && (
+                        <button
+                          type="button"
+                          onClick={onOpenMediaFromKiosk}
+                          className="rounded-xl bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950"
+                        >
+                          {lang === 'de' ? 'Musik starten' : 'Start Music'}
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="space-y-3 rounded-2xl border border-cyan-500/35 bg-slate-950/70 p-4">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex min-w-0 items-center gap-3">
+                          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-cyan-500/15 text-cyan-300">
+                            <MediaIcon className={`h-5 w-5 ${isPlaying ? 'animate-pulse' : ''}`} />
                           </div>
-                          <div className="mt-1 text-2xl font-bold text-white tabular-nums">
-                            {s.state}
-                            <span className="ml-1 text-sm font-normal text-slate-400">{s.unit}</span>
+                          <div className="min-w-0">
+                            <div className="truncate text-sm font-bold text-white">{m.title}</div>
+                            <div className="truncate text-xs text-slate-400">
+                              {m.kind.toUpperCase()} · {isPlaying ? (lang === 'de' ? 'Läuft' : 'Playing') : (lang === 'de' ? 'Pausiert' : 'Paused')}
+                            </div>
                           </div>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          {(isRadio || isYt) && onMediaTogglePlay && (
+                            <button
+                              type="button"
+                              onClick={onMediaTogglePlay}
+                              className="flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-500 text-slate-950"
+                            >
+                              {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+                            </button>
+                          )}
+                          {onMediaStop && (
+                            <button
+                              type="button"
+                              onClick={onMediaStop}
+                              className="flex h-10 w-10 items-center justify-center rounded-xl border border-rose-500/35 bg-rose-500/10 text-rose-300"
+                            >
+                              <Square className="h-4 w-4" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      {(isRadio || isYt) && onMediaToggleMute && onMediaChangeVolume && (
+                        <div className="flex items-center gap-2">
+                          <button type="button" onClick={onMediaToggleMute} className="text-slate-400 hover:text-white">
+                            {mediaPlayback?.muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+                          </button>
+                          <input
+                            type="range"
+                            min={0}
+                            max={1}
+                            step={0.05}
+                            value={mediaPlayback?.muted ? 0 : (mediaPlayback?.volume ?? 0.75)}
+                            onChange={(e) => onMediaChangeVolume(Number(e.target.value))}
+                            className="w-full"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </section>
+              );
+            }
+
+            // ── To-Dos ──────────────────────────────────────────────────────
+            if (mod.id === 'todos') {
+              return (
+                <section key={mod.id} className={`np-card space-y-3 rounded-3xl p-5 ${spanClass}`}>
+                  <div className="flex items-center gap-2">
+                    <CheckSquare className="h-4 w-4 text-emerald-400" />
+                    <h3 className="text-sm font-bold text-white">{t('nav.todos')}</h3>
+                  </div>
+                  {openTodos.length === 0 ? (
+                    <p className="text-xs text-slate-500">
+                      {lang === 'de' ? 'Alle Aufgaben erledigt.' : 'All tasks done.'}
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {openTodos.map((item) => (
+                        <div
+                          key={item.id}
+                          className="flex items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5 text-xs"
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: item.color }} />
+                            <span className="truncate font-medium text-slate-100">{item.title}</span>
+                          </div>
+                          <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
+                            {item.listName}
+                          </span>
                         </div>
                       ))}
                     </div>
                   )}
-                  <div className="grid grid-cols-2 gap-3">
-                    {switches.map((entity) => {
-                      const isActive = entity.state === 'on' || entity.state === 'open' || entity.state === 'heat';
-                      return (
-                        <button
-                          key={entity.id}
-                          type="button"
-                          onClick={() => onToggleEntity(entity.id)}
-                          className={`flex items-center justify-between rounded-3xl border p-4 text-left transition active:scale-[0.98] ${
-                            isActive
-                              ? 'border-emerald-500/50 bg-emerald-500/15 text-white'
-                              : 'border-slate-800 bg-slate-900/70 text-slate-300'
-                          }`}
-                        >
-                          <div className="min-w-0">
-                            <div className="truncate text-sm font-semibold">{entity.name}</div>
-                            <div className="text-xs text-slate-400">
-                              {entity.room}
-                              {entity.numericValue !== undefined && entity.unit
-                                ? ` · ${entity.numericValue}${entity.unit}`
-                                : ''}
-                            </div>
-                          </div>
-                          <Power className={`h-5 w-5 shrink-0 ${isActive ? 'text-emerald-300' : 'text-slate-500'}`} />
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+                </section>
               );
             }
 
-            if (mod.id === 'calendars') {
-              const nonUntisSources = snapshot.calendarSources.filter((s) => s.type !== 'webuntis');
-              return (
-                <div key={mod.id} className={`np-card rounded-3xl p-5 ${spanClass}`}>
-                  <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
-                    <Calendar className="h-4 w-4 text-amber-400" />
-                    <span>{t('kiosk.agenda')}</span>
-                  </div>
-                  {nonUntisSources.length > 0 && (
-                    <div className="mb-3 flex flex-wrap gap-1.5">
-                      {nonUntisSources.map((src) => {
-                        const active = !activeCalFilter || activeCalFilter.has(src.id);
-                        return (
-                          <button
-                            key={src.id}
-                            type="button"
-                            onClick={() => onToggleCalendarVisibility(src.id)}
-                            className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 text-[11px] transition ${
-                              active
-                                ? 'border-slate-700 bg-slate-900 text-slate-200'
-                                : 'border-slate-800/50 bg-slate-950/40 text-slate-500 opacity-60'
-                            }`}
-                          >
-                            <span className="h-2 w-2 rounded-full" style={{ backgroundColor: src.color }} />
-                            <span className="max-w-[110px] truncate">{src.name}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                  <div className="space-y-2">
-                    {upcomingCalendars.length === 0 ? (
-                      <p className="text-xs text-slate-500">{t('kiosk.noEvents')}</p>
-                    ) : (
-                      upcomingCalendars.map((ev) => (
-                        <button
-                          key={ev.id}
-                          type="button"
-                          onClick={() => setSelectedEvent(ev)}
-                          className="flex w-full gap-3 rounded-2xl border border-slate-800 bg-slate-950/70 p-3 text-left hover:border-cyan-500/40"
-                        >
-                          <div className="w-1 shrink-0 rounded-full" style={{ backgroundColor: ev.color }} />
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate text-sm font-semibold text-white">{ev.title}</div>
-                            <div className="text-xs text-slate-400 tabular-nums">
-                              {new Date(ev.start).toLocaleDateString(locale, { weekday: 'short', month: 'short', day: 'numeric' })}
-                              {' · '}
-                              {ev.allDay
-                                ? lang === 'de'
-                                  ? 'Ganztägig'
-                                  : 'All day'
-                                : new Date(ev.start).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}
-                            </div>
-                          </div>
-                        </button>
-                      ))
-                    )}
-                  </div>
-                </div>
-              );
-            }
-
-            if (mod.id === 'timetables') {
-              return (
-                <div key={mod.id} className={`np-card rounded-3xl p-5 ${spanClass}`}>
-                  <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
-                    <GraduationCap className="h-4 w-4 text-amber-400" />
-                    <span>{t('nav.timetables')}</span>
-                  </div>
-                  <div className="space-y-2">
-                    {upcomingUntis.length === 0 ? (
-                      <p className="text-xs text-slate-500">—</p>
-                    ) : (
-                      upcomingUntis.map((ev) => (
-                        <button
-                          key={ev.id}
-                          type="button"
-                          onClick={() => setSelectedEvent(ev)}
-                          className="flex w-full items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-950/70 px-3.5 py-2.5 text-left hover:border-amber-500/40"
-                        >
-                          <div className="min-w-0">
-                            <div className={`truncate text-xs font-semibold ${ev.meta?.code === 'cancelled' ? 'text-rose-300 line-through' : 'text-white'}`}>
-                              {ev.meta?.subject || ev.title}
-                            </div>
-                            <div className="text-[11px] text-slate-400 tabular-nums">
-                              {new Date(ev.start).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}
-                              {ev.meta?.room ? ` · ${ev.meta.room}` : ''}
-                            </div>
-                          </div>
-                          <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] text-amber-300">
-                            {ev.sourceName}
-                          </span>
-                        </button>
-                      ))
-                    )}
-                  </div>
-                </div>
-              );
-            }
-
-            if (mod.id === 'todos') {
-              return (
-                <div key={mod.id} className={`np-card rounded-3xl p-5 ${spanClass}`}>
-                  <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
-                    <CheckSquare className="h-4 w-4 text-cyan-400" />
-                    <span>{t('nav.todos')}</span>
-                  </div>
-                  <div className="space-y-2">
-                    {openTodos.length === 0 ? (
-                      <p className="text-xs text-slate-500">—</p>
-                    ) : (
-                      openTodos.map((item) => (
-                        <div
-                          key={item.id}
-                          className="flex items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-950/70 px-3.5 py-2.5 text-xs"
-                        >
-                          <div className="flex min-w-0 items-center gap-2">
-                            <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: item.color }} />
-                            <span className="truncate text-slate-100">{item.title}</span>
-                          </div>
-                          <span className="text-[10px] text-slate-400">{item.listName}</span>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </div>
-              );
-            }
-
+            // ── Dashboards ──────────────────────────────────────────────────
             if (mod.id === 'dashboards') {
               return (
-                <div key={mod.id} className={`np-card rounded-3xl p-5 ${spanClass}`}>
-                  <div className="mb-3 text-sm font-semibold text-white">{t('hub.dashboards.title')}</div>
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                    {dashboards.length === 0 ? (
-                      <p className="text-xs text-slate-500">{t('hub.dashboards.empty')}</p>
-                    ) : (
-                      dashboards.map((s) => (
-                        <button
-                          key={s.id}
-                          type="button"
-                          onClick={() => setEmbeddedTarget({ url: s.url, title: s.name })}
-                          className="flex items-center justify-between rounded-2xl border border-slate-800 bg-slate-950/70 px-3.5 py-3 text-left text-xs hover:border-cyan-500/40"
-                        >
-                          <span className="truncate font-medium text-slate-100">{s.name}</span>
-                          <ExternalLink className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
-                        </button>
-                      ))
-                    )}
+                <section key={mod.id} className={`np-card space-y-3 rounded-3xl p-5 ${spanClass}`}>
+                  <h3 className="text-sm font-bold text-white">{t('hub.dashboards.title')}</h3>
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                    {dashboards.map((svc) => (
+                      <button
+                        key={svc.id}
+                        type="button"
+                        onClick={() => setEmbeddedTarget({ url: svc.url, title: svc.name })}
+                        className="flex items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-950/60 px-3 py-2.5 text-left text-xs transition hover:border-cyan-500/40"
+                      >
+                        <span className="truncate font-semibold text-white">{svc.name}</span>
+                        <ExternalLink className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                      </button>
+                    ))}
                   </div>
-                </div>
+                </section>
               );
             }
 
@@ -540,72 +1071,99 @@ export function KioskView({
           })}
       </div>
 
-      {/* Modular Kiosk Customizer Modal */}
+      {/* Kiosk Widget & Room Customizer Modal */}
       {showCustomize && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
           onClick={() => setShowCustomize(false)}
         >
           <div
-            className="w-full max-w-md rounded-3xl border border-slate-700 bg-slate-900 p-6 shadow-2xl"
+            className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-slate-700 bg-slate-900 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="mb-4 flex items-center justify-between">
-              <h3 className="text-base font-bold text-white">
-                {lang === 'de' ? 'Kiosk-Module anpassen' : 'Customize Kiosk Modules'}
+            <div className="flex items-center justify-between border-b border-slate-800 px-6 py-4">
+              <h3 className="text-sm font-bold text-white">
+                {lang === 'de' ? 'Kiosk-Widgets & Räume konfigurieren' : 'Configure Kiosk Widgets & Rooms'}
               </h3>
               <button type="button" onClick={() => setShowCustomize(false)} className="text-slate-400 hover:text-white">
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="space-y-2">
-              {layout.map((mod, idx) => (
-                <div
-                  key={mod.id}
-                  className="flex items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-950/80 px-3 py-2.5 text-xs"
-                >
-                  <label className="flex cursor-pointer items-center gap-2.5 text-slate-100">
-                    <input
-                      type="checkbox"
-                      checked={mod.visible}
-                      onChange={(e) => updateModule(mod.id, { visible: e.target.checked })}
-                      className="accent-cyan-400"
-                    />
-                    <span className="font-medium">{moduleLabels[mod.id]}</span>
-                  </label>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => updateModule(mod.id, { colSpan: mod.colSpan === 2 ? 1 : 2 })}
-                      className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-semibold text-cyan-300"
-                    >
-                      {mod.colSpan === 2
-                        ? lang === 'de'
-                          ? 'Breit (2)'
-                          : 'Wide (2)'
-                        : lang === 'de'
-                          ? 'Halb (1)'
-                          : 'Half (1)'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={idx === 0}
-                      onClick={() => moveModule(idx, -1)}
-                      className="rounded-lg border border-slate-800 p-1 text-slate-300 hover:bg-slate-800 disabled:opacity-30"
-                    >
-                      <ArrowUp className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={idx === layout.length - 1}
-                      onClick={() => moveModule(idx, 1)}
-                      className="rounded-lg border border-slate-800 p-1 text-slate-300 hover:bg-slate-800 disabled:opacity-30"
-                    >
-                      <ArrowDown className="h-3.5 w-3.5" />
-                    </button>
+
+            <div className="flex-1 space-y-4 overflow-y-auto p-6">
+              <div className="space-y-2">
+                <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+                  {lang === 'de' ? 'Kiosk-Widgets & Reihenfolge' : 'Kiosk Widgets & Order'}
+                </div>
+                {layout.map((mod, idx) => (
+                  <div
+                    key={mod.id}
+                    className="flex items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs"
+                  >
+                    <label className="flex items-center gap-2.5 text-slate-200">
+                      <input
+                        type="checkbox"
+                        checked={mod.visible}
+                        onChange={(e) => updateModule(mod.id, { visible: e.target.checked })}
+                        className="h-4 w-4 accent-cyan-500"
+                      />
+                      <span className="font-medium">{getKioskModuleLabel(mod.id, lang)}</span>
+                    </label>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => updateModule(mod.id, { colSpan: mod.colSpan === 2 ? 1 : 2 })}
+                        className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-[10px] text-slate-300"
+                      >
+                        {mod.colSpan === 2 ? '2 Sp.' : '1 Sp.'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => moveModule(idx, -1)}
+                        className="rounded-lg border border-slate-700 bg-slate-900 p-1 text-slate-300 disabled:opacity-30"
+                      >
+                        <ArrowUp className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === layout.length - 1}
+                        onClick={() => moveModule(idx, 1)}
+                        className="rounded-lg border border-slate-700 bg-slate-900 p-1 text-slate-300 disabled:opacity-30"
+                      >
+                        <ArrowDown className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {allLightRooms.length > 0 && (
+                <div className="space-y-2 border-t border-slate-800 pt-4">
+                  <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+                    {lang === 'de' ? 'Sichtbare Licht-Räume im Kiosk' : 'Visible Lighting Rooms in Kiosk'}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {allLightRooms.map((rm) => {
+                      const shown = !hiddenRoomSet.has(rm.room);
+                      return (
+                        <button
+                          key={rm.room}
+                          type="button"
+                          onClick={() => toggleHiddenRoom(rm.room)}
+                          className={`rounded-xl border px-3 py-1.5 text-xs font-medium ${
+                            shown
+                              ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                              : 'border-slate-800 bg-slate-950 text-slate-500 line-through'
+                          }`}
+                        >
+                          {rm.room} ({rm.total})
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
-              ))}
+              )}
             </div>
           </div>
         </div>

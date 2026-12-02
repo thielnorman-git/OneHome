@@ -296,12 +296,17 @@ export type AppLanguage = 'de' | 'en';
 
 export type KioskModuleId =
   | 'weather'
-  | 'smarthome'
+  | 'rooms'
+  | 'scenes'
+  | 'climate'
   | 'calendars'
   | 'timetables'
+  | 'meals'
   | 'transit'
+  | 'media'
   | 'todos'
-  | 'dashboards';
+  | 'dashboards'
+  | 'smarthome';
 
 export interface KioskModuleConfig {
   id: KioskModuleId;
@@ -312,6 +317,8 @@ export interface KioskModuleConfig {
 export type MediaBackgroundMode = 'mini_player' | 'background_only' | 'stop_on_leave';
 export type DesignPreset = 'default' | 'kiosk_high_contrast' | 'warm_family_soft' | 'compact_dense';
 export type ColorMode = 'system' | 'light' | 'dark';
+export type NavLayout = 'top' | 'left';
+export type TabStyle = 'classic' | 'pills' | 'compact';
 
 export interface DashboardPrefs {
   hiddenServiceIds: string[];
@@ -323,9 +330,12 @@ export interface DashboardPrefs {
   adminPasswordHash?: string;
   overviewOrder?: string[];
   kioskLayout?: KioskModuleConfig[];
+  kioskHiddenRooms?: string[];
   mediaBackgroundMode?: MediaBackgroundMode;
   designPreset?: DesignPreset;
   colorMode?: ColorMode;
+  navLayout?: NavLayout;
+  tabStyle?: TabStyle;
   mediaAccounts?: {
     spotifyConnected?: boolean;
     spotifyProvider?: 'spotify' | 'google' | 'apple' | 'facebook';

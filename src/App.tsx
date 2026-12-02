@@ -37,9 +37,11 @@ import type {
   HubData,
   IntegrationSettings,
   KioskModuleConfig,
+  NavLayout,
   NetworkSnapshot,
   ServiceKind,
   SmartHomeActionRequest,
+  TabStyle,
   TodoList,
   TransitFeedSnapshot,
   WeatherForecastData,
@@ -70,8 +72,13 @@ import {
   applyThemeToDocument,
   getInitialColorMode,
   getInitialDesignPreset,
+  getInitialNavLayout,
+  getInitialTabStyle,
   normalizeColorMode,
   normalizeDesignPreset,
+  normalizeNavLayout,
+  normalizeTabStyle,
+  persistNavPrefsToStorage,
 } from './theme';
 import { OverviewView, type NavTab } from './components/OverviewView';
 import { SmartHomeView, type SmartHomeDrillView } from './components/SmartHomeView';
@@ -140,6 +147,8 @@ export default function App() {
   });
   const [designPreset, setDesignPreset] = useState<DesignPreset>(() => getInitialDesignPreset());
   const [colorMode, setColorMode] = useState<ColorMode>(() => getInitialColorMode());
+  const [navLayout, setNavLayout] = useState<NavLayout>(() => getInitialNavLayout());
+  const [tabStyle, setTabStyle] = useState<TabStyle>(() => getInitialTabStyle());
 
   // Password-protected Admin state
   const [isAdmin, setIsAdmin] = useState<boolean>(false);
@@ -241,9 +250,14 @@ export default function App() {
       }
       const nextPreset = normalizeDesignPreset(cfg.dashboardPrefs?.designPreset);
       const nextMode = normalizeColorMode(cfg.dashboardPrefs?.colorMode);
+      const nextNav = normalizeNavLayout(cfg.dashboardPrefs?.navLayout);
+      const nextTabStyle = normalizeTabStyle(cfg.dashboardPrefs?.tabStyle);
       setDesignPreset(nextPreset);
       setColorMode(nextMode);
+      setNavLayout(nextNav);
+      setTabStyle(nextTabStyle);
       applyThemeToDocument(nextPreset, nextMode);
+      persistNavPrefsToStorage(nextNav, nextTabStyle);
     }
     if (w !== undefined) setWeather(w);
     if (h) setHub(h);
@@ -286,13 +300,23 @@ export default function App() {
     return () => mq.removeEventListener('change', onChange);
   }, [designPreset, colorMode]);
 
-  const handleApplyTheme = useCallback(
-    async (nextPreset: DesignPreset, nextMode: ColorMode) => {
-      const safePreset = normalizeDesignPreset(nextPreset);
-      const safeMode = normalizeColorMode(nextMode);
+  const handleUpdateAppearance = useCallback(
+    async (patch: {
+      designPreset?: DesignPreset;
+      colorMode?: ColorMode;
+      navLayout?: NavLayout;
+      tabStyle?: TabStyle;
+    }) => {
+      const safePreset = normalizeDesignPreset(patch.designPreset ?? designPreset);
+      const safeMode = normalizeColorMode(patch.colorMode ?? colorMode);
+      const safeNav = normalizeNavLayout(patch.navLayout ?? navLayout);
+      const safeTab = normalizeTabStyle(patch.tabStyle ?? tabStyle);
       setDesignPreset(safePreset);
       setColorMode(safeMode);
+      setNavLayout(safeNav);
+      setTabStyle(safeTab);
       applyThemeToDocument(safePreset, safeMode);
+      persistNavPrefsToStorage(safeNav, safeTab);
       const current = settings ?? (await fetchSettings().catch(() => null));
       if (!current) return;
       const saved = await saveSettings({
@@ -301,17 +325,19 @@ export default function App() {
           ...current.dashboardPrefs,
           designPreset: safePreset,
           colorMode: safeMode,
+          navLayout: safeNav,
+          tabStyle: safeTab,
         },
       }).catch(() => null);
       if (saved) setSettings(saved);
     },
-    [settings]
+    [designPreset, colorMode, navLayout, tabStyle, settings]
   );
 
   const cycleColorMode = () => {
     const order: ColorMode[] = ['dark', 'light', 'system'];
     const next = order[(order.indexOf(colorMode) + 1) % order.length];
-    void handleApplyTheme(designPreset, next);
+    void handleUpdateAppearance({ colorMode: next });
   };
 
   useEffect(() => {
@@ -426,7 +452,7 @@ export default function App() {
     if (res.snapshot) setSnapshot(res.snapshot);
   };
 
-  const handleRoomLights = async (room: string, state: 'on' | 'off') => {
+  const handleRoomLights = async (room: string, state: 'on' | 'off', brightness?: number) => {
     if (activeProfile && !activeProfile.permissions.canManageSmartHome) {
       showToast(
         lang === 'de'
@@ -435,9 +461,13 @@ export default function App() {
       );
       return;
     }
-    const res = await setRoomLights(room, state);
+    const res = await setRoomLights(room, state, brightness);
     if (res.snapshot) setSnapshot(res.snapshot);
-    showToast(`Turned ${state.toUpperCase()} ${res.count ?? 0} lights in ${room === 'ALL' ? 'all rooms' : room}`);
+    if (typeof brightness === 'number') {
+      showToast(`${room}: ${brightness}% (${res.count ?? 0})`);
+    } else {
+      showToast(`Turned ${state.toUpperCase()} ${res.count ?? 0} lights in ${room === 'ALL' ? 'all rooms' : room}`);
+    }
   };
 
   const handleActivateScene = async (sceneId: string, groupId?: string) => {
@@ -499,9 +529,14 @@ export default function App() {
     setSettings(saved);
     const nextPreset = normalizeDesignPreset(saved.dashboardPrefs?.designPreset);
     const nextMode = normalizeColorMode(saved.dashboardPrefs?.colorMode);
+    const nextNav = normalizeNavLayout(saved.dashboardPrefs?.navLayout);
+    const nextTab = normalizeTabStyle(saved.dashboardPrefs?.tabStyle);
     setDesignPreset(nextPreset);
     setColorMode(nextMode);
+    setNavLayout(nextNav);
+    setTabStyle(nextTab);
     applyThemeToDocument(nextPreset, nextMode);
+    persistNavPrefsToStorage(nextNav, nextTab);
     await loadSnapshot();
     const w = await fetchWeatherApi(true).catch(() => null);
     setWeather(w);
@@ -591,6 +626,15 @@ export default function App() {
     const saved = await saveSettings({
       ...current,
       dashboardPrefs: { ...current.dashboardPrefs, kioskLayout },
+    });
+    setSettings(saved);
+  };
+
+  const handleUpdateKioskHiddenRooms = async (kioskHiddenRooms: string[]) => {
+    const current = settings ?? (await fetchSettings());
+    const saved = await saveSettings({
+      ...current,
+      dashboardPrefs: { ...current.dashboardPrefs, kioskHiddenRooms },
     });
     setSettings(saved);
   };
@@ -783,6 +827,136 @@ export default function App() {
 
   const ColorModeIcon = colorMode === 'light' ? Sun : colorMode === 'system' ? Monitor : Moon;
 
+  const smartHomeLightRooms = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const e of snapshot?.smartHome ?? []) {
+      if (!e.controllable || e.domain !== 'light') continue;
+      const room = e.room || (lang === 'de' ? 'Allgemein' : 'General');
+      map.set(room, (map.get(room) ?? 0) + 1);
+    }
+    return Array.from(map.entries())
+      .map(([room, count]) => ({ room, count }))
+      .sort((a, b) => b.count - a.count || a.room.localeCompare(b.room));
+  }, [snapshot?.smartHome, lang]);
+
+  const kioskMediaWidgetVisible = useMemo(() => {
+    const kl = settings?.dashboardPrefs?.kioskLayout;
+    if (!kl?.length) return true;
+    const found = kl.find((m) => m.id === 'media');
+    return found ? found.visible : true;
+  }, [settings?.dashboardPrefs?.kioskLayout]);
+
+  const effectiveShowMiniPlayer =
+    showMiniPlayer && !(kioskMode && kioskMediaWidgetVisible);
+
+  const tabButtonClasses = (active: boolean, isAdminTab: boolean, orientation: 'horizontal' | 'vertical') => {
+    const activeAccent = isAdminTab
+      ? 'text-amber-200 border-amber-500/60 bg-amber-500/15'
+      : 'text-cyan-200 border-cyan-500/60 bg-cyan-500/15';
+    const idleAccent = isAdminTab
+      ? 'text-amber-300/70 hover:bg-amber-500/10 hover:text-amber-200'
+      : 'text-slate-400 hover:bg-slate-900/70 hover:text-slate-100';
+
+    if (tabStyle === 'pills') {
+      return `inline-flex shrink-0 items-center ${orientation === 'vertical' ? 'w-full justify-between' : 'gap-2'} rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
+        active ? `${activeAccent} shadow-sm` : `border-transparent ${idleAccent}`
+      }`;
+    }
+    if (tabStyle === 'compact') {
+      return `inline-flex shrink-0 items-center ${orientation === 'vertical' ? 'w-full justify-between' : 'gap-1.5'} rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
+        active ? activeAccent : `border-transparent ${idleAccent}`
+      }`;
+    }
+    // classic register-tab style
+    if (orientation === 'vertical') {
+      return `inline-flex w-full shrink-0 items-center justify-between rounded-r-xl border-l-2 px-3 py-2 text-xs font-semibold transition ${
+        active
+          ? isAdminTab
+            ? 'border-amber-400 bg-amber-500/15 text-amber-200'
+            : 'border-cyan-400 bg-cyan-500/15 text-cyan-200'
+          : `border-transparent ${idleAccent}`
+      }`;
+    }
+    return `inline-flex shrink-0 items-center gap-2 rounded-t-xl border-b-2 px-3.5 py-2 text-xs font-semibold transition ${
+      active
+        ? isAdminTab
+          ? 'border-amber-400 bg-amber-500/10 text-amber-200'
+          : 'border-cyan-400 bg-cyan-500/10 text-cyan-200'
+        : `border-transparent ${idleAccent}`
+    }`;
+  };
+
+  const renderTabItems = (orientation: 'horizontal' | 'vertical') => (
+    <>
+      {primaryTabs.map((item) => {
+        const Icon = item.icon;
+        const active = tab === item.id;
+        const badge = getTabBadge(item.id);
+        return (
+          <button
+            key={item.id}
+            role="tab"
+            aria-selected={active}
+            type="button"
+            onClick={() => selectTab(item.id)}
+            className={tabButtonClasses(active, false, orientation)}
+          >
+            <span className="flex items-center gap-2">
+              <Icon className={tabStyle === 'compact' ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
+              <span>{t(item.labelKey)}</span>
+            </span>
+            {badge !== undefined && (
+              <span
+                className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] tabular-nums ${
+                  active ? 'bg-cyan-500/20 text-cyan-200' : 'bg-slate-900/80 text-slate-400'
+                }`}
+              >
+                {badge}
+              </span>
+            )}
+          </button>
+        );
+      })}
+
+      {adminTabs.length > 0 && (
+        <>
+          <div
+            className={
+              orientation === 'vertical'
+                ? 'my-2 border-t border-slate-800/80'
+                : 'mx-1.5 h-5 w-px shrink-0 bg-slate-800'
+            }
+          />
+          {adminTabs.map((item) => {
+            const Icon = item.icon;
+            const active = tab === item.id;
+            const badge = getTabBadge(item.id);
+            return (
+              <button
+                key={item.id}
+                role="tab"
+                aria-selected={active}
+                type="button"
+                onClick={() => selectTab(item.id)}
+                className={tabButtonClasses(active, true, orientation)}
+              >
+                <span className="flex items-center gap-2">
+                  <Icon className={tabStyle === 'compact' ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
+                  <span>{t(item.labelKey)}</span>
+                </span>
+                {badge !== undefined && (
+                  <span className="rounded-md bg-slate-900/80 px-1.5 py-0.5 font-mono text-[10px] text-amber-300 tabular-nums">
+                    {badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </>
+      )}
+    </>
+  );
+
   return (
     <I18nContext.Provider value={i18nValue}>
       {kioskMode && snapshot && (
@@ -790,17 +964,30 @@ export default function App() {
           snapshot={snapshot}
           weather={weather}
           transitFeed={transitFeed}
-          todoLists={hub.todoLists}
+          hub={hub}
           profiles={familyProfiles}
           activeProfile={activeProfile}
           hiddenServiceIds={hiddenServiceIds}
           visibleCalendarIds={visibleCalendarIds}
           kioskLayout={settings?.dashboardPrefs?.kioskLayout}
+          kioskHiddenRooms={settings?.dashboardPrefs?.kioskHiddenRooms}
+          mediaPlayback={mediaPlayback}
+          onMediaTogglePlay={() => mediaControllerRef.current?.togglePlay()}
+          onMediaToggleMute={() => mediaControllerRef.current?.toggleMute()}
+          onMediaChangeVolume={(v) => mediaControllerRef.current?.setVolume(v)}
+          onMediaStop={() => mediaControllerRef.current?.stopAll()}
+          onOpenMediaFromKiosk={() => {
+            setKioskMode(false);
+            selectTab('media');
+          }}
           onRequestSelectProfile={requestSelectProfile}
           onUpdateKioskLayout={handleUpdateKioskLayout}
+          onUpdateKioskHiddenRooms={handleUpdateKioskHiddenRooms}
           onToggleCalendarVisibility={(id) => void handleToggleCalendarVisibility(id)}
           onExitKiosk={handleRequestExitKiosk}
-          onToggleEntity={handleToggleEntity}
+          onRoomLights={handleRoomLights}
+          onActivateScene={handleActivateScene}
+          onSmartAction={handleSmartAction}
         />
       )}
 
@@ -963,77 +1150,16 @@ export default function App() {
             </div>
           </div>
 
-          {/* Row 2: Persistent Primary Tab Navigation Bar */}
-          <div className="oh-tabbar border-t border-slate-800/70">
+          {/* Row 2: Persistent Top Tab Bar (when navLayout === 'top', or mobile fallback for 'left') */}
+          <div className={`oh-tabbar border-t border-slate-800/70 ${navLayout === 'left' ? 'lg:hidden' : ''}`}>
             <nav
               role="tablist"
               aria-label="OneHome Navigation"
-              className="mx-auto flex max-w-[1680px] items-center gap-1 overflow-x-auto px-4 py-1.5 sm:px-6"
+              className={`mx-auto flex max-w-[1680px] items-center overflow-x-auto px-4 sm:px-6 ${
+                tabStyle === 'classic' ? 'gap-0.5 pt-1' : tabStyle === 'compact' ? 'gap-1 py-1' : 'gap-1.5 py-1.5'
+              }`}
             >
-              {primaryTabs.map((item) => {
-                const Icon = item.icon;
-                const active = tab === item.id;
-                const badge = getTabBadge(item.id);
-                return (
-                  <button
-                    key={item.id}
-                    role="tab"
-                    aria-selected={active}
-                    type="button"
-                    onClick={() => selectTab(item.id)}
-                    className={`inline-flex shrink-0 items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
-                      active
-                        ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200 shadow-sm'
-                        : 'border-transparent text-slate-400 hover:bg-slate-900/70 hover:text-slate-100'
-                    }`}
-                  >
-                    <Icon className="h-3.5 w-3.5" />
-                    <span>{t(item.labelKey)}</span>
-                    {badge !== undefined && (
-                      <span
-                        className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] tabular-nums ${
-                          active ? 'bg-cyan-500/20 text-cyan-200' : 'bg-slate-900/80 text-slate-400'
-                        }`}
-                      >
-                        {badge}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-
-              {adminTabs.length > 0 && (
-                <>
-                  <div className="mx-1.5 h-5 w-px shrink-0 bg-slate-800" />
-                  {adminTabs.map((item) => {
-                    const Icon = item.icon;
-                    const active = tab === item.id;
-                    const badge = getTabBadge(item.id);
-                    return (
-                      <button
-                        key={item.id}
-                        role="tab"
-                        aria-selected={active}
-                        type="button"
-                        onClick={() => selectTab(item.id)}
-                        className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-semibold transition ${
-                          active
-                            ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
-                            : 'border-transparent text-amber-300/70 hover:bg-amber-500/10 hover:text-amber-200'
-                        }`}
-                      >
-                        <Icon className="h-3.5 w-3.5" />
-                        <span>{t(item.labelKey)}</span>
-                        {badge !== undefined && (
-                          <span className="rounded-md bg-slate-900/80 px-1.5 py-0.5 font-mono text-[10px] text-amber-300 tabular-nums">
-                            {badge}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </>
-              )}
+              {renderTabItems('horizontal')}
             </nav>
           </div>
 
@@ -1047,8 +1173,22 @@ export default function App() {
           )}
         </header>
 
-        {/* Main Content */}
-        <div className="mx-auto flex w-full max-w-[1680px] min-w-0 flex-1 flex-col">
+        {/* Body Shell: supports both Top-Tab Layout and Left-Sidebar Vertical Tab Layout */}
+        <div className="mx-auto flex w-full max-w-[1680px] min-w-0 flex-1">
+          {navLayout === 'left' && (
+            <aside
+              className={`oh-tabbar hidden shrink-0 border-r border-slate-800/80 p-3 lg:block ${
+                tabStyle === 'compact' ? 'w-52' : 'w-60'
+              }`}
+            >
+              <nav role="tablist" aria-label="OneHome Sidebar Navigation" className="sticky top-20 space-y-1">
+                {renderTabItems('vertical')}
+              </nav>
+            </aside>
+          )}
+
+          {/* Main Content */}
+          <div className="flex min-w-0 flex-1 flex-col">
 
           {(errorMsg || toast || (isAdmin && (snapshot?.scan.warnings.length ?? 0) > 0)) && (
             <div className="space-y-2 px-4 pt-4 sm:px-6">
@@ -1245,11 +1385,16 @@ export default function App() {
                 )}
                 {tab === 'logs' && isAdmin && <AdminLogsView />}
                 {tab === 'settings' && isAdmin && (
-                  <SettingsView onSaveSettings={handleSaveSettings} onApplyTheme={handleApplyTheme} />
+                  <SettingsView
+                    smartHomeRooms={smartHomeLightRooms}
+                    onSaveSettings={handleSaveSettings}
+                    onUpdateAppearance={handleUpdateAppearance}
+                  />
                 )}
               </>
             )}
           </main>
+          </div>
         </div>
 
         {/* Password-Protected Admin Unlock / First-Time Setup Modal */}
@@ -1356,8 +1501,8 @@ export default function App() {
         />
       </div>
 
-      {/* Persistent Floating Mini-Player (hidden on full MediaPlayerView, configurable in Settings) */}
-      {showMiniPlayer && (
+      {/* Persistent Floating Mini-Player (hidden on full MediaPlayerView & when Kiosk Mini-Player widget is active) */}
+      {effectiveShowMiniPlayer && (
         <MediaMiniPlayer
           state={mediaPlayback}
           onTogglePlay={() => mediaControllerRef.current?.togglePlay()}

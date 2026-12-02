@@ -500,13 +500,21 @@ app.post('/api/smarthome/:id/action', async (req, res) => {
 
 app.post('/api/smarthome/room/:room/lights', async (req, res) => {
   const room = decodeURIComponent(req.params.room);
-  const { state } = req.body as { state: 'on' | 'off' };
-  const action = state === 'on' ? 'turn_on' : 'turn_off';
+  const { state, brightness } = req.body as { state?: 'on' | 'off'; brightness?: number };
   const targets = snapshot.smartHome.filter(
     (e) => e.controllable && e.domain === 'light' && (room === 'ALL' || e.room === room)
   );
   for (const t of targets) {
-    await performEntityActionOnSnapshot(t.id, { action });
+    if (typeof brightness === 'number') {
+      const clamped = Math.max(0, Math.min(100, Math.round(brightness)));
+      await performEntityActionOnSnapshot(
+        t.id,
+        clamped === 0 ? { action: 'turn_off' } : { action: 'set_brightness', value: clamped }
+      );
+    } else {
+      const action = state === 'on' ? 'turn_on' : 'turn_off';
+      await performEntityActionOnSnapshot(t.id, { action });
+    }
   }
   res.json({ ok: true, count: targets.length, snapshot });
 });
