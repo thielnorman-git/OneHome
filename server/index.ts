@@ -1726,7 +1726,8 @@ app.post('/api/transit/refresh', async (_req, res) => {
 app.get('/api/transit/catalog', (req, res) => {
   const q = typeof req.query.q === 'string' ? req.query.q : '';
   const p = typeof req.query.platform === 'string' ? req.query.platform : 'all';
-  const platform = p === 'x' || p === 'instagram' ? p : 'all';
+  const platform =
+    p === 'bluesky' || p === 'mastodon' || p === 'x' || p === 'instagram' ? p : 'all';
   res.json({ ok: true, results: searchTransitCatalog(q, platform) });
 });
 

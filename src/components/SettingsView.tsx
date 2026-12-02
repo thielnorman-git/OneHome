@@ -99,9 +99,15 @@ export function SettingsView({ smartHomeRooms = [], onSaveSettings, onUpdateAppe
 
   // Transit Social Channels (X/Twitter & Instagram) search & filter tester
   const [transitQuery, setTransitQuery] = useState('');
-  const [transitPlatform, setTransitPlatform] = useState<'all' | 'x' | 'instagram'>('all');
+  const [transitPlatform, setTransitPlatform] = useState<'all' | 'bluesky' | 'mastodon' | 'x' | 'instagram'>('all');
   const [transitCatalog, setTransitCatalog] = useState<
-    Array<{ platform: 'x' | 'instagram'; handle: string; label: string; operator: string; region: string }>
+    Array<{
+      platform: 'bluesky' | 'mastodon' | 'x' | 'instagram';
+      handle: string;
+      label: string;
+      operator: string;
+      region: string;
+    }>
   >([]);
   const [stopQuery, setStopQuery] = useState('');
   const [stopResults, setStopResults] = useState<Array<{ id: string; name: string }>>([]);
@@ -1607,7 +1613,7 @@ export function SettingsView({ smartHomeRooms = [], onSaveSettings, onUpdateAppe
         const patchFilter = (patch: Partial<typeof ts.filter>) =>
           patchTransit({ filter: { ...ts.filter, ...patch } });
         const addChannel = (item: {
-          platform: 'x' | 'instagram';
+          platform: 'bluesky' | 'mastodon' | 'x' | 'instagram';
           handle: string;
           label: string;
           operator?: string;
@@ -1643,13 +1649,13 @@ export function SettingsView({ smartHomeRooms = [], onSaveSettings, onUpdateAppe
                 <div>
                   <h2 className="text-base font-semibold text-white">
                     {lang === 'de'
-                      ? 'ÖPNV- & Verkehrskanäle (X/Twitter & Instagram)'
-                      : 'Public Transit Channels (X/Twitter & Instagram)'}
+                      ? 'ÖPNV- & Verkehrskanäle (BVG/VBB, Bluesky, Mastodon, X & Instagram)'
+                      : 'Public Transit Channels (BVG/VBB, Bluesky, Mastodon, X & Instagram)'}
                   </h2>
                   <p className="text-xs text-slate-400">
                     {lang === 'de'
-                      ? 'Erfasse gezielt nur ÖPNV-/Störungsmeldungen (S-Bahn, U-Bahn, Tram, Bus, Regio, SEV) mit striktem Relevanz-Filter & Cache-Fallback.'
-                      : 'Capture only transit/disruption alerts (S-Bahn, Subway, Tram, Bus, Rail) with strict relevance filtering & cache fallback.'}
+                      ? 'BVG/VBB Live-API, Bluesky und Mastodon funktionieren sofort ohne API-Key. X & Instagram erfordern wegen Plattform-Sperren einen eigenen API-Token oder eine RSS-Bridge.'
+                      : 'BVG/VBB Live API, Bluesky & Mastodon work immediately without API keys. X & Instagram require an API token or RSS-Bridge due to platform login/rate limits.'}
                   </p>
                 </div>
               </div>
@@ -1806,15 +1812,17 @@ export function SettingsView({ smartHomeRooms = [], onSaveSettings, onUpdateAppe
                 <select
                   value={transitPlatform}
                   onChange={(e) => {
-                    const p = e.target.value as 'all' | 'x' | 'instagram';
+                    const p = e.target.value as 'all' | 'bluesky' | 'mastodon' | 'x' | 'instagram';
                     setTransitPlatform(p);
                     void searchTransitCatalogApi(transitQuery, p).then(setTransitCatalog);
                   }}
                   className="rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-200"
                 >
-                  <option value="all">{lang === 'de' ? 'X & Instagram' : 'X & Instagram'}</option>
-                  <option value="x">X / Twitter</option>
-                  <option value="instagram">Instagram</option>
+                  <option value="all">{lang === 'de' ? 'Alle Plattformen' : 'All Platforms'}</option>
+                  <option value="bluesky">Bluesky (ohne Token)</option>
+                  <option value="mastodon">Mastodon (ohne Token)</option>
+                  <option value="x">X / Twitter (Token/Bridge)</option>
+                  <option value="instagram">Instagram (Token/Bridge)</option>
                 </select>
               </div>
 
@@ -1823,6 +1831,22 @@ export function SettingsView({ smartHomeRooms = [], onSaveSettings, onUpdateAppe
                   const exists = ts.channels.some(
                     (c) => c.platform === item.platform && c.handle.toLowerCase() === item.handle.toLowerCase()
                   );
+                  const badgeCls =
+                    item.platform === 'bluesky'
+                      ? 'bg-sky-500/20 text-sky-300'
+                      : item.platform === 'mastodon'
+                        ? 'bg-violet-500/20 text-violet-300'
+                        : item.platform === 'x'
+                          ? 'bg-slate-800 text-slate-200'
+                          : 'bg-pink-500/20 text-pink-300';
+                  const badgeTxt =
+                    item.platform === 'bluesky'
+                      ? 'BSKY'
+                      : item.platform === 'mastodon'
+                        ? 'MASTO'
+                        : item.platform === 'x'
+                          ? 'X'
+                          : 'IG';
                   return (
                     <button
                       key={`${item.platform}-${item.handle}`}
@@ -1835,12 +1859,8 @@ export function SettingsView({ smartHomeRooms = [], onSaveSettings, onUpdateAppe
                           : 'border-slate-800 bg-slate-900 text-slate-200 hover:border-cyan-500/50'
                       }`}
                     >
-                      <span
-                        className={`rounded px-1 py-0.5 text-[9px] font-bold uppercase ${
-                          item.platform === 'x' ? 'bg-slate-800 text-slate-200' : 'bg-pink-500/20 text-pink-300'
-                        }`}
-                      >
-                        {item.platform === 'x' ? 'X' : 'IG'}
+                      <span className={`rounded px-1 py-0.5 text-[9px] font-bold uppercase ${badgeCls}`}>
+                        {badgeTxt}
                       </span>
                       <span>{item.label}</span>
                       <span className="text-slate-500">{exists ? '✓' : '+'}</span>
@@ -1877,10 +1897,22 @@ export function SettingsView({ smartHomeRooms = [], onSaveSettings, onUpdateAppe
                     />
                     <span
                       className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${
-                        ch.platform === 'x' ? 'bg-slate-800 text-slate-200' : 'bg-pink-500/20 text-pink-300'
+                        ch.platform === 'bluesky'
+                          ? 'bg-sky-500/20 text-sky-300'
+                          : ch.platform === 'mastodon'
+                            ? 'bg-violet-500/20 text-violet-300'
+                            : ch.platform === 'x'
+                              ? 'bg-slate-800 text-slate-200'
+                              : 'bg-pink-500/20 text-pink-300'
                       }`}
                     >
-                      {ch.platform === 'x' ? 'X' : 'IG'}
+                      {ch.platform === 'bluesky'
+                        ? 'BSKY'
+                        : ch.platform === 'mastodon'
+                          ? 'MASTO'
+                          : ch.platform === 'x'
+                            ? 'X'
+                            : 'IG'}
                     </span>
                     <span className="truncate text-xs font-semibold text-white">{ch.label}</span>
                     <span className="truncate text-[11px] text-slate-500">@{ch.handle}</span>

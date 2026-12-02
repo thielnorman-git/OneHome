@@ -114,31 +114,58 @@ export const DEFAULT_SETTINGS: IntegrationSettings = {
     enabled: true,
     channels: [
       {
-        id: 'tr-sbahn-berlin-x',
-        platform: 'x',
-        handle: 'SBahnBerlin',
+        id: 'tr-opnv-berlin-bsky',
+        platform: 'bluesky',
+        handle: 'opnv-berlin.bsky.social',
+        label: 'Berlin ÖPNV Live',
+        operator: 'VBB / BVG / S-Bahn',
+        region: 'Berlin / Brandenburg',
+        enabled: true,
+      },
+      {
+        id: 'tr-viz-berlin-bsky',
+        platform: 'bluesky',
+        handle: 'vizberlin.bsky.social',
+        label: 'VIZ Berlin Verkehr',
+        operator: 'Verkehrsinformationszentrale Berlin',
+        region: 'Berlin',
+        enabled: true,
+      },
+      {
+        id: 'tr-bvg-info-bsky',
+        platform: 'bluesky',
+        handle: 'bvginfo.bsky.social',
+        label: 'BVG Info',
+        operator: 'BVG',
+        region: 'Berlin',
+        enabled: true,
+      },
+      {
+        id: 'tr-sbahn-berlin-bsky',
+        platform: 'bluesky',
+        handle: 'sbahnberlin.bsky.social',
         label: 'S-Bahn Berlin',
         operator: 'S-Bahn Berlin GmbH',
         region: 'Berlin / Brandenburg',
         enabled: true,
       },
       {
-        id: 'tr-bvg-ubahn-x',
-        platform: 'x',
-        handle: 'BVG_Ubahn',
-        label: 'BVG U-Bahn',
+        id: 'tr-bvg-info-mastodon',
+        platform: 'mastodon',
+        handle: 'BVG_Info@mastodon.social',
+        label: 'BVG Info (Mastodon)',
         operator: 'BVG',
         region: 'Berlin',
         enabled: true,
       },
       {
-        id: 'tr-vbb-x',
+        id: 'tr-sbahn-berlin-x',
         platform: 'x',
-        handle: 'VBB_Info',
-        label: 'VBB Verkehrsinfo',
-        operator: 'VBB',
+        handle: 'SBahnBerlin',
+        label: 'S-Bahn Berlin (X)',
+        operator: 'S-Bahn Berlin GmbH',
         region: 'Berlin / Brandenburg',
-        enabled: true,
+        enabled: false,
       },
       {
         id: 'tr-bvg-ig',
@@ -147,7 +174,7 @@ export const DEFAULT_SETTINGS: IntegrationSettings = {
         label: 'BVG (Instagram)',
         operator: 'BVG',
         region: 'Berlin',
-        enabled: true,
+        enabled: false,
       },
     ],
     filter: {
@@ -227,24 +254,48 @@ export async function loadSettings(): Promise<IntegrationSettings> {
       spotify: { ...DEFAULT_SETTINGS.spotify, ...parsed.spotify },
       youtube: { ...DEFAULT_SETTINGS.youtube, ...parsed.youtube },
       bring: { ...DEFAULT_SETTINGS.bring, ...parsed.bring },
-      transitSocial: {
-        ...DEFAULT_SETTINGS.transitSocial!,
-        ...parsed.transitSocial,
-        channels: Array.isArray(parsed.transitSocial?.channels)
-          ? parsed.transitSocial.channels
-          : DEFAULT_SETTINGS.transitSocial!.channels,
-        filter: {
-          ...DEFAULT_SETTINGS.transitSocial!.filter,
-          ...parsed.transitSocial?.filter,
-        },
-        bvgApi: {
-          ...DEFAULT_SETTINGS.transitSocial!.bvgApi!,
-          ...parsed.transitSocial?.bvgApi,
-          stops: Array.isArray(parsed.transitSocial?.bvgApi?.stops)
-            ? parsed.transitSocial.bvgApi.stops
-            : DEFAULT_SETTINGS.transitSocial!.bvgApi!.stops,
-        },
-      },
+      transitSocial: (() => {
+        const mergedTs = {
+          ...DEFAULT_SETTINGS.transitSocial!,
+          ...parsed.transitSocial,
+          channels: Array.isArray(parsed.transitSocial?.channels)
+            ? parsed.transitSocial.channels
+            : DEFAULT_SETTINGS.transitSocial!.channels,
+          filter: {
+            ...DEFAULT_SETTINGS.transitSocial!.filter,
+            ...parsed.transitSocial?.filter,
+          },
+          bvgApi: {
+            ...DEFAULT_SETTINGS.transitSocial!.bvgApi!,
+            ...parsed.transitSocial?.bvgApi,
+            stops: Array.isArray(parsed.transitSocial?.bvgApi?.stops)
+              ? parsed.transitSocial.bvgApi.stops
+              : DEFAULT_SETTINGS.transitSocial!.bvgApi!.stops,
+          },
+        };
+        // Upgrade legacy configs that only had tokenless X/Instagram defaults by adding working open Bluesky/Mastodon feeds
+        const hasOpenSocial = mergedTs.channels.some(
+          (c) => c.platform === 'bluesky' || c.platform === 'mastodon'
+        );
+        if (!hasOpenSocial) {
+          const openDefaults = DEFAULT_SETTINGS.transitSocial!.channels.filter(
+            (c) => c.platform === 'bluesky' || c.platform === 'mastodon'
+          );
+          const hasXAuth = Boolean(mergedTs.xBearerToken?.trim() || mergedTs.nitterInstanceUrl?.trim());
+          const hasIgAuth = Boolean(mergedTs.instagramAccessToken?.trim());
+          const migratedExisting = mergedTs.channels.map((c) => {
+            if (c.platform === 'x' && !hasXAuth && !c.rssBridgeUrl?.trim()) {
+              return { ...c, enabled: false };
+            }
+            if (c.platform === 'instagram' && !hasIgAuth && !c.rssBridgeUrl?.trim()) {
+              return { ...c, enabled: false };
+            }
+            return c;
+          });
+          mergedTs.channels = [...openDefaults, ...migratedExisting];
+        }
+        return mergedTs;
+      })(),
       scanPorts: parsed.scanPorts?.length ? parsed.scanPorts : DEFAULT_SCAN_PORTS,
       autoScanIntervalSec:
         typeof parsed.autoScanIntervalSec === 'number'

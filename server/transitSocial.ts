@@ -3,6 +3,7 @@ import path from 'node:path';
 import type {
   SocialPlatform,
   TransitAlert,
+  TransitChannelPlatform,
   TransitChannelStatus,
   TransitDeparture,
   TransitFeedSnapshot,
@@ -21,7 +22,7 @@ const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 export interface TransitCatalogItem {
-  platform: 'x' | 'instagram';
+  platform: TransitChannelPlatform;
   handle: string;
   label: string;
   operator: string;
@@ -29,6 +30,14 @@ export interface TransitCatalogItem {
 }
 
 export const TRANSIT_CHANNEL_CATALOG: TransitCatalogItem[] = [
+  // Open, token-free real-time Bluesky & Mastodon transit channels (work immediately without API keys)
+  { platform: 'bluesky', handle: 'opnv-berlin.bsky.social', label: 'Berlin ÖPNV Live (Bluesky)', operator: 'VBB / BVG / S-Bahn', region: 'Berlin / Brandenburg' },
+  { platform: 'bluesky', handle: 'vizberlin.bsky.social', label: 'VIZ Berlin Verkehr (Bluesky)', operator: 'Verkehrsinformationszentrale Berlin', region: 'Berlin' },
+  { platform: 'bluesky', handle: 'bvginfo.bsky.social', label: 'BVG Info (Bluesky)', operator: 'BVG', region: 'Berlin' },
+  { platform: 'bluesky', handle: 'sbahnberlin.bsky.social', label: 'S-Bahn Berlin (Bluesky)', operator: 'S-Bahn Berlin GmbH', region: 'Berlin / Brandenburg' },
+  { platform: 'mastodon', handle: 'BVG_Info@mastodon.social', label: 'BVG Info (Mastodon)', operator: 'BVG', region: 'Berlin' },
+  { platform: 'mastodon', handle: 'opnv_bot@berlin.social', label: 'Berlin ÖPNV Bot (Mastodon)', operator: 'ÖPNV Berlin', region: 'Berlin / Brandenburg' },
+  // X / Twitter & Instagram (require API token or RSS-Bridge due to platform login/rate-limit walls)
   { platform: 'x', handle: 'SBahnBerlin', label: 'S-Bahn Berlin', operator: 'S-Bahn Berlin GmbH', region: 'Berlin / Brandenburg' },
   { platform: 'instagram', handle: 'sbahnberlin', label: 'S-Bahn Berlin (Instagram)', operator: 'S-Bahn Berlin GmbH', region: 'Berlin / Brandenburg' },
   { platform: 'x', handle: 'BVG_Ubahn', label: 'BVG U-Bahn', operator: 'BVG', region: 'Berlin' },
@@ -58,7 +67,7 @@ export const TRANSIT_CHANNEL_CATALOG: TransitCatalogItem[] = [
 
 export function searchTransitCatalog(
   query: string,
-  platform: 'all' | 'x' | 'instagram' = 'all'
+  platform: 'all' | TransitChannelPlatform = 'all'
 ): TransitCatalogItem[] {
   const q = query.trim().toLowerCase().replace(/^@/, '');
   const filtered = TRANSIT_CHANNEL_CATALOG.filter((item) => {
@@ -68,21 +77,33 @@ export function searchTransitCatalog(
   });
 
   // If user typed a custom handle that isn't already in catalog, suggest adding it directly
-  if (q && /^[a-z0-9._-]{2,40}$/i.test(q)) {
-    const platforms: Array<'x' | 'instagram'> = platform === 'all' ? ['x', 'instagram'] : [platform];
-    for (const p of platforms) {
-      if (!filtered.some((f) => f.platform === p && f.handle.toLowerCase() === q)) {
+  if (q && /^[a-z0-9._@-]{2,80}$/i.test(q)) {
+    const inferred: TransitChannelPlatform[] =
+      platform !== 'all'
+        ? [platform]
+        : q.includes('@')
+          ? ['mastodon']
+          : q.includes('.bsky.') || q.includes('.')
+            ? ['bluesky', 'x']
+            : ['bluesky', 'x', 'instagram'];
+    for (const p of inferred) {
+      const cleanHandle = query.trim().replace(/^@/, '');
+      const normalized =
+        p === 'bluesky' && !cleanHandle.includes('.') ? `${cleanHandle}.bsky.social` : cleanHandle;
+      if (!filtered.some((f) => f.platform === p && f.handle.toLowerCase() === normalized.toLowerCase())) {
+        const pLabel =
+          p === 'bluesky' ? 'Bluesky' : p === 'mastodon' ? 'Mastodon' : p === 'x' ? 'X' : 'Instagram';
         filtered.push({
           platform: p,
-          handle: query.trim().replace(/^@/, ''),
-          label: `@${query.trim().replace(/^@/, '')} (${p === 'x' ? 'X' : 'Instagram'})`,
+          handle: normalized,
+          label: `@${normalized} (${pLabel})`,
           operator: 'Custom',
           region: 'Custom',
         });
       }
     }
   }
-  return filtered.slice(0, 20);
+  return filtered.slice(0, 24);
 }
 
 // ── Strict Transit Relevance Filter & Line / Mode / Severity Extraction ──────
@@ -720,6 +741,122 @@ async function fetchInstagramChannel(
   }
 }
 
+async function fetchBlueskyChannel(channel: TransitSocialChannel): Promise<FetchChannelOutcome> {
+  const rawHandle = channel.handle.replace(/^@/, '').trim();
+  const actor = rawHandle.includes('.') ? rawHandle : `${rawHandle}.bsky.social`;
+  const profileUrl = `https://bsky.app/profile/${encodeURIComponent(actor)}`;
+
+  try {
+    const res = await fetchWithTimeout(
+      `https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=${encodeURIComponent(actor)}&limit=25&filter=posts_no_replies`,
+      { headers: { Accept: 'application/json' } }
+    );
+    if (res.status === 429) {
+      return {
+        posts: [],
+        status: 'rate_limited',
+        messageDe: 'Bluesky Rate-Limit kurzzeitig erreicht — Cache-Fallback aktiv.',
+        messageEn: 'Bluesky rate limit reached — using cached fallback.',
+      };
+    }
+    if (!res.ok) {
+      return {
+        posts: [],
+        status: 'error',
+        messageDe: `Bluesky-Kanal @${actor} konnte nicht geladen werden (HTTP ${res.status}).`,
+        messageEn: `Could not fetch Bluesky channel @${actor} (HTTP ${res.status}).`,
+      };
+    }
+    const json = (await res.json()) as {
+      feed?: Array<{
+        post?: {
+          uri?: string;
+          cid?: string;
+          author?: { handle?: string };
+          record?: { text?: string; createdAt?: string };
+        };
+      }>;
+    };
+    const posts: RawSocialPost[] = [];
+    for (let i = 0; i < (json.feed?.length ?? 0); i++) {
+      const p = json.feed?.[i]?.post;
+      const text = p?.record?.text?.trim();
+      if (!p || !text) continue;
+      const rkey = p.uri?.split('/').pop();
+      const authorHandle = p.author?.handle || actor;
+      const postUrl = rkey ? `https://bsky.app/profile/${encodeURIComponent(authorHandle)}/post/${rkey}` : profileUrl;
+      const createdAt =
+        p.record?.createdAt && !Number.isNaN(Date.parse(p.record.createdAt))
+          ? new Date(p.record.createdAt).toISOString()
+          : new Date().toISOString();
+      posts.push({
+        id: p.cid || rkey || `${actor}-${i}`,
+        text,
+        publishedAt: createdAt,
+        url: postUrl,
+      });
+    }
+    return { posts, status: 'ok' };
+  } catch {
+    return {
+      posts: [],
+      status: 'error',
+      messageDe: `Bluesky-Kanal @${actor} aktuell nicht erreichbar — Cache-Fallback aktiv.`,
+      messageEn: `Bluesky channel @${actor} currently unreachable — using cached fallback.`,
+    };
+  }
+}
+
+async function fetchMastodonChannel(channel: TransitSocialChannel): Promise<FetchChannelOutcome> {
+  const clean = channel.handle.replace(/^@/, '').trim();
+  let rssUrl = channel.rssBridgeUrl?.trim() || '';
+  let profileUrl = rssUrl;
+
+  if (!rssUrl) {
+    if (clean.startsWith('http://') || clean.startsWith('https://')) {
+      profileUrl = clean.replace(/\.rss$/i, '');
+      rssUrl = clean.endsWith('.rss') ? clean : `${clean.replace(/\/+$/, '')}.rss`;
+    } else if (clean.includes('@')) {
+      const [user, instance] = clean.split('@');
+      if (user && instance) {
+        profileUrl = `https://${instance}/@${encodeURIComponent(user)}`;
+        rssUrl = `${profileUrl}.rss`;
+      }
+    }
+  }
+
+  if (!rssUrl) {
+    return {
+      posts: [],
+      status: 'error',
+      messageDe: 'Ungültiges Mastodon-Handle. Format: benutzer@instanz.tld (z. B. BVG_Info@mastodon.social).',
+      messageEn: 'Invalid Mastodon handle. Expected format: user@instance.tld (e.g. BVG_Info@mastodon.social).',
+    };
+  }
+
+  try {
+    const res = await fetchWithTimeout(rssUrl, { headers: { Accept: 'application/rss+xml, application/xml, text/xml' } });
+    if (!res.ok) {
+      return {
+        posts: [],
+        status: 'error',
+        messageDe: `Mastodon-Feed @${clean} konnte nicht geladen werden (HTTP ${res.status}).`,
+        messageEn: `Could not load Mastodon feed @${clean} (HTTP ${res.status}).`,
+      };
+    }
+    const xml = await res.text();
+    const posts = parseRssOrAtomXml(xml, profileUrl || rssUrl);
+    return { posts, status: 'ok' };
+  } catch {
+    return {
+      posts: [],
+      status: 'error',
+      messageDe: `Mastodon-Feed @${clean} aktuell nicht erreichbar — Cache-Fallback aktiv.`,
+      messageEn: `Mastodon feed @${clean} currently unreachable — using cached fallback.`,
+    };
+  }
+}
+
 // ── BVG / VBB Public REST API (v6.bvg.transport.rest + v6.vbb.transport.rest) ─
 
 const BVG_API_ENDPOINTS = ['https://v6.bvg.transport.rest', 'https://v6.vbb.transport.rest'];
@@ -826,7 +963,7 @@ async function fetchBvgApiData(settings: TransitSocialSettings): Promise<{
       const res = await fetchJsonFromBvgEndpoints<
         HafasDepartureRaw[] | { departures?: HafasDepartureRaw[] }
       >(
-        `/stops/${encodeURIComponent(stop.id)}/departures?duration=${duration}&results=25&remarks=true`,
+        `/stops/${encodeURIComponent(stop.id)}/departures?duration=${duration}&results=25&remarks=true&language=de`,
         bvgCfg?.baseUrl
       );
       if (!res.ok) {
@@ -1027,13 +1164,17 @@ export async function syncTransitSocialFeeds(
     }
   }
 
-  // 2. Configured X/Twitter & Instagram Social Channels (strict ÖPNV filter)
+  // 2. Configured Social Channels (Bluesky, Mastodon, X/Twitter & Instagram — strict ÖPNV filter)
   await Promise.all(
     activeChannels.map(async (channel) => {
       const outcome =
-        channel.platform === 'x'
-          ? await fetchXChannel(channel, settings)
-          : await fetchInstagramChannel(channel, settings);
+        channel.platform === 'bluesky'
+          ? await fetchBlueskyChannel(channel)
+          : channel.platform === 'mastodon'
+            ? await fetchMastodonChannel(channel)
+            : channel.platform === 'x'
+              ? await fetchXChannel(channel, settings)
+              : await fetchInstagramChannel(channel, settings);
 
       if (outcome.status === 'ok') {
         let relevantCount = 0;

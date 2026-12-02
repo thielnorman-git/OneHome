@@ -34,6 +34,12 @@ export function platformBadge(platform: SocialPlatform) {
   if (platform === 'bvg_api') {
     return { label: 'BVG / VBB API', cls: 'border-amber-500/50 bg-amber-500/20 text-amber-300' };
   }
+  if (platform === 'bluesky') {
+    return { label: 'Bluesky', cls: 'border-sky-500/45 bg-sky-500/15 text-sky-300' };
+  }
+  if (platform === 'mastodon') {
+    return { label: 'Mastodon', cls: 'border-violet-500/45 bg-violet-500/15 text-violet-300' };
+  }
   return platform === 'x'
     ? { label: 'X', cls: 'border-slate-600 bg-slate-800 text-slate-200' }
     : { label: 'Instagram', cls: 'border-pink-500/40 bg-pink-500/15 text-pink-300' };
@@ -312,6 +318,8 @@ export function TransitAlertsView({
           >
             <option value="all">{lang === 'de' ? 'Alle Quellen' : 'All Sources'}</option>
             <option value="bvg_api">BVG / VBB Live-API</option>
+            <option value="bluesky">Bluesky</option>
+            <option value="mastodon">Mastodon</option>
             <option value="x">X / Twitter</option>
             <option value="instagram">Instagram</option>
           </select>

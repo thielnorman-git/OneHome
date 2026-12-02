@@ -553,7 +553,8 @@ export interface MediaLibraryResponse {
   error?: string;
 }
 
-export type SocialPlatform = 'x' | 'instagram' | 'bvg_api';
+export type TransitChannelPlatform = 'bluesky' | 'mastodon' | 'x' | 'instagram';
+export type SocialPlatform = TransitChannelPlatform | 'bvg_api';
 export type TransitMode = 'sbahn' | 'ubahn' | 'tram' | 'bus' | 'regio' | 'ferry' | 'other';
 export type TransitSeverity = 'disruption' | 'delay' | 'construction' | 'info';
 
@@ -571,7 +572,7 @@ export interface BvgApiSettings {
 
 export interface TransitSocialChannel {
   id: string;
-  platform: 'x' | 'instagram';
+  platform: TransitChannelPlatform;
   handle: string;
   label: string;
   operator?: string;
