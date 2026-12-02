@@ -9,16 +9,18 @@ import {
   Globe,
   GraduationCap,
   Home,
-  Languages,
   LayoutDashboard,
   Lock,
   Maximize2,
+  Monitor,
+  Moon,
   Music,
   RefreshCw,
   Server,
   Settings,
   Shield,
   ShoppingCart,
+  Sun,
   Terminal,
   Users,
   UtensilsCrossed,
@@ -27,7 +29,9 @@ import type {
   AppLanguage,
   AutomationRule,
   CalendarSource,
+  ColorMode,
   DashboardPrefs,
+  DesignPreset,
   FamilyProfile,
   HubData,
   IntegrationSettings,
@@ -58,6 +62,13 @@ import {
   unlockAdminApi,
 } from './api';
 import { I18nContext, translate, type TranslationKey } from './i18n';
+import {
+  applyThemeToDocument,
+  getInitialColorMode,
+  getInitialDesignPreset,
+  normalizeColorMode,
+  normalizeDesignPreset,
+} from './theme';
 import { OverviewView, type NavTab } from './components/OverviewView';
 import { SmartHomeView, type SmartHomeDrillView } from './components/SmartHomeView';
 import { NetworkDevicesView } from './components/NetworkDevicesView';
@@ -92,10 +103,10 @@ const NAV_ITEMS: Array<{
   { id: 'smarthome', labelKey: 'nav.smarthome', icon: Home },
   { id: 'calendars', labelKey: 'nav.calendars', icon: Calendar },
   { id: 'timetables', labelKey: 'nav.timetables', icon: GraduationCap },
-  { id: 'todos', labelKey: 'nav.todos', icon: CheckSquare },
-  { id: 'media', labelKey: 'nav.media', icon: Music },
   { id: 'meals', labelKey: 'nav.meals', icon: UtensilsCrossed },
   { id: 'shopping', labelKey: 'nav.shopping', icon: ShoppingCart },
+  { id: 'todos', labelKey: 'nav.todos', icon: CheckSquare },
+  { id: 'media', labelKey: 'nav.media', icon: Music },
   { id: 'family', labelKey: 'nav.family', icon: Users },
   { id: 'services', labelKey: 'nav.services', icon: Globe },
   { id: 'devices', labelKey: 'nav.devices', icon: Server, adminOnly: true },
@@ -121,6 +132,8 @@ export default function App() {
     const stored = localStorage.getItem('np-lang');
     return stored === 'en' || stored === 'de' ? stored : 'de';
   });
+  const [designPreset, setDesignPreset] = useState<DesignPreset>(() => getInitialDesignPreset());
+  const [colorMode, setColorMode] = useState<ColorMode>(() => getInitialColorMode());
 
   // Password-protected Admin state
   const [isAdmin, setIsAdmin] = useState<boolean>(false);
@@ -216,6 +229,11 @@ export default function App() {
         setLangState(cfg.dashboardPrefs.language);
         localStorage.setItem('np-lang', cfg.dashboardPrefs.language);
       }
+      const nextPreset = normalizeDesignPreset(cfg.dashboardPrefs?.designPreset);
+      const nextMode = normalizeColorMode(cfg.dashboardPrefs?.colorMode);
+      setDesignPreset(nextPreset);
+      setColorMode(nextMode);
+      applyThemeToDocument(nextPreset, nextMode);
     }
     if (w !== undefined) setWeather(w);
     if (h) setHub(h);
@@ -237,6 +255,43 @@ export default function App() {
     });
     return () => es.close();
   }, [loadSnapshot, loadAuxData]);
+
+  useEffect(() => {
+    applyThemeToDocument(designPreset, colorMode);
+    if (colorMode !== 'system' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = () => applyThemeToDocument(designPreset, 'system');
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, [designPreset, colorMode]);
+
+  const handleApplyTheme = useCallback(
+    async (nextPreset: DesignPreset, nextMode: ColorMode) => {
+      const safePreset = normalizeDesignPreset(nextPreset);
+      const safeMode = normalizeColorMode(nextMode);
+      setDesignPreset(safePreset);
+      setColorMode(safeMode);
+      applyThemeToDocument(safePreset, safeMode);
+      const current = settings ?? (await fetchSettings().catch(() => null));
+      if (!current) return;
+      const saved = await saveSettings({
+        ...current,
+        dashboardPrefs: {
+          ...current.dashboardPrefs,
+          designPreset: safePreset,
+          colorMode: safeMode,
+        },
+      }).catch(() => null);
+      if (saved) setSettings(saved);
+    },
+    [settings]
+  );
+
+  const cycleColorMode = () => {
+    const order: ColorMode[] = ['dark', 'light', 'system'];
+    const next = order[(order.indexOf(colorMode) + 1) % order.length];
+    void handleApplyTheme(designPreset, next);
+  };
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -421,6 +476,11 @@ export default function App() {
   const handleSaveSettings = async (next: IntegrationSettings) => {
     const saved = await saveSettings(next);
     setSettings(saved);
+    const nextPreset = normalizeDesignPreset(saved.dashboardPrefs?.designPreset);
+    const nextMode = normalizeColorMode(saved.dashboardPrefs?.colorMode);
+    setDesignPreset(nextPreset);
+    setColorMode(nextMode);
+    applyThemeToDocument(nextPreset, nextMode);
     await loadSnapshot();
     const w = await fetchWeatherApi(true).catch(() => null);
     setWeather(w);
@@ -674,6 +734,33 @@ export default function App() {
   const showMiniPlayer =
     mediaBackgroundMode === 'mini_player' && mediaPlayback.sessionActive && !isMediaViewVisible;
 
+  const primaryTabs = visibleNavItems.filter((n) => !n.adminOnly);
+  const adminTabs = visibleNavItems.filter((n) => n.adminOnly);
+
+  const getTabBadge = (id: NavTab): number | undefined => {
+    if (id === 'smarthome') return snapshot?.stats.smartHomeCount;
+    if (id === 'devices') return snapshot?.stats.totalDevices;
+    if (id === 'services') return (snapshot?.services ?? []).filter((s) => !hiddenServiceIds.includes(s.id)).length;
+    if (id === 'calendars')
+      return (snapshot?.calendarEvents ?? []).filter(
+        (e) => e.sourceType !== 'webuntis' && new Date(e.end).getTime() >= Date.now()
+      ).length;
+    if (id === 'timetables')
+      return (snapshot?.calendarEvents ?? []).filter(
+        (e) => e.sourceType === 'webuntis' && new Date(e.end).getTime() >= Date.now()
+      ).length;
+    if (id === 'todos')
+      return hub.todoLists.reduce((acc, l) => acc + l.items.filter((i) => !i.done).length, 0);
+    if (id === 'meals')
+      return (hub.savedRecipes?.length ?? 0) + Object.keys(hub.mealCalendar ?? {}).length;
+    if (id === 'shopping') return hub.shoppingList.filter((i) => !i.checked).length;
+    if (id === 'family') return familyProfiles.length;
+    if (id === 'automations') return snapshot?.automations.filter((r) => r.enabled).length;
+    return undefined;
+  };
+
+  const ColorModeIcon = colorMode === 'light' ? Sun : colorMode === 'system' ? Monitor : Moon;
+
   return (
     <I18nContext.Provider value={i18nValue}>
       {kioskMode && snapshot && (
@@ -698,110 +785,103 @@ export default function App() {
         className={
           kioskMode && snapshot
             ? 'pointer-events-none fixed top-0 -left-[9999px] h-[540px] w-[960px] overflow-hidden opacity-0'
-            : 'flex min-h-screen bg-slate-950 text-slate-100'
+            : 'flex min-h-screen flex-col text-slate-100'
         }
       >
-        {/* Sidebar */}
-        <aside className="hidden w-64 shrink-0 flex-col border-r border-slate-800/80 bg-slate-950/90 p-4 lg:flex">
-          <div className="flex items-center gap-3 px-2 py-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-cyan-400 to-indigo-500 text-slate-950 shadow-lg shadow-cyan-500/20">
-              <Activity className="h-5 w-5" />
-            </div>
-            <div className="min-w-0">
-              <div className="text-base font-bold tracking-tight text-white">OneHome</div>
-              <div className="truncate text-[10px] text-slate-400" title="OneHome ... just another Family Hub">
-                {isAdmin ? t('nav.section.admin') : '... just another Family Hub'}
+        {/* Global Persistent Top Shell: Brand + Global Controls + Persistent Tab Bar */}
+        <header className="oh-header sticky top-0 z-20 border-b border-slate-800/80 backdrop-blur-md">
+          {/* Row 1: Brand & Global Controls (always outside changing tab content) */}
+          <div className="mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
+            <div className="flex min-w-0 items-center gap-3">
+              <button
+                type="button"
+                onClick={() => selectTab('overview')}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-cyan-400 to-indigo-500 text-slate-950 shadow-lg shadow-cyan-500/20"
+              >
+                <Activity className="h-5 w-5" />
+              </button>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-base font-bold tracking-tight text-white">OneHome</span>
+                  <span className="hidden text-[11px] text-slate-400 sm:inline">
+                    ... just another Family Hub
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 text-[11px] text-slate-400">
+                  <span className="font-medium text-slate-300">{activeTitle}</span>
+                  <span>·</span>
+                  <span>
+                    {snapshot?.scan.running
+                      ? `${snapshot.scan.phase} (${snapshot.scan.percent}%)`
+                      : snapshot?.scan.completedAt
+                        ? `Live · ${new Date(snapshot.scan.completedAt).toLocaleTimeString(i18nValue.locale)}`
+                        : 'Initializing…'}
+                  </span>
+                  {snapshot?.scan.subnet && (
+                    <code className="hidden rounded bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-400 xl:inline">
+                      {snapshot.scan.subnet}
+                    </code>
+                  )}
+                </div>
               </div>
             </div>
-          </div>
 
-          {/* Family Profile Quick Switcher */}
-          {familyProfiles.length > 0 && (
-            <ProfileSwitcher
-              profiles={familyProfiles}
-              activeProfile={activeProfile}
-              variant="sidebar"
-              onRequestSelectProfile={requestSelectProfile}
-              onOpenManage={() => selectTab('family')}
-            />
-          )}
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+              <button
+                type="button"
+                onClick={() => setPaletteOpen(true)}
+                title={lang === 'de' ? 'Schnellsuche (Ctrl+K)' : 'Quick Search (Ctrl+K)'}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900/80 px-2.5 py-1.5 text-xs text-slate-300 hover:border-cyan-500/40 hover:text-white"
+              >
+                <Command className="h-3.5 w-3.5 text-cyan-400" />
+                <span className="hidden md:inline">{lang === 'de' ? 'Suche' : 'Search'}</span>
+                <kbd className="hidden rounded bg-slate-800 px-1 py-0.5 font-mono text-[10px] text-slate-400 lg:inline">
+                  Ctrl+K
+                </kbd>
+              </button>
 
-          <button
-            type="button"
-            onClick={() => setPaletteOpen(true)}
-            className="mt-3 flex items-center justify-between rounded-2xl border border-slate-800 bg-slate-900/70 px-3 py-2 text-xs text-slate-400 hover:border-slate-700 hover:text-slate-200"
-          >
-            <span className="flex items-center gap-2">
-              <Command className="h-3.5 w-3.5 text-cyan-400" />
-              <span>{lang === 'de' ? 'Schnellsuche…' : 'Quick Search…'}</span>
-            </span>
-            <kbd className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">Ctrl+K</kbd>
-          </button>
+              {/* Global Family Profile Switcher */}
+              {familyProfiles.length > 0 && (
+                <ProfileSwitcher
+                  profiles={familyProfiles}
+                  activeProfile={activeProfile}
+                  variant="header"
+                  onRequestSelectProfile={requestSelectProfile}
+                  onOpenManage={() => selectTab('family')}
+                />
+              )}
 
-          <nav className="mt-4 flex-1 space-y-1">
-            {visibleNavItems.map((item) => {
-              const Icon = item.icon;
-              const active = tab === item.id;
-              const badge =
-                item.id === 'smarthome'
-                  ? snapshot?.stats.smartHomeCount
-                  : item.id === 'devices'
-                    ? snapshot?.stats.totalDevices
-                    : item.id === 'services'
-                      ? (snapshot?.services ?? []).filter((s) => !hiddenServiceIds.includes(s.id)).length
-                      : item.id === 'calendars'
-                        ? (snapshot?.calendarEvents ?? []).filter((e) => e.sourceType !== 'webuntis' && new Date(e.end).getTime() >= Date.now()).length
-                        : item.id === 'timetables'
-                          ? (snapshot?.calendarEvents ?? []).filter((e) => e.sourceType === 'webuntis' && new Date(e.end).getTime() >= Date.now()).length
-                          : item.id === 'todos'
-                            ? hub.todoLists.reduce((acc, l) => acc + l.items.filter((i) => !i.done).length, 0)
-                            : item.id === 'meals'
-                              ? (hub.savedRecipes?.length ?? 0) + Object.keys(hub.mealCalendar ?? {}).length
-                              : item.id === 'shopping'
-                                ? hub.shoppingList.filter((i) => !i.checked).length
-                                : item.id === 'family'
-                                  ? familyProfiles.length
-                                  : item.id === 'automations'
-                                    ? snapshot?.automations.filter((r) => r.enabled).length
-                                    : undefined;
+              {/* Quick Color Mode Toggle (Dark / Light / System) */}
+              <button
+                type="button"
+                onClick={cycleColorMode}
+                title={
+                  lang === 'de'
+                    ? `Farbmodus: ${colorMode === 'dark' ? 'Dunkel' : colorMode === 'light' ? 'Hell' : 'System / Auto'} (Klick zum Wechseln)`
+                    : `Color Mode: ${colorMode} (click to switch)`
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:border-cyan-500/40 hover:text-white"
+              >
+                <ColorModeIcon className="h-3.5 w-3.5 text-cyan-400" />
+                <span className="hidden xl:inline">
+                  {colorMode === 'dark'
+                    ? lang === 'de'
+                      ? 'Dunkel'
+                      : 'Dark'
+                    : colorMode === 'light'
+                      ? lang === 'de'
+                        ? 'Hell'
+                        : 'Light'
+                      : 'Auto'}
+                </span>
+              </button>
 
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => selectTab(item.id)}
-                  className={`flex w-full items-center justify-between rounded-2xl px-3 py-2.5 text-sm font-medium transition ${
-                    active
-                      ? 'border border-cyan-500/35 bg-cyan-500/15 text-cyan-200'
-                      : 'border border-transparent text-slate-400 hover:bg-slate-900/80 hover:text-slate-100'
-                  }`}
-                >
-                  <span className="flex items-center gap-3">
-                    <Icon className="h-4 w-4" />
-                    <span>{t(item.labelKey)}</span>
-                  </span>
-                  {badge !== undefined && (
-                    <span className="rounded-lg bg-slate-900 px-2 py-0.5 font-mono text-[11px] text-slate-300 tabular-nums">
-                      {badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-
-          {/* Language & Password-Protected Admin Card */}
-          <div className="space-y-2.5 rounded-3xl border border-slate-800/80 bg-slate-900/60 p-3.5 text-xs">
-            <div className="flex items-center justify-between">
-              <span className="inline-flex items-center gap-1.5 text-slate-400">
-                <Languages className="h-3.5 w-3.5" />
-                <span>{lang === 'de' ? 'Sprache' : 'Language'}</span>
-              </span>
-              <div className="flex rounded-lg border border-slate-800 bg-slate-950 p-0.5 text-[10px] font-bold">
+              {/* DE / EN Language Switcher */}
+              <div className="flex rounded-xl border border-slate-800 bg-slate-900 p-0.5 text-[10px] font-bold">
                 <button
                   type="button"
                   onClick={() => void setLang('de')}
-                  className={`rounded-md px-2 py-0.5 transition ${
+                  className={`rounded-lg px-2 py-1 transition ${
                     lang === 'de' ? 'bg-cyan-500 text-slate-950' : 'text-slate-400 hover:text-white'
                   }`}
                 >
@@ -810,147 +890,142 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => void setLang('en')}
-                  className={`rounded-md px-2 py-0.5 transition ${
+                  className={`rounded-lg px-2 py-1 transition ${
                     lang === 'en' ? 'bg-cyan-500 text-slate-950' : 'text-slate-400 hover:text-white'
                   }`}
                 >
                   EN
                 </button>
               </div>
+
+              {/* Kiosk Mode */}
+              <button
+                type="button"
+                onClick={() => setKioskMode(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800"
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">{t('action.kiosk')}</span>
+              </button>
+
+              {/* Password-Protected Admin Toggle */}
+              <button
+                type="button"
+                onClick={handleToggleAdmin}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition ${
+                  isAdmin
+                    ? 'border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                    : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                {isAdmin ? <Lock className="h-3.5 w-3.5" /> : <Shield className="h-3.5 w-3.5 text-amber-400" />}
+                <span className="hidden md:inline">
+                  {isAdmin ? t('role.lockAdmin') : t('role.admin')}
+                </span>
+              </button>
+
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={handleScan}
+                  disabled={snapshot?.scan.running}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-60"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${snapshot?.scan.running ? 'animate-spin' : ''}`} />
+                  <span className="hidden sm:inline">
+                    {snapshot?.scan.running ? t('action.scanning') : t('action.scan')}
+                  </span>
+                </button>
+              )}
             </div>
-
-            <button
-              type="button"
-              onClick={handleToggleAdmin}
-              className={`flex w-full items-center justify-center gap-1.5 rounded-xl border py-2 text-xs font-medium transition ${
-                isAdmin
-                  ? 'border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
-                  : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
-              }`}
-            >
-              {isAdmin ? <Lock className="h-3.5 w-3.5" /> : <Shield className="h-3.5 w-3.5 text-amber-400" />}
-              <span>{isAdmin ? t('role.lockAdmin') : t('role.unlockAdmin')}</span>
-            </button>
-
-            {snapshot?.scan.subnet && (
-              <div className="flex items-center justify-between pt-0.5 text-[11px] text-slate-400">
-                <span>Subnet</span>
-                <code className="text-slate-200">{snapshot.scan.subnet}</code>
-              </div>
-            )}
           </div>
-        </aside>
 
-        {/* Main Content */}
-        <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-20 border-b border-slate-800/80 bg-slate-950/85 px-4 py-3 backdrop-blur-md sm:px-6">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h1 className="text-lg font-semibold text-white sm:text-xl">{activeTitle}</h1>
-                <p className="text-xs text-slate-400">
-                  {snapshot?.scan.running
-                    ? `${snapshot.scan.phase} (${snapshot.scan.percent}%)`
-                    : snapshot?.scan.completedAt
-                      ? `Live · ${new Date(snapshot.scan.completedAt).toLocaleTimeString(i18nValue.locale)}`
-                      : 'Initializing…'}
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2">
-                {/* Header Active Profile Switcher */}
-                {familyProfiles.length > 0 && (
-                  <ProfileSwitcher
-                    profiles={familyProfiles}
-                    activeProfile={activeProfile}
-                    variant="header"
-                    onRequestSelectProfile={requestSelectProfile}
-                    onOpenManage={() => selectTab('family')}
-                  />
-                )}
-
-                {/* Mobile DE/EN switcher */}
-                <div className="flex rounded-xl border border-slate-800 bg-slate-900 p-0.5 text-[10px] font-bold lg:hidden">
-                  <button
-                    type="button"
-                    onClick={() => void setLang('de')}
-                    className={`rounded-lg px-2 py-1 ${lang === 'de' ? 'bg-cyan-500 text-slate-950' : 'text-slate-400'}`}
-                  >
-                    DE
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void setLang('en')}
-                    className={`rounded-lg px-2 py-1 ${lang === 'en' ? 'bg-cyan-500 text-slate-950' : 'text-slate-400'}`}
-                  >
-                    EN
-                  </button>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleToggleAdmin}
-                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition lg:hidden ${
-                    isAdmin
-                      ? 'border-amber-500/40 bg-amber-500/15 text-amber-200'
-                      : 'border-slate-700 bg-slate-900 text-slate-300'
-                  }`}
-                >
-                  {isAdmin ? <Lock className="h-3.5 w-3.5" /> : <Shield className="h-3.5 w-3.5" />}
-                  <span>{isAdmin ? t('role.lockAdmin') : t('role.admin')}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setKioskMode(true)}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800"
-                >
-                  <Maximize2 className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">{t('action.kiosk')}</span>
-                </button>
-
-                {isAdmin && (
-                  <button
-                    type="button"
-                    onClick={handleScan}
-                    disabled={snapshot?.scan.running}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-3.5 py-2 text-xs font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-60"
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 ${snapshot?.scan.running ? 'animate-spin' : ''}`} />
-                    <span>{snapshot?.scan.running ? t('action.scanning') : t('action.scan')}</span>
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Mobile Nav */}
-            <div className="mt-3 flex gap-1.5 overflow-x-auto pb-1 lg:hidden">
-              {visibleNavItems.map((item) => {
+          {/* Row 2: Persistent Primary Tab Navigation Bar */}
+          <div className="oh-tabbar border-t border-slate-800/70">
+            <nav
+              role="tablist"
+              aria-label="OneHome Navigation"
+              className="mx-auto flex max-w-[1680px] items-center gap-1 overflow-x-auto px-4 py-1.5 sm:px-6"
+            >
+              {primaryTabs.map((item) => {
                 const Icon = item.icon;
+                const active = tab === item.id;
+                const badge = getTabBadge(item.id);
                 return (
                   <button
                     key={item.id}
+                    role="tab"
+                    aria-selected={active}
                     type="button"
                     onClick={() => selectTab(item.id)}
-                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium ${
-                      tab === item.id ? 'bg-cyan-500/20 text-cyan-300' : 'bg-slate-900 text-slate-400'
+                    className={`inline-flex shrink-0 items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                      active
+                        ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200 shadow-sm'
+                        : 'border-transparent text-slate-400 hover:bg-slate-900/70 hover:text-slate-100'
                     }`}
                   >
                     <Icon className="h-3.5 w-3.5" />
                     <span>{t(item.labelKey)}</span>
+                    {badge !== undefined && (
+                      <span
+                        className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] tabular-nums ${
+                          active ? 'bg-cyan-500/20 text-cyan-200' : 'bg-slate-900/80 text-slate-400'
+                        }`}
+                      >
+                        {badge}
+                      </span>
+                    )}
                   </button>
                 );
               })}
-            </div>
 
-            {snapshot?.scan.running && (
-              <div className="mt-2.5 h-1 w-full overflow-hidden rounded-full bg-slate-800">
-                <div
-                  className="h-full rounded-full bg-cyan-400 transition-all duration-300"
-                  style={{ width: `${snapshot.scan.percent}%` }}
-                />
-              </div>
-            )}
-          </header>
+              {adminTabs.length > 0 && (
+                <>
+                  <div className="mx-1.5 h-5 w-px shrink-0 bg-slate-800" />
+                  {adminTabs.map((item) => {
+                    const Icon = item.icon;
+                    const active = tab === item.id;
+                    const badge = getTabBadge(item.id);
+                    return (
+                      <button
+                        key={item.id}
+                        role="tab"
+                        aria-selected={active}
+                        type="button"
+                        onClick={() => selectTab(item.id)}
+                        className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-semibold transition ${
+                          active
+                            ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                            : 'border-transparent text-amber-300/70 hover:bg-amber-500/10 hover:text-amber-200'
+                        }`}
+                      >
+                        <Icon className="h-3.5 w-3.5" />
+                        <span>{t(item.labelKey)}</span>
+                        {badge !== undefined && (
+                          <span className="rounded-md bg-slate-900/80 px-1.5 py-0.5 font-mono text-[10px] text-amber-300 tabular-nums">
+                            {badge}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </>
+              )}
+            </nav>
+          </div>
+
+          {snapshot?.scan.running && (
+            <div className="h-1 w-full overflow-hidden bg-slate-800">
+              <div
+                className="h-full bg-cyan-400 transition-all duration-300"
+                style={{ width: `${snapshot.scan.percent}%` }}
+              />
+            </div>
+          )}
+        </header>
+
+        {/* Main Content */}
+        <div className="mx-auto flex w-full max-w-[1680px] min-w-0 flex-1 flex-col">
 
           {(errorMsg || toast || (isAdmin && (snapshot?.scan.warnings.length ?? 0) > 0)) && (
             <div className="space-y-2 px-4 pt-4 sm:px-6">
@@ -1135,7 +1210,9 @@ export default function App() {
                   />
                 )}
                 {tab === 'logs' && isAdmin && <AdminLogsView />}
-                {tab === 'settings' && isAdmin && <SettingsView onSaveSettings={handleSaveSettings} />}
+                {tab === 'settings' && isAdmin && (
+                  <SettingsView onSaveSettings={handleSaveSettings} onApplyTheme={handleApplyTheme} />
+                )}
               </>
             )}
           </main>

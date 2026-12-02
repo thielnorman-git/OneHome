@@ -38,7 +38,7 @@ export function ProfileAvatar({
 
   return (
     <div
-      className={`relative flex shrink-0 items-center justify-center font-bold text-white shadow-inner ${dims}`}
+      className={`oh-avatar-badge relative flex shrink-0 items-center justify-center font-bold text-white shadow-inner ${dims}`}
       style={{
         backgroundColor: hasEmoji ? `${profile.color}28` : `${profile.color}dd`,
         border: `1.5px solid ${profile.color}`,

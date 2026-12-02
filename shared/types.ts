@@ -309,6 +309,8 @@ export interface KioskModuleConfig {
 }
 
 export type MediaBackgroundMode = 'mini_player' | 'background_only' | 'stop_on_leave';
+export type DesignPreset = 'default' | 'kiosk_high_contrast' | 'warm_family_soft' | 'compact_dense';
+export type ColorMode = 'system' | 'light' | 'dark';
 
 export interface DashboardPrefs {
   hiddenServiceIds: string[];
@@ -321,6 +323,8 @@ export interface DashboardPrefs {
   overviewOrder?: string[];
   kioskLayout?: KioskModuleConfig[];
   mediaBackgroundMode?: MediaBackgroundMode;
+  designPreset?: DesignPreset;
+  colorMode?: ColorMode;
   mediaAccounts?: {
     spotifyConnected?: boolean;
     spotifyProvider?: 'spotify' | 'google' | 'apple' | 'facebook';

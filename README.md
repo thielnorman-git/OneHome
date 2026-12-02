@@ -7,6 +7,9 @@
 
 ## Highlights & Funktionen
 
+- **Tab-basiertes Layout & zweistufige Designauswahl**:
+  - Persistente Haupt-Tab-Leiste (DE/EN) für alle Ansichten (*Übersicht, Smart Home, Kalender, Stundenpläne, Essen & Rezepte, Einkaufsliste, To-Dos, Medien, Familienprofile, Dienste*) — globale Elemente (Familienprofil-Wechsler, Farbmodus, DE/EN, Kiosk-Modus, persistenter Mini-Player) bleiben außerhalb des Tab-Inhalts.
+  - Getrennte Einstellung in den Settings für **Design-Preset** (`Aktuelles Bento-Design` als Standard, `Kiosk High-Contrast`, `Warm Family Soft`, `Compact Dense`) und **Farbmodus** (`System / Auto`, `Hell`, `Dunkel`) mit flackerfreiem Live-Wechsel und Persistenz.
 - **Übersicht (Bento-Dashboard)**: Vollständiges Wetter & 6-Tage-Vorhersage (Open-Meteo), klickbare Raum- & Szenen-Kacheln, Multi-Kalender-Vorschau, To-Do-Übersicht, deduplizierte HTTPS-Dashboards (Port 443 vor Port 80) — per Drag & Drop / Hoch-Runter frei sortierbar.
 - **Familienverwaltung & Rollen**:
   - Modernes Profil- & Rollen-System (**Admin / Elternteil**, **Mitglied / Jugendlicher**, **Kind / Kiosk-Nutzer**) mit Vollname, Anzeigename, Emoji oder Initialen-Badge, eigener Profilfarbe und optionalem **4-stelligem PIN-Schutz** (SHA-256 gehasht).

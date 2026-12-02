@@ -1,11 +1,34 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en" class="dark" data-theme-preset="default" data-color-mode="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>OneHome ... just another Family Hub</title>
+    <script>
+      (function () {
+        try {
+          var presets = ['default', 'kiosk_high_contrast', 'warm_family_soft', 'compact_dense'];
+          var modes = ['system', 'light', 'dark'];
+          var p = localStorage.getItem('oh-design-preset');
+          var m = localStorage.getItem('oh-color-mode');
+          var preset = presets.indexOf(p) !== -1 ? p : 'default';
+          var mode = modes.indexOf(m) !== -1 ? m : 'dark';
+          var resolved =
+            mode === 'system'
+              ? window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+                ? 'dark'
+                : 'light'
+              : mode;
+          var root = document.documentElement;
+          root.dataset.themePreset = preset;
+          root.dataset.colorMode = resolved;
+          root.classList.toggle('dark', resolved === 'dark');
+          root.style.colorScheme = resolved;
+        } catch (e) {}
+      })();
+    </script>
   </head>
-  <body class="bg-slate-950 text-slate-100 antialiased selection:bg-cyan-500/30 selection:text-cyan-200">
+  <body class="antialiased selection:bg-cyan-500/30 selection:text-cyan-200">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

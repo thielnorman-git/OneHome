@@ -1,9 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  CheckCircle2, Download, Network, Plus, Save,
-  Settings2, Trash2, Upload, XCircle,
+  CheckCircle2, Download, Monitor, Moon, Network, Palette, Plus, Save,
+  Settings2, Sun, Trash2, Upload, XCircle,
 } from 'lucide-react';
-import type { CalendarSource, IntegrationSettings, MediaBackgroundMode, ServiceKind } from '@shared/types';
+import type {
+  CalendarSource,
+  ColorMode,
+  DesignPreset,
+  IntegrationSettings,
+  MediaBackgroundMode,
+  ServiceKind,
+} from '@shared/types';
 import { fetchSettings, listBringListsApi, searchWeatherLocationsApi, testIntegrationConnection, updateAdminPasswordApi } from '../api';
 import { useI18n } from '../i18n';
 import { HuePairingWidget } from './HuePairingWidget';
@@ -20,6 +27,7 @@ import {
 
 interface SettingsViewProps {
   onSaveSettings: (next: IntegrationSettings) => Promise<void>;
+  onApplyTheme?: (preset: DesignPreset, colorMode: ColorMode) => Promise<void>;
 }
 
 const COLORS = ['#06b6d4', '#10b981', '#f59e0b', '#a855f7', '#ec4899', '#3b82f6'];
@@ -34,7 +42,7 @@ const HOMELAB_PRESETS: Array<{ name: string; url: string; kind: ServiceKind }> =
   { name: 'Jellyfin', url: 'http://192.168.178.30:8096', kind: 'media' },
 ];
 
-export function SettingsView({ onSaveSettings }: SettingsViewProps) {
+export function SettingsView({ onSaveSettings, onApplyTheme }: SettingsViewProps) {
   const { lang } = useI18n();
   const [form, setForm] = useState<IntegrationSettings | null>(null);
   const [saving, setSaving] = useState(false);
@@ -954,6 +962,241 @@ export function SettingsView({ onSaveSettings }: SettingsViewProps) {
             ))}
           </div>
         )}
+      </section>
+
+      {/* ── 3a. Design & Appearance (Preset + Color Mode) ─────────────────── */}
+      <section className="np-card space-y-5 rounded-2xl p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-cyan-500/15 text-cyan-400">
+              <Palette className="h-4 w-4" />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-white">
+                {lang === 'de' ? 'Design & Erscheinungsbild' : 'Design & Appearance'}
+              </h2>
+              <p className="text-xs text-slate-400">
+                {lang === 'de'
+                  ? 'Wähle Design-Preset und Farbmodus getrennt — Änderungen werden sofort und ohne Neuladen übernommen.'
+                  : 'Choose Design Preset and Color Mode independently — changes apply instantly without reload.'}
+              </p>
+            </div>
+          </div>
+          {((form.dashboardPrefs?.designPreset ?? 'default') !== 'default' ||
+            (form.dashboardPrefs?.colorMode ?? 'dark') !== 'dark') && (
+            <button
+              type="button"
+              onClick={() => {
+                setForm({
+                  ...form,
+                  dashboardPrefs: {
+                    ...form.dashboardPrefs,
+                    designPreset: 'default',
+                    colorMode: 'dark',
+                  },
+                });
+                void onApplyTheme?.('default', 'dark');
+              }}
+              className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-cyan-500/40 hover:text-cyan-300"
+            >
+              {lang === 'de' ? 'Standard wiederherstellen' : 'Reset to Default'}
+            </button>
+          )}
+        </div>
+
+        {/* Step 1: Design Preset */}
+        <div className="space-y-2.5">
+          <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+            {lang === 'de' ? '1. Design-Preset' : '1. Design Preset'}
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {(
+              [
+                {
+                  id: 'default' as DesignPreset,
+                  title: lang === 'de' ? 'Aktuelles Bento-Design' : 'Current Bento Design',
+                  badge: lang === 'de' ? 'Standard' : 'Default',
+                  desc:
+                    lang === 'de'
+                      ? 'Modernes Bento-Kartenlayout mit Glassmorphism, sanften Verläufen & Cyan-Akzent.'
+                      : 'Modern bento card layout with glassmorphism, soft radial glow & cyan accent.',
+                  swatches: ['#030712', '#0f172a', '#22d3ee', '#6366f1'],
+                },
+                {
+                  id: 'kiosk_high_contrast' as DesignPreset,
+                  title: 'Kiosk High-Contrast',
+                  desc:
+                    lang === 'de'
+                      ? 'Maximale Lesbarkeit für Wandtablets: starke Rahmen, größere Schrift & klare Kontraste.'
+                      : 'Maximum readability for wall tablets: crisp borders, larger typography & high contrast.',
+                  swatches: ['#000000', '#090d16', '#38bdf8', '#ffffff'],
+                },
+                {
+                  id: 'warm_family_soft' as DesignPreset,
+                  title: 'Warm Family Soft',
+                  desc:
+                    lang === 'de'
+                      ? 'Warme, wohnliche Farben (Sand/Bernstein), weichere Rundungen & angenehme Kontraste.'
+                      : 'Warm, cozy tones (sand/amber), softer rounded corners & gentle contrast.',
+                  swatches: ['#161210', '#231c18', '#f59e0b', '#faf5ee'],
+                },
+                {
+                  id: 'compact_dense' as DesignPreset,
+                  title: 'Compact Dense',
+                  desc:
+                    lang === 'de'
+                      ? 'Hohe Informationsdichte mit kompakter Typografie, engeren Abständen & klaren Linien.'
+                      : 'High information density with compact typography, tighter spacing & clean lines.',
+                  swatches: ['#090d14', '#131c2c', '#06b6d4', '#e9eef5'],
+                },
+              ] as Array<{
+                id: DesignPreset;
+                title: string;
+                badge?: string;
+                desc: string;
+                swatches: string[];
+              }>
+            ).map((preset) => {
+              const currentPreset: DesignPreset = form.dashboardPrefs?.designPreset ?? 'default';
+              const currentMode: ColorMode = form.dashboardPrefs?.colorMode ?? 'dark';
+              const active = currentPreset === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => {
+                    setForm({
+                      ...form,
+                      dashboardPrefs: {
+                        ...form.dashboardPrefs,
+                        designPreset: preset.id,
+                      },
+                    });
+                    void onApplyTheme?.(preset.id, currentMode);
+                  }}
+                  className={`flex flex-col justify-between rounded-2xl border p-3.5 text-left transition ${
+                    active
+                      ? 'border-cyan-500/70 bg-cyan-500/10 ring-1 ring-cyan-500/35'
+                      : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-white">{preset.title}</span>
+                      {preset.badge && (
+                        <span className="rounded-md bg-cyan-500/15 px-1.5 py-0.5 text-[9px] font-bold text-cyan-300 uppercase">
+                          {preset.badge}
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1.5 text-[11px] leading-relaxed text-slate-400">{preset.desc}</p>
+                  </div>
+                  <div className="mt-3 flex items-center justify-between">
+                    <div className="flex items-center gap-1.5">
+                      {preset.swatches.map((hex, i) => (
+                        <span
+                          key={i}
+                          className="h-4 w-4 rounded-full border border-slate-600/60"
+                          style={{ backgroundColor: hex }}
+                        />
+                      ))}
+                    </div>
+                    <span
+                      className={`h-3.5 w-3.5 rounded-full border-2 ${
+                        active ? 'border-cyan-400 bg-cyan-400' : 'border-slate-600'
+                      }`}
+                    />
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Step 2: Color Mode */}
+        <div className="space-y-2.5">
+          <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+            {lang === 'de' ? '2. Farbmodus (Hell / Dunkel)' : '2. Color Mode (Light / Dark)'}
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            {(
+              [
+                {
+                  id: 'system' as ColorMode,
+                  icon: Monitor,
+                  title: lang === 'de' ? 'System / Auto' : 'System / Auto',
+                  desc:
+                    lang === 'de'
+                      ? 'Folgt automatisch den Hell-/Dunkel-Einstellungen deines Geräts.'
+                      : 'Automatically follows your operating system light/dark preference.',
+                },
+                {
+                  id: 'light' as ColorMode,
+                  icon: Sun,
+                  title: lang === 'de' ? 'Hell' : 'Light',
+                  desc:
+                    lang === 'de'
+                      ? 'Helle, tageslichttaugliche Oberflächen mit angepassten Kontrasten.'
+                      : 'Bright daylight-friendly surfaces with calibrated contrast.',
+                },
+                {
+                  id: 'dark' as ColorMode,
+                  icon: Moon,
+                  title: lang === 'de' ? 'Dunkel' : 'Dark',
+                  desc:
+                    lang === 'de'
+                      ? 'Augenschonender Dunkelmodus (Standard für das Bento-Design).'
+                      : 'Eye-friendly dark mode (default for the Bento design).',
+                },
+              ] as const
+            ).map((opt) => {
+              const Icon = opt.icon;
+              const currentPreset: DesignPreset = form.dashboardPrefs?.designPreset ?? 'default';
+              const currentMode: ColorMode = form.dashboardPrefs?.colorMode ?? 'dark';
+              const active = currentMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setForm({
+                      ...form,
+                      dashboardPrefs: {
+                        ...form.dashboardPrefs,
+                        colorMode: opt.id,
+                      },
+                    });
+                    void onApplyTheme?.(currentPreset, opt.id);
+                  }}
+                  className={`flex items-start gap-3 rounded-2xl border p-3.5 text-left transition ${
+                    active
+                      ? 'border-cyan-500/70 bg-cyan-500/10 ring-1 ring-cyan-500/35'
+                      : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
+                  }`}
+                >
+                  <div
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                      active ? 'bg-cyan-500/20 text-cyan-300' : 'bg-slate-900 text-slate-400'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-white">{opt.title}</span>
+                      <span
+                        className={`h-3.5 w-3.5 shrink-0 rounded-full border-2 ${
+                          active ? 'border-cyan-400 bg-cyan-400' : 'border-slate-600'
+                        }`}
+                      />
+                    </div>
+                    <p className="mt-1 text-[11px] leading-relaxed text-slate-400">{opt.desc}</p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </section>
 
       {/* ── 3b. Media Player & Background Playback ─────────────────────────── */}
