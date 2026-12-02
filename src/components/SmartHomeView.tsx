@@ -5,18 +5,22 @@ import {
   ArrowLeft,
   BatteryLow,
   Blinds,
+  Check,
   ChevronRight,
   Cpu,
   Flame,
   Home,
+  LayoutGrid,
   Lightbulb,
   Lock,
   Palette,
   Power,
   Radio,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Speaker,
+  Sun,
   Thermometer,
   ToggleLeft,
   WifiOff,
@@ -37,6 +41,7 @@ import { useI18n } from '../i18n';
 
 export type SmartHomeDrillView =
   | { kind: 'overview' }
+  | { kind: 'scenes' }
   | { kind: 'system'; source: string }
   | { kind: 'room'; room: string }
   | { kind: 'maintenance' }
@@ -48,7 +53,7 @@ interface SmartHomeViewProps {
   history: TelemetryPoint[];
   initialDrill?: SmartHomeDrillView | null;
   onAction: (id: string, action: SmartHomeActionRequest) => void;
-  onRoomLights: (room: string, state: 'on' | 'off') => void;
+  onRoomLights: (room: string, state: 'on' | 'off', brightness?: number) => void;
   onActivateScene?: (sceneId: string, groupId?: string) => void;
 }
 
@@ -67,28 +72,45 @@ const SYSTEM_LABELS: Record<string, string> = {
   ssdp: 'LAN SSDP',
 };
 
-function DomainIcon({ domain }: { domain: SmartHomeDomain }) {
+function domainLabel(domain: string, lang: 'de' | 'en'): string {
+  const map: Record<string, { de: string; en: string }> = {
+    ALL: { de: 'Alle', en: 'All' },
+    light: { de: 'Lichter', en: 'Lights' },
+    climate: { de: 'Heizung & Klima', en: 'Climate' },
+    switch: { de: 'Schalter', en: 'Switches' },
+    cover: { de: 'Rollläden', en: 'Covers' },
+    lock: { de: 'Schlösser', en: 'Locks' },
+    media_player: { de: 'Medien', en: 'Media' },
+    sensor: { de: 'Sensoren', en: 'Sensors' },
+    binary_sensor: { de: 'Kontakte', en: 'Contacts' },
+    energy: { de: 'Energie', en: 'Energy' },
+    hub: { de: 'Bridges / Hubs', en: 'Bridges / Hubs' },
+  };
+  return map[domain]?.[lang] ?? domain;
+}
+
+function DomainIcon({ domain, className = 'h-4 w-4' }: { domain: SmartHomeDomain; className?: string }) {
   switch (domain) {
     case 'light':
-      return <Lightbulb className="h-4 w-4 text-amber-400" />;
+      return <Lightbulb className={`${className} text-amber-400`} />;
     case 'switch':
-      return <ToggleLeft className="h-4 w-4 text-emerald-400" />;
+      return <ToggleLeft className={`${className} text-emerald-400`} />;
     case 'climate':
-      return <Flame className="h-4 w-4 text-orange-400" />;
+      return <Flame className={`${className} text-orange-400`} />;
     case 'energy':
-      return <Zap className="h-4 w-4 text-yellow-400" />;
+      return <Zap className={`${className} text-yellow-400`} />;
     case 'sensor':
-      return <Thermometer className="h-4 w-4 text-cyan-400" />;
+      return <Thermometer className={`${className} text-cyan-400`} />;
     case 'cover':
-      return <Blinds className="h-4 w-4 text-indigo-400" />;
+      return <Blinds className={`${className} text-indigo-400`} />;
     case 'lock':
-      return <Lock className="h-4 w-4 text-rose-400" />;
+      return <Lock className={`${className} text-rose-400`} />;
     case 'media_player':
-      return <Speaker className="h-4 w-4 text-violet-400" />;
+      return <Speaker className={`${className} text-violet-400`} />;
     case 'binary_sensor':
-      return <Activity className="h-4 w-4 text-sky-400" />;
+      return <Activity className={`${className} text-sky-400`} />;
     default:
-      return <Radio className="h-4 w-4 text-slate-400" />;
+      return <Radio className={`${className} text-slate-400`} />;
   }
 }
 
@@ -105,16 +127,54 @@ export function SmartHomeView({
   const [drill, setDrill] = useState<SmartHomeDrillView>(() => initialDrill ?? { kind: 'overview' });
   const [search, setSearch] = useState('');
   const [selectedDomain, setSelectedDomain] = useState<string>('ALL');
+  const [selectedSource, setSelectedSource] = useState<string>('ALL');
+  const [onlyControllable, setOnlyControllable] = useState(true);
+  const [expandedLightIds, setExpandedLightIds] = useState<Record<string, boolean>>({});
+  const [sceneRoomFilter, setSceneRoomFilter] = useState<string>('ALL');
+  const [activatedSceneId, setActivatedSceneId] = useState<string | null>(null);
+  const [roomDimDraft, setRoomDimDraft] = useState<Record<string, number>>({});
   const [showHuePair, setShowHuePair] = useState(false);
   const [maintSection, setMaintSection] = useState<'all' | 'energy' | 'battery' | 'offline'>('all');
-  const [showAllBatteries, setShowAllBatteries] = useState(true);
+  const [showAllBatteries, setShowAllBatteries] = useState(false);
   const [kwhPriceCents, setKwhPriceCents] = useState(34);
 
   useEffect(() => {
-    if (initialDrill) setDrill(initialDrill);
+    if (!initialDrill) return;
+    setDrill(initialDrill);
+    if (initialDrill.kind === 'system') {
+      setSelectedSource(initialDrill.source);
+      setOnlyControllable(false);
+    }
   }, [initialDrill]);
 
-  // Maintenance analysis: low battery (%) & unreachable devices grouped & sorted by room
+  const toggleLightDetails = (id: string) => {
+    setExpandedLightIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const triggerScene = (sceneId: string, groupId?: string) => {
+    onActivateScene?.(sceneId, groupId);
+    setActivatedSceneId(sceneId);
+    setTimeout(() => setActivatedSceneId((cur) => (cur === sceneId ? null : cur)), 1600);
+  };
+
+  // ── Aggregated KPIs ────────────────────────────────────────────────────────
+  const summaryStats = useMemo(() => {
+    const lights = entities.filter((e) => e.domain === 'light' && e.controllable);
+    const lightsOn = lights.filter((e) => e.state === 'on').length;
+    const temps = entities
+      .filter((e) => e.unit === '°C' && typeof e.numericValue === 'number' && Number.isFinite(e.numericValue))
+      .map((e) => e.numericValue as number);
+    const avgTemp = temps.length > 0 ? Number((temps.reduce((a, b) => a + b, 0) / temps.length).toFixed(1)) : null;
+    const controllableCount = entities.filter((e) => e.controllable).length;
+    return {
+      totalLights: lights.length,
+      lightsOn,
+      avgTemp,
+      controllableCount,
+    };
+  }, [entities]);
+
+  // ── Maintenance Analysis ───────────────────────────────────────────────────
   const maintenanceData = useMemo(() => {
     const getBatteryPct = (e: SmartHomeEntity): number | null => {
       for (const k of ['battery', 'batteryLevel', 'battery_level', 'batteryPct']) {
@@ -183,7 +243,7 @@ export function SmartHomeView({
     return { rooms, totalIssues, totalBatteryCount, totalOfflineCount };
   }, [entities, lang]);
 
-  // Energy & power overview for Maintenance tab
+  // ── Energy Analysis ────────────────────────────────────────────────────────
   const energyData = useMemo(() => {
     interface EnergyItem {
       entity: SmartHomeEntity;
@@ -277,7 +337,6 @@ export function SmartHomeView({
     [entities]
   );
 
-  // Group by System (Philips Hue, Bosch Smart Home, Home Assistant, etc.)
   const systemGroups = useMemo(() => {
     const map = new Map<string, SmartHomeEntity[]>();
     for (const e of entities) {
@@ -288,426 +347,506 @@ export function SmartHomeView({
     return Array.from(map.entries()).sort((a, b) => b[1].length - a[1].length);
   }, [entities]);
 
-  // Group by Room for clickable Room Tiles
+  // ── Room Tiles (Rooms with controllable devices first, clean summary) ──────
   const roomTiles = useMemo(() => {
     const map = new Map<string, SmartHomeEntity[]>();
     for (const e of entities) {
-      const list = map.get(e.room) ?? [];
+      const room = e.room || (lang === 'de' ? 'Allgemein' : 'General');
+      const list = map.get(room) ?? [];
       list.push(e);
-      map.set(e.room, list);
+      map.set(room, list);
     }
     return Array.from(map.entries())
       .map(([room, list]) => {
-        const lights = list.filter((e) => e.domain === 'light');
-        const lightsOn = lights.filter((e) => e.state === 'on').length;
-        const temp = list.find((e) => e.unit === '°C' && typeof e.numericValue === 'number');
+        const lights = list.filter((e) => e.domain === 'light' && e.controllable);
+        const lightsOn = lights.filter((e) => e.state === 'on');
+        const avgBrightness =
+          lightsOn.length > 0
+            ? Math.round(
+                lightsOn.reduce((sum, l) => sum + (typeof l.numericValue === 'number' ? l.numericValue : 100), 0) /
+                  lightsOn.length
+              )
+            : 0;
+        const climate = list.find((e) => e.domain === 'climate');
+        const temp =
+          list.find((e) => e.unit === '°C' && typeof e.numericValue === 'number') ??
+          (climate && typeof climate.attributes.currentTemp === 'number'
+            ? { numericValue: climate.attributes.currentTemp as number }
+            : undefined);
+        const controllableCount = list.filter((e) => e.controllable).length;
         const activeCount = list.filter(
-          (e) => e.state === 'on' || e.state === 'open' || e.state === 'heat'
+          (e) => e.controllable && (e.state === 'on' || e.state === 'open' || e.state === 'heat')
         ).length;
-        return { room, count: list.length, lightsCount: lights.length, lightsOn, temp, activeCount };
+        return {
+          room,
+          count: list.length,
+          controllableCount,
+          lightsCount: lights.length,
+          lightsOnCount: lightsOn.length,
+          avgBrightness,
+          climate,
+          tempValue: temp?.numericValue,
+          activeCount,
+        };
       })
-      .sort((a, b) => a.room.localeCompare(b.room));
-  }, [entities]);
+      .sort((a, b) => {
+        // Rooms with lights/controllable devices first, then alphabetical
+        const aScore = a.lightsCount > 0 ? 2 : a.controllableCount > 0 ? 1 : 0;
+        const bScore = b.lightsCount > 0 ? 2 : b.controllableCount > 0 ? 1 : 0;
+        if (bScore !== aScore) return bScore - aScore;
+        return a.room.localeCompare(b.room);
+      });
+  }, [entities, lang]);
 
   const domains = useMemo(
     () => ['ALL', ...Array.from(new Set(entities.map((e) => e.domain))).sort()],
     [entities]
   );
 
-  // Filtered entities for dedicated Device View
+  const sceneRooms = useMemo(() => {
+    const set = new Set<string>();
+    for (const sc of hueScenes) {
+      if (sc.room) set.add(sc.room);
+    }
+    return ['ALL', ...Array.from(set).sort((a, b) => a.localeCompare(b))];
+  }, [hueScenes]);
+
+  const filteredScenes = useMemo(() => {
+    if (sceneRoomFilter === 'ALL') return hueScenes;
+    return hueScenes.filter((sc) => sc.room === sceneRoomFilter);
+  }, [hueScenes, sceneRoomFilter]);
+
+  const powerSeries = history.map((h) => h.powerDrawW);
+  const tempSeries = history.map((h) => h.indoorTempC).filter((v): v is number => typeof v === 'number');
+
+  // ── Shared Clean Entity Cards (Compact, Progressive Disclosure) ────────────
+  const renderLightCard = (entity: SmartHomeEntity) => {
+    const isOn = entity.state === 'on';
+    const brightness = entity.numericValue ?? (isOn ? 100 : 0);
+    const hasColorExtras = Boolean(entity.attributes.supportsColorTemp || entity.attributes.supportsColor);
+    const expanded = Boolean(expandedLightIds[entity.id]);
+
+    return (
+      <div
+        key={entity.id}
+        className={`np-card rounded-2xl p-3.5 transition ${
+          isOn ? 'border-amber-500/40 bg-amber-500/[0.04]' : ''
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2.5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${
+                isOn
+                  ? 'border-amber-400/40 bg-amber-500/15 text-amber-300'
+                  : 'border-slate-800 bg-slate-950 text-slate-500'
+              }`}
+            >
+              <Lightbulb className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="truncate text-sm font-semibold text-white">{entity.name}</div>
+              <div className="truncate text-[11px] text-slate-400">
+                {isOn ? `${brightness}%` : lang === 'de' ? 'Aus' : 'Off'} ·{' '}
+                {SYSTEM_LABELS[entity.source] ?? entity.source}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            {hasColorExtras && (
+              <button
+                type="button"
+                onClick={() => toggleLightDetails(entity.id)}
+                title={lang === 'de' ? 'Farbe & Farbtemperatur' : 'Color & Temperature'}
+                className={`rounded-xl border p-2 transition ${
+                  expanded
+                    ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                    : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
+                }`}
+              >
+                <Palette className="h-3.5 w-3.5" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onAction(entity.id, { action: 'toggle' })}
+              className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                isOn
+                  ? 'border-amber-400/50 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+                  : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              <Power className="h-3.5 w-3.5" />
+              <span>{isOn ? (lang === 'de' ? 'An' : 'On') : lang === 'de' ? 'Aus' : 'Off'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Always-handy slim brightness slider */}
+        <div className="mt-3 flex items-center gap-2.5">
+          <Sun className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+          <input
+            type="range"
+            min={0}
+            max={100}
+            value={brightness}
+            onChange={(e) =>
+              onAction(entity.id, { action: 'set_brightness', value: Number(e.target.value) })
+            }
+            className="w-full accent-amber-400"
+          />
+          <span className="w-9 text-right font-mono text-[11px] text-slate-300 tabular-nums">
+            {brightness}%
+          </span>
+        </div>
+
+        {/* Progressive disclosure: Color Temp & RGB only when user opens Palette */}
+        {expanded && hasColorExtras && (
+          <div className="mt-3 space-y-2.5 border-t border-slate-800/80 pt-3">
+            {Boolean(entity.attributes.supportsColorTemp) && (
+              <div className="space-y-1">
+                <div className="flex justify-between text-[11px] text-slate-400">
+                  <span>{lang === 'de' ? 'Farbtemperatur' : 'Color Temperature'}</span>
+                  <span className="font-mono text-amber-200 tabular-nums">
+                    {typeof entity.attributes.colorTempK === 'number'
+                      ? `${entity.attributes.colorTempK}K`
+                      : String(entity.attributes.colorTemp ?? '3000K')}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={2000}
+                  max={6500}
+                  step={100}
+                  value={
+                    typeof entity.attributes.colorTempK === 'number'
+                      ? entity.attributes.colorTempK
+                      : 3000
+                  }
+                  onChange={(e) =>
+                    onAction(entity.id, {
+                      action: 'set_color_temp',
+                      colorTempK: Number(e.target.value),
+                    })
+                  }
+                  className="w-full accent-amber-300"
+                />
+              </div>
+            )}
+
+            {Boolean(entity.attributes.supportsColor) && (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-slate-400">{lang === 'de' ? 'Farbe' : 'Color'}</span>
+                <div className="flex items-center gap-1.5">
+                  {COLOR_SWATCHES.map((hex) => (
+                    <button
+                      key={hex}
+                      type="button"
+                      onClick={() => onAction(entity.id, { action: 'set_color', hexColor: hex })}
+                      className={`h-5 w-5 rounded-full border transition hover:scale-110 ${
+                        entity.attributes.hexColor === hex
+                          ? 'border-white ring-1 ring-white/60'
+                          : 'border-slate-700'
+                      }`}
+                      style={{ backgroundColor: hex }}
+                    />
+                  ))}
+                  <input
+                    type="color"
+                    value={
+                      typeof entity.attributes.hexColor === 'string'
+                        ? entity.attributes.hexColor
+                        : '#22d3ee'
+                    }
+                    onChange={(e) =>
+                      onAction(entity.id, { action: 'set_color', hexColor: e.target.value })
+                    }
+                    className="h-5 w-6 cursor-pointer rounded border border-slate-700 bg-slate-900 p-0"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderControllableOtherCard = (entity: SmartHomeEntity) => {
+    const isActive = entity.state === 'on' || entity.state === 'open' || entity.state === 'heat';
+    return (
+      <div
+        key={entity.id}
+        className={`np-card rounded-2xl p-3.5 transition ${isActive ? 'border-emerald-500/40' : ''}`}
+      >
+        <div className="flex items-center justify-between gap-2.5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-800 bg-slate-950">
+              <DomainIcon domain={entity.domain} />
+            </div>
+            <div className="min-w-0">
+              <div className="truncate text-sm font-semibold text-white">{entity.name}</div>
+              <div className="truncate text-[11px] text-slate-400">
+                {entity.room} · {SYSTEM_LABELS[entity.source] ?? entity.source}
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onAction(entity.id, { action: 'toggle' })}
+            className={`inline-flex shrink-0 items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+              isActive
+                ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
+                : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+            }`}
+          >
+            <Power className="h-3.5 w-3.5" />
+            <span className="uppercase">{entity.state}</span>
+          </button>
+        </div>
+
+        {entity.domain === 'cover' && (
+          <div className="mt-3 flex items-center gap-2.5">
+            <Blinds className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={entity.numericValue ?? 0}
+              onChange={(e) =>
+                onAction(entity.id, { action: 'set_position', value: Number(e.target.value) })
+              }
+              className="w-full accent-indigo-400"
+            />
+            <span className="w-9 text-right font-mono text-[11px] text-slate-300 tabular-nums">
+              {entity.numericValue ?? 0}%
+            </span>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderSensorChip = (entity: SmartHomeEntity) => (
+    <div
+      key={entity.id}
+      className="flex items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-950/60 px-3 py-2"
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        <DomainIcon domain={entity.domain} className="h-3.5 w-3.5 shrink-0" />
+        <div className="min-w-0">
+          <div className="truncate text-xs font-medium text-slate-200">{entity.name}</div>
+          <div className="truncate text-[10px] text-slate-500">
+            {drill.kind === 'room' ? SYSTEM_LABELS[entity.source] ?? entity.source : entity.room}
+          </div>
+        </div>
+      </div>
+      <span className="shrink-0 rounded-lg bg-slate-900 px-2 py-0.5 font-mono text-xs font-semibold text-cyan-300 tabular-nums">
+        {entity.state}
+        {entity.unit ? ` ${entity.unit}` : ''}
+      </span>
+    </div>
+  );
+
+  // Helper to render any list of entities cleanly grouped by Lights / Climate / Other Controls / Compact Sensors
+  const renderGroupedEntities = (list: SmartHomeEntity[]) => {
+    const lights = list.filter((e) => e.controllable && e.domain === 'light');
+    const climates = list.filter((e) => e.controllable && e.domain === 'climate');
+    const otherControllable = list.filter(
+      (e) => e.controllable && e.domain !== 'light' && e.domain !== 'climate'
+    );
+    const sensors = list.filter((e) => !e.controllable);
+
+    if (list.length === 0) {
+      return (
+        <div className="rounded-2xl border border-dashed border-slate-800 p-10 text-center text-sm text-slate-400">
+          {lang === 'de'
+            ? 'Keine Geräte für den aktuellen Filter gefunden.'
+            : 'No devices match the current filter.'}
+        </div>
+      );
+    }
+
+    return (
+      <div className="space-y-6">
+        {lights.length > 0 && (
+          <section className="space-y-2.5">
+            <h3 className="flex items-center gap-2 text-xs font-semibold tracking-wider text-amber-300 uppercase">
+              <Lightbulb className="h-3.5 w-3.5" />
+              <span>
+                {lang === 'de' ? 'Beleuchtung' : 'Lighting'} ({lights.filter((l) => l.state === 'on').length}/
+                {lights.length})
+              </span>
+            </h3>
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+              {lights.map(renderLightCard)}
+            </div>
+          </section>
+        )}
+
+        {climates.length > 0 && (
+          <section className="space-y-2.5">
+            <h3 className="flex items-center gap-2 text-xs font-semibold tracking-wider text-orange-300 uppercase">
+              <Flame className="h-3.5 w-3.5" />
+              <span>
+                {lang === 'de' ? 'Heizung & Klima' : 'Climate & Heating'} ({climates.length})
+              </span>
+            </h3>
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+              {climates.map((entity) => (
+                <div key={entity.id} className="np-card rounded-2xl p-4">
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-semibold text-white">{entity.name}</div>
+                      <div className="text-[11px] text-slate-400">
+                        {entity.room} · {SYSTEM_LABELS[entity.source] ?? entity.source}
+                      </div>
+                    </div>
+                  </div>
+                  <ThermostatDial entity={entity} onAction={onAction} />
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {otherControllable.length > 0 && (
+          <section className="space-y-2.5">
+            <h3 className="flex items-center gap-2 text-xs font-semibold tracking-wider text-emerald-300 uppercase">
+              <ToggleLeft className="h-3.5 w-3.5" />
+              <span>
+                {lang === 'de' ? 'Schalter, Rollläden & Geräte' : 'Switches, Covers & Devices'} (
+                {otherControllable.length})
+              </span>
+            </h3>
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+              {otherControllable.map(renderControllableOtherCard)}
+            </div>
+          </section>
+        )}
+
+        {sensors.length > 0 && (
+          <section className="space-y-2.5">
+            <h3 className="flex items-center gap-2 text-xs font-semibold tracking-wider text-cyan-300 uppercase">
+              <Thermometer className="h-3.5 w-3.5" />
+              <span>
+                {lang === 'de' ? 'Sensoren & Messwerte' : 'Sensors & Telemetry'} ({sensors.length})
+              </span>
+            </h3>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              {sensors.map(renderSensorChip)}
+            </div>
+          </section>
+        )}
+      </div>
+    );
+  };
+
+  // Filtered entities for Devices/System view
   const filteredDevices = useMemo(() => {
     const q = search.trim().toLowerCase();
     return entities.filter((e) => {
+      if (onlyControllable && !e.controllable) return false;
       if (drill.kind === 'system' && e.source !== drill.source) return false;
-      if (drill.kind === 'room' && e.room !== drill.room) return false;
+      if (drill.kind === 'all' && selectedSource !== 'ALL' && e.source !== selectedSource) return false;
       if (selectedDomain !== 'ALL' && e.domain !== selectedDomain) return false;
       if (q && !`${e.name} ${e.room} ${e.source} ${e.deviceIp ?? ''}`.toLowerCase().includes(q)) {
         return false;
       }
       return true;
     });
-  }, [entities, drill, selectedDomain, search]);
+  }, [entities, drill, onlyControllable, selectedSource, selectedDomain, search]);
 
-  const tempSeries = history.map((h) => h.indoorTempC).filter((v): v is number => typeof v === 'number');
-  const co2Series = history.map((h) => h.co2Ppm).filter((v): v is number => typeof v === 'number');
-  const powerSeries = history.map((h) => h.powerDrawW);
+  const activeTopTab: 'rooms' | 'scenes' | 'devices' | 'maintenance' =
+    drill.kind === 'scenes'
+      ? 'scenes'
+      : drill.kind === 'maintenance'
+        ? 'maintenance'
+        : drill.kind === 'all' || drill.kind === 'system'
+          ? 'devices'
+          : 'rooms';
 
-  // ── MAINTENANCE TAB (Low Battery % & Unreachable Devices by Room) ──────────
-  if (drill.kind === 'maintenance') {
-    return (
-      <div className="space-y-5">
-        <div className="np-card flex flex-wrap items-center justify-between gap-3 rounded-3xl p-4">
-          <div className="flex items-center gap-3">
+  return (
+    <div className="space-y-5">
+      {/* ── UNIFIED PERSISTENT HEADER: 4 Clean Sub-Tabs + Compact Live Status Strip ── */}
+      <div className="np-card space-y-3 rounded-3xl p-3.5 sm:p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {/* 4 Clear Smart Home Tabs (always visible, never disappears on drill-down) */}
+          <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Smart Home Views">
             <button
               type="button"
+              role="tab"
+              aria-selected={activeTopTab === 'rooms'}
               onClick={() => setDrill({ kind: 'overview' })}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+                activeTopTab === 'rooms'
+                  ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                  : 'border-transparent text-slate-400 hover:bg-slate-900/70 hover:text-white'
+              }`}
             >
-              <ArrowLeft className="h-3.5 w-3.5" /> {lang === 'de' ? 'Übersicht' : 'Overview'}
+              <Home className="h-3.5 w-3.5" />
+              <span>{lang === 'de' ? 'Räume' : 'Rooms'}</span>
+              <span className="rounded bg-slate-900/80 px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
+                {roomTiles.length}
+              </span>
             </button>
-            <div>
-              <h2 className="flex items-center gap-2 text-base font-bold text-white">
-                <Wrench className="h-4 w-4 text-amber-400" />
-                <span>{lang === 'de' ? 'Wartung & Gerätezustand' : 'Maintenance & Device Health'}</span>
-              </h2>
-              <p className="text-xs text-slate-400">
-                {lang === 'de'
-                  ? 'Energiestände, niedrige Batteriestände (≤ 30%) und nicht erreichbare Geräte nach Raum sortiert'
-                  : 'Energy & power levels, low batteries (≤ 30%), and unreachable devices grouped by room'}
-              </p>
-            </div>
-          </div>
-          <span
-            className={`rounded-xl px-3 py-1 text-xs font-semibold ${
-              maintenanceData.totalIssues > 0
-                ? 'bg-amber-500/15 text-amber-300'
-                : 'bg-emerald-500/15 text-emerald-300'
-            }`}
-          >
-            {maintenanceData.totalIssues}{' '}
-            {lang === 'de' ? 'Meldung(en)' : 'issue(s)'}
-          </span>
-        </div>
 
-        {/* Maintenance Sub-Filter Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap gap-1.5">
-            {(
-              [
-                { id: 'all', label: lang === 'de' ? 'Gesamtübersicht' : 'All' },
-                { id: 'energy', label: `${lang === 'de' ? 'Energiestände' : 'Energy'} (${energyData.count})` },
-                { id: 'battery', label: `${lang === 'de' ? 'Batterien' : 'Batteries'} (${maintenanceData.totalBatteryCount})` },
-                { id: 'offline', label: `${lang === 'de' ? 'Nicht erreichbar' : 'Offline'} (${maintenanceData.totalOfflineCount})` },
-              ] as const
-            ).map((f) => (
+            {hueScenes.length > 0 && (
               <button
-                key={f.id}
                 type="button"
-                onClick={() => setMaintSection(f.id)}
-                className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
-                  maintSection === f.id
-                    ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
-                    : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
+                role="tab"
+                aria-selected={activeTopTab === 'scenes'}
+                onClick={() => setDrill({ kind: 'scenes' })}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+                  activeTopTab === 'scenes'
+                    ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                    : 'border-transparent text-slate-400 hover:bg-slate-900/70 hover:text-white'
                 }`}
               >
-                {f.label}
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>{lang === 'de' ? 'Szenen' : 'Scenes'}</span>
+                <span className="rounded bg-slate-900/80 px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
+                  {hueScenes.length}
+                </span>
               </button>
-            ))}
-          </div>
+            )}
 
-          {(maintSection === 'all' || maintSection === 'battery') && (
-            <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-300">
-              <input
-                type="checkbox"
-                checked={showAllBatteries}
-                onChange={(e) => setShowAllBatteries(e.target.checked)}
-                className="accent-cyan-400"
-              />
-              <span>{lang === 'de' ? 'Alle Batteriestände anzeigen' : 'Show all battery levels'}</span>
-            </label>
-          )}
-        </div>
-
-        {/* Energy & Power Levels Section (Energiestände) */}
-        {(maintSection === 'all' || maintSection === 'energy') && (
-        <section className="np-card space-y-4 rounded-3xl p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Zap className="h-4 w-4 text-emerald-400" />
-              <h3 className="text-sm font-semibold text-white">
-                {lang === 'de' ? 'Energiestände & Stromverbrauch' : 'Energy & Power Levels'}
-              </h3>
-            </div>
-            <div className="flex items-center gap-2 text-xs text-slate-400">
-              <span>{lang === 'de' ? 'Strompreis:' : 'Rate:'}</span>
-              <input
-                type="number"
-                min={5}
-                max={120}
-                value={kwhPriceCents}
-                onChange={(e) => setKwhPriceCents(Math.max(1, Number(e.target.value) || 34))}
-                className="w-16 rounded-lg border border-slate-700 bg-slate-950 px-2 py-0.5 font-mono text-xs text-white"
-              />
-              <span>ct/kWh</span>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-            <div className="rounded-2xl border border-slate-800 bg-slate-950/70 p-3.5">
-              <div className="text-[11px] text-slate-400">{lang === 'de' ? 'Aktueller Verbrauch' : 'Live Power Draw'}</div>
-              <div className="mt-1 font-mono text-2xl font-bold text-amber-300 tabular-nums">
-                {energyData.totalDrawW} <span className="text-xs font-normal text-slate-400">W</span>
-              </div>
-            </div>
-            <div className="rounded-2xl border border-slate-800 bg-slate-950/70 p-3.5">
-              <div className="text-[11px] text-slate-400">{lang === 'de' ? 'Solar / Einspeisung' : 'Solar / Generation'}</div>
-              <div className="mt-1 font-mono text-2xl font-bold text-emerald-400 tabular-nums">
-                {energyData.totalSolarW} <span className="text-xs font-normal text-slate-400">W</span>
-              </div>
-            </div>
-            <div className="rounded-2xl border border-slate-800 bg-slate-950/70 p-3.5">
-              <div className="text-[11px] text-slate-400">{lang === 'de' ? 'Netto-Bilanz' : 'Net Balance'}</div>
-              <div
-                className={`mt-1 font-mono text-2xl font-bold tabular-nums ${
-                  energyData.netW >= 0 ? 'text-emerald-300' : 'text-cyan-300'
-                }`}
-              >
-                {energyData.netW >= 0 ? `+${energyData.netW}` : energyData.netW}{' '}
-                <span className="text-xs font-normal text-slate-400">W</span>
-              </div>
-            </div>
-            <div className="rounded-2xl border border-slate-800 bg-slate-950/70 p-3.5">
-              <div className="text-[11px] text-slate-400">{lang === 'de' ? 'Erfasste Energie' : 'Metered Energy'}</div>
-              <div className="mt-1 font-mono text-2xl font-bold text-white tabular-nums">
-                {energyData.totalKwh} <span className="text-xs font-normal text-slate-400">kWh</span>
-              </div>
-            </div>
-            <div className="rounded-2xl border border-slate-800 bg-slate-950/70 p-3.5">
-              <div className="text-[11px] text-slate-400">{lang === 'de' ? 'Hochrechnung / Tag' : 'Est. Daily Cost'}</div>
-              <div className="mt-1 font-mono text-2xl font-bold text-cyan-300 tabular-nums">
-                {((energyData.totalDrawW / 1000) * 24 * (kwhPriceCents / 100)).toFixed(2)}{' '}
-                <span className="text-xs font-normal text-slate-400">€</span>
-              </div>
-            </div>
-          </div>
-
-          {powerSeries.length > 1 && (
-            <div className="rounded-2xl border border-slate-800/80 bg-slate-950/60 p-3.5">
-              <Sparkline
-                values={powerSeries}
-                stroke="#f59e0b"
-                unit="W"
-                label={lang === 'de' ? 'Leistungsverlauf (Verbrauch)' : 'Live Power Draw History'}
-              />
-            </div>
-          )}
-
-          {energyData.topConsumers.length > 0 && (
-            <div className="space-y-2 rounded-2xl border border-slate-800/80 bg-slate-950/60 p-4">
-              <div className="text-[11px] font-semibold tracking-wider text-amber-300 uppercase">
-                {lang === 'de' ? 'Top-Verbraucher aktuell' : 'Top Live Consumers'}
-              </div>
-              {energyData.topConsumers.map((it) => {
-                const maxW = Math.max(1, energyData.topConsumers[0].powerW ?? 1);
-                const pct = Math.min(100, Math.round(((it.powerW ?? 0) / maxW) * 100));
-                return (
-                  <div key={`top-${it.entity.id}`} className="space-y-1 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="truncate font-medium text-slate-200">
-                        {it.entity.name}{' '}
-                        <span className="text-[10px] text-slate-500">· {it.entity.room}</span>
-                      </span>
-                      <span className="font-mono font-semibold text-amber-300 tabular-nums">{it.powerW} W</span>
-                    </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-                      <div className="h-full rounded-full bg-gradient-to-r from-amber-500 to-orange-400" style={{ width: `${pct}%` }} />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {energyData.grouped.length > 0 ? (
-            <div className="space-y-3">
-              {energyData.grouped.map((grp) => (
-                <div key={`en-${grp.room}`} className="rounded-2xl border border-slate-800/80 bg-slate-950/50 p-3.5">
-                  <div className="mb-2 flex items-center justify-between text-xs">
-                    <span className="font-semibold text-cyan-300">{grp.room}</span>
-                    <span className="font-mono text-slate-300 tabular-nums">
-                      {grp.roomPowerW} W{grp.roomKwh > 0 ? ` · ${grp.roomKwh} kWh` : ''}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                    {grp.items.map((it) => (
-                      <div
-                        key={`en-item-${it.entity.id}`}
-                        className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-2 text-xs"
-                      >
-                        <div className="min-w-0">
-                          <div className="truncate font-medium text-slate-100">{it.entity.name}</div>
-                          <div className="text-[10px] text-slate-500 uppercase">
-                            {SYSTEM_LABELS[it.entity.source] ?? it.entity.source}
-                          </div>
-                        </div>
-                        <div className="shrink-0 text-right font-mono tabular-nums">
-                          {it.powerW !== undefined && (
-                            <div className={`font-semibold ${it.isSolar ? 'text-emerald-400' : 'text-amber-300'}`}>
-                              {it.powerW} W
-                            </div>
-                          )}
-                          {it.energyKwh !== undefined && (
-                            <div className="text-[10px] text-emerald-300">{it.energyKwh} kWh</div>
-                          )}
-                          {it.voltageV !== undefined && (
-                            <div className="text-[10px] text-slate-400">{it.voltageV} V</div>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="rounded-2xl border border-dashed border-slate-800 p-4 text-center text-xs text-slate-500">
-              {lang === 'de'
-                ? 'Keine Energie- oder Leistungssensoren (W / kWh) in den verbundenen Smart-Home-Geräten erkannt.'
-                : 'No energy or power meters (W / kWh) reported by connected smart home devices yet.'}
-            </p>
-          )}
-        </section>
-        )}
-
-        {/* Batteries (%) & Unreachable Devices Grouped by Room */}
-        {(maintSection === 'all' || maintSection === 'battery' || maintSection === 'offline') && (
-        maintenanceData.rooms.length === 0 ? (
-          <div className="np-card rounded-3xl p-10 text-center">
-            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-400">
-              <Wrench className="h-6 w-6" />
-            </div>
-            <h3 className="text-sm font-semibold text-white">
-              {lang === 'de' ? 'Alles im grünen Bereich' : 'All devices healthy'}
-            </h3>
-            <p className="mt-1 text-xs text-slate-400">
-              {lang === 'de'
-                ? 'Keine niedrigen Batteriestände und keine nicht erreichbaren Geräte gefunden.'
-                : 'No low-battery warnings or unreachable devices detected.'}
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-4">
-            {maintenanceData.rooms.map((rm) => {
-              const shownBatts =
-                maintSection === 'offline'
-                  ? []
-                  : showAllBatteries
-                    ? rm.batteries
-                    : rm.batteries.filter((b) => b.isLow);
-              const shownOffline = maintSection === 'battery' ? [] : rm.unreachable;
-              if (shownBatts.length === 0 && shownOffline.length === 0) return null;
-
-              return (
-                <section key={rm.room} className="np-card space-y-3 rounded-3xl p-5">
-                  <div className="flex items-center justify-between border-b border-slate-800/80 pb-2.5">
-                    <div className="flex items-center gap-2">
-                      <Home className="h-4 w-4 text-cyan-400" />
-                      <h3 className="text-sm font-semibold text-white">{rm.room}</h3>
-                    </div>
-                    <div className="flex items-center gap-2 text-[11px]">
-                      {shownBatts.length > 0 && (
-                        <span className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 px-2 py-0.5 text-amber-300">
-                          <BatteryLow className="h-3 w-3" /> {shownBatts.length}
-                        </span>
-                      )}
-                      {shownOffline.length > 0 && (
-                        <span className="inline-flex items-center gap-1 rounded-lg bg-rose-500/15 px-2 py-0.5 text-rose-300">
-                          <WifiOff className="h-3 w-3" /> {shownOffline.length}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                    {shownBatts.map(({ entity, batteryPct, isLow }) => (
-                      <div
-                        key={`batt-${entity.id}`}
-                        className={`rounded-2xl border p-3.5 ${
-                          batteryPct <= 15
-                            ? 'border-rose-500/35 bg-rose-500/[0.06]'
-                            : isLow
-                              ? 'border-amber-500/30 bg-amber-500/[0.06]'
-                              : 'border-slate-800 bg-slate-950/60'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="truncate text-xs font-semibold text-white">{entity.name}</span>
-                          <span
-                            className={`inline-flex items-center gap-1 font-mono text-xs font-bold tabular-nums ${
-                              batteryPct <= 15
-                                ? 'text-rose-400'
-                                : isLow
-                                  ? 'text-amber-300'
-                                  : 'text-emerald-400'
-                            }`}
-                          >
-                            <BatteryLow className="h-3.5 w-3.5" /> {batteryPct}%
-                          </span>
-                        </div>
-                        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-                          <div
-                            className={`h-full rounded-full ${
-                              batteryPct <= 15
-                                ? 'bg-rose-500'
-                                : isLow
-                                  ? 'bg-amber-400'
-                                  : 'bg-emerald-400'
-                            }`}
-                            style={{ width: `${Math.max(4, Math.min(100, batteryPct))}%` }}
-                          />
-                        </div>
-                        <div className="mt-1.5 text-[10px] text-slate-400 uppercase">
-                          {SYSTEM_LABELS[entity.source] ?? entity.source}
-                        </div>
-                      </div>
-                    ))}
-
-                    {shownOffline.map((entity) => (
-                      <div
-                        key={`off-${entity.id}`}
-                        className="rounded-2xl border border-rose-500/30 bg-rose-500/[0.06] p-3.5"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="truncate text-xs font-semibold text-white">{entity.name}</span>
-                          <span className="inline-flex items-center gap-1 rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300">
-                            <WifiOff className="h-3 w-3" /> {lang === 'de' ? 'Nicht erreichbar' : 'Unreachable'}
-                          </span>
-                        </div>
-                        <div className="mt-2 flex items-center justify-between text-[10px] text-slate-400">
-                          <span className="uppercase">{SYSTEM_LABELS[entity.source] ?? entity.source}</span>
-                          <span className="font-mono">{entity.state}</span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              );
-            })}
-          </div>
-        )
-        )}
-      </div>
-    );
-  }
-
-  // ── LEVEL 1: OVERVIEW (Systems + Clickable Room Tiles + Scene Tiles) ────────
-  if (drill.kind === 'overview') {
-    return (
-      <div className="space-y-6">
-        {/* Top Smart Home Sub-Navigation Tabs (Übersicht / Alle Geräte / Wartung) */}
-        <div className="np-card flex flex-wrap items-center justify-between gap-2 rounded-3xl p-2.5">
-          <div className="flex flex-wrap gap-1.5">
             <button
               type="button"
-              onClick={() => setDrill({ kind: 'overview' })}
-              className="rounded-2xl bg-cyan-500/15 px-3.5 py-1.5 text-xs font-semibold text-cyan-200 ring-1 ring-cyan-500/40"
+              role="tab"
+              aria-selected={activeTopTab === 'devices'}
+              onClick={() => {
+                setSelectedSource('ALL');
+                setDrill({ kind: 'all' });
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+                activeTopTab === 'devices'
+                  ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                  : 'border-transparent text-slate-400 hover:bg-slate-900/70 hover:text-white'
+              }`}
             >
-              {lang === 'de' ? 'Räume & Systeme' : 'Rooms & Systems'}
+              <LayoutGrid className="h-3.5 w-3.5" />
+              <span>{lang === 'de' ? 'Geräte' : 'Devices'}</span>
+              <span className="rounded bg-slate-900/80 px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
+                {entities.length}
+              </span>
             </button>
+
             <button
               type="button"
-              onClick={() => setDrill({ kind: 'all' })}
-              className="rounded-2xl px-3.5 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800/80"
-            >
-              {lang === 'de' ? `Alle Geräte (${entities.length})` : `All Devices (${entities.length})`}
-            </button>
-            <button
-              type="button"
+              role="tab"
+              aria-selected={activeTopTab === 'maintenance'}
               onClick={() => setDrill({ kind: 'maintenance' })}
-              className="inline-flex items-center gap-1.5 rounded-2xl px-3.5 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800/80"
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+                activeTopTab === 'maintenance'
+                  ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                  : 'border-transparent text-slate-400 hover:bg-slate-900/70 hover:text-white'
+              }`}
             >
-              <Wrench className="h-3.5 w-3.5 text-amber-400" />
-              <span>{lang === 'de' ? 'Wartung' : 'Maintenance'}</span>
+              <Wrench className="h-3.5 w-3.5" />
+              <span>{lang === 'de' ? 'Energie & Wartung' : 'Energy & Health'}</span>
               {maintenanceData.totalIssues > 0 && (
                 <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-300">
                   <AlertTriangle className="h-2.5 w-2.5" /> {maintenanceData.totalIssues}
@@ -715,482 +854,842 @@ export function SmartHomeView({
               )}
             </button>
           </div>
-        </div>
-        {/* Telemetry Sparklines */}
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-          <div className="np-card rounded-2xl p-4">
-            <Sparkline values={powerSeries} stroke="#f59e0b" unit="W" label="Live Plug Draw" />
-          </div>
-          <div className="np-card rounded-2xl p-4">
-            <Sparkline values={tempSeries} stroke="#22d3ee" unit="°C" label="Indoor Temperature" />
-          </div>
-          <div className="np-card rounded-2xl p-4">
-            <Sparkline values={co2Series} stroke="#10b981" unit="ppm" label="Indoor CO₂" />
-          </div>
-        </div>
 
-        {/* Inline Hue Pairing Banner when Hue not paired */}
-        {!hasHueLights && (
-          <div className="np-card rounded-2xl p-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 text-xs">
-                <Lightbulb className="h-4 w-4 text-amber-400" />
-                <span className="text-slate-200">
-                  {detectedHueHub
-                    ? `Philips Hue Bridge detected at ${detectedHueHub.deviceIp}. Pair with the Link button to import lights & scenes.`
-                    : 'Have a Philips Hue Bridge on your LAN? Auto-discover and pair it with one button press.'}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowHuePair((v) => !v)}
-                className="rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25"
-              >
-                {showHuePair ? 'Hide Hue Pairing' : 'Discover & Pair Hue Bridge'}
-              </button>
-            </div>
-            {showHuePair && (
-              <div className="mt-3">
-                <HuePairingWidget
-                  compact
-                  bridgeIp={detectedHueHub?.deviceIp ?? ''}
-                  apiKey=""
-                  enabled={true}
-                  onPaired={() => setShowHuePair(false)}
+          {/* Compact Live Status Pills + Quick "All Lights Off" */}
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {summaryStats.totalLights > 0 && (
+              <div className="inline-flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-950/70 px-2.5 py-1.5">
+                <Lightbulb
+                  className={`h-3.5 w-3.5 ${summaryStats.lightsOn > 0 ? 'text-amber-400' : 'text-slate-500'}`}
                 />
+                <span className="font-mono text-[11px] text-slate-200 tabular-nums">
+                  {summaryStats.lightsOn}/{summaryStats.totalLights}
+                </span>
+                {summaryStats.lightsOn > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => onRoomLights('ALL', 'off')}
+                    className="rounded-lg bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-200 hover:bg-slate-700"
+                  >
+                    {lang === 'de' ? 'Alle aus' : 'All off'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onRoomLights('ALL', 'on')}
+                    className="rounded-lg bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/25"
+                  >
+                    {lang === 'de' ? 'Alle an' : 'All on'}
+                  </button>
+                )}
               </div>
             )}
-          </div>
-        )}
 
-        {/* Section 1: Systems (Philips Hue, Bosch Smart Home, etc.) */}
-        <section className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold tracking-wider text-slate-300 uppercase">
-              Smart Home Systems
-            </h2>
-            <button
-              type="button"
-              onClick={() => setDrill({ kind: 'all' })}
-              className="text-xs font-medium text-cyan-400 hover:text-cyan-300"
-            >
-              All Devices ({entities.length}) →
-            </button>
-          </div>
+            {summaryStats.avgTemp !== null && (
+              <div className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950/70 px-2.5 py-1.5 font-mono text-[11px] text-cyan-300 tabular-nums">
+                <Thermometer className="h-3.5 w-3.5" />
+                <span>Ø {summaryStats.avgTemp} °C</span>
+              </div>
+            )}
 
-          {systemGroups.length === 0 ? (
-            <div className="np-card rounded-2xl border border-dashed border-slate-800 p-8 text-center text-sm text-slate-400">
-              No smart home systems connected yet. Pair Philips Hue, Bosch Smart Home, or Home Assistant in Admin Settings.
+            {energyData.count > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMaintSection('energy');
+                  setDrill({ kind: 'maintenance' });
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950/70 px-2.5 py-1.5 font-mono text-[11px] text-amber-300 tabular-nums hover:border-amber-500/40"
+              >
+                <Zap className="h-3.5 w-3.5" />
+                <span>{energyData.totalDrawW} W</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* ── VIEW 1: ROOMS OVERVIEW (Clean, calm, room-first layout) ───────────── */}
+      {drill.kind === 'overview' && (
+        <div className="space-y-6">
+          {!hasHueLights && (
+            <div className="np-card rounded-2xl p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 text-xs">
+                  <Lightbulb className="h-4 w-4 text-amber-400" />
+                  <span className="text-slate-200">
+                    {detectedHueHub
+                      ? lang === 'de'
+                        ? `Philips Hue Bridge erkannt (${detectedHueHub.deviceIp}). Zum Koppeln Link-Taste drücken.`
+                        : `Philips Hue Bridge detected (${detectedHueHub.deviceIp}). Pair with the Link button.`
+                      : lang === 'de'
+                        ? 'Philips Hue Bridge im Heimnetz automatisch suchen & koppeln.'
+                        : 'Auto-discover and pair a Philips Hue Bridge on your LAN.'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowHuePair((v) => !v)}
+                  className="rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25"
+                >
+                  {showHuePair
+                    ? lang === 'de'
+                      ? 'Ausblenden'
+                      : 'Hide'
+                    : lang === 'de'
+                      ? 'Hue koppeln'
+                      : 'Pair Hue Bridge'}
+                </button>
+              </div>
+              {showHuePair && (
+                <div className="mt-3">
+                  <HuePairingWidget
+                    compact
+                    bridgeIp={detectedHueHub?.deviceIp ?? ''}
+                    apiKey=""
+                    enabled={true}
+                    onPaired={() => setShowHuePair(false)}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          {roomTiles.length === 0 ? (
+            <div className="np-card rounded-3xl border border-dashed border-slate-800 p-10 text-center text-sm text-slate-400">
+              {lang === 'de'
+                ? 'Noch keine Smart-Home-Geräte verbunden. Konfiguriere Philips Hue, Bosch Smart Home oder Home Assistant in der Admin-Zentrale.'
+                : 'No Smart Home devices connected yet. Configure Philips Hue, Bosch Smart Home, or Home Assistant in the Admin Center.'}
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {systemGroups.map(([source, list]) => {
-                const activeCount = list.filter(
-                  (e) => e.state === 'on' || e.state === 'open' || e.state === 'heat'
-                ).length;
-                const controllableCount = list.filter((e) => e.controllable).length;
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              {roomTiles.map((rt) => {
+                const anyLightOn = rt.lightsOnCount > 0;
+                const currentDim = roomDimDraft[rt.room] ?? (anyLightOn ? rt.avgBrightness || 80 : 0);
+                return (
+                  <div
+                    key={rt.room}
+                    onClick={() => {
+                      setSearch('');
+                      setSelectedDomain('ALL');
+                      setDrill({ kind: 'room', room: rt.room });
+                    }}
+                    className={`np-card group flex cursor-pointer flex-col justify-between rounded-2xl p-4 transition hover:border-cyan-500/50 ${
+                      anyLightOn ? 'border-amber-500/35 bg-amber-500/[0.03]' : ''
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <div
+                            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${
+                              anyLightOn
+                                ? 'border-amber-400/40 bg-amber-500/15 text-amber-300'
+                                : 'border-slate-800 bg-slate-950 text-cyan-400'
+                            }`}
+                          >
+                            <Home className="h-4 w-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <h3 className="truncate text-sm font-bold text-white group-hover:text-cyan-200">
+                              {rt.room}
+                            </h3>
+                            <p className="text-[11px] text-slate-400 tabular-nums">
+                              {rt.lightsCount > 0
+                                ? lang === 'de'
+                                  ? `${rt.lightsOnCount} von ${rt.lightsCount} Lichtern an`
+                                  : `${rt.lightsOnCount}/${rt.lightsCount} lights on`
+                                : lang === 'de'
+                                  ? `${rt.controllableCount} steuerbar · ${rt.count} gesamt`
+                                  : `${rt.controllableCount} controllable · ${rt.count} total`}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {typeof rt.tempValue === 'number' && (
+                            <span className="rounded-lg border border-slate-800 bg-slate-950 px-2 py-1 font-mono text-xs font-semibold text-cyan-300 tabular-nums">
+                              {rt.tempValue.toFixed(1)}°C
+                            </span>
+                          )}
+                          <ChevronRight className="h-4 w-4 text-slate-500 transition group-hover:translate-x-0.5 group-hover:text-cyan-300" />
+                        </div>
+                      </div>
+
+                      {/* Central Room Lighting Control (One Clean Toggle + Dimmer when ON) */}
+                      {rt.lightsCount > 0 && (
+                        <div
+                          className="mt-4 space-y-2.5 border-t border-slate-800/70 pt-3"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-medium text-slate-400">
+                              {lang === 'de' ? 'Raumlicht' : 'Room Lights'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => onRoomLights(rt.room, anyLightOn ? 'off' : 'on')}
+                              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-semibold transition ${
+                                anyLightOn
+                                  ? 'border-amber-400/50 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+                                  : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                              }`}
+                            >
+                              <Power className="h-3 w-3" />
+                              <span>
+                                {anyLightOn
+                                  ? lang === 'de'
+                                    ? 'Ausschalten'
+                                    : 'Turn Off'
+                                  : lang === 'de'
+                                    ? 'Einschalten'
+                                    : 'Turn On'}
+                              </span>
+                            </button>
+                          </div>
+
+                          {anyLightOn && (
+                            <div className="flex items-center gap-2">
+                              <Sun className="h-3.5 w-3.5 shrink-0 text-amber-400/80" />
+                              <input
+                                type="range"
+                                min={5}
+                                max={100}
+                                value={currentDim}
+                                onChange={(e) => {
+                                  const val = Number(e.target.value);
+                                  setRoomDimDraft((prev) => ({ ...prev, [rt.room]: val }));
+                                }}
+                                onMouseUp={(e) =>
+                                  onRoomLights(rt.room, 'on', Number((e.target as HTMLInputElement).value))
+                                }
+                                onTouchEnd={(e) =>
+                                  onRoomLights(rt.room, 'on', Number((e.target as HTMLInputElement).value))
+                                }
+                                className="w-full accent-amber-400"
+                              />
+                              <span className="w-8 text-right font-mono text-[11px] text-amber-200 tabular-nums">
+                                {currentDim}%
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Compact Connected Systems Bar (calm chips instead of giant duplicate cards) */}
+          {systemGroups.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <span className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
+                {lang === 'de' ? 'Verbundene Systeme:' : 'Connected Systems:'}
+              </span>
+              {systemGroups.map(([source, list]) => (
+                <button
+                  key={source}
+                  type="button"
+                  onClick={() => {
+                    setSelectedDomain('ALL');
+                    setSelectedSource(source);
+                    setOnlyControllable(false);
+                    setSearch('');
+                    setDrill({ kind: 'system', source });
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-cyan-500/40 hover:text-white"
+                >
+                  {source === 'hue' ? (
+                    <Lightbulb className="h-3.5 w-3.5 text-amber-400" />
+                  ) : source === 'bosch' ? (
+                    <Flame className="h-3.5 w-3.5 text-orange-400" />
+                  ) : (
+                    <Cpu className="h-3.5 w-3.5 text-cyan-400" />
+                  )}
+                  <span>{SYSTEM_LABELS[source] ?? source}</span>
+                  <span className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-slate-400 tabular-nums">
+                    {list.length}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ── VIEW 2: DEDICATED ROOM DETAIL (Grouped & Scoped to One Room) ──────── */}
+      {drill.kind === 'room' && (() => {
+        const roomEntities = entities.filter(
+          (e) => (e.room || (lang === 'de' ? 'Allgemein' : 'General')) === drill.room
+        );
+        const roomLights = roomEntities.filter((e) => e.controllable && e.domain === 'light');
+        const roomLightsOn = roomLights.filter((e) => e.state === 'on').length;
+        const roomScenes = hueScenes.filter(
+          (sc) => !sc.room || sc.room.toLowerCase() === drill.room.toLowerCase()
+        );
+
+        return (
+          <div className="space-y-5">
+            {/* Room Header Bar */}
+            <div className="np-card space-y-3 rounded-2xl p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setDrill({ kind: 'overview' })}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    <span>{lang === 'de' ? 'Alle Räume' : 'All Rooms'}</span>
+                  </button>
+                  <div>
+                    <h2 className="text-base font-bold text-white">{drill.room}</h2>
+                    <p className="text-xs text-slate-400">
+                      {roomEntities.filter((e) => e.controllable).length}{' '}
+                      {lang === 'de' ? 'steuerbare Geräte' : 'controllable'} · {roomEntities.length}{' '}
+                      {lang === 'de' ? 'gesamt' : 'total'}
+                    </p>
+                  </div>
+                </div>
+
+                {roomLights.length > 0 && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onRoomLights(drill.room, 'on')}
+                      className="rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25"
+                    >
+                      {lang === 'de' ? 'Alle Lichter an' : 'All Lights On'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onRoomLights(drill.room, 'off')}
+                      disabled={roomLightsOn === 0}
+                      className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+                    >
+                      {lang === 'de' ? 'Alle aus' : 'All Off'}
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Matching Scenes for this Room */}
+              {roomScenes.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-800/70 pt-3">
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-300">
+                    <Sparkles className="h-3.5 w-3.5" />
+                    {lang === 'de' ? 'Szenen:' : 'Scenes:'}
+                  </span>
+                  {roomScenes.slice(0, 10).map((sc) => (
+                    <button
+                      key={sc.id}
+                      type="button"
+                      onClick={() => triggerScene(sc.id, sc.groupId)}
+                      className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-xs font-medium transition ${
+                        activatedSceneId === sc.id
+                          ? 'border-emerald-500/50 bg-emerald-500/20 text-emerald-200'
+                          : 'border-slate-800 bg-slate-950 text-slate-300 hover:border-amber-500/40 hover:text-amber-200'
+                      }`}
+                    >
+                      {activatedSceneId === sc.id && <Check className="h-3 w-3" />}
+                      <span>{sc.name}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {renderGroupedEntities(roomEntities)}
+          </div>
+        );
+      })()}
+
+      {/* ── VIEW 3: DEDICATED SCENES VIEW ─────────────────────────────────────── */}
+      {drill.kind === 'scenes' && (
+        <div className="space-y-4">
+          {sceneRooms.length > 2 && (
+            <div className="flex flex-wrap gap-1.5">
+              {sceneRooms.map((rm) => (
+                <button
+                  key={rm}
+                  type="button"
+                  onClick={() => setSceneRoomFilter(rm)}
+                  className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                    sceneRoomFilter === rm
+                      ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                      : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {rm === 'ALL' ? (lang === 'de' ? 'Alle Räume' : 'All Rooms') : rm}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {filteredScenes.length === 0 ? (
+            <div className="np-card rounded-2xl border border-dashed border-slate-800 p-10 text-center text-sm text-slate-400">
+              {lang === 'de' ? 'Keine Szenen gefunden.' : 'No scenes found.'}
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+              {filteredScenes.map((sc) => {
+                const active = activatedSceneId === sc.id;
                 return (
                   <button
-                    key={source}
+                    key={sc.id}
                     type="button"
-                    onClick={() => {
-                      setSelectedDomain('ALL');
-                      setSearch('');
-                      setDrill({ kind: 'system', source });
-                    }}
-                    className="np-card group flex items-center justify-between rounded-2xl p-5 text-left transition hover:border-cyan-500/50"
+                    onClick={() => triggerScene(sc.id, sc.groupId)}
+                    className={`np-card flex flex-col items-start rounded-2xl p-4 text-left transition ${
+                      active
+                        ? 'border-emerald-500/50 bg-emerald-500/15'
+                        : 'hover:border-amber-500/50 hover:bg-amber-500/10'
+                    }`}
                   >
-                    <div className="flex items-center gap-3.5">
-                      <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-800 bg-slate-950 text-cyan-400">
-                        {source === 'hue' ? (
-                          <Lightbulb className="h-5 w-5 text-amber-400" />
-                        ) : source === 'bosch' ? (
-                          <Flame className="h-5 w-5 text-orange-400" />
-                        ) : (
-                          <Cpu className="h-5 w-5 text-cyan-400" />
-                        )}
-                      </div>
-                      <div>
-                        <div className="text-sm font-bold text-white group-hover:text-cyan-200">
-                          {SYSTEM_LABELS[source] ?? source.toUpperCase()}
-                        </div>
-                        <div className="mt-0.5 text-xs text-slate-400 tabular-nums">
-                          {list.length} devices · {controllableCount} controllable · {activeCount} active
-                        </div>
-                      </div>
+                    <div className="mb-2 flex w-full items-center justify-between">
+                      <Sparkles className={`h-4 w-4 ${active ? 'text-emerald-400' : 'text-amber-400'}`} />
+                      {active && (
+                        <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-300">
+                          <Check className="h-3 w-3" /> {lang === 'de' ? 'Aktiv' : 'Active'}
+                        </span>
+                      )}
                     </div>
-                    <ChevronRight className="h-4 w-4 text-slate-500 transition group-hover:translate-x-0.5 group-hover:text-cyan-300" />
+                    <span className="w-full truncate text-sm font-semibold text-white">{sc.name}</span>
+                    <span className="mt-0.5 text-[11px] text-slate-400">
+                      {sc.room || (lang === 'de' ? 'Alle Räume' : 'All Rooms')}
+                    </span>
                   </button>
                 );
               })}
             </div>
           )}
-        </section>
+        </div>
+      )}
 
-        {/* Section 2: Clickable Room Tiles */}
-        {roomTiles.length > 0 && (
-          <section className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold tracking-wider text-slate-300 uppercase">Rooms</h2>
-              <div className="flex gap-2">
+      {/* ── VIEW 4: ALL DEVICES / SYSTEM FILTER VIEW ──────────────────────────── */}
+      {(drill.kind === 'all' || drill.kind === 'system') && (
+        <div className="space-y-5">
+          <div className="np-card space-y-3 rounded-2xl p-4">
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-500" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder={
+                    lang === 'de'
+                      ? 'Gerät, Raum oder IP suchen…'
+                      : 'Search device, room, or IP…'
+                  }
+                  className="w-full rounded-xl border border-slate-800 bg-slate-950 py-2 pr-3 pl-9 text-xs text-slate-100 focus:border-cyan-500/50 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => onRoomLights('ALL', 'on')}
-                  className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25"
+                  onClick={() => setOnlyControllable((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                    onlyControllable
+                      ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                      : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
+                  }`}
                 >
-                  All Lights ON
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <span>
+                    {onlyControllable
+                      ? lang === 'de'
+                        ? `Steuerbar (${summaryStats.controllableCount})`
+                        : `Controllable (${summaryStats.controllableCount})`
+                      : lang === 'de'
+                        ? `Alle inkl. Sensoren (${entities.length})`
+                        : `All incl. Sensors (${entities.length})`}
+                  </span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => onRoomLights('ALL', 'off')}
-                  className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-300 hover:bg-slate-700"
-                >
-                  All Lights OFF
-                </button>
+
+                {systemGroups.length > 1 && (
+                  <select
+                    value={drill.kind === 'system' ? drill.source : selectedSource}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSelectedSource(val);
+                      setDrill(val === 'ALL' ? { kind: 'all' } : { kind: 'system', source: val });
+                    }}
+                    className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-200"
+                  >
+                    <option value="ALL">
+                      {lang === 'de' ? 'Alle Systeme' : 'All Systems'}
+                    </option>
+                    {systemGroups.map(([src, list]) => (
+                      <option key={src} value={src}>
+                        {SYSTEM_LABELS[src] ?? src} ({list.length})
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {roomTiles.map((rt) => (
-                <div
-                  key={rt.room}
-                  onClick={() => {
-                    setSelectedDomain('ALL');
-                    setSearch('');
-                    setDrill({ kind: 'room', room: rt.room });
-                  }}
-                  className="np-card group cursor-pointer rounded-2xl p-4 transition hover:border-cyan-500/50"
-                >
-                  <div className="flex items-start justify-between">
-                    <div className="flex items-center gap-2">
-                      <Home className="h-4 w-4 text-cyan-400" />
-                      <span className="text-sm font-semibold text-white group-hover:text-cyan-200">
-                        {rt.room}
-                      </span>
-                    </div>
-                    <span className="rounded-md bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-slate-400 tabular-nums">
-                      {rt.count}
-                    </span>
-                  </div>
-
-                  <div className="mt-3 flex items-center justify-between text-xs text-slate-400 tabular-nums">
-                    <span>
-                      {rt.lightsCount > 0 ? `${rt.lightsOn}/${rt.lightsCount} lights` : `${rt.activeCount} active`}
-                    </span>
-                    {rt.temp && (
-                      <span className="font-mono font-semibold text-cyan-300">
-                        {rt.temp.numericValue}°C
-                      </span>
-                    )}
-                  </div>
-
-                  {rt.lightsCount > 0 && (
-                    <div className="mt-3 flex gap-1.5" onClick={(e) => e.stopPropagation()}>
-                      <button
-                        type="button"
-                        onClick={() => onRoomLights(rt.room, 'on')}
-                        className="flex-1 rounded-lg border border-amber-500/30 bg-amber-500/10 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/20"
-                      >
-                        ON
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onRoomLights(rt.room, 'off')}
-                        className="flex-1 rounded-lg border border-slate-700 bg-slate-800 py-1 text-[11px] font-medium text-slate-300 hover:bg-slate-700"
-                      >
-                        OFF
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {/* Section 3: Clickable Scene Tiles */}
-        {hueScenes.length > 0 && (
-          <section className="space-y-3">
-            <h2 className="inline-flex items-center gap-1.5 text-sm font-semibold tracking-wider text-amber-300 uppercase">
-              <Sparkles className="h-4 w-4" /> Scenes
-            </h2>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-              {hueScenes.slice(0, 15).map((sc) => (
+            {/* Clean Category Pills */}
+            <div className="flex flex-wrap gap-1.5">
+              {domains.map((d) => (
                 <button
-                  key={sc.id}
+                  key={d}
                   type="button"
-                  onClick={() => onActivateScene?.(sc.id, sc.groupId)}
-                  className="np-card flex flex-col items-start rounded-2xl p-3.5 text-left transition hover:border-amber-500/50 hover:bg-amber-500/10"
+                  onClick={() => setSelectedDomain(d)}
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                    selectedDomain === d
+                      ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                      : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
+                  }`}
                 >
-                  <Sparkles className="mb-2 h-4 w-4 text-amber-400" />
-                  <span className="w-full truncate text-xs font-semibold text-white">{sc.name}</span>
-                  <span className="mt-0.5 text-[10px] text-slate-400">{sc.room || 'All Rooms'}</span>
+                  {domainLabel(d, lang)}
                 </button>
               ))}
             </div>
-          </section>
-        )}
-      </div>
-    );
-  }
-
-  // ── LEVEL 2: DEDICATED DEVICE VIEW (Per System / Room / All) ────────────────
-  const viewTitle =
-    drill.kind === 'system'
-      ? SYSTEM_LABELS[drill.source] ?? drill.source
-      : drill.kind === 'room'
-        ? `Room: ${drill.room}`
-        : 'All Smart Home Devices';
-
-  return (
-    <div className="space-y-5">
-      {/* Breadcrumb & Filter Bar */}
-      <div className="np-card space-y-3 rounded-2xl p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => setDrill({ kind: 'overview' })}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" /> Overview
-            </button>
-            <h2 className="text-base font-bold text-white">{viewTitle}</h2>
-            <span className="rounded-md bg-slate-800 px-2 py-0.5 font-mono text-[11px] text-cyan-300 tabular-nums">
-              {filteredDevices.length}
-            </span>
           </div>
 
-          {/* Quick System Switcher Pills */}
-          <div className="flex flex-wrap gap-1.5">
-            {systemGroups.map(([src]) => (
-              <button
-                key={src}
-                type="button"
-                onClick={() => setDrill({ kind: 'system', source: src })}
-                className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
-                  drill.kind === 'system' && drill.source === src
-                    ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
-                    : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
-                }`}
-              >
-                {SYSTEM_LABELS[src] ?? src}
-              </button>
-            ))}
+          {renderGroupedEntities(filteredDevices)}
+        </div>
+      )}
+
+      {/* ── VIEW 5: ENERGY & MAINTENANCE (Dedicated, out of main room clutter) ── */}
+      {drill.kind === 'maintenance' && (
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  { id: 'all', label: lang === 'de' ? 'Gesamtübersicht' : 'All' },
+                  { id: 'energy', label: `${lang === 'de' ? 'Energie' : 'Energy'} (${energyData.count})` },
+                  {
+                    id: 'battery',
+                    label: `${lang === 'de' ? 'Batterien' : 'Batteries'} (${maintenanceData.totalBatteryCount})`,
+                  },
+                  {
+                    id: 'offline',
+                    label: `${lang === 'de' ? 'Offline' : 'Offline'} (${maintenanceData.totalOfflineCount})`,
+                  },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setMaintSection(f.id)}
+                  className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                    maintSection === f.id
+                      ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                      : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            {(maintSection === 'all' || maintSection === 'battery') && (
+              <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={showAllBatteries}
+                  onChange={(e) => setShowAllBatteries(e.target.checked)}
+                  className="accent-cyan-400"
+                />
+                <span>{lang === 'de' ? 'Alle Batteriestände anzeigen' : 'Show all battery levels'}</span>
+              </label>
+            )}
           </div>
-        </div>
 
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <div className="relative flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-500" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Filter devices by name, room, or IP..."
-              className="w-full rounded-xl border border-slate-800 bg-slate-950 py-2 pr-3 pl-9 text-xs text-slate-100"
-            />
-          </div>
-          <select
-            value={selectedDomain}
-            onChange={(e) => setSelectedDomain(e.target.value)}
-            className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-200"
-          >
-            {domains.map((d) => (
-              <option key={d} value={d}>
-                Type: {d}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
+          {(maintSection === 'all' || maintSection === 'energy') && (
+            <section className="np-card space-y-4 rounded-3xl p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Zap className="h-4 w-4 text-emerald-400" />
+                  <h3 className="text-sm font-semibold text-white">
+                    {lang === 'de' ? 'Energiestände & Stromverbrauch' : 'Energy & Power Levels'}
+                  </h3>
+                </div>
+                <div className="flex items-center gap-2 text-xs text-slate-400">
+                  <span>{lang === 'de' ? 'Strompreis:' : 'Rate:'}</span>
+                  <input
+                    type="number"
+                    min={5}
+                    max={120}
+                    value={kwhPriceCents}
+                    onChange={(e) => setKwhPriceCents(Math.max(1, Number(e.target.value) || 34))}
+                    className="w-16 rounded-lg border border-slate-700 bg-slate-950 px-2 py-0.5 font-mono text-xs text-white"
+                  />
+                  <span>ct/kWh</span>
+                </div>
+              </div>
 
-      {/* Individual Device Controls Grid */}
-      {filteredDevices.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-slate-800 p-10 text-center text-sm text-slate-400">
-          No devices match your filter in this view.
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {filteredDevices.map((entity) => {
-            const isActive = entity.state === 'on' || entity.state === 'open' || entity.state === 'heat';
-            const attrPairs = Object.entries(entity.attributes)
-              .filter(([k, v]) => v !== null && v !== '' && !['supportsColor', 'supportsColorTemp', 'hexColor', 'hasCalibration'].includes(k))
-              .slice(0, 4);
-
-            return (
-              <div
-                key={entity.id}
-                className={`np-card flex flex-col justify-between rounded-2xl p-4 transition ${
-                  isActive ? 'border-emerald-500/40' : ''
-                }`}
-              >
-                <div>
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-2.5">
-                      <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-800 bg-slate-950">
-                        <DomainIcon domain={entity.domain} />
-                      </div>
-                      <div>
-                        <h3 className="text-sm font-semibold text-white">{entity.name}</h3>
-                        <p className="text-xs text-slate-400">
-                          {entity.room} · <span className="uppercase">{entity.source.replace('_', ' ')}</span>
-                        </p>
-                      </div>
-                    </div>
-
-                    {entity.controllable ? (
-                      <button
-                        type="button"
-                        onClick={() => onAction(entity.id, { action: 'toggle' })}
-                        className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
-                          isActive
-                            ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
-                            : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
-                        }`}
-                      >
-                        <Power className="h-3.5 w-3.5" />
-                        <span className="uppercase">{entity.state}</span>
-                      </button>
-                    ) : (
-                      <span className="rounded-xl border border-slate-800 bg-slate-950 px-2.5 py-1 font-mono text-xs text-cyan-300 tabular-nums">
-                        {entity.state}
-                        {entity.unit ? ` ${entity.unit}` : ''}
-                      </span>
-                    )}
+              <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+                <div className="rounded-2xl border border-slate-800 bg-slate-950/70 p-3.5">
+                  <div className="text-[11px] text-slate-400">
+                    {lang === 'de' ? 'Aktueller Verbrauch' : 'Live Power Draw'}
                   </div>
+                  <div className="mt-1 font-mono text-2xl font-bold text-amber-300 tabular-nums">
+                    {energyData.totalDrawW} <span className="text-xs font-normal text-slate-400">W</span>
+                  </div>
+                </div>
+                <div className="rounded-2xl border border-slate-800 bg-slate-950/70 p-3.5">
+                  <div className="text-[11px] text-slate-400">
+                    {lang === 'de' ? 'Solar / Einspeisung' : 'Solar / Generation'}
+                  </div>
+                  <div className="mt-1 font-mono text-2xl font-bold text-emerald-400 tabular-nums">
+                    {energyData.totalSolarW} <span className="text-xs font-normal text-slate-400">W</span>
+                  </div>
+                </div>
+                <div className="rounded-2xl border border-slate-800 bg-slate-950/70 p-3.5">
+                  <div className="text-[11px] text-slate-400">
+                    {lang === 'de' ? 'Netto-Bilanz' : 'Net Balance'}
+                  </div>
+                  <div
+                    className={`mt-1 font-mono text-2xl font-bold tabular-nums ${
+                      energyData.netW >= 0 ? 'text-emerald-300' : 'text-cyan-300'
+                    }`}
+                  >
+                    {energyData.netW >= 0 ? `+${energyData.netW}` : energyData.netW}{' '}
+                    <span className="text-xs font-normal text-slate-400">W</span>
+                  </div>
+                </div>
+                <div className="rounded-2xl border border-slate-800 bg-slate-950/70 p-3.5">
+                  <div className="text-[11px] text-slate-400">
+                    {lang === 'de' ? 'Erfasste Energie' : 'Metered Energy'}
+                  </div>
+                  <div className="mt-1 font-mono text-2xl font-bold text-white tabular-nums">
+                    {energyData.totalKwh} <span className="text-xs font-normal text-slate-400">kWh</span>
+                  </div>
+                </div>
+                <div className="rounded-2xl border border-slate-800 bg-slate-950/70 p-3.5">
+                  <div className="text-[11px] text-slate-400">
+                    {lang === 'de' ? 'Hochrechnung / Tag' : 'Est. Daily Cost'}
+                  </div>
+                  <div className="mt-1 font-mono text-2xl font-bold text-cyan-300 tabular-nums">
+                    {((energyData.totalDrawW / 1000) * 24 * (kwhPriceCents / 100)).toFixed(2)}{' '}
+                    <span className="text-xs font-normal text-slate-400">€</span>
+                  </div>
+                </div>
+              </div>
 
-                  {/* Light Controls (Brightness, Color Temp, RGB/XY Color) */}
-                  {entity.controllable && entity.domain === 'light' && (
-                    <div className="mt-3 space-y-2.5">
-                      <div className="space-y-1">
-                        <div className="flex justify-between text-[11px] text-slate-400">
-                          <span>Brightness</span>
-                          <span className="font-mono text-slate-200 tabular-nums">
-                            {entity.numericValue ?? (isActive ? 100 : 0)}%
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0}
-                          max={100}
-                          value={entity.numericValue ?? (isActive ? 100 : 0)}
-                          onChange={(e) =>
-                            onAction(entity.id, { action: 'set_brightness', value: Number(e.target.value) })
-                          }
-                          className="w-full"
-                        />
-                      </div>
-
-                      {Boolean(entity.attributes.supportsColorTemp) && (
-                        <div className="space-y-1">
-                          <div className="flex justify-between text-[11px] text-slate-400">
-                            <span>Color Temperature</span>
-                            <span className="font-mono text-amber-200 tabular-nums">
-                              {typeof entity.attributes.colorTempK === 'number'
-                                ? `${entity.attributes.colorTempK}K`
-                                : String(entity.attributes.colorTemp ?? '3000K')}
-                            </span>
-                          </div>
-                          <input
-                            type="range"
-                            min={2000}
-                            max={6500}
-                            step={100}
-                            value={
-                              typeof entity.attributes.colorTempK === 'number'
-                                ? entity.attributes.colorTempK
-                                : 3000
-                            }
-                            onChange={(e) =>
-                              onAction(entity.id, {
-                                action: 'set_color_temp',
-                                colorTempK: Number(e.target.value),
-                              })
-                            }
-                            className="w-full"
-                          />
-                        </div>
-                      )}
-
-                      {Boolean(entity.attributes.supportsColor) && (
-                        <div className="flex items-center justify-between gap-2 pt-0.5">
-                          <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
-                            <Palette className="h-3 w-3 text-cyan-400" /> Color
-                          </span>
-                          <div className="flex items-center gap-1.5">
-                            {COLOR_SWATCHES.map((hex) => (
-                              <button
-                                key={hex}
-                                type="button"
-                                onClick={() => onAction(entity.id, { action: 'set_color', hexColor: hex })}
-                                className={`h-4 w-4 rounded-full border transition hover:scale-110 ${
-                                  entity.attributes.hexColor === hex
-                                    ? 'border-white ring-1 ring-white/60'
-                                    : 'border-slate-700'
-                                }`}
-                                style={{ backgroundColor: hex }}
-                              />
-                            ))}
-                            <input
-                              type="color"
-                              value={
-                                typeof entity.attributes.hexColor === 'string'
-                                  ? entity.attributes.hexColor
-                                  : '#22d3ee'
-                              }
-                              onChange={(e) =>
-                                onAction(entity.id, { action: 'set_color', hexColor: e.target.value })
-                              }
-                              className="h-5 w-6 cursor-pointer rounded border border-slate-700 bg-slate-900 p-0"
-                            />
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Cover Controls */}
-                  {entity.controllable && entity.domain === 'cover' && (
-                    <div className="mt-3 space-y-1.5">
-                      <div className="flex justify-between text-[11px] text-slate-400">
-                        <span>Shutter Position</span>
-                        <span className="font-mono text-slate-200 tabular-nums">{entity.numericValue ?? 0}%</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        value={entity.numericValue ?? 0}
-                        onChange={(e) =>
-                          onAction(entity.id, { action: 'set_position', value: Number(e.target.value) })
-                        }
-                        className="w-full"
+              {(powerSeries.length > 1 || tempSeries.length > 1) && (
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  {powerSeries.length > 1 && (
+                    <div className="rounded-2xl border border-slate-800/80 bg-slate-950/60 p-3.5">
+                      <Sparkline
+                        values={powerSeries}
+                        stroke="#f59e0b"
+                        unit="W"
+                        label={lang === 'de' ? 'Leistungsverlauf' : 'Power Draw History'}
                       />
                     </div>
                   )}
-
-                  {/* Climate Controls — Modern Circular Arc Thermostat Dial */}
-                  {entity.controllable && entity.domain === 'climate' && (
-                    <ThermostatDial entity={entity} onAction={onAction} />
+                  {tempSeries.length > 1 && (
+                    <div className="rounded-2xl border border-slate-800/80 bg-slate-950/60 p-3.5">
+                      <Sparkline
+                        values={tempSeries}
+                        stroke="#22d3ee"
+                        unit="°C"
+                        label={lang === 'de' ? 'Innentemperatur-Verlauf' : 'Indoor Temperature History'}
+                      />
+                    </div>
                   )}
                 </div>
+              )}
 
-                <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-800/80 pt-3">
-                  {entity.deviceIp && (
-                    <span className="rounded-md bg-slate-950 px-2 py-0.5 font-mono text-[11px] text-slate-400">
-                      {entity.deviceIp}
-                    </span>
-                  )}
-                  {attrPairs.map(([k, v]) => (
-                    <span key={k} className="rounded-md bg-slate-800/70 px-2 py-0.5 text-[11px] text-slate-300">
-                      {k}: {String(v)}
-                    </span>
+              {energyData.topConsumers.length > 0 && (
+                <div className="space-y-2 rounded-2xl border border-slate-800/80 bg-slate-950/60 p-4">
+                  <div className="text-[11px] font-semibold tracking-wider text-amber-300 uppercase">
+                    {lang === 'de' ? 'Top-Verbraucher aktuell' : 'Top Live Consumers'}
+                  </div>
+                  {energyData.topConsumers.map((it) => {
+                    const maxW = Math.max(1, energyData.topConsumers[0].powerW ?? 1);
+                    const pct = Math.min(100, Math.round(((it.powerW ?? 0) / maxW) * 100));
+                    return (
+                      <div key={`top-${it.entity.id}`} className="space-y-1 text-xs">
+                        <div className="flex items-center justify-between">
+                          <span className="truncate font-medium text-slate-200">
+                            {it.entity.name}{' '}
+                            <span className="text-[10px] text-slate-500">· {it.entity.room}</span>
+                          </span>
+                          <span className="font-mono font-semibold text-amber-300 tabular-nums">
+                            {it.powerW} W
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-amber-500 to-orange-400"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {energyData.grouped.length > 0 && (
+                <div className="space-y-3">
+                  {energyData.grouped.map((grp) => (
+                    <div
+                      key={`en-${grp.room}`}
+                      className="rounded-2xl border border-slate-800/80 bg-slate-950/50 p-3.5"
+                    >
+                      <div className="mb-2 flex items-center justify-between text-xs">
+                        <span className="font-semibold text-cyan-300">{grp.room}</span>
+                        <span className="font-mono text-slate-300 tabular-nums">
+                          {grp.roomPowerW} W{grp.roomKwh > 0 ? ` · ${grp.roomKwh} kWh` : ''}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                        {grp.items.map((it) => (
+                          <div
+                            key={`en-item-${it.entity.id}`}
+                            className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-2 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <div className="truncate font-medium text-slate-100">{it.entity.name}</div>
+                              <div className="text-[10px] text-slate-500 uppercase">
+                                {SYSTEM_LABELS[it.entity.source] ?? it.entity.source}
+                              </div>
+                            </div>
+                            <div className="shrink-0 text-right font-mono tabular-nums">
+                              {it.powerW !== undefined && (
+                                <div
+                                  className={`font-semibold ${it.isSolar ? 'text-emerald-400' : 'text-amber-300'}`}
+                                >
+                                  {it.powerW} W
+                                </div>
+                              )}
+                              {it.energyKwh !== undefined && (
+                                <div className="text-[10px] text-emerald-300">{it.energyKwh} kWh</div>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
                   ))}
                 </div>
+              )}
+            </section>
+          )}
+
+          {(maintSection === 'all' || maintSection === 'battery' || maintSection === 'offline') &&
+            (maintenanceData.rooms.length === 0 ? (
+              <div className="np-card rounded-3xl p-8 text-center">
+                <div className="mx-auto mb-2.5 flex h-11 w-11 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-400">
+                  <Wrench className="h-5 w-5" />
+                </div>
+                <h3 className="text-sm font-semibold text-white">
+                  {lang === 'de' ? 'Alles im grünen Bereich' : 'All devices healthy'}
+                </h3>
+                <p className="mt-1 text-xs text-slate-400">
+                  {lang === 'de'
+                    ? 'Keine niedrigen Batteriestände und keine nicht erreichbaren Geräte gefunden.'
+                    : 'No low-battery warnings or unreachable devices detected.'}
+                </p>
               </div>
-            );
-          })}
+            ) : (
+              <div className="space-y-4">
+                {maintenanceData.rooms.map((rm) => {
+                  const shownBatts =
+                    maintSection === 'offline'
+                      ? []
+                      : showAllBatteries
+                        ? rm.batteries
+                        : rm.batteries.filter((b) => b.isLow);
+                  const shownOffline = maintSection === 'battery' ? [] : rm.unreachable;
+                  if (shownBatts.length === 0 && shownOffline.length === 0) return null;
+
+                  return (
+                    <section key={rm.room} className="np-card space-y-3 rounded-3xl p-5">
+                      <div className="flex items-center justify-between border-b border-slate-800/80 pb-2.5">
+                        <div className="flex items-center gap-2">
+                          <Home className="h-4 w-4 text-cyan-400" />
+                          <h3 className="text-sm font-semibold text-white">{rm.room}</h3>
+                        </div>
+                        <div className="flex items-center gap-2 text-[11px]">
+                          {shownBatts.length > 0 && (
+                            <span className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 px-2 py-0.5 text-amber-300">
+                              <BatteryLow className="h-3 w-3" /> {shownBatts.length}
+                            </span>
+                          )}
+                          {shownOffline.length > 0 && (
+                            <span className="inline-flex items-center gap-1 rounded-lg bg-rose-500/15 px-2 py-0.5 text-rose-300">
+                              <WifiOff className="h-3 w-3" /> {shownOffline.length}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                        {shownBatts.map(({ entity, batteryPct, isLow }) => (
+                          <div
+                            key={`batt-${entity.id}`}
+                            className={`rounded-2xl border p-3 ${
+                              batteryPct <= 15
+                                ? 'border-rose-500/35 bg-rose-500/[0.06]'
+                                : isLow
+                                  ? 'border-amber-500/30 bg-amber-500/[0.06]'
+                                  : 'border-slate-800 bg-slate-950/60'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="truncate text-xs font-semibold text-white">
+                                {entity.name}
+                              </span>
+                              <span
+                                className={`inline-flex items-center gap-1 font-mono text-xs font-bold tabular-nums ${
+                                  batteryPct <= 15
+                                    ? 'text-rose-400'
+                                    : isLow
+                                      ? 'text-amber-300'
+                                      : 'text-emerald-400'
+                                }`}
+                              >
+                                <BatteryLow className="h-3.5 w-3.5" /> {batteryPct}%
+                              </span>
+                            </div>
+                            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                              <div
+                                className={`h-full rounded-full ${
+                                  batteryPct <= 15
+                                    ? 'bg-rose-500'
+                                    : isLow
+                                      ? 'bg-amber-400'
+                                      : 'bg-emerald-400'
+                                }`}
+                                style={{ width: `${Math.max(4, Math.min(100, batteryPct))}%` }}
+                              />
+                            </div>
+                          </div>
+                        ))}
+
+                        {shownOffline.map((entity) => (
+                          <div
+                            key={`off-${entity.id}`}
+                            className="rounded-2xl border border-rose-500/30 bg-rose-500/[0.06] p-3"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="truncate text-xs font-semibold text-white">
+                                {entity.name}
+                              </span>
+                              <span className="inline-flex items-center gap-1 rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300">
+                                <WifiOff className="h-3 w-3" />{' '}
+                                {lang === 'de' ? 'Offline' : 'Unreachable'}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  );
+                })}
+              </div>
+            ))}
         </div>
       )}
     </div>
