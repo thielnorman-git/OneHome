@@ -27,6 +27,7 @@ function findWindowsFfmpegCandidates(): string[] {
   if (process.platform === 'win32') {
     const localAppData = process.env.LOCALAPPDATA ?? '';
     if (localAppData) {
+      candidates.push(path.join(localAppData, 'Microsoft', 'WinGet', 'Links', 'ffmpeg.exe'));
       const wingetRoot = path.join(localAppData, 'Microsoft', 'WinGet', 'Packages');
       try {
         if (fs.existsSync(wingetRoot)) {
@@ -34,7 +35,7 @@ function findWindowsFfmpegCandidates(): string[] {
             if (!dir.toLowerCase().includes('ffmpeg')) continue;
             const pkgDir = path.join(wingetRoot, dir);
             const walk = (d: string, depth: number) => {
-              if (depth > 3) return;
+              if (depth > 5) return;
               try {
                 for (const entry of fs.readdirSync(d, { withFileTypes: true })) {
                   const full = path.join(d, entry.name);
@@ -74,7 +75,8 @@ export function resolveFfmpegBinary(customPath?: string): string | null {
     if (probe.status === 0) return trimmed;
   }
 
-  if (cachedFfmpegPath !== undefined) return cachedFfmpegPath;
+  // Only cache positive hits so installing ffmpeg works without needing a restart
+  if (cachedFfmpegPath) return cachedFfmpegPath;
 
   const fromPath = spawnSync('ffmpeg', ['-version'], { stdio: 'ignore', timeout: 2500 });
   if (fromPath.status === 0) {
@@ -89,7 +91,6 @@ export function resolveFfmpegBinary(customPath?: string): string | null {
     }
   }
 
-  cachedFfmpegPath = null;
   return null;
 }
 
@@ -277,19 +278,22 @@ export async function captureCameraSnapshot(
         '-hide_banner',
         '-loglevel',
         'error',
+        '-fflags',
+        'nobuffer',
+        '-flags',
+        'low_delay',
         '-rtsp_transport',
         'tcp',
         '-i',
         streamUrl,
+        '-an',
         '-frames:v',
         '1',
         '-f',
-        'image2',
-        '-vcodec',
         'mjpeg',
         '-q:v',
         '4',
-        '-',
+        'pipe:1',
       ],
       { stdio: ['ignore', 'pipe', 'pipe'] }
     );
@@ -302,8 +306,8 @@ export async function captureCameraSnapshot(
       } catch {
         // ignore
       }
-      resolve({ ok: false, error: 'Zeitüberschreitung beim Abrufen des Kamerabilds (8s).' });
-    }, 8000);
+      resolve({ ok: false, error: 'Zeitüberschreitung beim Abrufen des Kamerabilds (10s).' });
+    }, 10000);
 
     proc.stdout.on('data', (c: Buffer) => chunks.push(c));
     proc.stderr.on('data', (c: Buffer) => {
@@ -350,61 +354,71 @@ export function streamCameraMjpeg(
   }
 
   const boundary = 'onehomeframe';
-  res.writeHead(200, {
-    'Content-Type': `multipart/x-mixed-replace; boundary=${boundary}`,
-    'Cache-Control': 'no-cache, no-store, must-revalidate',
-    Pragma: 'no-cache',
-    Connection: 'keep-alive',
-  });
-
   const proc = spawn(
     ffmpegBin,
     [
       '-hide_banner',
       '-loglevel',
       'error',
+      '-fflags',
+      'nobuffer',
+      '-flags',
+      'low_delay',
       '-rtsp_transport',
       'tcp',
       '-i',
       streamUrl,
+      '-an',
       '-f',
-      'mjpeg',
+      'mpjpeg',
+      '-boundary_tag',
+      boundary,
       '-q:v',
       quality === 'main' ? '5' : '6',
       '-r',
       quality === 'main' ? '12' : '10',
-      '-',
+      'pipe:1',
     ],
     { stdio: ['ignore', 'pipe', 'pipe'] }
   );
 
-  const SOI = Buffer.from([0xff, 0xd8]);
-  const EOI = Buffer.from([0xff, 0xd9]);
-  let buffer = Buffer.alloc(0);
+  let headersFlushed = false;
+  let errText = '';
+
+  const startTimeout = setTimeout(() => {
+    if (!headersFlushed) {
+      cleanup();
+      if (!res.headersSent) {
+        res.status(504).json({ ok: false, error: 'Kamera liefert keine Frames (Zeitüberschreitung 10s).' });
+      }
+    }
+  }, 10000);
+
+  proc.stderr.on('data', (c: Buffer) => {
+    errText += c.toString('utf8');
+  });
 
   proc.stdout.on('data', (chunk: Buffer) => {
-    buffer = Buffer.concat([buffer, chunk]);
-    let start = buffer.indexOf(SOI);
-    let end = start >= 0 ? buffer.indexOf(EOI, start + 2) : -1;
-    while (start >= 0 && end >= 0) {
-      const frame = buffer.subarray(start, end + 2);
-      buffer = buffer.subarray(end + 2);
-      if (!res.writableEnded) {
-        res.write(
-          `--${boundary}\r\nContent-Type: image/jpeg\r\nContent-Length: ${frame.length}\r\n\r\n`
-        );
-        res.write(frame);
-        res.write('\r\n');
-      }
-      start = buffer.indexOf(SOI);
-      end = start >= 0 ? buffer.indexOf(EOI, start + 2) : -1;
+    if (!headersFlushed) {
+      headersFlushed = true;
+      clearTimeout(startTimeout);
+      res.socket?.setNoDelay(true);
+      res.writeHead(200, {
+        'Content-Type': `multipart/x-mixed-replace; boundary=${boundary}`,
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
+        Pragma: 'no-cache',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      });
+      res.flushHeaders?.();
     }
-    if (buffer.length > 2 * 1024 * 1024) {
-      buffer = Buffer.alloc(0);
+    if (!res.writableEnded) {
+      res.write(chunk);
     }
   });
 
   const cleanup = () => {
+    clearTimeout(startTimeout);
     try {
       proc.kill('SIGTERM');
     } catch {
@@ -422,10 +436,23 @@ export function streamCameraMjpeg(
   };
 
   req.on('close', cleanup);
-  proc.on('close', () => {
+  proc.on('close', (code) => {
+    clearTimeout(startTimeout);
+    if (!headersFlushed && !res.headersSent) {
+      res.status(502).json({
+        ok: false,
+        error: errText.trim() || `Kamera-Stream beendet (ffmpeg exit ${code ?? -1}).`,
+      });
+      return;
+    }
     if (!res.writableEnded) res.end();
   });
-  proc.on('error', () => {
+  proc.on('error', (err) => {
+    clearTimeout(startTimeout);
+    if (!headersFlushed && !res.headersSent) {
+      res.status(502).json({ ok: false, error: err.message });
+      return;
+    }
     if (!res.writableEnded) res.end();
   });
 }

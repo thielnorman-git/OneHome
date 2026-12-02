@@ -62,6 +62,7 @@ export function CamerasView({
   const [liveActive, setLiveActive] = useState<Record<string, boolean>>({});
   const [snapNonces, setSnapNonces] = useState<Record<string, number>>({});
   const [streamErrors, setStreamErrors] = useState<Record<string, boolean>>({});
+  const [streamLoaded, setStreamLoaded] = useState<Record<string, boolean>>({});
   const [fullscreenCamId, setFullscreenCamId] = useState<string | null>(null);
   const [recordingsByCam, setRecordingsByCam] = useState<Record<string, CameraRecordingItem[]>>({});
   const [expandedRecCam, setExpandedRecCam] = useState<string | null>(null);
@@ -372,13 +373,25 @@ export function CamerasView({
                 {/* Video / Snapshot Viewport */}
                 <div className="relative aspect-video w-full bg-slate-950">
                   {ffmpegAvailable && !streamErrors[cam.id] ? (
-                    <img
-                      key={`${cam.id}-${isLive ? 'live' : 'snap'}-${quality}-${snapNonce}`}
-                      src={mediaSrc}
-                      alt={cam.name}
-                      onError={() => setStreamErrors((p) => ({ ...p, [cam.id]: true }))}
-                      className="h-full w-full object-contain"
-                    />
+                    <>
+                      {!streamLoaded[cam.id] && (
+                        <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-slate-400">
+                          <RefreshCw className="mr-2 h-4 w-4 animate-spin text-cyan-400" />
+                          <span>{lang === 'de' ? 'Verbinde mit Kamera…' : 'Connecting to camera…'}</span>
+                        </div>
+                      )}
+                      <img
+                        key={`${cam.id}-${isLive ? 'live' : 'snap'}-${quality}-${snapNonce}`}
+                        src={mediaSrc}
+                        alt={cam.name}
+                        onLoad={() => setStreamLoaded((p) => ({ ...p, [cam.id]: true }))}
+                        onError={() => {
+                          setStreamLoaded((p) => ({ ...p, [cam.id]: false }));
+                          setStreamErrors((p) => ({ ...p, [cam.id]: true }));
+                        }}
+                        className="h-full w-full object-contain"
+                      />
+                    </>
                   ) : (
                     <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
                       <Video className="h-8 w-8 text-slate-600" />
@@ -395,6 +408,7 @@ export function CamerasView({
                         type="button"
                         onClick={() => {
                           setStreamErrors((p) => ({ ...p, [cam.id]: false }));
+                          setStreamLoaded((p) => ({ ...p, [cam.id]: false }));
                           setSnapNonces((p) => ({ ...p, [cam.id]: Date.now() }));
                         }}
                         className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-[11px] font-medium text-slate-200 hover:bg-slate-800"
