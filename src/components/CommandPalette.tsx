@@ -42,8 +42,10 @@ export function CommandPalette({
       { id: 'shopping', label: t('nav.shopping') },
       { id: 'family', label: t('nav.family') },
       { id: 'services', label: t('nav.services') },
+      { id: 'admin', label: t('nav.admin') },
       { id: 'devices', label: t('nav.devices') },
       { id: 'automations', label: t('nav.automations') },
+      { id: 'logs', label: t('nav.logs') },
       { id: 'settings', label: t('nav.settings') },
     ];
 

@@ -19,6 +19,7 @@ import {
   Server,
   Settings,
   Shield,
+  ShieldCheck,
   ShoppingCart,
   Sun,
   Terminal,
@@ -84,7 +85,6 @@ import {
 } from './theme';
 import { OverviewView, type NavTab } from './components/OverviewView';
 import { SmartHomeView, type SmartHomeDrillView } from './components/SmartHomeView';
-import { NetworkDevicesView } from './components/NetworkDevicesView';
 import { ServicesDashboardsView } from './components/ServicesDashboardsView';
 import { CalendarsView } from './components/CalendarsView';
 import { TimetablesView } from './components/TimetablesView';
@@ -101,17 +101,14 @@ import { MealsRecipesView } from './components/MealsRecipesView';
 import { ShoppingListView } from './components/ShoppingListView';
 import { FamilyProfilesView } from './components/FamilyProfilesView';
 import { PinPadModal, ProfileSwitcher } from './components/ProfileSwitcher';
-import { AutomationsView } from './components/AutomationsView';
-import { AdminLogsView } from './components/AdminLogsView';
-import { SettingsView } from './components/SettingsView';
+import { AdminCenterView, type AdminSection } from './components/AdminCenterView';
 import { CommandPalette } from './components/CommandPalette';
 import { KioskView } from './components/KioskView';
 
-const NAV_ITEMS: Array<{
+const PRIMARY_NAV_ITEMS: Array<{
   id: NavTab;
   labelKey: TranslationKey;
   icon: typeof LayoutDashboard;
-  adminOnly?: boolean;
 }> = [
   { id: 'overview', labelKey: 'nav.hub', icon: LayoutDashboard },
   { id: 'smarthome', labelKey: 'nav.smarthome', icon: Home },
@@ -124,11 +121,21 @@ const NAV_ITEMS: Array<{
   { id: 'media', labelKey: 'nav.media', icon: Music },
   { id: 'family', labelKey: 'nav.family', icon: Users },
   { id: 'services', labelKey: 'nav.services', icon: Globe },
-  { id: 'devices', labelKey: 'nav.devices', icon: Server, adminOnly: true },
-  { id: 'automations', labelKey: 'nav.automations', icon: Bot, adminOnly: true },
-  { id: 'logs', labelKey: 'nav.logs', icon: Terminal, adminOnly: true },
-  { id: 'settings', labelKey: 'nav.settings', icon: Settings, adminOnly: true },
 ];
+
+const ADMIN_SUB_ITEMS: Array<{
+  id: AdminSection;
+  labelKey: TranslationKey;
+  icon: typeof Settings;
+}> = [
+  { id: 'settings', labelKey: 'nav.settings', icon: Settings },
+  { id: 'devices', labelKey: 'nav.devices', icon: Server },
+  { id: 'services', labelKey: 'nav.services', icon: Globe },
+  { id: 'automations', labelKey: 'nav.automations', icon: Bot },
+  { id: 'logs', labelKey: 'nav.logs', icon: Terminal },
+];
+
+const ADMIN_SUBTAB_IDS = new Set<NavTab>(['devices', 'automations', 'logs', 'settings']);
 
 const EMPTY_HUB: HubData = {
   mealPlan: [],
@@ -152,11 +159,18 @@ export default function App() {
   const [navLayout, setNavLayout] = useState<NavLayout>(() => getInitialNavLayout());
   const [tabStyle, setTabStyle] = useState<TabStyle>(() => getInitialTabStyle());
 
-  // Password-protected Admin state
-  const [isAdmin, setIsAdmin] = useState<boolean>(false);
+  // Password-protected Admin state (persists within current browser tab session until explicitly locked)
+  const [isAdmin, setIsAdmin] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('oh-admin-unlocked') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [adminSection, setAdminSection] = useState<AdminSection>('dashboard');
   const [adminPwdConfigured, setAdminPwdConfigured] = useState<boolean>(true);
   const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [pendingAdminTab, setPendingAdminTab] = useState<NavTab | null>(null);
+  const [pendingAdminSection, setPendingAdminSection] = useState<AdminSection | null>(null);
   const [pwdInput, setPwdInput] = useState('');
   const [pwdConfirm, setPwdConfirm] = useState('');
   const [pwdError, setPwdError] = useState('');
@@ -353,35 +367,50 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const visibleNavItems = NAV_ITEMS.filter((n) => isAdmin || !n.adminOnly);
+  const setAdminUnlockedState = useCallback((unlocked: boolean) => {
+    setIsAdmin(unlocked);
+    try {
+      if (unlocked) sessionStorage.setItem('oh-admin-unlocked', '1');
+      else sessionStorage.removeItem('oh-admin-unlocked');
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
-  const openAdminAuthModal = async (targetTab?: NavTab) => {
+  const handleUnlockAdminDirect = useCallback(
+    async (password: string): Promise<{ ok: boolean; error?: string }> => {
+      const res = await unlockAdminApi(password);
+      if (!res.ok) return { ok: false, error: res.error || 'Invalid password' };
+      setAdminPwdConfigured(true);
+      setAdminUnlockedState(true);
+      return { ok: true };
+    },
+    [setAdminUnlockedState]
+  );
+
+  const handleLockAdmin = useCallback(() => {
+    setAdminUnlockedState(false);
+    setAdminSection('dashboard');
+  }, [setAdminUnlockedState]);
+
+  const openAdminArea = (targetSection?: AdminSection) => {
+    setEmbeddedTarget(null);
+    if (targetSection) setAdminSection(targetSection);
+    setTab('admin');
+  };
+
+  const openAdminAuthModal = async (targetSection?: AdminSection) => {
     if (activeProfile && !activeProfile.permissions.canAccessAdmin) {
-      showToast(
-        lang === 'de'
-          ? `Profil „${activeProfile.displayName || activeProfile.name}“ hat keinen Zugriff auf den Admin-Bereich.`
-          : `Profile "${activeProfile.displayName || activeProfile.name}" cannot access the Admin area.`
-      );
+      openAdminArea(targetSection ?? 'dashboard');
       return;
     }
     const status = await fetchAdminAuthStatusApi().catch(() => ({ configured: adminPwdConfigured }));
     setAdminPwdConfigured(status.configured);
-    setPendingAdminTab(targetTab ?? null);
+    setPendingAdminSection(targetSection ?? 'dashboard');
     setPwdInput('');
     setPwdConfirm('');
     setPwdError('');
     setAuthModalOpen(true);
-  };
-
-  const handleToggleAdmin = () => {
-    if (isAdmin) {
-      setIsAdmin(false);
-      if (NAV_ITEMS.find((n) => n.id === tab)?.adminOnly) {
-        setTab('overview');
-      }
-      return;
-    }
-    void openAdminAuthModal();
   };
 
   const handleSubmitAdminAuth = async () => {
@@ -398,18 +427,16 @@ export default function App() {
     setPwdLoading(true);
     setPwdError('');
     try {
-      const res = await unlockAdminApi(pwdInput);
+      const res = await handleUnlockAdminDirect(pwdInput);
       if (!res.ok) {
         setPwdError(res.error || 'Invalid password');
         return;
       }
-      setAdminPwdConfigured(true);
-      setIsAdmin(true);
       setAuthModalOpen(false);
-      if (pendingAdminTab) {
-        setTab(pendingAdminTab);
-        setPendingAdminTab(null);
-      }
+      setEmbeddedTarget(null);
+      setAdminSection(pendingAdminSection ?? 'dashboard');
+      setTab('admin');
+      setPendingAdminSection(null);
     } finally {
       setPwdLoading(false);
     }
@@ -676,6 +703,11 @@ export default function App() {
   const selectTab = (next: NavTab) => {
     setEmbeddedTarget(null);
     if (next === 'media') setMediaMounted(true);
+    if (ADMIN_SUBTAB_IDS.has(next)) {
+      setAdminSection(next as AdminSection);
+      setTab('admin');
+      return;
+    }
     setTab(next);
   };
 
@@ -720,8 +752,8 @@ export default function App() {
     // If switching to a profile without admin rights while admin mode is active, lock admin mode cleanly
     const targetProf = familyProfiles.find((p) => p.id === profileId);
     if (targetProf && !targetProf.permissions.canAccessAdmin && isAdmin) {
-      setIsAdmin(false);
-      if (NAV_ITEMS.find((n) => n.id === tab)?.adminOnly) {
+      setAdminUnlockedState(false);
+      if (tab === 'admin') {
         setTab('overview');
       }
     }
@@ -823,14 +855,18 @@ export default function App() {
         : [];
   const mediaBackgroundMode = settings?.dashboardPrefs?.mediaBackgroundMode ?? 'mini_player';
 
-  const activeNav = NAV_ITEMS.find((n) => n.id === tab);
-  const activeTitle = activeNav ? t(activeNav.labelKey) : t('nav.hub');
+  const activeNav = PRIMARY_NAV_ITEMS.find((n) => n.id === tab);
+  const activeTitle =
+    tab === 'admin'
+      ? lang === 'de'
+        ? 'Admin-Zentrale'
+        : 'Admin Center'
+      : activeNav
+        ? t(activeNav.labelKey)
+        : t('nav.hub');
   const isMediaViewVisible = !kioskMode && !embeddedTarget && tab === 'media';
   const showMiniPlayer =
     mediaBackgroundMode === 'mini_player' && mediaPlayback.sessionActive && !isMediaViewVisible;
-
-  const primaryTabs = visibleNavItems.filter((n) => !n.adminOnly);
-  const adminTabs = visibleNavItems.filter((n) => n.adminOnly);
 
   const getTabBadge = (id: NavTab): number | undefined => {
     if (id === 'smarthome') return snapshot?.stats.smartHomeCount;
@@ -916,9 +952,9 @@ export default function App() {
     }`;
   };
 
-  const renderTabItems = (orientation: 'horizontal' | 'vertical') => (
+  const renderPrimaryTabItems = (orientation: 'horizontal' | 'vertical') => (
     <>
-      {primaryTabs.map((item) => {
+      {PRIMARY_NAV_ITEMS.map((item) => {
         const Icon = item.icon;
         const active = tab === item.id;
         const badge = getTabBadge(item.id);
@@ -947,45 +983,37 @@ export default function App() {
           </button>
         );
       })}
-
-      {adminTabs.length > 0 && (
-        <>
-          <div
-            className={
-              orientation === 'vertical'
-                ? 'my-2 border-t border-slate-800/80'
-                : 'mx-1.5 h-5 w-px shrink-0 bg-slate-800'
-            }
-          />
-          {adminTabs.map((item) => {
-            const Icon = item.icon;
-            const active = tab === item.id;
-            const badge = getTabBadge(item.id);
-            return (
-              <button
-                key={item.id}
-                role="tab"
-                aria-selected={active}
-                type="button"
-                onClick={() => selectTab(item.id)}
-                className={tabButtonClasses(active, true, orientation)}
-              >
-                <span className="flex items-center gap-2">
-                  <Icon className={tabStyle === 'compact' ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
-                  <span>{t(item.labelKey)}</span>
-                </span>
-                {badge !== undefined && (
-                  <span className="rounded-md bg-slate-900/80 px-1.5 py-0.5 font-mono text-[10px] text-amber-300 tabular-nums">
-                    {badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </>
-      )}
     </>
   );
+
+  const renderAdminTabButton = (orientation: 'horizontal' | 'vertical') => {
+    const active = tab === 'admin';
+    return (
+      <button
+        role="tab"
+        aria-selected={active}
+        type="button"
+        onClick={() => openAdminArea()}
+        className={tabButtonClasses(active, true, orientation)}
+      >
+        <span className="flex items-center gap-2">
+          {isAdmin ? (
+            <ShieldCheck className={tabStyle === 'compact' ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
+          ) : (
+            <Shield className={tabStyle === 'compact' ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
+          )}
+          <span>{t('nav.admin')}</span>
+        </span>
+        <span
+          className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+            isAdmin ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-900/80 text-amber-300/80'
+          }`}
+        >
+          {isAdmin ? '●' : <Lock className="h-2.5 w-2.5" />}
+        </span>
+      </button>
+    );
+  };
 
   return (
     <I18nContext.Provider value={i18nValue}>
@@ -1148,21 +1176,35 @@ export default function App() {
                 <span className="hidden sm:inline">{t('action.kiosk')}</span>
               </button>
 
-              {/* Password-Protected Admin Toggle */}
-              <button
-                type="button"
-                onClick={handleToggleAdmin}
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition ${
-                  isAdmin
-                    ? 'border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
-                    : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                }`}
-              >
-                {isAdmin ? <Lock className="h-3.5 w-3.5" /> : <Shield className="h-3.5 w-3.5 text-amber-400" />}
-                <span className="hidden md:inline">
-                  {isAdmin ? t('role.lockAdmin') : t('role.admin')}
-                </span>
-              </button>
+              {/* Always-visible Admin Area Button + Quick Lock */}
+              <div className="inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => openAdminArea()}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
+                    tab === 'admin' || isAdmin
+                      ? 'border-amber-500/50 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+                      : 'border-amber-500/30 bg-slate-900 text-amber-200 hover:border-amber-500/50 hover:bg-amber-500/10'
+                  }`}
+                >
+                  {isAdmin ? (
+                    <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                  ) : (
+                    <Shield className="h-3.5 w-3.5 text-amber-400" />
+                  )}
+                  <span>{t('role.admin')}</span>
+                </button>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={handleLockAdmin}
+                    title={t('role.lockAdmin')}
+                    className="inline-flex items-center justify-center rounded-xl border border-amber-500/40 bg-amber-500/15 p-1.5 text-amber-200 transition hover:bg-amber-500/25"
+                  >
+                    <Lock className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
 
               {isAdmin && (
                 <button
@@ -1180,17 +1222,26 @@ export default function App() {
             </div>
           </div>
 
-          {/* Row 2: Persistent Top Tab Bar (when navLayout === 'top', or mobile fallback for 'left') */}
+          {/* Row 2: Persistent Top Tab Bar (scrollable family tabs + pinned right Admin tab so it never overflows) */}
           <div className={`oh-tabbar border-t border-slate-800/70 ${navLayout === 'left' ? 'lg:hidden' : ''}`}>
-            <nav
-              role="tablist"
-              aria-label="OneHome Navigation"
-              className={`mx-auto flex max-w-[1680px] items-center overflow-x-auto px-4 sm:px-6 ${
-                tabStyle === 'classic' ? 'gap-0.5 pt-1' : tabStyle === 'compact' ? 'gap-1 py-1' : 'gap-1.5 py-1.5'
-              }`}
-            >
-              {renderTabItems('horizontal')}
-            </nav>
+            <div className="mx-auto flex max-w-[1680px] items-center justify-between gap-2 px-4 sm:px-6">
+              <nav
+                role="tablist"
+                aria-label="OneHome Navigation"
+                className={`flex min-w-0 flex-1 items-center overflow-x-auto ${
+                  tabStyle === 'classic' ? 'gap-0.5 pt-1' : tabStyle === 'compact' ? 'gap-1 py-1' : 'gap-1.5 py-1.5'
+                }`}
+              >
+                {renderPrimaryTabItems('horizontal')}
+              </nav>
+              <div
+                className={`flex shrink-0 items-center border-l border-slate-800/80 pl-2 ${
+                  tabStyle === 'classic' ? 'pt-1' : 'py-1'
+                }`}
+              >
+                {renderAdminTabButton('horizontal')}
+              </div>
+            </div>
           </div>
 
           {snapshot?.scan.running && (
@@ -1211,8 +1262,56 @@ export default function App() {
                 tabStyle === 'compact' ? 'w-52' : 'w-60'
               }`}
             >
-              <nav role="tablist" aria-label="OneHome Sidebar Navigation" className="sticky top-20 space-y-1">
-                {renderTabItems('vertical')}
+              <nav
+                role="tablist"
+                aria-label="OneHome Sidebar Navigation"
+                className="sticky top-20 max-h-[calc(100vh-5.5rem)] space-y-1 overflow-y-auto pr-1"
+              >
+                {renderPrimaryTabItems('vertical')}
+                <div className="my-2.5 border-t border-slate-800/80 pt-2">
+                  <div className="mb-1 px-2 text-[10px] font-semibold tracking-wider text-amber-400/80 uppercase">
+                    {t('nav.section.admin')}
+                  </div>
+                  {renderAdminTabButton('vertical')}
+                  {isAdmin && (
+                    <div className="mt-1 space-y-0.5 pl-2">
+                      {ADMIN_SUB_ITEMS.map((sub) => {
+                        const Icon = sub.icon;
+                        const active = tab === 'admin' && adminSection === sub.id;
+                        const badge =
+                          sub.id === 'devices'
+                            ? snapshot?.stats.totalDevices
+                            : sub.id === 'services'
+                              ? snapshot?.services.length
+                              : sub.id === 'automations'
+                                ? snapshot?.automations.filter((r) => r.enabled).length
+                                : undefined;
+                        return (
+                          <button
+                            key={sub.id}
+                            type="button"
+                            onClick={() => openAdminArea(sub.id)}
+                            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition ${
+                              active
+                                ? 'bg-amber-500/20 text-amber-200'
+                                : 'text-slate-400 hover:bg-slate-900/70 hover:text-amber-200'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2">
+                              <Icon className="h-3.5 w-3.5" />
+                              <span>{t(sub.labelKey)}</span>
+                            </span>
+                            {badge !== undefined && (
+                              <span className="rounded bg-slate-900/80 px-1.5 py-0.5 font-mono text-[10px] text-amber-300 tabular-nums">
+                                {badge}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               </nav>
             </aside>
           )}
@@ -1318,16 +1417,6 @@ export default function App() {
                     onActivateScene={handleActivateScene}
                   />
                 )}
-                {tab === 'devices' && isAdmin && (
-                  <NetworkDevicesView
-                    devices={snapshot.devices}
-                    hiddenCategories={settings?.dashboardPrefs?.hiddenDeviceCategories ?? []}
-                    onWakeOnLan={handleWakeOnLan}
-                    onToggleTrust={handleToggleTrust}
-                    onUpdateDevice={handleUpdateDevice}
-                    onToggleHiddenCategory={handleToggleHiddenDeviceCategory}
-                  />
-                )}
                 {tab === 'services' && (
                   <ServicesDashboardsView
                     services={snapshot.services}
@@ -1346,7 +1435,7 @@ export default function App() {
                     onToggleCalendarVisibility={(id) => void handleToggleCalendarVisibility(id)}
                     onSyncCalendars={handleSyncCalendars}
                     onOpenSettings={() => {
-                      if (isAdmin) selectTab('settings');
+                      if (isAdmin) openAdminArea('settings');
                       else void openAdminAuthModal('settings');
                     }}
                     onSaveCalendarSource={handleSaveCalendarSource}
@@ -1368,7 +1457,10 @@ export default function App() {
                     refreshing={transitRefreshing}
                     isAdmin={isAdmin}
                     onRefresh={handleRefreshTransit}
-                    onOpenSettings={() => selectTab('settings')}
+                    onOpenSettings={() => {
+                      if (isAdmin) openAdminArea('settings');
+                      else void openAdminAuthModal('settings');
+                    }}
                     onOpenInApp={(url, title) => setEmbeddedTarget({ url, title })}
                   />
                 )}
@@ -1406,20 +1498,32 @@ export default function App() {
                     onRequestSelectProfile={requestSelectProfile}
                   />
                 )}
-                {tab === 'automations' && isAdmin && (
-                  <AutomationsView
-                    rules={snapshot.automations}
-                    logs={snapshot.automationLogs}
-                    smartHome={snapshot.smartHome}
-                    devices={snapshot.devices}
+                {tab === 'admin' && (
+                  <AdminCenterView
+                    isAdmin={isAdmin}
+                    adminPwdConfigured={adminPwdConfigured}
+                    section={adminSection}
+                    onSelectSection={setAdminSection}
+                    onUnlock={handleUnlockAdminDirect}
+                    onLock={handleLockAdmin}
+                    activeProfile={activeProfile}
+                    adminProfiles={familyProfiles.filter((p) => p.permissions.canAccessAdmin)}
+                    onSwitchToProfile={requestSelectProfile}
+                    snapshot={snapshot}
+                    settings={settings}
+                    hiddenServiceIds={hiddenServiceIds}
+                    smartHomeRooms={smartHomeLightRooms}
+                    onScan={handleScan}
+                    onSyncCalendars={handleSyncCalendars}
+                    onWakeOnLan={handleWakeOnLan}
+                    onToggleTrust={handleToggleTrust}
+                    onUpdateDevice={handleUpdateDevice}
+                    onToggleHiddenDeviceCategory={handleToggleHiddenDeviceCategory}
+                    onToggleServiceVisibility={(id) => void handleToggleServiceVisibility(id)}
+                    onPinService={handlePinService}
+                    onOpenInApp={(url, title) => setEmbeddedTarget({ url, title })}
                     onSaveRules={handleSaveRules}
                     onRunRule={handleRunRule}
-                  />
-                )}
-                {tab === 'logs' && isAdmin && <AdminLogsView />}
-                {tab === 'settings' && isAdmin && (
-                  <SettingsView
-                    smartHomeRooms={smartHomeLightRooms}
                     onSaveSettings={handleSaveSettings}
                     onUpdateAppearance={handleUpdateAppearance}
                   />
@@ -1521,11 +1625,13 @@ export default function App() {
           snapshot={snapshot}
           onClose={() => setPaletteOpen(false)}
           onNavigate={(nextTab) => {
-            const target = NAV_ITEMS.find((n) => n.id === nextTab);
-            if (target?.adminOnly && !isAdmin) {
-              void openAdminAuthModal(nextTab);
+            if (kioskMode) setKioskMode(false);
+            if (nextTab === 'admin' || ADMIN_SUBTAB_IDS.has(nextTab)) {
+              const targetSection: AdminSection =
+                nextTab === 'admin' ? 'dashboard' : (nextTab as AdminSection);
+              if (isAdmin) openAdminArea(targetSection);
+              else void openAdminAuthModal(targetSection);
             } else {
-              if (kioskMode) setKioskMode(false);
               selectTab(nextTab);
             }
           }}
