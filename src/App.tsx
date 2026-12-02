@@ -1176,36 +1176,6 @@ export default function App() {
                 <span className="hidden sm:inline">{t('action.kiosk')}</span>
               </button>
 
-              {/* Always-visible Admin Area Button + Quick Lock */}
-              <div className="inline-flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => openAdminArea()}
-                  className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
-                    tab === 'admin' || isAdmin
-                      ? 'border-amber-500/50 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
-                      : 'border-amber-500/30 bg-slate-900 text-amber-200 hover:border-amber-500/50 hover:bg-amber-500/10'
-                  }`}
-                >
-                  {isAdmin ? (
-                    <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-                  ) : (
-                    <Shield className="h-3.5 w-3.5 text-amber-400" />
-                  )}
-                  <span>{t('role.admin')}</span>
-                </button>
-                {isAdmin && (
-                  <button
-                    type="button"
-                    onClick={handleLockAdmin}
-                    title={t('role.lockAdmin')}
-                    className="inline-flex items-center justify-center rounded-xl border border-amber-500/40 bg-amber-500/15 p-1.5 text-amber-200 transition hover:bg-amber-500/25"
-                  >
-                    <Lock className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </div>
-
               {isAdmin && (
                 <button
                   type="button"
