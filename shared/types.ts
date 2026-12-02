@@ -373,6 +373,9 @@ export interface FamilyProfilePersonalSettings {
   spotifyLabel?: string;
   youtubeUrl?: string;
   youtubeLabel?: string;
+  spotifyConnected?: boolean;
+  spotifyProvider?: 'spotify' | 'google' | 'apple' | 'facebook';
+  youtubeConnected?: boolean;
   homeTransitStop?: TransitStopConfig | null;
 }
 

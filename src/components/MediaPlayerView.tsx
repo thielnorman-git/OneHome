@@ -1,13 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
-  CheckCircle2,
   Disc3,
   Library,
   Link2,
   Loader2,
-  LogIn,
-  LogOut,
   Pause,
   Play,
   Plus,
@@ -17,7 +14,6 @@ import {
   Sparkles,
   Trash2,
   Tv,
-  UserCheck,
   Volume2,
   VolumeX,
   X,
@@ -194,26 +190,15 @@ function toYouTubeEmbedUrl(raw: string): string | null {
   }
 }
 
-const PROVIDER_LABELS: Record<string, string> = {
-  google: 'Google',
-  apple: 'Apple-ID',
-  facebook: 'Facebook',
-  spotify: 'Spotify',
-};
-
 export function MediaPlayerView({
   presets,
   activeProfile,
   externalPlayRequest,
-  spotify,
-  youtube,
-  mediaAccounts,
   backgroundMode = 'mini_player',
   isViewVisible = true,
   controllerRef,
   onPlaybackStateChange,
   onSavePresets,
-  onUpdateMediaAccounts,
 }: MediaPlayerViewProps) {
   const { t, lang } = useI18n();
   const [activeTab, setActiveTab] = useState<'radio' | 'spotify' | 'youtube'>('spotify');
@@ -260,23 +245,12 @@ export function MediaPlayerView({
   const [youtubeLib, setYoutubeLib] = useState<MediaLibraryResponse | null>(null);
   const [loadingLib, setLoadingLib] = useState(false);
 
-  // User-friendly Consumer Login Dialog (Google / Apple-ID / Facebook / E-Mail — NO Client IDs/Secrets!)
-  const [loginModal, setLoginModal] = useState<'spotify' | 'youtube' | null>(null);
-  const [loginFeedback, setLoginFeedback] = useState<string | null>(null);
-
   // Quick Direct URL Play & Preset form
   const [quickUrl, setQuickUrl] = useState('');
   const [resolvingUrl, setResolvingUrl] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [newUrl, setNewUrl] = useState('');
   const [newSubtitle, setNewSubtitle] = useState('');
-
-  const spotifySignedIn = Boolean(
-    mediaAccounts?.spotifyConnected || spotify?.accessToken || spotify?.refreshToken
-  );
-  const youtubeSignedIn = Boolean(
-    mediaAccounts?.youtubeConnected || youtube?.accessToken || youtube?.refreshToken
-  );
 
   const loadLibraries = useCallback(async () => {
     setLoadingLib(true);
@@ -304,43 +278,6 @@ export function MediaPlayerView({
     if (activeTab === 'youtube') return STARTER_PRESETS.youtube[0];
     return null;
   }, [activePreset, activeTab, savedForTab]);
-
-  const handleConsumerSignIn = (
-    service: 'spotify' | 'youtube',
-    provider: 'google' | 'apple' | 'facebook' | 'spotify'
-  ) => {
-    const loginUrl =
-      service === 'spotify'
-        ? 'https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F'
-        : 'https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F';
-
-    // Open official consumer sign-in popup (Google / Apple-ID / Facebook / Email) so browser session cookies authenticate the in-app player
-    window.open(loginUrl, `onehome-${service}-signin`, 'width=520,height=680');
-
-    if (service === 'spotify') {
-      void onUpdateMediaAccounts?.({
-        ...mediaAccounts,
-        spotifyConnected: true,
-        spotifyProvider: provider,
-      });
-      setLoginFeedback(
-        lang === 'de'
-          ? `Anmeldefenster für Spotify (${PROVIDER_LABELS[provider]}) geöffnet. Nach dem Login spielt der Player direkt hier im Fenster mit deinem Konto.`
-          : `Opened Spotify sign-in (${PROVIDER_LABELS[provider]}). Once signed in, the embedded player uses your account automatically.`
-      );
-    } else {
-      void onUpdateMediaAccounts?.({
-        ...mediaAccounts,
-        youtubeConnected: true,
-      });
-      setLoginFeedback(
-        lang === 'de'
-          ? 'Anmeldefenster für YouTube (Google-Konto) geöffnet. Nach dem Login läuft die Wiedergabe direkt hier im Fenster mit deinem Konto.'
-          : 'Opened YouTube (Google) sign-in. Once signed in, playback runs directly inside this window with your account.'
-      );
-    }
-    setLoginModal(null);
-  };
 
   const sendYouTubeCmd = useCallback((func: string, args: unknown[] = []) => {
     try {
@@ -642,117 +579,6 @@ export function MediaPlayerView({
 
   return (
     <div className="space-y-5">
-      {/* Connected Accounts Bar — Simple Consumer Sign-In (Google, Apple-ID, Facebook) */}
-      <div className="np-card space-y-2.5 rounded-3xl p-4">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div>
-            <div className="flex items-center gap-2 text-xs font-semibold text-white">
-              <UserCheck className="h-4 w-4 text-cyan-400" />
-              <span>{t('media.accounts')}</span>
-            </div>
-            <p className="mt-0.5 text-[11px] text-slate-400">
-              {lang === 'de'
-                ? 'Einfache Anmeldung mit Google, Apple-ID, Facebook oder E-Mail — ohne Entwicklerdaten.'
-                : 'Simple sign-in with Google, Apple ID, Facebook, or email — no developer keys needed.'}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Spotify Account */}
-            <div className="flex items-center gap-1.5 rounded-2xl border border-slate-800 bg-slate-950/80 px-2.5 py-1.5">
-              <Disc3 className={`h-4 w-4 ${spotifySignedIn ? 'text-emerald-400' : 'text-slate-400'}`} />
-              <span className="text-xs font-medium text-slate-200">
-                Spotify
-                {spotify?.displayName
-                  ? ` (${spotify.displayName})`
-                  : mediaAccounts?.spotifyProvider
-                    ? ` · ${PROVIDER_LABELS[mediaAccounts.spotifyProvider]}`
-                    : ''}
-              </span>
-              {spotifySignedIn ? (
-                <>
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-                    <CheckCircle2 className="h-3 w-3" /> {t('media.connected')}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setLoginModal('spotify')}
-                    className="rounded-lg px-2 py-0.5 text-[10px] text-slate-400 hover:bg-slate-800 hover:text-white"
-                  >
-                    {lang === 'de' ? 'Wechseln' : 'Switch'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void onUpdateMediaAccounts?.({ ...mediaAccounts, spotifyConnected: false })}
-                    className="rounded-lg p-1 text-slate-500 hover:text-rose-400"
-                    title={t('media.disconnect')}
-                  >
-                    <LogOut className="h-3 w-3" />
-                  </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setLoginModal('spotify')}
-                  className="inline-flex items-center gap-1 rounded-xl bg-emerald-500 px-3 py-1 text-[11px] font-semibold text-slate-950 hover:bg-emerald-400"
-                >
-                  <LogIn className="h-3 w-3" />
-                  <span>{lang === 'de' ? 'Anmelden' : 'Sign In'}</span>
-                </button>
-              )}
-            </div>
-
-            {/* YouTube Account */}
-            <div className="flex items-center gap-1.5 rounded-2xl border border-slate-800 bg-slate-950/80 px-2.5 py-1.5">
-              <Tv className={`h-4 w-4 ${youtubeSignedIn ? 'text-rose-400' : 'text-slate-400'}`} />
-              <span className="text-xs font-medium text-slate-200">
-                YouTube{youtube?.channelTitle ? ` (${youtube.channelTitle})` : ''}
-              </span>
-              {youtubeSignedIn ? (
-                <>
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-                    <CheckCircle2 className="h-3 w-3" /> {t('media.connected')}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setLoginModal('youtube')}
-                    className="rounded-lg px-2 py-0.5 text-[10px] text-slate-400 hover:bg-slate-800 hover:text-white"
-                  >
-                    {lang === 'de' ? 'Wechseln' : 'Switch'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void onUpdateMediaAccounts?.({ ...mediaAccounts, youtubeConnected: false })}
-                    className="rounded-lg p-1 text-slate-500 hover:text-rose-400"
-                    title={t('media.disconnect')}
-                  >
-                    <LogOut className="h-3 w-3" />
-                  </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setLoginModal('youtube')}
-                  className="inline-flex items-center gap-1 rounded-xl bg-rose-500 px-3 py-1 text-[11px] font-semibold text-white hover:bg-rose-400"
-                >
-                  <LogIn className="h-3 w-3" />
-                  <span>{lang === 'de' ? 'Mit Google anmelden' : 'Sign in with Google'}</span>
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {loginFeedback && (
-          <div className="flex items-center justify-between gap-2 rounded-2xl border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-xs text-cyan-200">
-            <span>{loginFeedback}</span>
-            <button type="button" onClick={() => setLoginFeedback(null)} className="text-cyan-300 hover:text-white">
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        )}
-      </div>
-
       {/* Unified Live Search + Quick Direct URL Bar */}
       <div className="np-card space-y-3 rounded-3xl p-4">
         <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-12">
@@ -1439,97 +1265,6 @@ export function MediaPlayerView({
           )}
         </div>
       </div>
-
-      {/* Consumer Authentication Provider Modal (Google, Apple-ID, Facebook — ZERO Client ID/Secret!) */}
-      {loginModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-          onClick={() => setLoginModal(null)}
-        >
-          <div
-            className="w-full max-w-sm rounded-3xl border border-slate-700 bg-slate-900 p-6 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="mb-2 flex items-center justify-between">
-              <h3 className="text-base font-bold text-white">
-                {loginModal === 'spotify'
-                  ? lang === 'de'
-                    ? 'Bei Spotify anmelden'
-                    : 'Sign in to Spotify'
-                  : lang === 'de'
-                    ? 'Bei YouTube anmelden'
-                    : 'Sign in to YouTube'}
-              </h3>
-              <button type="button" onClick={() => setLoginModal(null)} className="text-slate-400 hover:text-white">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <p className="mb-4 text-xs text-slate-400">
-              {lang === 'de'
-                ? 'Wähle deinen gewohnten Anmeldedienst. Es werden keine API-Keys oder Entwicklerdaten benötigt.'
-                : 'Choose your preferred sign-in provider. No API keys or developer credentials required.'}
-            </p>
-
-            {loginModal === 'spotify' ? (
-              <div className="space-y-2.5">
-                <button
-                  type="button"
-                  onClick={() => handleConsumerSignIn('spotify', 'google')}
-                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-white py-2.5 text-xs font-bold text-slate-900 transition hover:bg-slate-100"
-                >
-                  <span>G</span>
-                  <span>{lang === 'de' ? 'Weiter mit Google' : 'Continue with Google'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleConsumerSignIn('spotify', 'apple')}
-                  className="flex w-full items-center justify-center gap-2 rounded-2xl border border-slate-700 bg-black py-2.5 text-xs font-bold text-white transition hover:bg-slate-950"
-                >
-                  <span></span>
-                  <span>{lang === 'de' ? 'Weiter mit Apple-ID' : 'Continue with Apple ID'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleConsumerSignIn('spotify', 'facebook')}
-                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#1877F2] py-2.5 text-xs font-bold text-white transition hover:brightness-110"
-                >
-                  <span>f</span>
-                  <span>{lang === 'de' ? 'Weiter mit Facebook' : 'Continue with Facebook'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleConsumerSignIn('spotify', 'spotify')}
-                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-500 py-2.5 text-xs font-bold text-slate-950 transition hover:bg-emerald-400"
-                >
-                  <Disc3 className="h-4 w-4" />
-                  <span>{lang === 'de' ? 'Mit Spotify-Konto (E-Mail)' : 'Continue with Spotify Email'}</span>
-                </button>
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                <button
-                  type="button"
-                  onClick={() => handleConsumerSignIn('youtube', 'google')}
-                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-white py-2.5 text-xs font-bold text-slate-900 transition hover:bg-slate-100"
-                >
-                  <span>G</span>
-                  <span>{lang === 'de' ? 'Mit Google-Konto bei YouTube anmelden' : 'Sign in to YouTube with Google'}</span>
-                </button>
-              </div>
-            )}
-
-            <div className="mt-4 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setLoginModal(null)}
-                className="rounded-xl border border-slate-700 px-3.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
-              >
-                {t('action.cancel')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

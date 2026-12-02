@@ -104,6 +104,15 @@ export function normalizeProfile(raw: Partial<FamilyProfile> & { role?: unknown 
           spotifyLabel: typeof raw.personalSettings.spotifyLabel === 'string' ? raw.personalSettings.spotifyLabel.trim() : '',
           youtubeUrl: typeof raw.personalSettings.youtubeUrl === 'string' ? raw.personalSettings.youtubeUrl.trim() : '',
           youtubeLabel: typeof raw.personalSettings.youtubeLabel === 'string' ? raw.personalSettings.youtubeLabel.trim() : '',
+          spotifyConnected: Boolean(raw.personalSettings.spotifyConnected),
+          spotifyProvider:
+            raw.personalSettings.spotifyProvider === 'google' ||
+            raw.personalSettings.spotifyProvider === 'apple' ||
+            raw.personalSettings.spotifyProvider === 'facebook' ||
+            raw.personalSettings.spotifyProvider === 'spotify'
+              ? raw.personalSettings.spotifyProvider
+              : undefined,
+          youtubeConnected: Boolean(raw.personalSettings.youtubeConnected),
           homeTransitStop:
             raw.personalSettings.homeTransitStop &&
             raw.personalSettings.homeTransitStop.id &&
