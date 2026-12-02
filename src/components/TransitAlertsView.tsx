@@ -1,10 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Clock,
   ExternalLink,
   Filter,
   Info,
+  MapPin,
   RefreshCw,
   Search,
   Settings2,
@@ -12,12 +13,15 @@ import {
   Wrench,
 } from 'lucide-react';
 import type {
+  FamilyProfile,
   SocialPlatform,
   TransitAlert,
+  TransitDeparture,
   TransitFeedSnapshot,
   TransitMode,
   TransitSeverity,
 } from '@shared/types';
+import { fetchStopDeparturesApi } from '../api';
 import { useI18n } from '../i18n';
 
 export function lineBadgeStyle(line: string): string {
@@ -94,6 +98,7 @@ export function formatRelativeTime(iso: string, lang: 'de' | 'en', locale: strin
 
 interface TransitAlertsViewProps {
   feed: TransitFeedSnapshot | null;
+  activeProfile?: FamilyProfile | null;
   refreshing?: boolean;
   isAdmin?: boolean;
   onRefresh: () => Promise<void>;
@@ -113,6 +118,7 @@ const MODE_OPTIONS: Array<{ id: 'all' | TransitMode; de: string; en: string }> =
 
 export function TransitAlertsView({
   feed,
+  activeProfile,
   refreshing = false,
   isAdmin = false,
   onRefresh,
@@ -126,6 +132,23 @@ export function TransitAlertsView({
   const [lineFilter, setLineFilter] = useState<string>('all');
   const [stopFilter, setStopFilter] = useState<string>('all');
   const [query, setQuery] = useState('');
+  const [personalDeps, setPersonalDeps] = useState<TransitDeparture[]>([]);
+
+  const personalStop = activeProfile?.personalSettings?.homeTransitStop ?? null;
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!personalStop) {
+      setPersonalDeps([]);
+      return;
+    }
+    void fetchStopDeparturesApi(personalStop.id, personalStop.name).then((deps) => {
+      if (!cancelled) setPersonalDeps(deps ?? []);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [personalStop?.id, feed?.updatedAt]);
 
   const alerts = feed?.alerts ?? [];
   const departures = feed?.departures ?? [];
@@ -386,6 +409,81 @@ export function TransitAlertsView({
           </div>
         )}
       </div>
+
+      {/* Personal Start Stop Board (from Active Family Profile) */}
+      {personalStop && (
+        <section className="np-card space-y-3 rounded-3xl border border-cyan-500/35 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-bold text-cyan-300 uppercase">
+                <MapPin className="h-3 w-3" />
+                {activeProfile?.displayName || activeProfile?.name}
+              </span>
+              <h3 className="text-sm font-bold text-white">
+                {lang === 'de'
+                  ? `Start-Haltestelle: ${personalStop.name}`
+                  : `Start Stop: ${personalStop.name}`}
+              </h3>
+            </div>
+          </div>
+          {personalDeps.length === 0 ? (
+            <p className="text-xs text-slate-400">
+              {lang === 'de' ? 'Lade Live-Abfahrten für deine Start-Haltestelle…' : 'Loading departures for your start stop…'}
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+              {personalDeps.slice(0, 8).map((dep) => (
+                <div
+                  key={`p-${dep.id}`}
+                  className={`flex items-center justify-between gap-3 rounded-2xl border px-3.5 py-2 text-xs ${
+                    dep.cancelled
+                      ? 'border-rose-500/40 bg-rose-500/10'
+                      : dep.delayMinutes > 2
+                        ? 'border-amber-500/35 bg-amber-500/5'
+                        : 'border-slate-800/80 bg-slate-950/60'
+                  }`}
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span
+                      className={`shrink-0 rounded-lg border px-2 py-0.5 font-mono text-[11px] font-bold ${lineBadgeStyle(
+                        dep.line
+                      )}`}
+                    >
+                      {dep.line}
+                    </span>
+                    <div className="min-w-0">
+                      <div className={`truncate font-semibold text-white ${dep.cancelled ? 'line-through opacity-70' : ''}`}>
+                        {dep.direction}
+                      </div>
+                      {dep.platform && (
+                        <div className="text-[10px] text-slate-400">
+                          {lang === 'de' ? 'Steig / Gleis' : 'Platform'} {dep.platform}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <div className="shrink-0 text-right font-mono tabular-nums">
+                    {dep.cancelled ? (
+                      <span className="font-bold text-rose-400">
+                        {lang === 'de' ? 'Ausfall' : 'Cancelled'}
+                      </span>
+                    ) : (
+                      <>
+                        <div className="font-bold text-cyan-300">
+                          {formatDepartureCountdown(dep.when, lang, locale)}
+                        </div>
+                        {dep.delayMinutes > 0 && (
+                          <div className="text-[10px] text-amber-300">+{dep.delayMinutes} min</div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Live Departures Monitor (BVG / VBB API) */}
       {departures.length > 0 && (

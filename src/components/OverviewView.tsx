@@ -49,6 +49,7 @@ export type NavTab =
   | 'meals'
   | 'shopping'
   | 'family'
+  | 'profile'
   | 'admin'
   | 'automations'
   | 'logs'

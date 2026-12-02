@@ -98,6 +98,23 @@ export function normalizeProfile(raw: Partial<FamilyProfile> & { role?: unknown 
     assignedTimetableIds: Array.isArray(raw.assignedTimetableIds) ? raw.assignedTimetableIds.map(String) : [],
     assignedTodoListIds: Array.isArray(raw.assignedTodoListIds) ? raw.assignedTodoListIds.map(String) : [],
     mealWishes: Array.isArray(raw.mealWishes) ? raw.mealWishes.map(String).filter(Boolean) : [],
+    personalSettings: raw.personalSettings
+      ? {
+          spotifyUrl: typeof raw.personalSettings.spotifyUrl === 'string' ? raw.personalSettings.spotifyUrl.trim() : '',
+          spotifyLabel: typeof raw.personalSettings.spotifyLabel === 'string' ? raw.personalSettings.spotifyLabel.trim() : '',
+          youtubeUrl: typeof raw.personalSettings.youtubeUrl === 'string' ? raw.personalSettings.youtubeUrl.trim() : '',
+          youtubeLabel: typeof raw.personalSettings.youtubeLabel === 'string' ? raw.personalSettings.youtubeLabel.trim() : '',
+          homeTransitStop:
+            raw.personalSettings.homeTransitStop &&
+            raw.personalSettings.homeTransitStop.id &&
+            raw.personalSettings.homeTransitStop.name
+              ? {
+                  id: String(raw.personalSettings.homeTransitStop.id),
+                  name: String(raw.personalSettings.homeTransitStop.name),
+                }
+              : null,
+        }
+      : undefined,
     createdAt: raw.createdAt || new Date().toISOString(),
     updatedAt: raw.updatedAt || new Date().toISOString(),
   };

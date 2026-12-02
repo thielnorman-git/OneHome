@@ -513,6 +513,27 @@ export async function searchTransitCatalogApi(
   return data.results ?? [];
 }
 
+export async function updateProfilePersonalSettingsApi(
+  id: string,
+  payload: {
+    personalSettings?: FamilyProfile['personalSettings'];
+    mealWishes?: string[];
+    assignedTodoListIds?: string[];
+  }
+): Promise<{ ok: boolean; profile?: FamilyProfile; profiles?: FamilyProfile[]; error?: string }> {
+  const res = await fetch(`/api/profiles/${encodeURIComponent(id)}/personal`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return (await res.json()) as {
+    ok: boolean;
+    profile?: FamilyProfile;
+    profiles?: FamilyProfile[];
+    error?: string;
+  };
+}
+
 export async function searchBvgStopsApi(
   q: string
 ): Promise<Array<{ id: string; name: string }>> {
@@ -520,6 +541,18 @@ export async function searchBvgStopsApi(
   if (!res.ok) return [];
   const data = (await res.json()) as { stops?: Array<{ id: string; name: string }> };
   return data.stops ?? [];
+}
+
+export async function fetchStopDeparturesApi(
+  stopId: string,
+  stopName: string
+): Promise<TransitFeedSnapshot['departures']> {
+  const res = await fetch(
+    `/api/transit/stop-departures?stopId=${encodeURIComponent(stopId)}&stopName=${encodeURIComponent(stopName)}`
+  );
+  if (!res.ok) return [];
+  const data = (await res.json()) as { departures?: TransitFeedSnapshot['departures'] };
+  return data.departures ?? [];
 }
 
 export async function testTransitFilterApi(

@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import type {
   DashboardPrefs,
+  FamilyProfile,
   MediaBackgroundMode,
   MediaLibraryResponse,
   MediaPreset,
@@ -57,6 +58,8 @@ export interface MediaControllerHandle {
 
 interface MediaPlayerViewProps {
   presets: MediaPreset[];
+  activeProfile?: FamilyProfile | null;
+  externalPlayRequest?: { kind: 'spotify' | 'youtube'; title: string; url: string; nonce: number } | null;
   spotify?: SpotifySettings;
   youtube?: YouTubeSettings;
   mediaAccounts?: DashboardPrefs['mediaAccounts'];
@@ -200,6 +203,8 @@ const PROVIDER_LABELS: Record<string, string> = {
 
 export function MediaPlayerView({
   presets,
+  activeProfile,
+  externalPlayRequest,
   spotify,
   youtube,
   mediaAccounts,
@@ -227,6 +232,20 @@ export function MediaPlayerView({
   const audioRef = useRef<HTMLAudioElement>(null);
   const youtubeIframeRef = useRef<HTMLIFrameElement>(null);
   const spotifyIframeRef = useRef<HTMLIFrameElement>(null);
+
+  const personalSpotifyUrl = activeProfile?.personalSettings?.spotifyUrl?.trim();
+  const personalYoutubeUrl = activeProfile?.personalSettings?.youtubeUrl?.trim();
+
+  useEffect(() => {
+    if (!externalPlayRequest) return;
+    playPreset({
+      id: `profile-${externalPlayRequest.kind}-${externalPlayRequest.nonce}`,
+      kind: externalPlayRequest.kind,
+      title: externalPlayRequest.title,
+      subtitle: activeProfile ? `${activeProfile.displayName || activeProfile.name}` : undefined,
+      url: externalPlayRequest.url,
+    });
+  }, [externalPlayRequest?.nonce]);
 
   // Unified Search state
   const [searchQuery, setSearchQuery] = useState('');
@@ -897,6 +916,58 @@ export function MediaPlayerView({
           </div>
         )}
       </div>
+
+      {/* Personal Profile Quick Favorites (Spotify & YouTube) */}
+      {(personalSpotifyUrl || personalYoutubeUrl) && activeProfile && (
+        <div className="np-card flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-cyan-500/30 px-4 py-2.5">
+          <div className="flex items-center gap-2 text-xs font-semibold text-white">
+            <Sparkles className="h-3.5 w-3.5 text-cyan-400" />
+            <span>
+              {lang === 'de'
+                ? `Favoriten von ${activeProfile.displayName || activeProfile.name}`
+                : `${activeProfile.displayName || activeProfile.name}'s Favorites`}
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {personalSpotifyUrl && (
+              <button
+                type="button"
+                onClick={() =>
+                  playPreset({
+                    id: `profile-sp-${activeProfile.id}`,
+                    kind: 'spotify',
+                    title: activeProfile.personalSettings?.spotifyLabel || 'Mein Spotify',
+                    subtitle: activeProfile.displayName || activeProfile.name,
+                    url: personalSpotifyUrl,
+                  })
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25"
+              >
+                <Disc3 className="h-3.5 w-3.5" />
+                <span>{activeProfile.personalSettings?.spotifyLabel || 'Spotify'}</span>
+              </button>
+            )}
+            {personalYoutubeUrl && (
+              <button
+                type="button"
+                onClick={() =>
+                  playPreset({
+                    id: `profile-yt-${activeProfile.id}`,
+                    kind: 'youtube',
+                    title: activeProfile.personalSettings?.youtubeLabel || 'Mein YouTube',
+                    subtitle: activeProfile.displayName || activeProfile.name,
+                    url: personalYoutubeUrl,
+                  })
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-200 hover:bg-rose-500/25"
+              >
+                <Tv className="h-3.5 w-3.5" />
+                <span>{activeProfile.personalSettings?.youtubeLabel || 'YouTube'}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Source Tabs */}
       <div className="np-card flex flex-wrap items-center justify-between gap-3 rounded-3xl p-3">

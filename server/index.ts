@@ -44,6 +44,7 @@ import {
 } from './youtube.js';
 import {
   evaluateTransitPost,
+  fetchStopDepartures,
   loadTransitCache,
   searchBvgStops,
   searchTransitCatalog,
@@ -1047,6 +1048,7 @@ app.post('/api/profiles', async (req, res) => {
     assignedTimetableIds: payload.assignedTimetableIds ?? [],
     assignedTodoListIds: payload.assignedTodoListIds ?? [],
     mealWishes: payload.mealWishes ?? [],
+    personalSettings: payload.personalSettings,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   });
@@ -1119,6 +1121,8 @@ app.put('/api/profiles/:id', async (req, res) => {
     assignedTimetableIds: payload.assignedTimetableIds ?? target.assignedTimetableIds,
     assignedTodoListIds: payload.assignedTodoListIds ?? target.assignedTodoListIds,
     mealWishes: payload.mealWishes ?? target.mealWishes,
+    personalSettings:
+      payload.personalSettings !== undefined ? payload.personalSettings : target.personalSettings,
     createdAt: target.createdAt,
     updatedAt: new Date().toISOString(),
   });
@@ -1128,6 +1132,50 @@ app.put('/api/profiles/:id', async (req, res) => {
     familyProfiles: existing.map((p) => (p.id === id ? updated : p)),
   });
   logEvent('info', 'profiles', `Updated family profile "${updated.displayName}" (${updated.role})`);
+  res.json({
+    ok: true,
+    profile: sanitizeProfileForClient(updated),
+    profiles: (currentHubData.familyProfiles ?? []).map(sanitizeProfileForClient),
+  });
+});
+
+// Self-service personal settings update (Spotify, YouTube, start transit stop, meal wishes, to-do lists)
+app.patch('/api/profiles/:id/personal', async (req, res) => {
+  const { id } = req.params;
+  const body = (req.body ?? {}) as {
+    personalSettings?: FamilyProfile['personalSettings'];
+    mealWishes?: string[];
+    assignedTodoListIds?: string[];
+  };
+  const existing = currentHubData.familyProfiles ?? [];
+  const target = existing.find((p) => p.id === id);
+  if (!target) {
+    res.status(404).json({ ok: false, error: 'Profile not found.' });
+    return;
+  }
+
+  const updated = normalizeProfile({
+    ...target,
+    mealWishes: Array.isArray(body.mealWishes) ? body.mealWishes : target.mealWishes,
+    assignedTodoListIds: Array.isArray(body.assignedTodoListIds)
+      ? body.assignedTodoListIds
+      : target.assignedTodoListIds,
+    personalSettings:
+      body.personalSettings !== undefined
+        ? {
+            ...(target.personalSettings ?? {}),
+            ...body.personalSettings,
+          }
+        : target.personalSettings,
+    createdAt: target.createdAt,
+    updatedAt: new Date().toISOString(),
+  });
+
+  currentHubData = await saveHubData({
+    ...currentHubData,
+    familyProfiles: existing.map((p) => (p.id === id ? updated : p)),
+  });
+  logEvent('info', 'profiles', `Updated personal settings for "${updated.displayName}"`);
   res.json({
     ok: true,
     profile: sanitizeProfileForClient(updated),
@@ -1719,6 +1767,21 @@ app.get('/api/transit/stops', async (req, res) => {
   const q = typeof req.query.q === 'string' ? req.query.q : '';
   const stops = await searchBvgStops(q, currentSettings.transitSocial?.bvgApi?.baseUrl);
   res.json({ ok: true, stops });
+});
+
+app.get('/api/transit/stop-departures', async (req, res) => {
+  const stopId = typeof req.query.stopId === 'string' ? req.query.stopId.trim() : '';
+  const stopName = typeof req.query.stopName === 'string' ? req.query.stopName.trim() : stopId;
+  if (!stopId) {
+    res.json({ ok: true, departures: [] });
+    return;
+  }
+  const departures = await fetchStopDepartures(
+    { id: stopId, name: stopName },
+    currentSettings.transitSocial?.bvgApi?.baseUrl,
+    currentSettings.transitSocial?.bvgApi?.durationMinutes ?? 60
+  );
+  res.json({ ok: true, departures });
 });
 
 app.post('/api/transit/refresh', async (_req, res) => {

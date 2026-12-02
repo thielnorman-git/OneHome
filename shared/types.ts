@@ -368,6 +368,14 @@ export interface FamilyPermissions {
   canEditTodos: boolean;
 }
 
+export interface FamilyProfilePersonalSettings {
+  spotifyUrl?: string;
+  spotifyLabel?: string;
+  youtubeUrl?: string;
+  youtubeLabel?: string;
+  homeTransitStop?: TransitStopConfig | null;
+}
+
 export interface FamilyProfile {
   id: string;
   name: string;
@@ -385,6 +393,7 @@ export interface FamilyProfile {
   assignedTimetableIds: string[];
   assignedTodoListIds: string[];
   mealWishes: string[];
+  personalSettings?: FamilyProfilePersonalSettings;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -403,6 +412,7 @@ export interface FamilyProfilePayload {
   assignedTimetableIds: string[];
   assignedTodoListIds: string[];
   mealWishes: string[];
+  personalSettings?: FamilyProfilePersonalSettings;
 }
 
 export interface MealRecipe {

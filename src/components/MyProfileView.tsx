@@ -1,0 +1,843 @@
+import { useEffect, useState } from 'react';
+import {
+  Check,
+  CheckSquare,
+  Heart,
+  MapPin,
+  Music,
+  Play,
+  Plus,
+  RefreshCw,
+  Save,
+  Search,
+  TrainFront,
+  User,
+  UtensilsCrossed,
+  X,
+  Youtube,
+} from 'lucide-react';
+import type {
+  CalendarSource,
+  FamilyProfile,
+  TodoList,
+  TransitDeparture,
+  TransitStopConfig,
+} from '@shared/types';
+import {
+  fetchStopDeparturesApi,
+  searchBvgStopsApi,
+  updateProfilePersonalSettingsApi,
+} from '../api';
+import { useI18n } from '../i18n';
+import { getRoleLabel, ProfileAvatar } from './ProfileSwitcher';
+import { lineBadgeStyle } from './TransitAlertsView';
+
+interface MyProfileViewProps {
+  profiles: FamilyProfile[];
+  activeProfile: FamilyProfile | null;
+  todoLists: TodoList[];
+  calendarSources: CalendarSource[];
+  onProfilesChanged: (profiles: FamilyProfile[]) => void;
+  onSaveTodoLists: (todoLists: TodoList[]) => Promise<void>;
+  onRequestSelectProfile: (profileId: string) => void;
+  onPlayPersonalMedia: (item: { kind: 'spotify' | 'youtube'; title: string; url: string }) => void;
+  onOpenTransit: () => void;
+  onOpenTodos: () => void;
+  onOpenMeals: () => void;
+}
+
+const MEAL_SUGGESTIONS_DE = ['Spaghetti Bolognese', 'Pfannkuchen', 'Selbstgemachte Pizza', 'Lasagne', 'Ramen', 'Kartoffelbrei', 'Tacos', 'Currywurst'];
+const MEAL_SUGGESTIONS_EN = ['Spaghetti Bolognese', 'Pancakes', 'Homemade Pizza', 'Lasagna', 'Ramen', 'Tacos', 'Mac & Cheese', 'Burgers'];
+
+export function MyProfileView({
+  profiles,
+  activeProfile,
+  todoLists,
+  calendarSources,
+  onProfilesChanged,
+  onSaveTodoLists,
+  onRequestSelectProfile,
+  onPlayPersonalMedia,
+  onOpenTransit,
+  onOpenTodos,
+  onOpenMeals,
+}: MyProfileViewProps) {
+  const { lang, locale } = useI18n();
+
+  const [spotifyLabel, setSpotifyLabel] = useState('');
+  const [spotifyUrl, setSpotifyUrl] = useState('');
+  const [youtubeLabel, setYoutubeLabel] = useState('');
+  const [youtubeUrl, setYoutubeUrl] = useState('');
+  const [homeStop, setHomeStop] = useState<TransitStopConfig | null>(null);
+  const [mealWishes, setMealWishes] = useState<string[]>([]);
+  const [mealInput, setMealInput] = useState('');
+  const [assignedTodoIds, setAssignedTodoIds] = useState<string[]>([]);
+  const [newTodoListName, setNewTodoListName] = useState('');
+
+  const [stopQuery, setStopQuery] = useState('');
+  const [stopResults, setStopResults] = useState<TransitStopConfig[]>([]);
+  const [searchingStops, setSearchingStops] = useState(false);
+  const [stopDepartures, setStopDepartures] = useState<TransitDeparture[]>([]);
+  const [loadingDeps, setLoadingDeps] = useState(false);
+
+  const [saving, setSaving] = useState(false);
+  const [savedBanner, setSavedBanner] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Hydrate form whenever activeProfile changes
+  useEffect(() => {
+    if (!activeProfile) return;
+    setSpotifyLabel(activeProfile.personalSettings?.spotifyLabel ?? '');
+    setSpotifyUrl(activeProfile.personalSettings?.spotifyUrl ?? '');
+    setYoutubeLabel(activeProfile.personalSettings?.youtubeLabel ?? '');
+    setYoutubeUrl(activeProfile.personalSettings?.youtubeUrl ?? '');
+    setHomeStop(activeProfile.personalSettings?.homeTransitStop ?? null);
+    setMealWishes(activeProfile.mealWishes ?? []);
+    setAssignedTodoIds(activeProfile.assignedTodoListIds ?? []);
+    setSavedBanner(false);
+    setErrorMsg(null);
+  }, [activeProfile?.id, activeProfile?.updatedAt]);
+
+  // Load live departures for personal start stop
+  const loadHomeStopDepartures = async (stop: TransitStopConfig | null) => {
+    if (!stop) {
+      setStopDepartures([]);
+      return;
+    }
+    setLoadingDeps(true);
+    try {
+      const deps = await fetchStopDeparturesApi(stop.id, stop.name);
+      setStopDepartures(deps ?? []);
+    } finally {
+      setLoadingDeps(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadHomeStopDepartures(homeStop);
+  }, [homeStop?.id]);
+
+  // If no single profile is selected ("Alle / Familie"), show clean profile picker
+  if (!activeProfile) {
+    return (
+      <div className="mx-auto max-w-3xl space-y-5 py-4">
+        <div className="np-card rounded-3xl p-6 sm:p-8">
+          <div className="flex items-center gap-3">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-cyan-500/15 text-cyan-400">
+              <User className="h-6 w-6" />
+            </div>
+            <div>
+              <h2 className="text-lg font-bold text-white">
+                {lang === 'de' ? 'Meine Profilseite' : 'My Profile Page'}
+              </h2>
+              <p className="text-xs text-slate-400">
+                {lang === 'de'
+                  ? 'Wähle dein Familienprofil aus, um persönliche Spotify-/YouTube-Favoriten, deine Start-Haltestelle, Lieblingsessen und To-Do-Listen einzustellen.'
+                  : 'Select your family profile to customize personal Spotify/YouTube favorites, your start transit stop, favorite meals, and to-do lists.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {profiles.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => onRequestSelectProfile(p.id)}
+                className="flex items-center gap-3 rounded-2xl border border-slate-800 bg-slate-950/70 p-4 text-left transition hover:border-cyan-500/50 hover:bg-slate-900"
+              >
+                <ProfileAvatar profile={p} size="md" />
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-bold text-white">{p.displayName || p.name}</div>
+                  <div className="text-[11px] text-slate-400">{getRoleLabel(p.role, lang)}</div>
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const persistPersonal = async (overrides?: {
+    spotifyLabel?: string;
+    spotifyUrl?: string;
+    youtubeLabel?: string;
+    youtubeUrl?: string;
+    homeStop?: TransitStopConfig | null;
+    mealWishes?: string[];
+    assignedTodoIds?: string[];
+  }) => {
+    setSaving(true);
+    setErrorMsg(null);
+    try {
+      const res = await updateProfilePersonalSettingsApi(activeProfile.id, {
+        personalSettings: {
+          spotifyLabel: (overrides?.spotifyLabel ?? spotifyLabel).trim(),
+          spotifyUrl: (overrides?.spotifyUrl ?? spotifyUrl).trim(),
+          youtubeLabel: (overrides?.youtubeLabel ?? youtubeLabel).trim(),
+          youtubeUrl: (overrides?.youtubeUrl ?? youtubeUrl).trim(),
+          homeTransitStop: overrides && 'homeStop' in overrides ? overrides.homeStop : homeStop,
+        },
+        mealWishes: overrides?.mealWishes ?? mealWishes,
+        assignedTodoListIds: overrides?.assignedTodoIds ?? assignedTodoIds,
+      });
+      if (!res.ok) {
+        setErrorMsg(res.error || (lang === 'de' ? 'Speichern fehlgeschlagen' : 'Failed to save'));
+        return;
+      }
+      if (res.profiles) onProfilesChanged(res.profiles);
+      setSavedBanner(true);
+      setTimeout(() => setSavedBanner(false), 2600);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSearchStops = async () => {
+    setSearchingStops(true);
+    try {
+      const results = await searchBvgStopsApi(stopQuery);
+      setStopResults(results);
+    } finally {
+      setSearchingStops(false);
+    }
+  };
+
+  const addMealWish = (raw: string) => {
+    const val = raw.trim();
+    if (!val) return;
+    if (mealWishes.some((m) => m.toLowerCase() === val.toLowerCase())) {
+      setMealInput('');
+      return;
+    }
+    const next = [...mealWishes, val];
+    setMealWishes(next);
+    setMealInput('');
+    void persistPersonal({ mealWishes: next });
+  };
+
+  const removeMealWish = (wish: string) => {
+    const next = mealWishes.filter((m) => m !== wish);
+    setMealWishes(next);
+    void persistPersonal({ mealWishes: next });
+  };
+
+  const toggleTodoListAssignment = (listId: string) => {
+    const next = assignedTodoIds.includes(listId)
+      ? assignedTodoIds.filter((id) => id !== listId)
+      : [...assignedTodoIds, listId];
+    setAssignedTodoIds(next);
+    void persistPersonal({ assignedTodoIds: next });
+  };
+
+  const handleCreatePersonalTodoList = async () => {
+    const title = newTodoListName.trim();
+    if (!title) return;
+    const newId = `todo-list-${Date.now()}`;
+    const newList: TodoList = {
+      id: newId,
+      name: title,
+      color: activeProfile.color || '#06b6d4',
+      items: [],
+    };
+    await onSaveTodoLists([...todoLists, newList]);
+    const nextAssigned = [...assignedTodoIds, newId];
+    setAssignedTodoIds(nextAssigned);
+    setNewTodoListName('');
+    await persistPersonal({ assignedTodoIds: nextAssigned });
+  };
+
+  const linkedCalendars = calendarSources.filter(
+    (c) => activeProfile.assignedCalendarIds.includes(c.id) || activeProfile.assignedTimetableIds.includes(c.id)
+  );
+  const mealSuggestions = lang === 'de' ? MEAL_SUGGESTIONS_DE : MEAL_SUGGESTIONS_EN;
+
+  return (
+    <div className="space-y-5">
+      {/* Profile Header */}
+      <div
+        className="np-card flex flex-wrap items-center justify-between gap-4 rounded-3xl border p-5"
+        style={{ borderColor: `${activeProfile.color}55` }}
+      >
+        <div className="flex items-center gap-4">
+          <ProfileAvatar profile={activeProfile} size="lg" />
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-xl font-bold text-white">
+                {activeProfile.displayName || activeProfile.name}
+              </h2>
+              <span
+                className="rounded-full border px-2.5 py-0.5 text-[11px] font-semibold"
+                style={{
+                  borderColor: `${activeProfile.color}66`,
+                  backgroundColor: `${activeProfile.color}20`,
+                  color: activeProfile.color,
+                }}
+              >
+                {getRoleLabel(activeProfile.role, lang)}
+              </span>
+            </div>
+            <p className="mt-0.5 text-xs text-slate-400">
+              {lang === 'de'
+                ? 'Deine persönlichen Einstellungen für Spotify, YouTube, Start-Haltestelle, Lieblingsessen & To-Do-Listen.'
+                : 'Your personal settings for Spotify, YouTube, start transit stop, favorite meals & to-do lists.'}
+            </p>
+            {linkedCalendars.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {linkedCalendars.map((c) => (
+                  <span
+                    key={c.id}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-950/70 px-2 py-0.5 text-[10px] text-slate-300"
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: c.color }} />
+                    {c.name}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {savedBanner && (
+            <span className="inline-flex items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300">
+              <Check className="h-3.5 w-3.5" />
+              {lang === 'de' ? 'Gespeichert' : 'Saved'}
+            </span>
+          )}
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void persistPersonal()}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-4 py-2 text-xs font-bold text-slate-950 shadow-lg shadow-cyan-500/15 transition hover:bg-cyan-400 disabled:opacity-60"
+          >
+            <Save className="h-3.5 w-3.5" />
+            <span>{saving ? (lang === 'de' ? 'Speichere…' : 'Saving…') : lang === 'de' ? 'Speichern' : 'Save'}</span>
+          </button>
+        </div>
+      </div>
+
+      {errorMsg && (
+        <div className="rounded-2xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
+          {errorMsg}
+        </div>
+      )}
+
+      {/* Row 1: Spotify & YouTube Personal Settings */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        {/* Spotify Card */}
+        <section className="np-card space-y-4 rounded-3xl p-5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-400">
+                <Music className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-white">
+                  {lang === 'de' ? 'Mein Spotify' : 'My Spotify'}
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  {lang === 'de'
+                    ? 'Persönliche Lieblings-Playlist, Album oder Podcast für 1-Klick-Start'
+                    : 'Personal favorite playlist, album or podcast for 1-click playback'}
+                </p>
+              </div>
+            </div>
+            {spotifyUrl.trim() && (
+              <button
+                type="button"
+                onClick={() =>
+                  onPlayPersonalMedia({
+                    kind: 'spotify',
+                    title: spotifyLabel.trim() || `${activeProfile.displayName} · Spotify`,
+                    url: spotifyUrl.trim(),
+                  })
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+              >
+                <Play className="h-3.5 w-3.5" />
+                <span>{lang === 'de' ? 'Abspielen' : 'Play'}</span>
+              </button>
+            )}
+          </div>
+
+          <div className="space-y-3">
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-slate-400">
+                {lang === 'de' ? 'Bezeichnung' : 'Label'}
+              </label>
+              <input
+                type="text"
+                value={spotifyLabel}
+                onChange={(e) => setSpotifyLabel(e.target.value)}
+                placeholder={lang === 'de' ? 'z. B. Mein Morgen-Mix' : 'e.g. Morning Mix'}
+                className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white focus:border-emerald-500/60 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-slate-400">
+                {lang === 'de' ? 'Spotify-Link (Playlist, Album, Track oder Künstler)' : 'Spotify URL (Playlist, Album, Track or Artist)'}
+              </label>
+              <input
+                type="url"
+                value={spotifyUrl}
+                onChange={(e) => setSpotifyUrl(e.target.value)}
+                placeholder="https://open.spotify.com/playlist/..."
+                className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-xs text-white focus:border-emerald-500/60 focus:outline-none"
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* YouTube Card */}
+        <section className="np-card space-y-4 rounded-3xl p-5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-rose-500/15 text-rose-400">
+                <Youtube className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-white">
+                  {lang === 'de' ? 'Mein YouTube' : 'My YouTube'}
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  {lang === 'de'
+                    ? 'Persönliche YouTube-Playlist, Livestream oder Musikvideo'
+                    : 'Personal YouTube playlist, livestream or music video'}
+                </p>
+              </div>
+            </div>
+            {youtubeUrl.trim() && (
+              <button
+                type="button"
+                onClick={() =>
+                  onPlayPersonalMedia({
+                    kind: 'youtube',
+                    title: youtubeLabel.trim() || `${activeProfile.displayName} · YouTube`,
+                    url: youtubeUrl.trim(),
+                  })
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-400"
+              >
+                <Play className="h-3.5 w-3.5" />
+                <span>{lang === 'de' ? 'Abspielen' : 'Play'}</span>
+              </button>
+            )}
+          </div>
+
+          <div className="space-y-3">
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-slate-400">
+                {lang === 'de' ? 'Bezeichnung' : 'Label'}
+              </label>
+              <input
+                type="text"
+                value={youtubeLabel}
+                onChange={(e) => setYoutubeLabel(e.target.value)}
+                placeholder={lang === 'de' ? 'z. B. Lofi Focus / Nachrichten' : 'e.g. Lofi Focus / News'}
+                className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white focus:border-rose-500/60 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-slate-400">
+                {lang === 'de' ? 'YouTube-Link (Video, Stream oder Playlist)' : 'YouTube URL (Video, Stream or Playlist)'}
+              </label>
+              <input
+                type="url"
+                value={youtubeUrl}
+                onChange={(e) => setYoutubeUrl(e.target.value)}
+                placeholder="https://www.youtube.com/watch?v=... oder playlist?list=..."
+                className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-xs text-white focus:border-rose-500/60 focus:outline-none"
+              />
+            </div>
+          </div>
+        </section>
+      </div>
+
+      {/* Row 2: Personal Start Transit Stop (ÖPNV) */}
+      <section className="np-card space-y-4 rounded-3xl p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-amber-500/15 text-amber-400">
+              <TrainFront className="h-5 w-5" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-white">
+                {lang === 'de' ? 'Meine Start-Haltestelle (ÖPNV)' : 'My Start Transit Stop'}
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                {lang === 'de'
+                  ? 'Wird im Nahverkehrsbereich automatisch als deine persönliche Live-Abfahrtstafel angezeigt.'
+                  : 'Automatically pinned as your personal live departure board in Transit.'}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onOpenTransit}
+            className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-amber-500/40 hover:text-white"
+          >
+            {lang === 'de' ? 'Nahverkehr öffnen →' : 'Open Transit →'}
+          </button>
+        </div>
+
+        {/* Active Stop Chip + Search */}
+        <div className="flex flex-wrap items-center gap-2">
+          {homeStop ? (
+            <div className="inline-flex items-center gap-2 rounded-xl border border-amber-500/45 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200">
+              <MapPin className="h-3.5 w-3.5" />
+              <span>{homeStop.name}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setHomeStop(null);
+                  void persistPersonal({ homeStop: null });
+                }}
+                title={lang === 'de' ? 'Entfernen' : 'Remove'}
+                className="rounded p-0.5 text-amber-300 hover:bg-amber-500/20"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ) : (
+            <span className="text-xs text-slate-500">
+              {lang === 'de' ? 'Noch keine Start-Haltestelle ausgewählt.' : 'No start stop selected yet.'}
+            </span>
+          )}
+        </div>
+
+        <div className="flex gap-2">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={stopQuery}
+              onChange={(e) => setStopQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void handleSearchStops();
+                }
+              }}
+              placeholder={
+                lang === 'de'
+                  ? 'Haltestelle suchen (z. B. S Ostkreuz, U Hermannplatz, Alexanderplatz)…'
+                  : 'Search stop (e.g. Alexanderplatz, Ostkreuz)…'
+              }
+              className="w-full rounded-xl border border-slate-800 bg-slate-950 py-2 pr-3 pl-9 text-xs text-white focus:border-amber-500/60 focus:outline-none"
+            />
+          </div>
+          <button
+            type="button"
+            disabled={searchingStops}
+            onClick={() => void handleSearchStops()}
+            className="rounded-xl bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-60"
+          >
+            {searchingStops ? '…' : lang === 'de' ? 'Suchen' : 'Search'}
+          </button>
+        </div>
+
+        {stopResults.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {stopResults.map((st) => {
+              const selected = homeStop?.id === st.id;
+              return (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => {
+                    setHomeStop(st);
+                    setStopResults([]);
+                    setStopQuery('');
+                    void persistPersonal({ homeStop: st });
+                  }}
+                  className={`rounded-xl border px-3 py-1.5 text-xs transition ${
+                    selected
+                      ? 'border-amber-500/50 bg-amber-500/20 text-amber-200'
+                      : 'border-slate-800 bg-slate-950 text-slate-200 hover:border-amber-500/40'
+                  }`}
+                >
+                  {st.name}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Live Departures Preview for Start Stop */}
+        {homeStop && (
+          <div className="space-y-2 border-t border-slate-800/80 pt-3">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-slate-300">
+                {lang === 'de' ? `Nächste Abfahrten ab ${homeStop.name}` : `Next Departures from ${homeStop.name}`}
+              </span>
+              <button
+                type="button"
+                onClick={() => void loadHomeStopDepartures(homeStop)}
+                disabled={loadingDeps}
+                className="inline-flex items-center gap-1 text-[11px] text-amber-300 hover:text-amber-200"
+              >
+                <RefreshCw className={`h-3 w-3 ${loadingDeps ? 'animate-spin' : ''}`} />
+                <span>{lang === 'de' ? 'Aktualisieren' : 'Refresh'}</span>
+              </button>
+            </div>
+            {stopDepartures.length === 0 ? (
+              <p className="text-xs text-slate-500">
+                {loadingDeps
+                  ? lang === 'de'
+                    ? 'Lade Live-Abfahrten…'
+                    : 'Loading live departures…'
+                  : lang === 'de'
+                    ? 'Aktuell keine Abfahrten verfügbar.'
+                    : 'No departures available right now.'}
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {stopDepartures.slice(0, 6).map((dep) => {
+                  const diffMin = Math.round((Date.parse(dep.when) - Date.now()) / 60000);
+                  const timeStr =
+                    diffMin <= 0
+                      ? lang === 'de'
+                        ? 'jetzt'
+                        : 'now'
+                      : diffMin < 60
+                        ? `in ${diffMin} min`
+                        : new Date(dep.when).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
+                  return (
+                    <div
+                      key={dep.id}
+                      className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                        dep.cancelled
+                          ? 'border-rose-500/40 bg-rose-500/10'
+                          : 'border-slate-800 bg-slate-950/70'
+                      }`}
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span
+                          className={`shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-bold ${lineBadgeStyle(
+                            dep.line
+                          )}`}
+                        >
+                          {dep.line}
+                        </span>
+                        <span className={`truncate text-slate-200 ${dep.cancelled ? 'line-through opacity-70' : ''}`}>
+                          {dep.direction}
+                        </span>
+                      </div>
+                      <span
+                        className={`shrink-0 font-mono text-[11px] font-semibold tabular-nums ${
+                          dep.cancelled
+                            ? 'text-rose-400'
+                            : dep.delayMinutes > 2
+                              ? 'text-amber-300'
+                              : 'text-emerald-300'
+                        }`}
+                      >
+                        {dep.cancelled ? (lang === 'de' ? 'Ausfall' : 'Cancelled') : timeStr}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Row 3: Favorite Meals & Personal To-Do Lists */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        {/* Favorite Meals */}
+        <section className="np-card space-y-4 rounded-3xl p-5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-pink-500/15 text-pink-400">
+                <UtensilsCrossed className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-white">
+                  {lang === 'de' ? 'Meine Lieblingsessen' : 'My Favorite Meals'}
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  {lang === 'de'
+                    ? 'Werden in „Essen & Rezepte“ als persönliche Essenswünsche angezeigt.'
+                    : 'Shown as your personal meal wishes in Meals & Recipes.'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenMeals}
+              className="rounded-xl border border-slate-800 bg-slate-950 px-2.5 py-1 text-[11px] text-slate-300 hover:text-white"
+            >
+              {lang === 'de' ? 'Essen →' : 'Meals →'}
+            </button>
+          </div>
+
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={mealInput}
+              onChange={(e) => setMealInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  addMealWish(mealInput);
+                }
+              }}
+              placeholder={lang === 'de' ? 'Lieblingsgericht hinzufügen…' : 'Add a favorite meal…'}
+              className="flex-1 rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white focus:border-pink-500/60 focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => addMealWish(mealInput)}
+              className="inline-flex items-center gap-1 rounded-xl bg-pink-500 px-3.5 py-2 text-xs font-semibold text-white hover:bg-pink-400"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>{lang === 'de' ? 'Hinzufügen' : 'Add'}</span>
+            </button>
+          </div>
+
+          {mealWishes.length > 0 ? (
+            <div className="flex flex-wrap gap-1.5">
+              {mealWishes.map((wish) => (
+                <span
+                  key={wish}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-pink-500/35 bg-pink-500/15 px-3 py-1 text-xs font-medium text-pink-200"
+                >
+                  <Heart className="h-3 w-3 text-pink-400" />
+                  <span>{wish}</span>
+                  <button
+                    type="button"
+                    onClick={() => removeMealWish(wish)}
+                    className="rounded p-0.5 text-pink-300 hover:bg-pink-500/20"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-slate-500">
+              {lang === 'de' ? 'Noch keine Lieblingsessen eingetragen.' : 'No favorite meals added yet.'}
+            </p>
+          )}
+
+          <div className="border-t border-slate-800/70 pt-3">
+            <div className="mb-1.5 text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
+              {lang === 'de' ? 'Schnell hinzufügen' : 'Quick add'}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {mealSuggestions
+                .filter((s) => !mealWishes.some((m) => m.toLowerCase() === s.toLowerCase()))
+                .slice(0, 6)
+                .map((sug) => (
+                  <button
+                    key={sug}
+                    type="button"
+                    onClick={() => addMealWish(sug)}
+                    className="rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1 text-[11px] text-slate-300 hover:border-pink-500/40 hover:text-pink-200"
+                  >
+                    + {sug}
+                  </button>
+                ))}
+            </div>
+          </div>
+        </section>
+
+        {/* Personal To-Do Lists */}
+        <section className="np-card space-y-4 rounded-3xl p-5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-cyan-500/15 text-cyan-400">
+                <CheckSquare className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-white">
+                  {lang === 'de' ? 'Meine To-Do-Listen' : 'My To-Do Lists'}
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  {lang === 'de'
+                    ? 'Wähle deine zugeordneten Listen aus oder erstelle direkt eine neue Liste.'
+                    : 'Choose your assigned lists or create a new personal list right here.'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenTodos}
+              className="rounded-xl border border-slate-800 bg-slate-950 px-2.5 py-1 text-[11px] text-slate-300 hover:text-white"
+            >
+              {lang === 'de' ? 'To-Dos →' : 'To-Dos →'}
+            </button>
+          </div>
+
+          <div className="space-y-2">
+            {todoLists.length === 0 ? (
+              <p className="text-xs text-slate-500">
+                {lang === 'de' ? 'Noch keine To-Do-Listen vorhanden.' : 'No to-do lists yet.'}
+              </p>
+            ) : (
+              todoLists.map((list) => {
+                const checked = assignedTodoIds.includes(list.id);
+                const openCount = list.items.filter((i) => !i.done).length;
+                return (
+                  <button
+                    key={list.id}
+                    type="button"
+                    onClick={() => toggleTodoListAssignment(list.id)}
+                    className={`flex w-full items-center justify-between rounded-xl border px-3.5 py-2.5 text-left text-xs transition ${
+                      checked
+                        ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-100'
+                        : 'border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <span
+                        className={`flex h-4 w-4 items-center justify-center rounded border ${
+                          checked ? 'border-cyan-400 bg-cyan-500 text-slate-950' : 'border-slate-600'
+                        }`}
+                      >
+                        {checked && <Check className="h-3 w-3" />}
+                      </span>
+                      <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: list.color || '#06b6d4' }} />
+                      <span className="font-semibold">{list.name}</span>
+                    </span>
+                    <span className="rounded-md bg-slate-900/90 px-2 py-0.5 font-mono text-[10px] text-slate-400 tabular-nums">
+                      {openCount} {lang === 'de' ? 'offen' : 'open'}
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+
+          <div className="flex gap-2 border-t border-slate-800/70 pt-3">
+            <input
+              type="text"
+              value={newTodoListName}
+              onChange={(e) => setNewTodoListName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void handleCreatePersonalTodoList();
+                }
+              }}
+              placeholder={lang === 'de' ? 'Neue persönliche To-Do-Liste anlegen…' : 'Create new personal to-do list…'}
+              className="flex-1 rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => void handleCreatePersonalTodoList()}
+              className="inline-flex items-center gap-1 rounded-xl bg-cyan-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>{lang === 'de' ? 'Anlegen' : 'Create'}</span>
+            </button>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}

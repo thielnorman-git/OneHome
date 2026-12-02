@@ -98,6 +98,7 @@ import {
 import { MediaMiniPlayer } from './components/MediaMiniPlayer';
 import { MealsRecipesView } from './components/MealsRecipesView';
 import { ShoppingListView } from './components/ShoppingListView';
+import { MyProfileView } from './components/MyProfileView';
 import { PinPadModal, ProfileSwitcher } from './components/ProfileSwitcher';
 import { AdminCenterView, type AdminSection } from './components/AdminCenterView';
 import { CommandPalette } from './components/CommandPalette';
@@ -188,6 +189,12 @@ export default function App() {
 
   // Persistent background media state (mounted once so Radio/Spotify/YouTube never drop on tab switch)
   const [mediaMounted, setMediaMounted] = useState(false);
+  const [externalMediaPlay, setExternalMediaPlay] = useState<{
+    kind: 'spotify' | 'youtube';
+    title: string;
+    url: string;
+    nonce: number;
+  } | null>(null);
   const mediaControllerRef = useRef<MediaControllerHandle | null>(null);
   const [mediaPlayback, setMediaPlayback] = useState<MediaPlaybackSnapshot>({
     sessionActive: false,
@@ -860,9 +867,13 @@ export default function App() {
       ? lang === 'de'
         ? 'Admin-Zentrale'
         : 'Admin Center'
-      : activeNav
-        ? t(activeNav.labelKey)
-        : t('nav.hub');
+      : tab === 'profile'
+        ? lang === 'de'
+          ? 'Mein Profil'
+          : 'My Profile'
+        : activeNav
+          ? t(activeNav.labelKey)
+          : t('nav.hub');
   const isMediaViewVisible = !kioskMode && !embeddedTarget && tab === 'media';
   const showMiniPlayer =
     mediaBackgroundMode === 'mini_player' && mediaPlayback.sessionActive && !isMediaViewVisible;
@@ -1114,6 +1125,7 @@ export default function App() {
                   activeProfile={activeProfile}
                   variant="header"
                   onRequestSelectProfile={requestSelectProfile}
+                  onOpenMyProfile={() => selectTab('profile')}
                   onOpenManage={() => selectTab('family')}
                 />
               )}
@@ -1329,6 +1341,8 @@ export default function App() {
               >
                 <MediaPlayerView
                   presets={hub.mediaPresets}
+                  activeProfile={activeProfile}
+                  externalPlayRequest={externalMediaPlay}
                   spotify={settings?.spotify}
                   youtube={settings?.youtube}
                   mediaAccounts={settings?.dashboardPrefs?.mediaAccounts}
@@ -1417,6 +1431,7 @@ export default function App() {
                 {tab === 'transit' && (
                   <TransitAlertsView
                     feed={transitFeed}
+                    activeProfile={activeProfile}
                     refreshing={transitRefreshing}
                     isAdmin={isAdmin}
                     onRefresh={handleRefreshTransit}
@@ -1425,6 +1440,25 @@ export default function App() {
                       else void openAdminAuthModal('settings');
                     }}
                     onOpenInApp={(url, title) => setEmbeddedTarget({ url, title })}
+                  />
+                )}
+                {tab === 'profile' && (
+                  <MyProfileView
+                    profiles={familyProfiles}
+                    activeProfile={activeProfile}
+                    todoLists={hub.todoLists}
+                    calendarSources={snapshot.calendarSources}
+                    onProfilesChanged={handleProfilesChanged}
+                    onSaveTodoLists={handleSaveTodoLists}
+                    onRequestSelectProfile={(id) => requestSelectProfile(id)}
+                    onPlayPersonalMedia={(item) => {
+                      setMediaMounted(true);
+                      setExternalMediaPlay({ ...item, nonce: Date.now() });
+                      selectTab('media');
+                    }}
+                    onOpenTransit={() => selectTab('transit')}
+                    onOpenTodos={() => selectTab('todos')}
+                    onOpenMeals={() => selectTab('meals')}
                   />
                 )}
                 {tab === 'todos' && (

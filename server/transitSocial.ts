@@ -926,6 +926,50 @@ export async function searchBvgStops(
     .map((item) => ({ id: String(item.id), name: String(item.name) }));
 }
 
+export async function fetchStopDepartures(
+  stop: TransitStopConfig,
+  customBaseUrl?: string,
+  durationMinutes = 60
+): Promise<TransitDeparture[]> {
+  const res = await fetchJsonFromBvgEndpoints<
+    HafasDepartureRaw[] | { departures?: HafasDepartureRaw[] }
+  >(
+    `/stops/${encodeURIComponent(stop.id)}/departures?duration=${Math.max(15, Math.min(180, durationMinutes))}&results=16&remarks=true&language=de`,
+    customBaseUrl
+  );
+  if (!res.ok) return [];
+  const list = Array.isArray(res.data) ? res.data : res.data?.departures ?? [];
+  const out: TransitDeparture[] = [];
+  for (const dep of list) {
+    const lineName = String(dep.line?.name ?? dep.line?.productName ?? '').trim();
+    if (!lineName) continue;
+    const mode = mapHafasProductToMode(dep.line?.product, lineName);
+    const whenIso = dep.when || dep.plannedWhen || new Date().toISOString();
+    const delayMin = typeof dep.delay === 'number' ? Math.round(dep.delay / 60) : 0;
+    const remarks = (dep.remarks ?? [])
+      .filter((rm) => rm.type === 'warning' || rm.type === 'status')
+      .map((rm) => cleanPostText(rm.summary || rm.text || ''))
+      .filter((t) => t.length >= 6)
+      .slice(0, 2);
+    out.push({
+      id: dep.tripId ? `${stop.id}-${dep.tripId}` : `${stop.id}-${lineName}-${whenIso}`,
+      stopId: stop.id,
+      stopName: dep.stop?.name || stop.name,
+      line: lineName,
+      mode,
+      direction: String(dep.direction ?? '').trim() || '—',
+      when: whenIso,
+      plannedWhen: dep.plannedWhen || undefined,
+      delayMinutes: delayMin,
+      cancelled: Boolean(dep.cancelled),
+      platform: dep.platform || dep.plannedPlatform || undefined,
+      remarks: Array.from(new Set(remarks)),
+    });
+  }
+  out.sort((a, b) => Date.parse(a.when) - Date.parse(b.when));
+  return out.slice(0, 14);
+}
+
 interface HafasDepartureRaw {
   tripId?: string;
   stop?: { id?: string; name?: string };

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ChevronDown, Delete, Lock, Shield, Users, X } from 'lucide-react';
+import { ChevronDown, Delete, Lock, Shield, User, Users, X } from 'lucide-react';
 import type { FamilyProfile, FamilyRole } from '@shared/types';
 import { verifyFamilyProfilePinApi } from '../api';
 import { useI18n } from '../i18n';
@@ -192,6 +192,7 @@ interface ProfileSwitcherProps {
   activeProfile: FamilyProfile | null;
   variant?: 'header' | 'sidebar' | 'kiosk';
   onRequestSelectProfile: (profileId: string | '') => void;
+  onOpenMyProfile?: () => void;
   onOpenManage?: () => void;
 }
 
@@ -200,6 +201,7 @@ export function ProfileSwitcher({
   activeProfile,
   variant = 'header',
   onRequestSelectProfile,
+  onOpenMyProfile,
   onOpenManage,
 }: ProfileSwitcherProps) {
   const { lang } = useI18n();
@@ -350,20 +352,43 @@ export function ProfileSwitcher({
               })}
             </div>
 
-            {onOpenManage && (
+            {(onOpenMyProfile || onOpenManage) && (
               <>
                 <div className="my-1 border-t border-slate-800" />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOpen(false);
-                    onOpenManage();
-                  }}
-                  className="flex w-full items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-medium text-cyan-300 hover:bg-slate-800"
-                >
-                  <Users className="h-3.5 w-3.5" />
-                  <span>{lang === 'de' ? 'Familienprofile verwalten' : 'Manage Family Profiles'}</span>
-                </button>
+                {onOpenMyProfile && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      onOpenMyProfile();
+                    }}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-cyan-500/10 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/20"
+                  >
+                    <User className="h-3.5 w-3.5" />
+                    <span>
+                      {activeProfile
+                        ? lang === 'de'
+                          ? `Mein Profil (${activeProfile.displayName || activeProfile.name})`
+                          : `My Profile (${activeProfile.displayName || activeProfile.name})`
+                        : lang === 'de'
+                          ? 'Meine Profilseite'
+                          : 'My Profile Page'}
+                    </span>
+                  </button>
+                )}
+                {onOpenManage && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      onOpenManage();
+                    }}
+                    className="mt-0.5 flex w-full items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-medium text-slate-400 hover:bg-slate-800 hover:text-amber-200"
+                  >
+                    <Users className="h-3.5 w-3.5" />
+                    <span>{lang === 'de' ? 'Profile verwalten (Admin)' : 'Manage Profiles (Admin)'}</span>
+                  </button>
+                )}
               </>
             )}
           </div>
