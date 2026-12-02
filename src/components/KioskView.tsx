@@ -917,7 +917,15 @@ export function KioskView({
               const active = Boolean(mediaPlayback?.sessionActive && m);
               const isRadio = m?.kind === 'radio';
               const isYt = m?.kind === 'youtube';
-              const isPlaying = isRadio ? mediaPlayback?.playingRadio : isYt ? mediaPlayback?.playingYouTube : active;
+              const isSpotify = m?.kind === 'spotify';
+              const hasPlay = isRadio || isYt || (isSpotify && Boolean(mediaPlayback?.spotifyControlReady));
+              const isPlaying = isRadio
+                ? mediaPlayback?.playingRadio
+                : isYt
+                  ? mediaPlayback?.playingYouTube
+                  : mediaPlayback?.spotifyControlReady
+                    ? Boolean(mediaPlayback?.playingSpotify)
+                    : active;
               const MediaIcon = m?.kind === 'spotify' ? Disc3 : m?.kind === 'youtube' ? Tv : m?.kind === 'radio' ? Radio : Music;
               return (
                 <section key={mod.id} className={`np-card space-y-3 rounded-3xl p-5 ${spanClass}`}>
@@ -969,7 +977,7 @@ export function KioskView({
                           </div>
                         </div>
                         <div className="flex items-center gap-1.5">
-                          {(isRadio || isYt) && onMediaTogglePlay && (
+                          {hasPlay && onMediaTogglePlay && (
                             <button
                               type="button"
                               onClick={onMediaTogglePlay}
@@ -989,10 +997,10 @@ export function KioskView({
                           )}
                         </div>
                       </div>
-                      {(isRadio || isYt) && onMediaToggleMute && onMediaChangeVolume && (
+                      {(isRadio || isYt) && onMediaToggleMute && onMediaChangeVolume ? (
                         <div className="flex items-center gap-2">
                           <button type="button" onClick={onMediaToggleMute} className="text-slate-400 hover:text-white">
-                            {mediaPlayback?.muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+                            {mediaPlayback?.muted ? <VolumeX className="h-4 w-4 text-rose-300" /> : <Volume2 className="h-4 w-4" />}
                           </button>
                           <input
                             type="range"
@@ -1001,8 +1009,20 @@ export function KioskView({
                             step={0.05}
                             value={mediaPlayback?.muted ? 0 : (mediaPlayback?.volume ?? 0.75)}
                             onChange={(e) => onMediaChangeVolume(Number(e.target.value))}
-                            className="w-full"
+                            className="w-full accent-cyan-400"
                           />
+                          <span className="w-9 shrink-0 text-right font-mono text-[11px] text-slate-400 tabular-nums">
+                            {mediaPlayback?.muted ? '0%' : `${Math.round((mediaPlayback?.volume ?? 0.75) * 100)}%`}
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-2 text-[11px] text-slate-400">
+                          <Volume2 className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                          <span>
+                            {lang === 'de'
+                              ? 'Lautstärke über Gerät/System regeln (Spotify-Embed sperrt Web-Lautstärke)'
+                              : 'Use device/system volume (Spotify embed blocks web volume control)'}
+                          </span>
                         </div>
                       )}
                     </div>

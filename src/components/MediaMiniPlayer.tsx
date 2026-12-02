@@ -22,7 +22,7 @@ export function MediaMiniPlayer({
   const { lang } = useI18n();
   if (!state.sessionActive || !state.media) return null;
 
-  const { media, playingRadio, playingYouTube, muted, volume } = state;
+  const { media, playingRadio, playingYouTube, playingSpotify, spotifyControlReady, muted, volume } = state;
   const kindMeta =
     media.kind === 'spotify'
       ? {
@@ -45,57 +45,65 @@ export function MediaMiniPlayer({
   const Icon = kindMeta.icon;
   const isRadio = media.kind === 'radio';
   const isYouTube = media.kind === 'youtube';
-  const hasDirectControls = isRadio || isYouTube;
-  const isPlaying = isRadio ? playingRadio : isYouTube ? playingYouTube : true;
+  const isSpotify = media.kind === 'spotify';
+  const hasPlayControl = isRadio || isYouTube || (isSpotify && Boolean(spotifyControlReady));
+  const hasVolumeControl = isRadio || isYouTube;
+  const isPlaying = isRadio
+    ? playingRadio
+    : isYouTube
+      ? playingYouTube
+      : spotifyControlReady
+        ? Boolean(playingSpotify)
+        : true;
 
   return (
     <div
       role="region"
       aria-label={lang === 'de' ? 'Mini-Player' : 'Mini Player'}
-      className="fixed right-4 bottom-4 left-4 z-50 mx-auto flex max-w-xl items-center justify-between gap-3 rounded-2xl border border-cyan-500/40 bg-slate-900/95 px-3.5 py-2.5 shadow-2xl shadow-black/60 backdrop-blur-md sm:left-auto sm:w-[460px]"
+      className="fixed right-4 bottom-4 left-4 z-50 mx-auto flex max-w-xl flex-col gap-2 rounded-2xl border border-cyan-500/40 bg-slate-900/95 px-3.5 py-2.5 shadow-2xl shadow-black/60 backdrop-blur-md sm:left-auto sm:w-[460px]"
     >
-      <button
-        type="button"
-        onClick={onOpenMediaView}
-        className="group flex min-w-0 flex-1 items-center gap-3 text-left"
-        title={lang === 'de' ? 'Mediaplayer öffnen' : 'Open Media Player'}
-      >
-        <div className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${kindMeta.badge}`}>
-          <Icon className={`h-5 w-5 ${isPlaying ? 'animate-pulse' : ''}`} />
-          <span
-            className={`absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full border-2 border-slate-900 ${
-              isPlaying ? 'bg-emerald-400' : 'bg-slate-500'
-            }`}
-          />
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
-            <span className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${kindMeta.badge}`}>
-              {kindMeta.label}
-            </span>
-            <span className="truncate text-xs font-semibold text-white group-hover:text-cyan-300">
-              {media.title}
-            </span>
+      <div className="flex items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={onOpenMediaView}
+          className="group flex min-w-0 flex-1 items-center gap-3 text-left"
+          title={lang === 'de' ? 'Mediaplayer öffnen' : 'Open Media Player'}
+        >
+          <div className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${kindMeta.badge}`}>
+            <Icon className={`h-5 w-5 ${isPlaying ? 'animate-pulse' : ''}`} />
+            <span
+              className={`absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full border-2 border-slate-900 ${
+                isPlaying ? 'bg-emerald-400' : 'bg-slate-500'
+              }`}
+            />
           </div>
-          <div className="mt-0.5 truncate text-[11px] text-slate-400">
-            {hasDirectControls
-              ? isPlaying
-                ? lang === 'de'
-                  ? 'Läuft im Hintergrund'
-                  : 'Playing in background'
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <span className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${kindMeta.badge}`}>
+                {kindMeta.label}
+              </span>
+              <span className="truncate text-xs font-semibold text-white group-hover:text-cyan-300">
+                {media.title}
+              </span>
+            </div>
+            <div className="mt-0.5 truncate text-[11px] text-slate-400">
+              {hasPlayControl
+                ? isPlaying
+                  ? lang === 'de'
+                    ? 'Läuft im Hintergrund'
+                    : 'Playing in background'
+                  : lang === 'de'
+                    ? 'Pausiert · Play zum Fortsetzen'
+                    : 'Paused · Click Play to resume'
                 : lang === 'de'
-                  ? 'Pausiert · Play zum Fortsetzen'
-                  : 'Paused · Click Play to resume'
-              : lang === 'de'
-                ? 'Spotify im Hintergrund · Klick zum Steuern'
-                : 'Spotify in background · Click to control'}
+                  ? 'Spotify im Hintergrund · Klick zum Steuern'
+                  : 'Spotify in background · Click to control'}
+            </div>
           </div>
-        </div>
-      </button>
+        </button>
 
-      <div className="flex shrink-0 items-center gap-1.5">
-        {hasDirectControls && (
-          <>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {hasPlayControl && (
             <button
               type="button"
               onClick={onTogglePlay}
@@ -104,13 +112,41 @@ export function MediaMiniPlayer({
             >
               {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
             </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onOpenMediaView}
+            title={lang === 'de' ? 'Zum Mediaplayer' : 'Open Media Player'}
+            className="flex h-8 w-8 items-center justify-center rounded-xl border border-slate-700 bg-slate-800 text-slate-300 hover:border-cyan-500/40 hover:text-cyan-300"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onStop}
+            title={lang === 'de' ? 'Wiedergabe stoppen' : 'Stop playback'}
+            aria-label={lang === 'de' ? 'Wiedergabe stoppen' : 'Stop playback'}
+            className="flex h-8 w-8 items-center justify-center rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20"
+          >
+            <Square className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Volume Row (always visible on all screen sizes for Radio & YouTube; clear limitation hint for Spotify) */}
+      <div className="flex items-center gap-2 border-t border-slate-800/80 pt-2">
+        {hasVolumeControl ? (
+          <>
             <button
               type="button"
               onClick={onToggleMute}
               aria-label={muted ? 'Unmute' : 'Mute'}
-              className="hidden h-8 w-8 items-center justify-center rounded-xl border border-slate-700 bg-slate-800 text-slate-300 hover:text-white sm:flex"
+              title={muted ? (lang === 'de' ? 'Ton an' : 'Unmute') : lang === 'de' ? 'Stummschalten' : 'Mute'}
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-700 bg-slate-800 text-slate-300 hover:text-white"
             >
-              {muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+              {muted || volume === 0 ? <VolumeX className="h-3.5 w-3.5 text-rose-300" /> : <Volume2 className="h-3.5 w-3.5" />}
             </button>
             <input
               type="range"
@@ -120,29 +156,22 @@ export function MediaMiniPlayer({
               step={0.05}
               value={muted ? 0 : volume}
               onChange={(e) => onChangeVolume(Number(e.target.value))}
-              className="hidden w-16 accent-cyan-400 sm:block"
+              className="h-1.5 flex-1 cursor-pointer accent-cyan-400"
             />
+            <span className="w-9 shrink-0 text-right font-mono text-[10px] text-slate-400 tabular-nums">
+              {muted || volume === 0 ? '0%' : `${Math.round(volume * 100)}%`}
+            </span>
           </>
+        ) : (
+          <div className="flex w-full items-center gap-2 text-[11px] text-slate-400">
+            <Volume2 className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+            <span className="truncate">
+              {lang === 'de'
+                ? 'Lautstärke über Gerät/System regeln (Spotify-Embed sperrt Web-Lautstärke)'
+                : 'Use device/system volume (Spotify embed blocks web volume control)'}
+            </span>
+          </div>
         )}
-
-        <button
-          type="button"
-          onClick={onOpenMediaView}
-          title={lang === 'de' ? 'Zum Mediaplayer' : 'Open Media Player'}
-          className="flex h-8 w-8 items-center justify-center rounded-xl border border-slate-700 bg-slate-800 text-slate-300 hover:border-cyan-500/40 hover:text-cyan-300"
-        >
-          <ExternalLink className="h-3.5 w-3.5" />
-        </button>
-
-        <button
-          type="button"
-          onClick={onStop}
-          title={lang === 'de' ? 'Wiedergabe stoppen' : 'Stop playback'}
-          aria-label={lang === 'de' ? 'Wiedergabe stoppen' : 'Stop playback'}
-          className="flex h-8 w-8 items-center justify-center rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20"
-        >
-          <Square className="h-3.5 w-3.5" />
-        </button>
       </div>
     </div>
   );

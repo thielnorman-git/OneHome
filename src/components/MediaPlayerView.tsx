@@ -42,6 +42,8 @@ export interface MediaPlaybackSnapshot {
   media: MediaPreset | null;
   playingRadio: boolean;
   playingYouTube: boolean;
+  playingSpotify?: boolean;
+  spotifyControlReady?: boolean;
   muted: boolean;
   volume: number;
 }
@@ -146,6 +148,88 @@ const STARTER_PRESETS: Record<'spotify' | 'youtube', MediaPreset[]> = {
   ],
 };
 
+interface SpotifyEmbedController {
+  loadUri: (uri: string) => void;
+  togglePlay: () => void;
+  pause: () => void;
+  resume: () => void;
+  destroy?: () => void;
+  addListener: (event: string, cb: (e: { data?: { isPaused?: boolean; isBuffering?: boolean } }) => void) => void;
+}
+
+interface SpotifyIFrameAPI {
+  createController: (
+    element: HTMLElement,
+    options: { uri: string; width?: string | number; height?: string | number; theme?: string },
+    callback: (controller: SpotifyEmbedController) => void
+  ) => void;
+}
+
+declare global {
+  interface Window {
+    onSpotifyIframeApiReady?: (api: SpotifyIFrameAPI) => void;
+    __onehomeSpotifyIframeApi?: SpotifyIFrameAPI;
+  }
+}
+
+let spotifyIframeApiPromise: Promise<SpotifyIFrameAPI | null> | null = null;
+
+function loadSpotifyIFrameAPI(): Promise<SpotifyIFrameAPI | null> {
+  if (typeof window === 'undefined') return Promise.resolve(null);
+  if (window.__onehomeSpotifyIframeApi) return Promise.resolve(window.__onehomeSpotifyIframeApi);
+  if (spotifyIframeApiPromise) return spotifyIframeApiPromise;
+
+  spotifyIframeApiPromise = new Promise((resolve) => {
+    let settled = false;
+    const finish = (api: SpotifyIFrameAPI | null) => {
+      if (settled) return;
+      settled = true;
+      if (api) window.__onehomeSpotifyIframeApi = api;
+      resolve(api);
+    };
+
+    const timer = window.setTimeout(() => finish(null), 5000);
+    const prevReady = window.onSpotifyIframeApiReady;
+    window.onSpotifyIframeApiReady = (api) => {
+      window.clearTimeout(timer);
+      prevReady?.(api);
+      finish(api);
+    };
+
+    const existing = document.querySelector('script[src="https://open.spotify.com/embed/iframe-api/v1"]');
+    if (!existing) {
+      const script = document.createElement('script');
+      script.src = 'https://open.spotify.com/embed/iframe-api/v1';
+      script.async = true;
+      script.onerror = () => {
+        window.clearTimeout(timer);
+        finish(null);
+      };
+      document.head.appendChild(script);
+    }
+  });
+
+  return spotifyIframeApiPromise;
+}
+
+function toSpotifyUri(raw: string): string | null {
+  try {
+    const trimmed = raw.trim();
+    const uriMatch = trimmed.match(/^spotify:(track|album|playlist|artist|episode|show):([a-zA-Z0-9]+)$/i);
+    if (uriMatch) {
+      return `spotify:${uriMatch[1].toLowerCase()}:${uriMatch[2]}`;
+    }
+    const u = new URL(trimmed);
+    if (!u.hostname.includes('spotify.com')) return null;
+    const cleanPath = u.pathname.replace(/^\/intl-[a-z-]+/i, '').replace(/^\/embed/i, '');
+    const pathMatch = cleanPath.match(/^\/(track|album|playlist|artist|episode|show)\/([a-zA-Z0-9]+)/i);
+    if (!pathMatch) return null;
+    return `spotify:${pathMatch[1].toLowerCase()}:${pathMatch[2]}`;
+  } catch {
+    return null;
+  }
+}
+
 function toSpotifyEmbedUrl(raw: string): string | null {
   try {
     const trimmed = raw.trim();
@@ -166,12 +250,20 @@ function toSpotifyEmbedUrl(raw: string): string | null {
 function toYouTubeEmbedUrl(raw: string): string | null {
   try {
     const u = new URL(raw.trim());
+    const origin =
+      typeof window !== 'undefined' && window.location.origin.startsWith('http')
+        ? window.location.origin
+        : '';
     let videoId = '';
     const listId = u.searchParams.get('list') ?? '';
     if (u.hostname.includes('youtu.be')) {
       videoId = u.pathname.replace('/', '').split('/')[0];
     } else if (u.hostname.includes('youtube.com')) {
-      if (u.pathname.startsWith('/embed/')) return u.toString();
+      if (u.pathname.startsWith('/embed/')) {
+        u.searchParams.set('enablejsapi', '1');
+        if (origin) u.searchParams.set('origin', origin);
+        return u.toString();
+      }
       if (u.pathname.startsWith('/shorts/') || u.pathname.startsWith('/live/')) {
         videoId = u.pathname.split('/')[2] ?? '';
       } else {
@@ -180,11 +272,14 @@ function toYouTubeEmbedUrl(raw: string): string | null {
     }
     if (videoId) {
       const qs = new URLSearchParams({ autoplay: '1', rel: '0', enablejsapi: '1' });
+      if (origin) qs.set('origin', origin);
       if (listId) qs.set('list', listId);
       return `https://www.youtube.com/embed/${encodeURIComponent(videoId)}?${qs.toString()}`;
     }
     if (listId) {
-      return `https://www.youtube.com/embed/videoseries?list=${encodeURIComponent(listId)}&autoplay=1&enablejsapi=1`;
+      const qs = new URLSearchParams({ list: listId, autoplay: '1', enablejsapi: '1' });
+      if (origin) qs.set('origin', origin);
+      return `https://www.youtube.com/embed/videoseries?${qs.toString()}`;
     }
     return null;
   } catch {
@@ -214,6 +309,9 @@ export function MediaPlayerView({
   const [playingRadio, setPlayingRadio] = useState(false);
   const [radioSessionActive, setRadioSessionActive] = useState(false);
   const [playingYouTube, setPlayingYouTube] = useState(true);
+  const [playingSpotify, setPlayingSpotify] = useState(false);
+  const [spotifyControlReady, setSpotifyControlReady] = useState(false);
+  const [spotifyApiFallback, setSpotifyApiFallback] = useState(false);
   const [embedSessionActive, setEmbedSessionActive] = useState(false);
   const [embedStopped, setEmbedStopped] = useState(false);
   const [muted, setMuted] = useState(false);
@@ -222,6 +320,9 @@ export function MediaPlayerView({
   const audioRef = useRef<HTMLAudioElement>(null);
   const youtubeIframeRef = useRef<HTMLIFrameElement>(null);
   const spotifyIframeRef = useRef<HTMLIFrameElement>(null);
+  const spotifyHostRef = useRef<HTMLDivElement>(null);
+  const spotifyControllerRef = useRef<SpotifyEmbedController | null>(null);
+  const spotifyLoadedUriRef = useRef<string | null>(null);
 
   const activeProfileName = activeProfile ? activeProfile.displayName || activeProfile.name : '';
   const personalSpotifyUrl = activeProfile?.personalSettings?.spotifyUrl?.trim();
@@ -349,13 +450,70 @@ export function MediaPlayerView({
   const sendYouTubeCmd = useCallback((func: string, args: unknown[] = []) => {
     try {
       youtubeIframeRef.current?.contentWindow?.postMessage(
-        JSON.stringify({ event: 'command', func, args }),
+        JSON.stringify({ event: 'command', func, args, id: 1, channel: 'widget' }),
         '*'
       );
     } catch {
       // ignore cross-origin postMessage errors
     }
   }, []);
+
+  const initYouTubeIframeBridge = useCallback(() => {
+    const win = youtubeIframeRef.current?.contentWindow;
+    if (!win) return;
+    try {
+      win.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), '*');
+      win.postMessage(JSON.stringify({ event: 'command', func: 'addEventListener', args: ['onStateChange'], id: 1, channel: 'widget' }), '*');
+    } catch {
+      // ignore cross-origin postMessage errors
+    }
+    const syncVolume = () => {
+      sendYouTubeCmd(muted || volume === 0 ? 'mute' : 'unMute');
+      sendYouTubeCmd('setVolume', [Math.round(volume * 100)]);
+    };
+    window.setTimeout(syncVolume, 250);
+    window.setTimeout(syncVolume, 900);
+  }, [muted, volume, sendYouTubeCmd]);
+
+  useEffect(() => {
+    const onMessage = (ev: MessageEvent) => {
+      if (typeof ev.origin === 'string' && !ev.origin.includes('youtube.com') && !ev.origin.includes('youtube-nocookie.com')) {
+        return;
+      }
+      let payload: unknown = ev.data;
+      if (typeof payload === 'string') {
+        try {
+          payload = JSON.parse(payload);
+        } catch {
+          return;
+        }
+      }
+      if (!payload || typeof payload !== 'object') return;
+      const msg = payload as {
+        event?: string;
+        info?: { playerState?: number; muted?: boolean; volume?: number } | number;
+      };
+      if (msg.event === 'onStateChange' && typeof msg.info === 'number') {
+        if (msg.info === 1) setPlayingYouTube(true);
+        else if (msg.info === 2 || msg.info === 0) setPlayingYouTube(false);
+        return;
+      }
+      if (msg.event === 'infoDelivery' && msg.info && typeof msg.info === 'object') {
+        if (typeof msg.info.playerState === 'number') {
+          if (msg.info.playerState === 1) setPlayingYouTube(true);
+          else if (msg.info.playerState === 2 || msg.info.playerState === 0) setPlayingYouTube(false);
+        }
+        if (activeTab === 'youtube') {
+          if (typeof msg.info.muted === 'boolean') setMuted(msg.info.muted);
+          if (typeof msg.info.volume === 'number' && Number.isFinite(msg.info.volume)) {
+            setVolume(Math.max(0, Math.min(1, msg.info.volume / 100)));
+          }
+        }
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [activeTab]);
 
   const playPreset = (preset: MediaPreset) => {
     setActiveTab(preset.kind);
@@ -424,6 +582,10 @@ export function MediaPlayerView({
         sendYouTubeCmd(next ? 'playVideo' : 'pauseVideo');
         return next;
       });
+      return;
+    }
+    if (activeTab === 'spotify' && spotifyControllerRef.current) {
+      spotifyControllerRef.current.togglePlay();
     }
   }, [activeTab, togglePlayRadio, sendYouTubeCmd]);
 
@@ -457,9 +619,15 @@ export function MediaPlayerView({
       audioRef.current.pause();
     }
     sendYouTubeCmd('stopVideo');
+    try {
+      spotifyControllerRef.current?.pause();
+    } catch {
+      // ignore
+    }
     setPlayingRadio(false);
     setRadioSessionActive(false);
     setPlayingYouTube(false);
+    setPlayingSpotify(false);
     setEmbedSessionActive(false);
     setEmbedStopped(true);
   }, [sendYouTubeCmd]);
@@ -479,7 +647,8 @@ export function MediaPlayerView({
   useEffect(() => {
     const onWindowBlur = () => {
       const activeEl = document.activeElement;
-      if (activeEl && (activeEl === spotifyIframeRef.current || activeEl === youtubeIframeRef.current)) {
+      const inSpotifyHost = Boolean(activeEl && spotifyHostRef.current?.contains(activeEl));
+      if (activeEl && (inSpotifyHost || activeEl === spotifyIframeRef.current || activeEl === youtubeIframeRef.current)) {
         setEmbedStopped(false);
         setEmbedSessionActive(true);
         if (activeEl === youtubeIframeRef.current) setPlayingYouTube(true);
@@ -512,6 +681,8 @@ export function MediaPlayerView({
       media: currentMedia,
       playingRadio,
       playingYouTube,
+      playingSpotify,
+      spotifyControlReady,
       muted,
       volume,
     });
@@ -520,6 +691,8 @@ export function MediaPlayerView({
     radioSessionActive,
     playingRadio,
     playingYouTube,
+    playingSpotify,
+    spotifyControlReady,
     embedSessionActive,
     embedStopped,
     currentMedia,
@@ -645,8 +818,94 @@ export function MediaPlayerView({
   };
 
   const spotifyEmbed = currentMedia?.kind === 'spotify' ? toSpotifyEmbedUrl(currentMedia.url) : null;
+  const spotifyUri = currentMedia?.kind === 'spotify' ? toSpotifyUri(currentMedia.url) : null;
   const youtubeEmbed = currentMedia?.kind === 'youtube' ? toYouTubeEmbedUrl(currentMedia.url) : null;
   const activeLibrary = activeTab === 'spotify' ? spotifyLib : activeTab === 'youtube' ? youtubeLib : null;
+
+  // Mount & synchronize Spotify Embed IFrame API controller (enables Play/Pause in Mini-Player)
+  useEffect(() => {
+    const shouldMount = activeTab === 'spotify' && !embedStopped && Boolean(spotifyUri) && !spotifyApiFallback;
+    if (!shouldMount || !spotifyUri) {
+      if (spotifyControllerRef.current) {
+        try {
+          spotifyControllerRef.current.destroy?.();
+        } catch {
+          // ignore
+        }
+        spotifyControllerRef.current = null;
+        spotifyLoadedUriRef.current = null;
+        setSpotifyControlReady(false);
+        setPlayingSpotify(false);
+      }
+      if (spotifyHostRef.current) {
+        spotifyHostRef.current.innerHTML = '';
+      }
+      return;
+    }
+
+    if (spotifyControllerRef.current) {
+      if (spotifyLoadedUriRef.current !== spotifyUri) {
+        spotifyLoadedUriRef.current = spotifyUri;
+        try {
+          spotifyControllerRef.current.loadUri(spotifyUri);
+        } catch {
+          // ignore
+        }
+      }
+      return;
+    }
+
+    let cancelled = false;
+    void loadSpotifyIFrameAPI().then((api) => {
+      if (cancelled) return;
+      if (!api || !spotifyHostRef.current) {
+        setSpotifyApiFallback(true);
+        return;
+      }
+      const host = spotifyHostRef.current;
+      host.innerHTML = '';
+      const mount = document.createElement('div');
+      host.appendChild(mount);
+      spotifyLoadedUriRef.current = spotifyUri;
+      api.createController(
+        mount,
+        { uri: spotifyUri, width: '100%', height: 430, theme: '0' },
+        (controller) => {
+          if (cancelled) {
+            try {
+              controller.destroy?.();
+            } catch {
+              // ignore
+            }
+            return;
+          }
+          spotifyControllerRef.current = controller;
+          setSpotifyControlReady(true);
+          controller.addListener('playback_update', (ev) => {
+            if (typeof ev?.data?.isPaused === 'boolean') {
+              setPlayingSpotify(!ev.data.isPaused);
+              if (!ev.data.isPaused) setEmbedSessionActive(true);
+            }
+          });
+        }
+      );
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, embedStopped, spotifyUri, spotifyApiFallback]);
+
+  useEffect(() => {
+    return () => {
+      try {
+        spotifyControllerRef.current?.destroy?.();
+      } catch {
+        // ignore
+      }
+      spotifyControllerRef.current = null;
+    };
+  }, []);
 
   return (
     <div className="space-y-5">
@@ -1028,17 +1287,46 @@ export function MediaPlayerView({
                 </div>
               </div>
               {spotifyEmbed && !embedStopped && (
-                <iframe
-                  ref={spotifyIframeRef}
-                  key={spotifyEmbed}
-                  title={currentMedia?.title ?? 'Spotify'}
-                  src={spotifyEmbed}
-                  width="100%"
-                  height="430"
-                  allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
-                  loading="eager"
-                  className="rounded-2xl border border-slate-800 bg-slate-950"
-                />
+                spotifyUri && !spotifyApiFallback ? (
+                  <div
+                    ref={spotifyHostRef}
+                    className="min-h-[430px] w-full overflow-hidden rounded-2xl border border-slate-800 bg-slate-950"
+                  />
+                ) : (
+                  <iframe
+                    ref={spotifyIframeRef}
+                    key={spotifyEmbed}
+                    title={currentMedia?.title ?? 'Spotify'}
+                    src={spotifyEmbed}
+                    width="100%"
+                    height="430"
+                    allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
+                    loading="eager"
+                    className="rounded-2xl border border-slate-800 bg-slate-950"
+                  />
+                )
+              )}
+              {spotifyEmbed && !embedStopped && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-950/70 px-3.5 py-2.5 text-xs">
+                  {spotifyControlReady && (
+                    <button
+                      type="button"
+                      onClick={togglePlayActive}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+                    >
+                      {playingSpotify ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                      <span>{playingSpotify ? 'Pause' : 'Play'}</span>
+                    </button>
+                  )}
+                  <div className="flex items-center gap-2 text-[11px] text-slate-400">
+                    <Volume2 className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                    <span>
+                      {lang === 'de'
+                        ? 'Lautstärke bei Spotify-Embed über Gerät/Browser regeln (Spotify gibt im Embed keine Lautstärke-API frei).'
+                        : 'Adjust Spotify Embed volume via your device/browser (Spotify does not expose volume control in embeds).'}
+                    </span>
+                  </div>
+                </div>
               )}
             </div>
           )}
@@ -1073,17 +1361,53 @@ export function MediaPlayerView({
                 </div>
               </div>
               {youtubeEmbed && !embedStopped && (
-                <div className="aspect-video w-full overflow-hidden rounded-2xl border border-slate-800 bg-black">
-                  <iframe
-                    ref={youtubeIframeRef}
-                    key={youtubeEmbed}
-                    title={currentMedia?.title ?? 'YouTube'}
-                    src={youtubeEmbed}
-                    className="h-full w-full"
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                    allowFullScreen
-                  />
-                </div>
+                <>
+                  <div className="aspect-video w-full overflow-hidden rounded-2xl border border-slate-800 bg-black">
+                    <iframe
+                      ref={youtubeIframeRef}
+                      key={youtubeEmbed}
+                      title={currentMedia?.title ?? 'YouTube'}
+                      src={youtubeEmbed}
+                      onLoad={initYouTubeIframeBridge}
+                      className="h-full w-full"
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                      allowFullScreen
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-800 bg-slate-950/70 px-3.5 py-2.5">
+                    <button
+                      type="button"
+                      onClick={togglePlayActive}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400"
+                    >
+                      {playingYouTube ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                      <span>{playingYouTube ? 'Pause' : 'Play'}</span>
+                    </button>
+                    <div className="flex flex-1 items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={toggleMuteActive}
+                        aria-label={muted ? 'Unmute' : 'Mute'}
+                        className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+                      >
+                        {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+                      </button>
+                      <input
+                        type="range"
+                        aria-label={lang === 'de' ? 'YouTube-Lautstärke' : 'YouTube Volume'}
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        value={muted ? 0 : volume}
+                        onChange={(e) => changeVolumeActive(Number(e.target.value))}
+                        className="w-full max-w-xs accent-cyan-400"
+                      />
+                      <span className="w-9 text-right font-mono text-[11px] text-slate-400 tabular-nums">
+                        {muted ? '0%' : `${Math.round(volume * 100)}%`}
+                      </span>
+                    </div>
+                  </div>
+                </>
               )}
             </div>
           )}
