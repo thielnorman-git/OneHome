@@ -326,6 +326,11 @@ export type ColorMode = 'system' | 'light' | 'dark';
 export type NavLayout = 'top' | 'left';
 export type TabStyle = 'classic' | 'pills' | 'compact';
 
+export interface ProfileOverviewLayout {
+  order: string[];
+  hidden: string[];
+}
+
 export interface DashboardPrefs {
   hiddenServiceIds: string[];
   showOnlyPinnedServices: boolean;
@@ -335,6 +340,7 @@ export interface DashboardPrefs {
   adminPin?: string;
   adminPasswordHash?: string;
   overviewOrder?: string[];
+  profileOverviewLayouts?: Record<string, ProfileOverviewLayout>;
   kioskLayout?: KioskModuleConfig[];
   kioskHiddenRooms?: string[];
   mediaBackgroundMode?: MediaBackgroundMode;

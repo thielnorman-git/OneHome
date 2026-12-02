@@ -1646,6 +1646,14 @@ app.put('/api/settings', async (req, res) => {
     dashboardPrefs: {
       ...currentSettings.dashboardPrefs,
       ...body.dashboardPrefs,
+      activeProfileId:
+        body.dashboardPrefs && 'activeProfileId' in body.dashboardPrefs
+          ? body.dashboardPrefs.activeProfileId ?? ''
+          : currentSettings.dashboardPrefs.activeProfileId,
+      profileOverviewLayouts: {
+        ...(currentSettings.dashboardPrefs.profileOverviewLayouts ?? {}),
+        ...(body.dashboardPrefs?.profileOverviewLayouts ?? {}),
+      },
       adminPasswordHash: currentSettings.dashboardPrefs.adminPasswordHash,
       mediaAccounts: {
         ...currentSettings.dashboardPrefs.mediaAccounts,

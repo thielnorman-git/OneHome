@@ -650,11 +650,20 @@ export default function App() {
     setSettings(saved);
   };
 
-  const handleUpdateOverviewOrder = async (overviewOrder: string[]) => {
+  const handleUpdateOverviewLayout = async (next: { order: string[]; hidden: string[] }) => {
     const current = settings ?? (await fetchSettings());
+    const profileKey = activeProfileId || '__family__';
+    const prevMap = current.dashboardPrefs?.profileOverviewLayouts ?? {};
     const saved = await saveSettings({
       ...current,
-      dashboardPrefs: { ...current.dashboardPrefs, overviewOrder },
+      dashboardPrefs: {
+        ...current.dashboardPrefs,
+        overviewOrder: profileKey === '__family__' ? next.order : current.dashboardPrefs?.overviewOrder,
+        profileOverviewLayouts: {
+          ...prevMap,
+          [profileKey]: next,
+        },
+      },
     });
     setSettings(saved);
   };
@@ -744,7 +753,7 @@ export default function App() {
       ...current,
       dashboardPrefs: {
         ...current.dashboardPrefs,
-        activeProfileId: profileId || undefined,
+        activeProfileId: profileId || '',
         visibleCalendarIds: [],
       },
     });
@@ -752,8 +761,17 @@ export default function App() {
   };
 
   const familyProfiles = hub.familyProfiles ?? [];
-  const activeProfileId = settings?.dashboardPrefs?.activeProfileId ?? cachedProfileId;
+  const activeProfileId =
+    settings?.dashboardPrefs?.activeProfileId !== undefined
+      ? settings.dashboardPrefs.activeProfileId
+      : cachedProfileId;
   const activeProfile = familyProfiles.find((p) => p.id === activeProfileId) ?? null;
+  const activeOverviewKey = activeProfile?.id || '__family__';
+  const activeOverviewLayout =
+    settings?.dashboardPrefs?.profileOverviewLayouts?.[activeOverviewKey] ?? {
+      order: settings?.dashboardPrefs?.overviewOrder ?? [],
+      hidden: [],
+    };
 
   const requestSelectProfile = (profileId: string | '') => {
     if (!profileId) {
@@ -1344,12 +1362,11 @@ export default function App() {
                     activeProfile={activeProfile}
                     hiddenServiceIds={hiddenServiceIds}
                     visibleCalendarIds={visibleCalendarIds}
-                    overviewOrder={settings?.dashboardPrefs?.overviewOrder}
+                    overviewLayout={activeOverviewLayout}
                     isAdmin={isAdmin}
-                    onClearActiveProfile={() => requestSelectProfile('')}
                     onRefreshWeather={() => void fetchWeatherApi(true).then(setWeather)}
                     onToggleCalendarVisibility={(id) => void handleToggleCalendarVisibility(id)}
-                    onUpdateOverviewOrder={handleUpdateOverviewOrder}
+                    onUpdateOverviewLayout={handleUpdateOverviewLayout}
                     onNavigate={selectTab}
                     onOpenSmartHomeDrill={(drill) => {
                       setSmartHomeDrill(drill);

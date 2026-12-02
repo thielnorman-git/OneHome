@@ -9,10 +9,13 @@ import {
   ChevronRight,
   Copy,
   ExternalLink,
+  Eye,
+  EyeOff,
   GripVertical,
   Home,
   LayoutDashboard,
   Lightbulb,
+  RotateCcw,
   Router,
   SlidersHorizontal,
   Sparkles,
@@ -22,6 +25,7 @@ import type {
   CalendarEvent,
   FamilyProfile,
   NetworkSnapshot,
+  ProfileOverviewLayout,
   TodoList,
   TransitFeedSnapshot,
   WeatherForecastData,
@@ -30,7 +34,6 @@ import { WeatherWidget } from './WeatherWidget';
 import { TransitAlertsCompactWidget } from './TransitAlertsView';
 import { EventDetailModal } from './calendar/EventDetailModal';
 import type { SmartHomeDrillView } from './SmartHomeView';
-import { getRoleLabel, ProfileAvatar } from './ProfileSwitcher';
 import { useI18n } from '../i18n';
 
 export type NavTab =
@@ -61,17 +64,25 @@ interface OverviewViewProps {
   activeProfile?: FamilyProfile | null;
   hiddenServiceIds: string[];
   visibleCalendarIds: string[];
-  overviewOrder?: string[];
+  overviewLayout?: ProfileOverviewLayout;
   isAdmin: boolean;
-  onClearActiveProfile?: () => void;
   onRefreshWeather: () => void;
   onToggleCalendarVisibility: (sourceId: string) => void;
-  onUpdateOverviewOrder?: (next: string[]) => Promise<void>;
+  onUpdateOverviewLayout?: (next: ProfileOverviewLayout) => Promise<void>;
   onNavigate: (tab: NavTab) => void;
   onOpenSmartHomeDrill: (drill: SmartHomeDrillView) => void;
   onActivateScene: (sceneId: string, groupId?: string) => void;
   onOpenInApp?: (url: string, title: string) => void;
 }
+
+const SECTION_META: Record<string, { de: string; en: string }> = {
+  weather: { de: 'Wetter & Schnellstatus', en: 'Weather & Quick Stats' },
+  transit: { de: 'Nahverkehr & Störungen', en: 'Public Transit & Alerts' },
+  rooms: { de: 'Smart Home & Räume', en: 'Smart Home & Rooms' },
+  calendars: { de: 'Kalender & Termine', en: 'Calendars & Schedule' },
+  dashboards: { de: 'Dienste & Dashboards', en: 'Services & Dashboards' },
+  todos: { de: 'To-Do-Listen', en: 'To-Do Lists' },
+};
 
 const SYSTEM_LABELS: Record<string, string> = {
   hue: 'Philips Hue',
@@ -92,12 +103,11 @@ export function OverviewView({
   activeProfile,
   hiddenServiceIds,
   visibleCalendarIds,
-  overviewOrder,
+  overviewLayout,
   isAdmin,
-  onClearActiveProfile,
   onRefreshWeather,
   onToggleCalendarVisibility,
-  onUpdateOverviewOrder,
+  onUpdateOverviewLayout,
   onNavigate,
   onOpenSmartHomeDrill,
   onActivateScene,
@@ -107,25 +117,54 @@ export function OverviewView({
   const { stats, smartHome, hueScenes = [], services, calendarEvents, calendarSources } = snapshot;
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<CalendarEvent | null>(null);
-  const [reorderMode, setReorderMode] = useState(false);
+  const [customizeMode, setCustomizeMode] = useState(false);
   const [dragId, setDragId] = useState<string | null>(null);
 
   const orderedIds = useMemo(() => {
-    const base = overviewOrder?.length ? overviewOrder : DEFAULT_OVERVIEW_ORDER;
+    const base = overviewLayout?.order?.length ? overviewLayout.order : DEFAULT_OVERVIEW_ORDER;
     const valid = base.filter((id) => DEFAULT_OVERVIEW_ORDER.includes(id));
     for (const def of DEFAULT_OVERVIEW_ORDER) {
       if (!valid.includes(def)) valid.push(def);
     }
     return valid;
-  }, [overviewOrder]);
+  }, [overviewLayout?.order]);
+
+  const hiddenSet = useMemo(
+    () => new Set((overviewLayout?.hidden ?? []).filter((id) => DEFAULT_OVERVIEW_ORDER.includes(id))),
+    [overviewLayout?.hidden]
+  );
+
+  const visibleOrderedIds = useMemo(
+    () => orderedIds.filter((id) => !hiddenSet.has(id)),
+    [orderedIds, hiddenSet]
+  );
+
+  const saveLayout = (order: string[], hidden: string[]) => {
+    void onUpdateOverviewLayout?.({ order, hidden });
+  };
+
+  const toggleSectionVisibility = (id: string) => {
+    const nextHidden = new Set(hiddenSet);
+    if (nextHidden.has(id)) {
+      nextHidden.delete(id);
+    } else {
+      // Keep at least 1 widget visible
+      if (orderedIds.length - nextHidden.size <= 1) return;
+      nextHidden.add(id);
+    }
+    saveLayout(orderedIds, Array.from(nextHidden));
+  };
 
   const moveSection = (id: string, dir: -1 | 1) => {
-    const idx = orderedIds.indexOf(id);
-    const target = idx + dir;
-    if (idx < 0 || target < 0 || target >= orderedIds.length) return;
+    const visibleIdx = visibleOrderedIds.indexOf(id);
+    const targetVisibleIdx = visibleIdx + dir;
+    if (visibleIdx < 0 || targetVisibleIdx < 0 || targetVisibleIdx >= visibleOrderedIds.length) return;
+    const targetId = visibleOrderedIds[targetVisibleIdx];
     const next = [...orderedIds];
-    [next[idx], next[target]] = [next[target], next[idx]];
-    void onUpdateOverviewOrder?.(next);
+    const fromIdx = next.indexOf(id);
+    const toIdx = next.indexOf(targetId);
+    [next[fromIdx], next[toIdx]] = [next[toIdx], next[fromIdx]];
+    saveLayout(next, Array.from(hiddenSet));
   };
 
   const dropSection = (targetId: string) => {
@@ -137,7 +176,7 @@ export function OverviewView({
     const [item] = next.splice(from, 1);
     next.splice(to, 0, item);
     setDragId(null);
-    void onUpdateOverviewOrder?.(next);
+    saveLayout(next, Array.from(hiddenSet));
   };
 
   const hiddenSvcSet = new Set(hiddenServiceIds);
@@ -208,7 +247,7 @@ export function OverviewView({
   };
 
   const renderReorderBar = (id: string, idx: number, title: string) =>
-    reorderMode ? (
+    customizeMode ? (
       <div className="mb-2 flex items-center justify-between rounded-2xl border border-cyan-500/35 bg-cyan-500/10 px-3 py-1.5 text-xs text-cyan-200">
         <span className="inline-flex items-center gap-1.5 font-semibold">
           <GripVertical className="h-3.5 w-3.5 cursor-grab" />
@@ -225,18 +264,27 @@ export function OverviewView({
           </button>
           <button
             type="button"
-            disabled={idx === orderedIds.length - 1}
+            disabled={idx === visibleOrderedIds.length - 1}
             onClick={() => moveSection(id, 1)}
             className="rounded-lg border border-cyan-500/30 bg-slate-900/80 p-1 hover:bg-slate-800 disabled:opacity-30"
           >
             <ArrowDown className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={visibleOrderedIds.length <= 1}
+            onClick={() => toggleSectionVisibility(id)}
+            title={lang === 'de' ? 'Modul ausblenden' : 'Hide widget'}
+            className="rounded-lg border border-slate-700 bg-slate-900/80 p-1 text-slate-300 hover:border-rose-500/40 hover:text-rose-300 disabled:opacity-30"
+          >
+            <EyeOff className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
     ) : null;
 
   const renderSection = (id: string, idx: number) => {
-    const wrapProps = reorderMode
+    const wrapProps = customizeMode
       ? {
           draggable: true,
           onDragStart: () => setDragId(id),
@@ -671,64 +719,87 @@ export function OverviewView({
     return null;
   };
 
+  const activeOwnerLabel = activeProfile
+    ? activeProfile.displayName || activeProfile.name
+    : lang === 'de'
+      ? 'Alle / Familie'
+      : 'All / Family';
+
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        {activeProfile ? (
-          <div
-            className="flex flex-wrap items-center gap-3 rounded-2xl border bg-slate-900/80 px-3.5 py-2 text-xs"
-            style={{ borderColor: `${activeProfile.color}66` }}
-          >
-            <ProfileAvatar profile={activeProfile} size="sm" />
-            <div>
-              <div className="font-semibold text-white">
-                {activeProfile.displayName || activeProfile.name}
-                <span className="ml-2 text-[10px] font-normal text-slate-400">
-                  {getRoleLabel(activeProfile.role, lang)}
-                </span>
-              </div>
-              {activeProfile.mealWishes.length > 0 && (
-                <div className="text-[11px] text-rose-300/90">
-                  ♥ {activeProfile.mealWishes.slice(0, 3).join(' · ')}
-                </div>
-              )}
-            </div>
-            {onClearActiveProfile && (
-              <button
-                type="button"
-                onClick={onClearActiveProfile}
-                className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[10px] font-medium text-slate-300 hover:text-white"
-              >
-                {lang === 'de' ? 'Alle anzeigen' : 'Show all'}
-              </button>
-            )}
-          </div>
-        ) : (
-          <div />
-        )}
+      <div className="flex flex-wrap items-center justify-end gap-2">
         <button
           type="button"
-          onClick={() => setReorderMode((v) => !v)}
+          onClick={() => setCustomizeMode((v) => !v)}
           className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
-            reorderMode
+            customizeMode
               ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
-              : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:border-slate-700'
+              : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:border-slate-700 hover:text-white'
           }`}
         >
           <SlidersHorizontal className="h-3.5 w-3.5" />
           <span>
-            {reorderMode
+            {customizeMode
               ? lang === 'de'
-                ? 'Sortierung fertig'
-                : 'Done Reordering'
+                ? 'Ansicht speichern & fertig'
+                : 'Done Customizing'
               : lang === 'de'
-                ? 'Reihenfolge anpassen'
-                : 'Reorder Layout'}
+                ? 'Ansicht anpassen'
+                : 'Customize View'}
           </span>
         </button>
       </div>
 
-      {orderedIds.map((id, idx) => renderSection(id, idx))}
+      {customizeMode && (
+        <div className="np-card space-y-3 rounded-2xl border border-cyan-500/35 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-bold text-white">
+                {lang === 'de'
+                  ? `Persönliche Übersicht für „${activeOwnerLabel}“`
+                  : `Personal Overview for "${activeOwnerLabel}"`}
+              </div>
+              <p className="text-[11px] text-slate-400">
+                {lang === 'de'
+                  ? 'Wähle Module aus oder blende sie aus und ziehe sie in die gewünschte Reihenfolge. Änderungen werden automatisch für dieses Profil gespeichert.'
+                  : 'Toggle widgets on/off and drag or reorder them below. Changes are saved automatically for this profile.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => saveLayout([...DEFAULT_OVERVIEW_ORDER], [])}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] font-medium text-slate-300 hover:text-white"
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span>{lang === 'de' ? 'Standard' : 'Reset'}</span>
+            </button>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {DEFAULT_OVERVIEW_ORDER.map((id) => {
+              const visible = !hiddenSet.has(id);
+              const meta = SECTION_META[id];
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => toggleSectionVisibility(id)}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                    visible
+                      ? 'border-cyan-500/45 bg-cyan-500/15 text-cyan-200'
+                      : 'border-slate-800 bg-slate-950/70 text-slate-500 hover:text-slate-300'
+                  }`}
+                >
+                  {visible ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                  <span>{meta ? (lang === 'de' ? meta.de : meta.en) : id}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {visibleOrderedIds.map((id, idx) => renderSection(id, idx))}
 
       {selectedEvent && (
         <EventDetailModal event={selectedEvent} onClose={() => setSelectedEvent(null)} />
