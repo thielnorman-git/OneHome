@@ -84,12 +84,33 @@ OneHome ist anschließend unter **`http://localhost:3100`** erreichbar. **`ffmpe
 
 ### 2. Linux & Raspberry Pi Headless (mit Host-Netzwerk für volle LAN-Auto-Discovery: ARP / mDNS / SSDP)
 
-`node:22-alpine` unterstützt **ARM64 (Raspberry Pi 3/4/5, 64-Bit OS)** und **x86_64** nativ – inklusive gebündeltem `ffmpeg`:
+`node:22-alpine` unterstützt **ARM64 (Raspberry Pi 3/4/5, 64-Bit OS)** und **x86_64** nativ – inklusive gebündeltem `ffmpeg` und Autostart (`restart: unless-stopped`).
 
+**1-Befehl-Erstinstallation auf einem frischen Raspberry Pi (`scripts/install-rpi.sh`):**
+```bash
+curl -fsSL https://raw.githubusercontent.com/thielnorman-git/OneHome/main/scripts/install-rpi.sh | bash
+```
+Das Skript installiert `git`, `curl` und Docker (inkl. `systemctl enable docker`), klont `OneHome` nach `~/OneHome`, baut und startet den Container im Linux-Host-Netzwerk und prüft die Erreichbarkeit auf Port `3100`.
+
+**Oder manuell:**
 ```bash
 git clone https://github.com/thielnorman-git/OneHome.git
 cd OneHome
 docker compose -f docker-compose.yml -f docker-compose.linux-host.yml up -d --build
+```
+
+**Spätere Updates auf dem Raspberry Pi (`scripts/update-rpi.sh`):**
+```bash
+cd ~/OneHome
+./scripts/update-rpi.sh --prune            # git pull + Rebuild + alte Images aufräumen
+./scripts/update-rpi.sh --backup --prune   # zusätzlich vorher Backup nach ./backups/
+```
+
+**Bestehendes `data/`-Verzeichnis in das Docker-Volume übernehmen:**
+```bash
+docker compose stop onehome
+docker cp ~/onehome-data-import/. onehome-central:/app/data/
+docker compose start onehome
 ```
 
 Danach ist OneHome im Heimnetz unter **`http://<RASPBERRY-PI-IP>:3100`** bzw. **`http://onehome.local:3100`** erreichbar und startet nach jedem Neustart des Raspberry Pi automatisch wieder (`restart: unless-stopped`).
@@ -116,6 +137,8 @@ docker run --rm -v onehome_data:/data -v "${PWD}:/backup" alpine tar czf /backup
 **Repository:** [https://github.com/thielnorman-git/OneHome](https://github.com/thielnorman-git/OneHome)
 
 Dieses Repository enthält:
+- `scripts/install-rpi.sh`: Vollautomatische Erstinstallation für Raspberry Pi / Linux (Docker, Autostart, Clone, Build & Healthcheck).
+- `scripts/update-rpi.sh`: 1-Befehl-Updater für Raspberry Pi / Linux (`--backup`, `--prune`, unterstützt Docker & Node.js/`systemd`).
 - `docs/github-actions-ci.yml`: CI-Vorlage für GitHub Actions (TypeScript `tsc --noEmit`, Production Build `npm run build` und Docker-Image `docker build`).
 - `scripts/sync-github.ps1` (Windows) & `scripts/sync-github.sh` (Linux/macOS) zum schnellen Committen, Rebasen und Pushen:
 
