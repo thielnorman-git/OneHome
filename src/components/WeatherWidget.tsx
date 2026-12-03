@@ -12,6 +12,8 @@ import {
 } from 'lucide-react';
 import type { WeatherForecastData } from '@shared/types';
 import { useI18n } from '../i18n';
+import { useUiStyle } from '../uiStyle';
+import { WeatherWidgetClassic } from './WeatherWidget.classic';
 
 interface WeatherWidgetProps {
   weather: WeatherForecastData | null;
@@ -45,7 +47,7 @@ function WeatherGlyph({
   }
 }
 
-export function WeatherWidget({ weather, compact = false, onRefresh, onConfigure }: WeatherWidgetProps) {
+function WeatherWidgetSwiss({ weather, compact = false, onRefresh, onConfigure }: WeatherWidgetProps) {
   const { t, locale, lang } = useI18n();
 
   if (!weather) {
@@ -196,4 +198,9 @@ export function WeatherWidget({ weather, compact = false, onRefresh, onConfigure
       </div>
     </div>
   );
+}
+
+export function WeatherWidget(props: WeatherWidgetProps) {
+  const uiStyle = useUiStyle();
+  return uiStyle === 'classic' ? <WeatherWidgetClassic {...props} /> : <WeatherWidgetSwiss {...props} />;
 }

@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ComponentProps } from 'react';
 import { ChevronDown, Delete, Lock, Shield, User, Users, X } from 'lucide-react';
 import type { FamilyProfile, FamilyRole } from '@shared/types';
 import { verifyFamilyProfilePinApi } from '../api';
 import { useI18n } from '../i18n';
+import { useUiStyle } from '../uiStyle';
+import { PinPadModalClassic, ProfileAvatarClassic, ProfileSwitcherClassic } from './ProfileSwitcher.classic';
 
 export function getProfileInitials(profile: Pick<FamilyProfile, 'name' | 'displayName' | 'initials'>): string {
   if (profile.initials?.trim()) return profile.initials.trim().slice(0, 3).toUpperCase();
@@ -18,7 +20,7 @@ export function getRoleLabel(role: FamilyRole, lang: 'de' | 'en'): string {
   return lang === 'de' ? 'Kind / Kiosk-Nutzer' : 'Child / Kiosk User';
 }
 
-export function ProfileAvatar({
+function ProfileAvatarSwiss({
   profile,
   size = 'md',
 }: {
@@ -61,7 +63,7 @@ interface PinPadModalProps {
   onCancel: () => void;
 }
 
-export function PinPadModal({ profile, reason, onSuccess, onCancel }: PinPadModalProps) {
+function PinPadModalSwiss({ profile, reason, onSuccess, onCancel }: PinPadModalProps) {
   const { lang } = useI18n();
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
@@ -200,7 +202,7 @@ interface ProfileSwitcherProps {
   onOpenManage?: () => void;
 }
 
-export function ProfileSwitcher({
+function ProfileSwitcherSwiss({
   profiles,
   activeProfile,
   variant = 'header',
@@ -397,4 +399,19 @@ export function ProfileSwitcher({
       )}
     </div>
   );
+}
+
+export function ProfileAvatar(props: ComponentProps<typeof ProfileAvatarSwiss>) {
+  const uiStyle = useUiStyle();
+  return uiStyle === 'classic' ? <ProfileAvatarClassic {...props} /> : <ProfileAvatarSwiss {...props} />;
+}
+
+export function PinPadModal(props: PinPadModalProps) {
+  const uiStyle = useUiStyle();
+  return uiStyle === 'classic' ? <PinPadModalClassic {...props} /> : <PinPadModalSwiss {...props} />;
+}
+
+export function ProfileSwitcher(props: ProfileSwitcherProps) {
+  const uiStyle = useUiStyle();
+  return uiStyle === 'classic' ? <ProfileSwitcherClassic {...props} /> : <ProfileSwitcherSwiss {...props} />;
 }

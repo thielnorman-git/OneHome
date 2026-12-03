@@ -50,6 +50,8 @@ import { EventDetailModal } from './calendar/EventDetailModal';
 import { SchoolRankingCard } from './webuntis/SchoolRankingCard';
 import { SwissBadge, SwissMetricCell, SwissSection } from './ui/SwissLayout';
 import { useI18n } from '../i18n';
+import { useUiStyle } from '../uiStyle';
+import { TimetablesViewClassic } from './TimetablesView.classic';
 
 interface TimetablesViewProps {
   events: CalendarEvent[];
@@ -92,7 +94,7 @@ function formatFullDeDate(dateStr: string, locale: string): string {
   return d.toLocaleDateString(locale, { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
 }
 
-export function TimetablesView({
+function TimetablesViewSwiss({
   events,
   sources,
   webUntisData = [],
@@ -1741,4 +1743,9 @@ export function TimetablesView({
       )}
     </div>
   );
+}
+
+export function TimetablesView(props: TimetablesViewProps) {
+  const uiStyle = useUiStyle();
+  return uiStyle === 'classic' ? <TimetablesViewClassic {...props} /> : <TimetablesViewSwiss {...props} />;
 }

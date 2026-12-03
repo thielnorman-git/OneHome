@@ -15,6 +15,8 @@ import {
 import type { CalendarEvent, CalendarSource } from '@shared/types';
 import { formatDuration, formatRelativeCountdown, formatTimeShort } from './calendarUtils';
 import { useI18n } from '../../i18n';
+import { useUiStyle } from '../../uiStyle';
+import { EventDetailModalClassic } from './EventDetailModal.classic';
 
 interface EventDetailModalProps {
   event: CalendarEvent;
@@ -22,7 +24,7 @@ interface EventDetailModalProps {
   onClose: () => void;
 }
 
-export function EventDetailModal({ event, source, onClose }: EventDetailModalProps) {
+function EventDetailModalSwiss({ event, source, onClose }: EventDetailModalProps) {
   const { lang, locale } = useI18n();
 
   useEffect(() => {
@@ -278,4 +280,9 @@ export function EventDetailModal({ event, source, onClose }: EventDetailModalPro
       </div>
     </div>
   );
+}
+
+export function EventDetailModal(props: EventDetailModalProps) {
+  const uiStyle = useUiStyle();
+  return uiStyle === 'classic' ? <EventDetailModalClassic {...props} /> : <EventDetailModalSwiss {...props} />;
 }

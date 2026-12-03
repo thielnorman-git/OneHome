@@ -1,0 +1,399 @@
+import { useEffect, useState } from 'react';
+import { ChevronDown, Delete, Lock, Shield, User, Users, X } from 'lucide-react';
+import type { FamilyProfile, FamilyRole } from '@shared/types';
+import { verifyFamilyProfilePinApi } from '../api';
+import { useI18n } from '../i18n';
+
+function getProfileInitials(profile: Pick<FamilyProfile, 'name' | 'displayName' | 'initials'>): string {
+  if (profile.initials?.trim()) return profile.initials.trim().slice(0, 3).toUpperCase();
+  const base = (profile.displayName || profile.name || 'OH').trim();
+  const parts = base.split(/\s+/).filter(Boolean);
+  if (parts.length <= 1) return base.slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function getRoleLabel(role: FamilyRole, lang: 'de' | 'en'): string {
+  if (role === 'admin') return lang === 'de' ? 'Admin / Elternteil' : 'Admin / Parent';
+  if (role === 'member') return lang === 'de' ? 'Mitglied / Jugendlicher' : 'Member / Teen';
+  return lang === 'de' ? 'Kind / Kiosk-Nutzer' : 'Child / Kiosk User';
+}
+
+export function ProfileAvatarClassic({
+  profile,
+  size = 'md',
+}: {
+  profile: Pick<FamilyProfile, 'name' | 'displayName' | 'avatar' | 'initials' | 'color' | 'hasPin'>;
+  size?: 'xs' | 'sm' | 'md' | 'lg';
+}) {
+  const dims =
+    size === 'xs'
+      ? 'h-6 w-6 text-[11px] rounded-lg'
+      : size === 'sm'
+        ? 'h-8 w-8 text-xs rounded-xl'
+        : size === 'lg'
+          ? 'h-12 w-12 text-lg rounded-2xl'
+          : 'h-10 w-10 text-sm rounded-xl';
+  const hasEmoji = Boolean(profile.avatar && profile.avatar.trim());
+  const initials = getProfileInitials(profile);
+
+  return (
+    <div
+      className={`oh-avatar-badge relative flex shrink-0 items-center justify-center font-bold text-white shadow-inner ${dims}`}
+      style={{
+        backgroundColor: hasEmoji ? `${profile.color}28` : `${profile.color}dd`,
+        border: `1.5px solid ${profile.color}`,
+      }}
+    >
+      <span>{hasEmoji ? profile.avatar : initials}</span>
+      {profile.hasPin && size !== 'xs' && (
+        <span className="absolute -right-1 -bottom-1 flex h-4 w-4 items-center justify-center rounded-full border border-slate-900 bg-amber-500 text-slate-950">
+          <Lock className="h-2.5 w-2.5" />
+        </span>
+      )}
+    </div>
+  );
+}
+
+interface PinPadModalProps {
+  profile: FamilyProfile;
+  reason?: string;
+  onSuccess: () => void;
+  onCancel: () => void;
+}
+
+export function PinPadModalClassic({ profile, reason, onSuccess, onCancel }: PinPadModalProps) {
+  const { lang } = useI18n();
+  const [pin, setPin] = useState('');
+  const [error, setError] = useState('');
+  const [checking, setChecking] = useState(false);
+
+  const submitPin = async (candidate: string) => {
+    setChecking(true);
+    setError('');
+    try {
+      const res = await verifyFamilyProfilePinApi(profile.id, candidate);
+      if (res.ok) {
+        onSuccess();
+      } else {
+        setError(lang === 'de' ? 'Falscher 4-stelliger PIN.' : 'Incorrect 4-digit PIN.');
+        setPin('');
+      }
+    } catch {
+      setError(lang === 'de' ? 'PIN-Prüfung fehlgeschlagen.' : 'PIN verification failed.');
+      setPin('');
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const pushDigit = (d: string) => {
+    if (checking || pin.length >= 4) return;
+    const next = `${pin}${d}`;
+    setPin(next);
+    setError('');
+    if (next.length === 4) {
+      void submitPin(next);
+    }
+  };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCancel();
+      else if (e.key === 'Backspace') setPin((p) => p.slice(0, -1));
+      else if (/^\d$/.test(e.key)) pushDigit(e.key);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      onClick={onCancel}
+    >
+      <div
+        className="w-full max-w-xs rounded-3xl border border-slate-700 bg-slate-900 p-6 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex items-center gap-3">
+            <ProfileAvatarClassic profile={profile} size="md" />
+            <div>
+              <h3 className="text-sm font-bold text-white">{profile.displayName || profile.name}</h3>
+              <p className="text-[11px] text-slate-400">
+                {reason || (lang === 'de' ? '4-stelligen PIN eingeben' : 'Enter 4-digit PIN')}
+              </p>
+            </div>
+          </div>
+          <button type="button" onClick={onCancel} className="rounded-lg p-1 text-slate-400 hover:text-white">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* 4 PIN Dots */}
+        <div className="my-5 flex items-center justify-center gap-3">
+          {[0, 1, 2, 3].map((i) => (
+            <div
+              key={i}
+              className={`h-3.5 w-3.5 rounded-full border-2 transition ${
+                pin.length > i
+                  ? 'scale-110 border-cyan-400 bg-cyan-400'
+                  : 'border-slate-600 bg-slate-950'
+              }`}
+            />
+          ))}
+        </div>
+
+        {error && <p className="mb-3 text-center text-xs font-medium text-rose-400">{error}</p>}
+
+        <div className="grid grid-cols-3 gap-2">
+          {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
+            <button
+              key={d}
+              type="button"
+              disabled={checking}
+              onClick={() => pushDigit(d)}
+              className="rounded-2xl border border-slate-800 bg-slate-950 py-3 text-base font-bold text-white transition hover:border-cyan-500/40 hover:bg-slate-800 active:scale-95"
+            >
+              {d}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={onCancel}
+            className="rounded-2xl border border-slate-800 bg-slate-950 py-3 text-xs font-medium text-slate-400 hover:text-white"
+          >
+            {lang === 'de' ? 'Abbruch' : 'Cancel'}
+          </button>
+          <button
+            type="button"
+            disabled={checking}
+            onClick={() => pushDigit('0')}
+            className="rounded-2xl border border-slate-800 bg-slate-950 py-3 text-base font-bold text-white transition hover:border-cyan-500/40 hover:bg-slate-800 active:scale-95"
+          >
+            0
+          </button>
+          <button
+            type="button"
+            disabled={checking || pin.length === 0}
+            onClick={() => setPin((p) => p.slice(0, -1))}
+            className="flex items-center justify-center rounded-2xl border border-slate-800 bg-slate-950 py-3 text-slate-300 hover:bg-slate-800 disabled:opacity-40"
+          >
+            <Delete className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface ProfileSwitcherProps {
+  profiles: FamilyProfile[];
+  activeProfile: FamilyProfile | null;
+  variant?: 'header' | 'sidebar' | 'kiosk';
+  onRequestSelectProfile: (profileId: string | '') => void;
+  onOpenMyProfile?: () => void;
+  onOpenManage?: () => void;
+}
+
+export function ProfileSwitcherClassic({
+  profiles,
+  activeProfile,
+  variant = 'header',
+  onRequestSelectProfile,
+  onOpenMyProfile,
+  onOpenManage,
+}: ProfileSwitcherProps) {
+  const { lang } = useI18n();
+  const [open, setOpen] = useState(false);
+
+  if (variant === 'sidebar') {
+    return (
+      <div className="mt-2 rounded-2xl border border-slate-800/80 bg-slate-900/60 p-2.5">
+        <div className="mb-2 flex items-center justify-between px-0.5">
+          <span className="text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
+            {lang === 'de' ? 'Aktives Profil' : 'Active Profile'}
+          </span>
+          {onOpenManage && (
+            <button
+              type="button"
+              onClick={onOpenManage}
+              className="text-[10px] font-medium text-cyan-400 hover:underline"
+            >
+              {lang === 'de' ? 'Verwalten' : 'Manage'}
+            </button>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          <button
+            type="button"
+            onClick={() => onRequestSelectProfile('')}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-2 py-1 text-[11px] font-medium transition ${
+              !activeProfile
+                ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-500/40'
+                : 'bg-slate-950/70 text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Users className="h-3 w-3" />
+            <span>{lang === 'de' ? 'Alle' : 'All'}</span>
+          </button>
+          {profiles.map((p) => {
+            const selected = activeProfile?.id === p.id;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => onRequestSelectProfile(selected ? '' : p.id)}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-2 py-1 text-[11px] font-medium transition ${
+                  selected ? 'bg-slate-800 text-white' : 'bg-slate-950/70 text-slate-400 hover:text-slate-200'
+                }`}
+                style={selected ? { boxShadow: `inset 0 0 0 1.5px ${p.color}` } : undefined}
+              >
+                <ProfileAvatarClassic profile={p} size="xs" />
+                <span className="max-w-[78px] truncate">{p.displayName || p.name}</span>
+                {p.hasPin && <Lock className="h-2.5 w-2.5 text-amber-400" />}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className={`inline-flex items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition ${
+          variant === 'kiosk'
+            ? 'border-slate-700 bg-slate-900/90 text-slate-100 hover:border-cyan-500/50'
+            : 'border-slate-700 bg-slate-900 text-slate-200 hover:border-slate-600 hover:bg-slate-800'
+        }`}
+        style={activeProfile ? { borderColor: `${activeProfile.color}99` } : undefined}
+      >
+        {activeProfile ? (
+          <>
+            <ProfileAvatarClassic profile={activeProfile} size="xs" />
+            <span className="max-w-[110px] truncate">{activeProfile.displayName || activeProfile.name}</span>
+          </>
+        ) : (
+          <>
+            <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-cyan-500/15 text-cyan-300">
+              <Users className="h-3.5 w-3.5" />
+            </span>
+            <span>{lang === 'de' ? 'Alle / Familie' : 'All / Family'}</span>
+          </>
+        )}
+        <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+      </button>
+
+      {open && (
+        <>
+          <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
+          <div className="absolute right-0 z-40 mt-2 w-64 overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 p-1.5 shadow-2xl">
+            <div className="px-2.5 py-1.5 text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
+              {lang === 'de' ? 'Profil wechseln' : 'Switch Profile'}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onRequestSelectProfile('');
+              }}
+              className={`flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs transition ${
+                !activeProfile ? 'bg-cyan-500/15 text-cyan-200' : 'text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-cyan-500/15 text-cyan-300">
+                  <Users className="h-3.5 w-3.5" />
+                </span>
+                <span>
+                  <div className="font-semibold">{lang === 'de' ? 'Alle / Familie' : 'All / Family'}</div>
+                  <div className="text-[10px] text-slate-400">
+                    {lang === 'de' ? 'Gesamtansicht ohne Filter' : 'Unified view'}
+                  </div>
+                </span>
+              </span>
+            </button>
+
+            <div className="my-1 border-t border-slate-800" />
+
+            <div className="max-h-64 space-y-0.5 overflow-y-auto">
+              {profiles.map((p) => {
+                const selected = activeProfile?.id === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      onRequestSelectProfile(p.id);
+                    }}
+                    className={`flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs transition ${
+                      selected ? 'bg-slate-800 text-white' : 'text-slate-300 hover:bg-slate-800/70'
+                    }`}
+                  >
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <ProfileAvatarClassic profile={p} size="sm" />
+                      <span className="min-w-0">
+                        <div className="truncate font-semibold">{p.displayName || p.name}</div>
+                        <div className="text-[10px] text-slate-400">{getRoleLabel(p.role, lang)}</div>
+                      </span>
+                    </span>
+                    <span className="flex items-center gap-1">
+                      {p.role === 'admin' && <Shield className="h-3 w-3 text-amber-400" />}
+                      {p.hasPin && <Lock className="h-3 w-3 text-slate-400" />}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {(onOpenMyProfile || onOpenManage) && (
+              <>
+                <div className="my-1 border-t border-slate-800" />
+                {onOpenMyProfile && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      onOpenMyProfile();
+                    }}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-cyan-500/10 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/20"
+                  >
+                    <User className="h-3.5 w-3.5" />
+                    <span>
+                      {activeProfile
+                        ? lang === 'de'
+                          ? `Mein Profil (${activeProfile.displayName || activeProfile.name})`
+                          : `My Profile (${activeProfile.displayName || activeProfile.name})`
+                        : lang === 'de'
+                          ? 'Meine Profilseite'
+                          : 'My Profile Page'}
+                    </span>
+                  </button>
+                )}
+                {onOpenManage && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      onOpenManage();
+                    }}
+                    className="mt-0.5 flex w-full items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-medium text-slate-400 hover:bg-slate-800 hover:text-amber-200"
+                  >
+                    <Users className="h-3.5 w-3.5" />
+                    <span>{lang === 'de' ? 'Profile verwalten (Admin)' : 'Manage Profiles (Admin)'}</span>
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

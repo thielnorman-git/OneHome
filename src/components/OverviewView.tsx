@@ -37,6 +37,8 @@ import { EventDetailModal } from './calendar/EventDetailModal';
 import { SwissBadge, SwissMetricCell, SwissSection } from './ui/SwissLayout';
 import type { SmartHomeDrillView } from './SmartHomeView';
 import { useI18n } from '../i18n';
+import { useUiStyle } from '../uiStyle';
+import { OverviewViewClassic } from './OverviewView.classic';
 
 export type NavTab =
   | 'overview'
@@ -98,7 +100,7 @@ const SYSTEM_LABELS: Record<string, string> = {
   matter: 'Matter / HAP',
 };
 
-export function OverviewView({
+function OverviewViewSwiss({
   snapshot,
   weather,
   transitFeed,
@@ -771,4 +773,9 @@ export function OverviewView({
       )}
     </div>
   );
+}
+
+export function OverviewView(props: OverviewViewProps) {
+  const uiStyle = useUiStyle();
+  return uiStyle === 'classic' ? <OverviewViewClassic {...props} /> : <OverviewViewSwiss {...props} />;
 }
