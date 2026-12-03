@@ -924,7 +924,12 @@ export function SettingsView({
         ) : (
           <div className="space-y-3">
             {form.calendars.map((cal) => (
-              <div key={cal.id} className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+              <div
+                key={cal.id}
+                className={`space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4 transition ${
+                  cal.enabled ? '' : 'opacity-60'
+                }`}
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <input
@@ -940,6 +945,11 @@ export function SettingsView({
                       {cal.type}
                     </span>
                     <span className="text-sm font-medium text-white">{cal.name || '(unnamed)'}</span>
+                    {!cal.enabled && (
+                      <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] text-slate-400">
+                        {lang === 'de' ? 'Deaktiviert (ausgeblendet)' : 'Disabled (hidden)'}
+                      </span>
+                    )}
                     {cal.error && (
                       <span className="rounded bg-rose-900/30 px-2 py-0.5 text-[10px] text-rose-300" title={cal.error}>
                         Error

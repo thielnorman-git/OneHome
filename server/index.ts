@@ -794,8 +794,11 @@ app.get('/api/webuntis/:sourceId/export.ics', (req, res) => {
   const untisSources = currentSettings.calendars.filter((s) => s.type === 'webuntis' && s.enabled);
 
   if (sourceId === 'all') {
-    const events = snapshot.calendarEvents.filter((e) => e.sourceType === 'webuntis');
-    const allExtras = snapshot.webUntisData ?? [];
+    const enabledIds = new Set(untisSources.map((s) => s.id));
+    const events = snapshot.calendarEvents.filter(
+      (e) => e.sourceType === 'webuntis' && enabledIds.has(e.sourceId)
+    );
+    const allExtras = (snapshot.webUntisData ?? []).filter((x) => enabledIds.has(x.sourceId));
     const mergedExtras = {
       sourceId: 'all',
       sourceName: 'OneHome WebUntis',
@@ -1999,6 +2002,23 @@ app.put('/api/settings', async (req, res) => {
     trustedMacs: body.trustedMacs ?? currentSettings.trustedMacs,
     deviceOverrides: body.deviceOverrides ?? currentSettings.deviceOverrides ?? {},
   });
+  // Immediately reflect enabled/disabled calendar & WebUntis sources in live snapshot
+  const prevByCalId = new Map(snapshot.calendarSources.map((s) => [s.id, s]));
+  const enabledCalIds = new Set(currentSettings.calendars.filter((c) => c.enabled).map((c) => c.id));
+  const nextCalSources = currentSettings.calendars.map((c) => {
+    const prev = prevByCalId.get(c.id);
+    if (!c.enabled) return { ...c, eventCount: 0 };
+    return prev ? { ...prev, ...c } : c;
+  });
+  const nextBase = {
+    ...snapshot,
+    calendarSources: nextCalSources,
+    calendarEvents: snapshot.calendarEvents.filter((ev) => enabledCalIds.has(ev.sourceId)),
+    webUntisData: (snapshot.webUntisData ?? []).filter((d) => enabledCalIds.has(d.sourceId)),
+  };
+  snapshot = { ...nextBase, stats: computeStats(nextBase) };
+  broadcastSnapshot();
+
   rescheduleAutoScan();
   syncHueLiveMonitor();
   syncMotionDetectors(currentSettings.cameras);

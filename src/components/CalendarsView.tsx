@@ -56,12 +56,14 @@ const VIEW_MODES: Array<{ id: CalendarLayoutMode; label: string; icon: typeof Co
 
 export function CalendarsView({
   events,
-  sources,
+  sources: rawSources,
   visibleCalendarIds,
   onToggleCalendarVisibility,
   onSyncCalendars,
 }: CalendarsViewProps) {
   const { lang } = useI18n();
+  const sources = useMemo(() => rawSources.filter((s) => s.enabled), [rawSources]);
+  const enabledSourceIdSet = useMemo(() => new Set(sources.map((s) => s.id)), [sources]);
   const [layout, setLayout] = useState<CalendarLayoutMode>('week');
   const [anchorDate, setAnchorDate] = useState<Date>(() => atLocalNoon(new Date()));
   const [selectedInstanceId, setSelectedInstanceId] = useState<string>('ALL');
@@ -113,10 +115,11 @@ export function CalendarsView({
     });
   };
 
-  // Filtered by selected instance tab, multi-calendar visibility toggles, and search query
+  // Filtered by enabled status, selected instance tab, multi-calendar visibility toggles, and search query
   const visibleEvents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return events.filter((ev) => {
+      if (!enabledSourceIdSet.has(ev.sourceId)) return false;
       if (selectedInstanceId !== 'ALL') {
         if (ev.sourceId !== selectedInstanceId) return false;
       } else if (!isSourceVisibleInMulti(ev.sourceId)) {
@@ -138,7 +141,7 @@ export function CalendarsView({
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [events, selectedInstanceId, hiddenSourceIds, visibleCalendarIds, searchQuery]);
+  }, [events, enabledSourceIdSet, selectedInstanceId, hiddenSourceIds, visibleCalendarIds, searchQuery]);
 
   // Live active event or next upcoming event across visible feeds
   const { activeEvent, nextEvent } = useMemo(() => {

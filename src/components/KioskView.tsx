@@ -297,17 +297,30 @@ export function KioskView({
   );
 
   // ── 3. Calendars (Today + Upcoming) ─────────────────────────────────────────
+  const enabledNonUntisSources = useMemo(
+    () => snapshot.calendarSources.filter((s) => s.type !== 'webuntis' && s.enabled),
+    [snapshot.calendarSources]
+  );
+  const enabledNonUntisIds = useMemo(
+    () => new Set(enabledNonUntisSources.map((s) => s.id)),
+    [enabledNonUntisSources]
+  );
+  const enabledUntisIds = useMemo(
+    () => new Set(snapshot.calendarSources.filter((s) => s.type === 'webuntis' && s.enabled).map((s) => s.id)),
+    [snapshot.calendarSources]
+  );
   const activeCalFilter = visibleCalendarIds.length > 0 ? new Set(visibleCalendarIds) : null;
   const calendarList = useMemo(
     () =>
       snapshot.calendarEvents
         .filter((ev) => {
           if (ev.sourceType === 'webuntis') return false;
+          if (!enabledNonUntisIds.has(ev.sourceId)) return false;
           if (activeCalFilter && !activeCalFilter.has(ev.sourceId)) return false;
           return new Date(ev.end).getTime() >= Date.now();
         })
         .slice(0, 6),
-    [snapshot.calendarEvents, activeCalFilter]
+    [snapshot.calendarEvents, enabledNonUntisIds, activeCalFilter]
   );
 
   // ── 4. Today's WebUntis Timetable (profile-aware) ───────────────────────────
@@ -318,6 +331,7 @@ export function KioskView({
         : null;
     const allUntis = snapshot.calendarEvents.filter((ev) => {
       if (ev.sourceType !== 'webuntis') return false;
+      if (!enabledUntisIds.has(ev.sourceId)) return false;
       if (assignedUntis && !assignedUntis.has(ev.sourceId)) return false;
       return true;
     });
@@ -327,7 +341,7 @@ export function KioskView({
       isToday: false,
       items: allUntis.filter((ev) => new Date(ev.end).getTime() >= Date.now()).slice(0, 6),
     };
-  }, [snapshot.calendarEvents, activeProfile, todayKey]);
+  }, [snapshot.calendarEvents, enabledUntisIds, activeProfile, todayKey]);
 
   // ── 5. Today's Meal Plan ────────────────────────────────────────────────────
   const todayMeal = useMemo(() => {
@@ -739,9 +753,7 @@ export function KioskView({
                       </h3>
                     </div>
                     <div className="flex flex-wrap gap-1">
-                      {snapshot.calendarSources
-                        .filter((s) => s.type !== 'webuntis')
-                        .map((src) => {
+                      {enabledNonUntisSources.map((src) => {
                           const active = visibleCalendarIds.length === 0 || visibleCalendarIds.includes(src.id);
                           return (
                             <button

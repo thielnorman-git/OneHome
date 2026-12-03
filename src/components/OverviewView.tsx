@@ -186,11 +186,13 @@ function OverviewViewSwiss({
   const hiddenSvcSet = new Set(hiddenServiceIds);
   const visibleServices = services.filter((s) => !hiddenSvcSet.has(s.id));
 
-  const nonUntisSources = calendarSources.filter((s) => s.type !== 'webuntis');
+  const nonUntisSources = calendarSources.filter((s) => s.type !== 'webuntis' && s.enabled);
+  const enabledNonUntisIds = new Set(nonUntisSources.map((s) => s.id));
   const activeCalSet = visibleCalendarIds.length > 0 ? new Set(visibleCalendarIds) : null;
   const upcomingEvents = calendarEvents
     .filter((ev) => {
       if (ev.sourceType === 'webuntis') return false;
+      if (!enabledNonUntisIds.has(ev.sourceId)) return false;
       if (activeCalSet && !activeCalSet.has(ev.sourceId)) return false;
       return new Date(ev.end).getTime() >= Date.now();
     })

@@ -137,11 +137,16 @@ export function TimetablesViewClassic({
     return () => clearInterval(t);
   }, []);
 
-  const untisSources = useMemo(() => sources.filter((s) => s.type === 'webuntis'), [sources]);
+  const untisSources = useMemo(
+    () => sources.filter((s) => s.type === 'webuntis' && s.enabled),
+    [sources]
+  );
   const assignedIds = useMemo(
     () => (activeProfile?.assignedTimetableIds ?? []).filter((id) => untisSources.some((s) => s.id === id)),
     [activeProfile, untisSources]
   );
+
+  const untisIdsKey = untisSources.map((s) => s.id).join(',');
 
   useEffect(() => {
     if (assignedIds.length === 1) {
@@ -150,13 +155,19 @@ export function TimetablesViewClassic({
       setSelectedSourceId('PROFILE');
     } else if (untisSources.length === 1) {
       setSelectedSourceId(untisSources[0].id);
-    } else if (untisSources.length > 1 && selectedSourceId === 'ALL') {
-      // Default to first child so the weekly timetable grid isn't doubled-up by default
-      setSelectedSourceId(untisSources[0].id);
+    } else if (untisSources.length > 1) {
+      const stillValid =
+        selectedSourceId !== 'ALL' &&
+        selectedSourceId !== 'PROFILE' &&
+        untisSources.some((s) => s.id === selectedSourceId);
+      if (!stillValid) {
+        // Default to first active child so the weekly timetable grid isn't doubled-up by default
+        setSelectedSourceId(untisSources[0].id);
+      }
     } else {
       setSelectedSourceId('ALL');
     }
-  }, [activeProfile?.id, assignedIds.join(','), untisSources.length]);
+  }, [activeProfile?.id, assignedIds.join(','), untisIdsKey]);
 
   const activeSourceIds = useMemo(() => {
     if (selectedSourceId === 'ALL') return new Set(untisSources.map((s) => s.id));

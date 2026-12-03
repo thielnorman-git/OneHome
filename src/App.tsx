@@ -658,13 +658,17 @@ export default function App() {
 
   const handleToggleCalendarVisibility = async (sourceId: string) => {
     const current = settings ?? (await fetchSettings());
-    const allIds = (snapshot?.calendarSources ?? []).map((s) => s.id);
-    const prevVisible =
+    const allIds = (snapshot?.calendarSources ?? [])
+      .filter((s) => s.enabled && s.type !== 'webuntis')
+      .map((s) => s.id);
+    const allIdSet = new Set(allIds);
+    const prevVisible = (
       (current.dashboardPrefs?.visibleCalendarIds?.length ?? 0) > 0
         ? (current.dashboardPrefs?.visibleCalendarIds ?? [])
         : activeProfile && activeProfile.assignedCalendarIds.length > 0
           ? activeProfile.assignedCalendarIds
-          : [];
+          : []
+    ).filter((id) => allIdSet.has(id));
     const activeSet = new Set(prevVisible.length > 0 ? prevVisible : allIds);
     if (activeSet.has(sourceId)) {
       if (activeSet.size > 1) activeSet.delete(sourceId);
@@ -904,13 +908,19 @@ export default function App() {
   };
 
   const hiddenServiceIds = settings?.dashboardPrefs?.hiddenServiceIds ?? [];
+  const enabledCalendarSources = (snapshot?.calendarSources ?? []).filter((s) => s.enabled);
+  const enabledCalendarIdSet = new Set(enabledCalendarSources.map((s) => s.id));
+  const enabledRegularCalIds = new Set(
+    enabledCalendarSources.filter((s) => s.type !== 'webuntis').map((s) => s.id)
+  );
   const manualVisibleCalendarIds = settings?.dashboardPrefs?.visibleCalendarIds ?? [];
-  const visibleCalendarIds =
+  const rawVisibleCalendarIds =
     manualVisibleCalendarIds.length > 0
       ? manualVisibleCalendarIds
       : activeProfile && activeProfile.assignedCalendarIds.length > 0
         ? activeProfile.assignedCalendarIds
         : [];
+  const visibleCalendarIds = rawVisibleCalendarIds.filter((id) => enabledRegularCalIds.has(id));
   const mediaBackgroundMode = settings?.dashboardPrefs?.mediaBackgroundMode ?? 'mini_player';
 
   const activeNav = PRIMARY_NAV_ITEMS.find((n) => n.id === tab);
@@ -1908,8 +1918,10 @@ export default function App() {
                 )}
                 {tab === 'calendars' && (
                   <CalendarsView
-                    events={snapshot.calendarEvents.filter((e) => e.sourceType !== 'webuntis')}
-                    sources={snapshot.calendarSources.filter((s) => s.type !== 'webuntis')}
+                    events={snapshot.calendarEvents.filter(
+                      (e) => e.sourceType !== 'webuntis' && enabledCalendarIdSet.has(e.sourceId)
+                    )}
+                    sources={enabledCalendarSources.filter((s) => s.type !== 'webuntis')}
                     visibleCalendarIds={visibleCalendarIds}
                     onToggleCalendarVisibility={(id) => void handleToggleCalendarVisibility(id)}
                     onSyncCalendars={handleSyncCalendars}
@@ -1917,9 +1929,13 @@ export default function App() {
                 )}
                 {tab === 'timetables' && (
                   <TimetablesView
-                    events={snapshot.calendarEvents}
-                    sources={snapshot.calendarSources}
-                    webUntisData={snapshot.webUntisData ?? []}
+                    events={snapshot.calendarEvents.filter(
+                      (e) => e.sourceType === 'webuntis' && enabledCalendarIdSet.has(e.sourceId)
+                    )}
+                    sources={enabledCalendarSources.filter((s) => s.type === 'webuntis')}
+                    webUntisData={(snapshot.webUntisData ?? []).filter((d) =>
+                      enabledCalendarIdSet.has(d.sourceId)
+                    )}
                     activeProfile={activeProfile}
                     onSyncCalendars={handleSyncCalendars}
                   />
@@ -1943,7 +1959,7 @@ export default function App() {
                     profiles={familyProfiles}
                     activeProfile={activeProfile}
                     todoLists={hub.todoLists}
-                    calendarSources={snapshot.calendarSources}
+                    calendarSources={enabledCalendarSources}
                     onProfilesChanged={handleProfilesChanged}
                     onSaveTodoLists={handleSaveTodoLists}
                     onRequestSelectProfile={(id) => requestSelectProfile(id)}
