@@ -683,32 +683,42 @@ function TransitAlertCard({
   );
 }
 
-/** Compact card reused on OverviewView & KioskView */
+/** Compact card reused on OverviewView & KioskView (adapts to sm / md / lg size) */
 export function TransitAlertsCompactWidget({
   feed,
-  limit = 4,
+  limit,
+  size = 'md',
   onOpenFull,
   onOpenInApp,
 }: {
   feed: TransitFeedSnapshot | null;
   limit?: number;
+  size?: 'sm' | 'md' | 'lg';
   onOpenFull?: () => void;
   onOpenInApp?: (url: string, title: string) => void;
 }) {
   const { lang, locale } = useI18n();
-  const alerts = (feed?.alerts ?? []).slice(0, limit);
-  const nextDeps = (feed?.departures ?? []).slice(0, 4);
+  const effectiveAlertLimit = limit ?? (size === 'sm' ? 1 : size === 'md' ? 3 : 6);
+  const effectiveDepLimit = size === 'sm' ? 3 : size === 'md' ? 4 : 8;
+  const alerts = (feed?.alerts ?? []).slice(0, effectiveAlertLimit);
+  const nextDeps = (feed?.departures ?? []).slice(0, effectiveDepLimit);
   const issues = (feed?.channelStatuses ?? []).filter((s) => s.status !== 'ok' && s.status !== 'cached');
 
   return (
-    <section className="np-card space-y-3 rounded-3xl p-5">
+    <section className={`np-card h-full space-y-3 rounded-3xl ${size === 'sm' ? 'p-4' : 'p-5'}`}>
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <TrainFront className="h-4 w-4 text-emerald-400" />
           <h3 className="text-sm font-semibold text-white">
-            {lang === 'de' ? 'Nahverkehr & Störungen (ÖPNV)' : 'Public Transit & Disruptions'}
+            {size === 'sm'
+              ? lang === 'de'
+                ? 'ÖPNV'
+                : 'Transit'
+              : lang === 'de'
+                ? 'Nahverkehr & Störungen (ÖPNV)'
+                : 'Public Transit & Disruptions'}
           </h3>
-          {alerts.length > 0 && (
+          {(feed?.alerts.length ?? 0) > 0 && (
             <span className="rounded-lg bg-rose-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-rose-300 tabular-nums">
               {feed?.alerts.length}
             </span>
@@ -720,13 +730,17 @@ export function TransitAlertsCompactWidget({
             onClick={onOpenFull}
             className="text-xs font-medium text-cyan-400 hover:underline"
           >
-            {lang === 'de' ? 'Alle Meldungen' : 'View all'}
+            {lang === 'de' ? 'Alle' : 'All'}
           </button>
         )}
       </div>
 
       {nextDeps.length > 0 && (
-        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+        <div
+          className={`grid gap-1.5 ${
+            size === 'sm' ? 'grid-cols-1' : size === 'lg' ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4' : 'grid-cols-1 sm:grid-cols-2'
+          }`}
+        >
           {nextDeps.map((dep) => (
             <div
               key={dep.id}

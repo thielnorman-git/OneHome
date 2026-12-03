@@ -15,7 +15,7 @@ import {
   Thermometer,
   Wind,
 } from 'lucide-react';
-import type { WeatherForecastData } from '@shared/types';
+import type { WeatherForecastData, WidgetSize } from '@shared/types';
 import { useI18n } from '../i18n';
 import { useUiStyle } from '../uiStyle';
 import { WeatherWidgetClassic } from './WeatherWidget.classic';
@@ -33,14 +33,16 @@ import {
 export interface WeatherWidgetProps {
   weather: WeatherForecastData | null;
   compact?: boolean;
+  size?: WidgetSize;
   onRefresh?: () => void;
   onConfigure?: () => void;
 }
 
 type WeatherTab = 'overview' | 'hourly' | 'daily' | 'air';
 
-function WeatherWidgetSwiss({ weather, compact = false, onRefresh, onConfigure }: WeatherWidgetProps) {
+function WeatherWidgetSwiss({ weather, compact = false, size, onRefresh, onConfigure }: WeatherWidgetProps) {
   const { t, locale, lang } = useI18n();
+  const effectiveSize: WidgetSize = compact ? 'sm' : (size ?? 'lg');
   const [activeTab, setActiveTab] = useState<WeatherTab>('overview');
   const [selectedDayIdx, setSelectedDayIdx] = useState<number>(0);
 
@@ -82,43 +84,47 @@ function WeatherWidgetSwiss({ weather, compact = false, onRefresh, onConfigure }
     minute: '2-digit',
   });
 
-  if (compact) {
+  if (effectiveSize === 'sm') {
     return (
-      <div className="flex items-center justify-between gap-4 rounded-[2px] border border-zinc-800 bg-zinc-900 p-4">
-        <div className="flex items-center gap-3">
-          <WeatherGlyph
-            icon={weather.current.icon}
-            isDay={weather.current.isDay ?? true}
-            className="h-7 w-7"
-            tone="swiss"
-          />
-          <div>
-            <div className="flex items-baseline gap-2">
-              <span className="font-mono text-2xl font-semibold text-zinc-100 tabular-nums">
-                {weather.current.temp}
-                {unitSymbol}
-              </span>
-              {today && (
-                <span className="font-mono text-[11px] text-zinc-500 tabular-nums">
-                  {today.maxTemp}° / {today.minTemp}°
+      <div className="flex h-full flex-col justify-between gap-3 rounded-[2px] border border-zinc-800 bg-zinc-900 p-4">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <WeatherGlyph
+              icon={weather.current.icon}
+              isDay={weather.current.isDay ?? true}
+              className="h-7 w-7"
+              tone="swiss"
+            />
+            <div>
+              <div className="flex items-baseline gap-2">
+                <span className="font-mono text-2xl font-semibold text-zinc-100 tabular-nums">
+                  {weather.current.temp}
+                  {unitSymbol}
                 </span>
-              )}
-            </div>
-            <div className="text-xs text-zinc-400">
-              {weather.locationName} · {curCondition}
-              {weather.airQuality?.europeanAqi !== undefined && (
-                <span className={`ml-1.5 font-mono text-[10px] ${aqiMeta.colorClass}`}>
-                  · AQI {weather.airQuality.europeanAqi}
-                </span>
-              )}
+                {today && (
+                  <span className="font-mono text-[11px] text-zinc-500 tabular-nums">
+                    {today.maxTemp}°/{today.minTemp}°
+                  </span>
+                )}
+              </div>
+              <div className="text-xs text-zinc-400">
+                {weather.locationName} · {curCondition}
+              </div>
             </div>
           </div>
+          {weather.airQuality?.europeanAqi !== undefined && (
+            <span className={`font-mono text-[10px] font-semibold tabular-nums ${aqiMeta.colorClass}`}>
+              AQI {weather.airQuality.europeanAqi}
+            </span>
+          )}
         </div>
         <div className="grid grid-cols-3 gap-px border border-zinc-800 bg-zinc-800">
-          {weather.daily.slice(0, 3).map((d) => (
-            <div key={d.date} className="bg-zinc-950 px-2.5 py-1.5 text-center">
+          {weather.daily.slice(0, 3).map((d, idx) => (
+            <div key={d.date} className="bg-zinc-950 px-2 py-1.5 text-center">
               <div className="text-[10px] font-medium tracking-wider text-zinc-400 uppercase">
-                {new Date(`${d.date}T12:00:00`).toLocaleDateString(locale, { weekday: 'short' })}
+                {idx === 0
+                  ? t('weather.today')
+                  : new Date(`${d.date}T12:00:00`).toLocaleDateString(locale, { weekday: 'short' })}
               </div>
               <WeatherGlyph icon={d.icon} className="mx-auto my-1 h-4 w-4" tone="swiss" />
               <div className="font-mono text-[10px] text-zinc-200 tabular-nums">
@@ -275,8 +281,12 @@ function WeatherWidgetSwiss({ weather, compact = false, onRefresh, onConfigure }
             )}
           </div>
 
-          {/* 6-Cell Technical Telemetry Matrix */}
-          <div className="grid grid-cols-2 gap-px border-y border-zinc-800 bg-zinc-800 sm:grid-cols-3 lg:grid-cols-6">
+          {/* Technical Telemetry Matrix: 4 cells in md, full 6 cells in lg */}
+          <div
+            className={`grid gap-px border-y border-zinc-800 bg-zinc-800 ${
+              effectiveSize === 'md' ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-6'
+            }`}
+          >
             {/* Wind */}
             <div className="bg-zinc-950/75 px-3.5 py-2.5">
               <div className="flex items-center gap-1.5 text-[10px] font-medium tracking-wider text-zinc-500 uppercase">
@@ -312,7 +322,8 @@ function WeatherWidgetSwiss({ weather, compact = false, onRefresh, onConfigure }
               </div>
             </div>
 
-            {/* Pressure & Clouds */}
+            {/* Pressure & Clouds (shown in lg) */}
+            {effectiveSize === 'lg' && (
             <div className="bg-zinc-950/75 px-3.5 py-2.5">
               <div className="flex items-center gap-1.5 text-[10px] font-medium tracking-wider text-zinc-500 uppercase">
                 <Gauge className="h-3 w-3 text-zinc-400" />
@@ -327,6 +338,7 @@ function WeatherWidgetSwiss({ weather, compact = false, onRefresh, onConfigure }
                   : '—'}
               </div>
             </div>
+            )}
 
             {/* UV Index */}
             <div className="bg-zinc-950/75 px-3.5 py-2.5">
@@ -371,7 +383,8 @@ function WeatherWidgetSwiss({ weather, compact = false, onRefresh, onConfigure }
               )}
             </div>
 
-            {/* Air Quality or Visibility */}
+            {/* Air Quality or Visibility (shown in lg) */}
+            {effectiveSize === 'lg' && (
             <div className="bg-zinc-950/75 px-3.5 py-2.5">
               <div className="flex items-center gap-1.5 text-[10px] font-medium tracking-wider text-zinc-500 uppercase">
                 <Eye className="h-3 w-3 text-emerald-400" />
@@ -404,10 +417,11 @@ function WeatherWidgetSwiss({ weather, compact = false, onRefresh, onConfigure }
                 </>
               )}
             </div>
+            )}
           </div>
 
-          {/* Compact 24h Strip (3h steps) */}
-          {compactHourly.length > 0 && (
+          {/* Compact 24h Strip (3h steps, shown in lg) */}
+          {effectiveSize === 'lg' && compactHourly.length > 0 && (
             <div className="border-b border-zinc-800 px-5 py-3">
               <div className="mb-2 flex items-center justify-between">
                 <span className="text-[10px] font-medium tracking-wider text-zinc-500 uppercase">
@@ -452,9 +466,13 @@ function WeatherWidgetSwiss({ weather, compact = false, onRefresh, onConfigure }
             </div>
           )}
 
-          {/* 7-Day Interactive Hairline Matrix */}
-          <div className="grid grid-cols-4 gap-px bg-zinc-800 sm:grid-cols-7">
-            {weather.daily.slice(0, 7).map((day, idx) => {
+          {/* 5-Day (md) or 7-Day (lg) Interactive Hairline Matrix */}
+          <div
+            className={`grid gap-px bg-zinc-800 ${
+              effectiveSize === 'md' ? 'grid-cols-5' : 'grid-cols-4 sm:grid-cols-7'
+            }`}
+          >
+            {weather.daily.slice(0, effectiveSize === 'md' ? 5 : 7).map((day, idx) => {
               const isSelected = idx === selectedDayIdx;
               const leftPct = ((day.minTemp - weekBounds.min) / (weekBounds.max - weekBounds.min)) * 100;
               const widthPct = Math.max(
@@ -500,8 +518,8 @@ function WeatherWidgetSwiss({ weather, compact = false, onRefresh, onConfigure }
             })}
           </div>
 
-          {/* Selected Day Compact Detail Footer */}
-          {selectedDay && (
+          {/* Selected Day Compact Detail Footer (lg) */}
+          {effectiveSize === 'lg' && selectedDay && (
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800 bg-zinc-950 px-5 py-2 font-mono text-[11px] text-zinc-400 tabular-nums">
               <span className="font-sans text-xs font-medium text-zinc-200">
                 {selectedDayIdx === 0

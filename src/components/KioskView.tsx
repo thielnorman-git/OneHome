@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
+  ArrowLeft,
+  ArrowRight,
   ArrowUp,
   Calendar,
   CheckSquare,
@@ -10,6 +12,8 @@ import {
   EyeOff,
   Flame,
   GraduationCap,
+  GripVertical,
+  LayoutGrid,
   Lightbulb,
   Maximize,
   Minimize,
@@ -21,6 +25,8 @@ import {
   Plus,
   Power,
   Radio,
+  RotateCcw,
+  ShoppingCart,
   SlidersHorizontal,
   Sparkles,
   Square,
@@ -43,6 +49,7 @@ import type {
   SmartHomeActionRequest,
   TransitFeedSnapshot,
   WeatherForecastData,
+  WidgetSize,
 } from '@shared/types';
 import { WeatherWidget } from './WeatherWidget';
 import { TransitAlertsCompactWidget } from './TransitAlertsView';
@@ -51,25 +58,110 @@ import { EventDetailModal } from './calendar/EventDetailModal';
 import { EmbeddedWebViewer } from './EmbeddedWebViewer';
 import { ProfileSwitcher } from './ProfileSwitcher';
 import { toLocalDateKey } from './calendar/calendarUtils';
+import { findCatalogMatch } from '../data/foodCatalog';
 import { useI18n } from '../i18n';
 
 export const DEFAULT_KIOSK_LAYOUT: KioskModuleConfig[] = [
-  { id: 'weather', visible: true, colSpan: 2 },
-  { id: 'rooms', visible: true, colSpan: 1 },
-  { id: 'scenes', visible: true, colSpan: 1 },
-  { id: 'climate', visible: true, colSpan: 1 },
-  { id: 'calendars', visible: true, colSpan: 1 },
-  { id: 'timetables', visible: true, colSpan: 1 },
-  { id: 'meals', visible: true, colSpan: 1 },
-  { id: 'transit', visible: true, colSpan: 1 },
-  { id: 'media', visible: true, colSpan: 1 },
-  { id: 'todos', visible: false, colSpan: 1 },
-  { id: 'dashboards', visible: false, colSpan: 2 },
+  { id: 'weather', visible: true, colSpan: 3, size: 'lg' },
+  { id: 'rooms', visible: true, colSpan: 2, size: 'md' },
+  { id: 'scenes', visible: true, colSpan: 2, size: 'md' },
+  { id: 'climate', visible: true, colSpan: 2, size: 'md' },
+  { id: 'calendars', visible: true, colSpan: 2, size: 'md' },
+  { id: 'timetables', visible: true, colSpan: 2, size: 'md' },
+  { id: 'meals', visible: true, colSpan: 1, size: 'sm' },
+  { id: 'shopping', visible: false, colSpan: 1, size: 'sm' },
+  { id: 'transit', visible: true, colSpan: 2, size: 'md' },
+  { id: 'media', visible: true, colSpan: 1, size: 'sm' },
+  { id: 'todos', visible: false, colSpan: 1, size: 'sm' },
+  { id: 'dashboards', visible: false, colSpan: 3, size: 'lg' },
 ];
+
+function resolveKioskSize(mod: KioskModuleConfig): WidgetSize {
+  if (mod.size === 'sm' || mod.size === 'md' || mod.size === 'lg') return mod.size;
+  if (mod.colSpan === 3) return 'lg';
+  if (mod.colSpan === 2) return 'lg';
+  return 'md';
+}
+
+function sizeToColSpan(size: WidgetSize): 1 | 2 | 3 {
+  if (size === 'sm') return 1;
+  if (size === 'md') return 2;
+  return 3;
+}
+
+function kioskGridSpanClass(size: WidgetSize): string {
+  if (size === 'sm') return 'col-span-1 md:col-span-6 xl:col-span-4';
+  if (size === 'md') return 'col-span-1 md:col-span-6 xl:col-span-6';
+  return 'col-span-1 md:col-span-12 xl:col-span-12';
+}
+
+const KIOSK_PRESETS: Record<
+  'default' | 'compact' | 'living' | 'family',
+  { labelDe: string; labelEn: string; layout: KioskModuleConfig[] }
+> = {
+  default: {
+    labelDe: 'Standard',
+    labelEn: 'Default',
+    layout: DEFAULT_KIOSK_LAYOUT,
+  },
+  compact: {
+    labelDe: 'Kompakt (S/M)',
+    labelEn: 'Compact (S/M)',
+    layout: [
+      { id: 'weather', visible: true, colSpan: 1, size: 'sm' },
+      { id: 'rooms', visible: true, colSpan: 1, size: 'sm' },
+      { id: 'scenes', visible: true, colSpan: 1, size: 'sm' },
+      { id: 'calendars', visible: true, colSpan: 1, size: 'sm' },
+      { id: 'timetables', visible: true, colSpan: 1, size: 'sm' },
+      { id: 'transit', visible: true, colSpan: 1, size: 'sm' },
+      { id: 'meals', visible: true, colSpan: 1, size: 'sm' },
+      { id: 'shopping', visible: true, colSpan: 1, size: 'sm' },
+      { id: 'media', visible: true, colSpan: 1, size: 'sm' },
+      { id: 'climate', visible: false, colSpan: 1, size: 'sm' },
+      { id: 'todos', visible: false, colSpan: 1, size: 'sm' },
+      { id: 'dashboards', visible: false, colSpan: 2, size: 'md' },
+    ],
+  },
+  living: {
+    labelDe: 'Wohnzimmer',
+    labelEn: 'Living Room',
+    layout: [
+      { id: 'weather', visible: true, colSpan: 3, size: 'lg' },
+      { id: 'rooms', visible: true, colSpan: 3, size: 'lg' },
+      { id: 'scenes', visible: true, colSpan: 2, size: 'md' },
+      { id: 'climate', visible: true, colSpan: 2, size: 'md' },
+      { id: 'media', visible: true, colSpan: 2, size: 'md' },
+      { id: 'transit', visible: true, colSpan: 2, size: 'md' },
+      { id: 'calendars', visible: false, colSpan: 2, size: 'md' },
+      { id: 'timetables', visible: false, colSpan: 2, size: 'md' },
+      { id: 'meals', visible: false, colSpan: 1, size: 'sm' },
+      { id: 'shopping', visible: false, colSpan: 1, size: 'sm' },
+      { id: 'todos', visible: false, colSpan: 1, size: 'sm' },
+      { id: 'dashboards', visible: false, colSpan: 3, size: 'lg' },
+    ],
+  },
+  family: {
+    labelDe: 'Familien-Wand',
+    labelEn: 'Family Wall',
+    layout: [
+      { id: 'weather', visible: true, colSpan: 2, size: 'md' },
+      { id: 'calendars', visible: true, colSpan: 2, size: 'md' },
+      { id: 'timetables', visible: true, colSpan: 2, size: 'md' },
+      { id: 'meals', visible: true, colSpan: 2, size: 'md' },
+      { id: 'shopping', visible: true, colSpan: 1, size: 'sm' },
+      { id: 'todos', visible: true, colSpan: 1, size: 'sm' },
+      { id: 'transit', visible: true, colSpan: 1, size: 'sm' },
+      { id: 'rooms', visible: true, colSpan: 3, size: 'lg' },
+      { id: 'scenes', visible: false, colSpan: 2, size: 'md' },
+      { id: 'climate', visible: false, colSpan: 2, size: 'md' },
+      { id: 'media', visible: false, colSpan: 1, size: 'sm' },
+      { id: 'dashboards', visible: false, colSpan: 3, size: 'lg' },
+    ],
+  },
+};
 
 export function normalizeKioskLayout(raw?: KioskModuleConfig[]): KioskModuleConfig[] {
   const base = (raw?.length ? raw : DEFAULT_KIOSK_LAYOUT).map((m) =>
-    // Migrate legacy single-lamp 'smarthome' widget to grouped room tiles 'rooms'
     m.id === 'smarthome' ? { ...m, id: 'rooms' as KioskModuleId } : m
   );
   const seen = new Set<KioskModuleId>();
@@ -98,6 +190,7 @@ export function getKioskModuleLabel(id: KioskModuleId, lang: 'de' | 'en'): strin
     calendars: ['Kalender-Tagesübersicht', 'Today’s Calendar'],
     timetables: ['Stundenplan heute', 'Today’s Timetable'],
     meals: ['Essensplan heute', 'Today’s Meal Plan'],
+    shopping: ['Einkaufsliste', 'Shopping List'],
     transit: ['ÖPNV-Abfahrten & Störungen', 'Transit & Disruptions'],
     media: ['Kiosk Mini-Player', 'Kiosk Mini-Player'],
     todos: ['To-Do-Listen', 'To-Do Lists'],
@@ -168,6 +261,8 @@ export function KioskView({
   const [isFullscreen, setIsFullscreen] = useState(() => Boolean(document.fullscreenElement));
   const [selectedEvent, setSelectedEvent] = useState<CalendarEvent | null>(null);
   const [showCustomize, setShowCustomize] = useState(false);
+  const [editGridMode, setEditGridMode] = useState(false);
+  const [dragModuleId, setDragModuleId] = useState<KioskModuleId | null>(null);
   const [embeddedTarget, setEmbeddedTarget] = useState<{ url: string; title: string } | null>(null);
   const [dimmerRoom, setDimmerRoom] = useState<string | null>(null);
   const [roomBrightnessDraft, setRoomBrightnessDraft] = useState<Record<string, number>>({});
@@ -233,11 +328,39 @@ export function KioskView({
     void onUpdateKioskLayout?.(next);
   };
 
+  const setModuleSize = (id: KioskModuleId, size: WidgetSize) => {
+    updateModule(id, { size, colSpan: sizeToColSpan(size) });
+  };
+
   const moveModule = (idx: number, dir: -1 | 1) => {
     const target = idx + dir;
     if (target < 0 || target >= layout.length) return;
     const next = [...layout];
     [next[idx], next[target]] = [next[target], next[idx]];
+    void onUpdateKioskLayout?.(next);
+  };
+
+  const moveVisibleModule = (id: KioskModuleId, dir: -1 | 1) => {
+    const vis = layout.filter((m) => m.visible);
+    const vIdx = vis.findIndex((m) => m.id === id);
+    const tIdx = vIdx + dir;
+    if (vIdx < 0 || tIdx < 0 || tIdx >= vis.length) return;
+    const fromIdx = layout.findIndex((m) => m.id === id);
+    const toIdx = layout.findIndex((m) => m.id === vis[tIdx].id);
+    const next = [...layout];
+    [next[fromIdx], next[toIdx]] = [next[toIdx], next[fromIdx]];
+    void onUpdateKioskLayout?.(next);
+  };
+
+  const dropModule = (targetId: KioskModuleId) => {
+    if (!dragModuleId || dragModuleId === targetId) return;
+    const fromIdx = layout.findIndex((m) => m.id === dragModuleId);
+    const toIdx = layout.findIndex((m) => m.id === targetId);
+    if (fromIdx < 0 || toIdx < 0) return;
+    const next = [...layout];
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    setDragModuleId(null);
     void onUpdateKioskLayout?.(next);
   };
 
@@ -418,16 +541,28 @@ export function KioskView({
 
           <div
             className={`flex items-center gap-2 transition-opacity duration-300 ${
-              controlsVisible ? 'opacity-100' : 'pointer-events-none opacity-0'
+              controlsVisible || editGridMode ? 'opacity-100' : 'pointer-events-none opacity-0'
             }`}
           >
+            <button
+              type="button"
+              onClick={() => setEditGridMode((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                editGridMode
+                  ? 'border-amber-400 bg-amber-400/15 text-amber-300'
+                  : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+              }`}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+              <span>{editGridMode ? (lang === 'de' ? 'Layout fertig' : 'Done') : (lang === 'de' ? 'Layout bearbeiten' : 'Edit Layout')}</span>
+            </button>
             <button
               type="button"
               onClick={() => setShowCustomize(true)}
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-200 hover:bg-slate-800"
             >
               <SlidersHorizontal className="h-3.5 w-3.5 text-cyan-400" />
-              <span>{lang === 'de' ? 'Kiosk-Widgets' : 'Kiosk Widgets'}</span>
+              <span>{lang === 'de' ? 'Widgets & Vorlagen' : 'Widgets & Presets'}</span>
             </button>
             <button
               type="button"
@@ -454,27 +589,93 @@ export function KioskView({
         </div>
       </div>
 
-      {/* Modular Touch-Optimized Kiosk Grid */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        {layout
-          .filter((m) => m.visible)
-          .map((mod) => {
-            const spanClass = mod.colSpan === 2 ? 'lg:col-span-2' : 'lg:col-span-1';
+      {/* Modular Touch-Optimized 12-Column Adaptive Kiosk Grid (S / M / L) */}
+      <div className="grid grid-cols-1 gap-5 md:grid-cols-12">
+        {(() => {
+          const visibleModules = layout.filter((m) => m.visible);
+          const openShoppingKiosk = (hub.shoppingList ?? []).filter((i) => !i.checked);
 
-            // ── Weather ─────────────────────────────────────────────────────
+          const wrapTile = (mod: KioskModuleConfig, vIdx: number, modSize: WidgetSize, inner: React.ReactNode) => {
+            const spanClass = kioskGridSpanClass(modSize);
+            return (
+              <div
+                key={mod.id}
+                draggable={editGridMode}
+                onDragStart={() => editGridMode && setDragModuleId(mod.id)}
+                onDragOver={(e) => editGridMode && e.preventDefault()}
+                onDrop={() => editGridMode && dropModule(mod.id)}
+                className={`${spanClass} flex flex-col`}
+              >
+                {editGridMode && (
+                  <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/50 bg-slate-900/95 px-2.5 py-1.5 text-[11px]">
+                    <span className="inline-flex cursor-grab items-center gap-1.5 font-mono text-[10px] font-semibold tracking-wider text-amber-300 uppercase">
+                      <GripVertical className="h-3.5 w-3.5" />
+                      <span>{getKioskModuleLabel(mod.id, lang)}</span>
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <div className="mr-1 flex overflow-hidden rounded-lg border border-slate-700 bg-slate-950 font-mono text-[10px]">
+                        {(['sm', 'md', 'lg'] as const).map((sz) => (
+                          <button
+                            key={sz}
+                            type="button"
+                            onClick={() => setModuleSize(mod.id, sz)}
+                            className={`px-2 py-0.5 font-semibold transition ${
+                              modSize === sz ? 'bg-amber-400 text-slate-950' : 'text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {sz.toUpperCase()}
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={vIdx === 0}
+                        onClick={() => moveVisibleModule(mod.id, -1)}
+                        className="rounded-lg border border-slate-700 bg-slate-950 p-1 text-slate-300 disabled:opacity-30"
+                      >
+                        <ArrowLeft className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={vIdx === visibleModules.length - 1}
+                        onClick={() => moveVisibleModule(mod.id, 1)}
+                        className="rounded-lg border border-slate-700 bg-slate-950 p-1 text-slate-300 disabled:opacity-30"
+                      >
+                        <ArrowRight className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateModule(mod.id, { visible: false })}
+                        title={lang === 'de' ? 'Widget ausblenden' : 'Hide widget'}
+                        className="rounded-lg border border-slate-700 bg-slate-950 p-1 text-slate-400 hover:text-rose-400"
+                      >
+                        <EyeOff className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+                <div className="flex-1">{inner}</div>
+              </div>
+            );
+          };
+
+          return visibleModules.map((mod, vIdx) => {
+            const modSize = resolveKioskSize(mod);
+
+            // ── Weather (sm / md / lg) ──────────────────────────────────────
             if (mod.id === 'weather') {
-              return (
-                <div key={mod.id} className={spanClass}>
-                  <WeatherWidget weather={weather} />
-                </div>
-              );
+              return wrapTile(mod, vIdx, modSize, <WeatherWidget weather={weather} size={modSize} />);
             }
 
-            // ── Grouped Room Lighting Tiles (NO individual lamps) ───────────
+            // ── Grouped Room Lighting Tiles (sm = simple, md = normal, lg = details) ──
             if (mod.id === 'rooms') {
               const totalOn = visibleLightRooms.reduce((s, r) => s + r.onCount, 0);
-              return (
-                <section key={mod.id} className={`np-card space-y-3.5 rounded-3xl p-5 ${spanClass}`}>
+              const displayRooms = modSize === 'sm' ? visibleLightRooms.slice(0, 4) : visibleLightRooms;
+              return wrapTile(
+                mod,
+                vIdx,
+                modSize,
+                <section className={`np-card h-full space-y-3.5 rounded-3xl ${modSize === 'sm' ? 'p-4' : 'p-5'}`}>
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <Lightbulb className="h-4 w-4 text-amber-400" />
@@ -496,20 +697,28 @@ export function KioskView({
                     )}
                   </div>
 
-                  {visibleLightRooms.length === 0 ? (
+                  {displayRooms.length === 0 ? (
                     <p className="text-xs text-slate-500">
                       {lang === 'de' ? 'Keine Licht-Räume sichtbar.' : 'No lighting rooms visible.'}
                     </p>
                   ) : (
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      {visibleLightRooms.map((rm) => {
+                    <div
+                      className={`grid gap-2.5 ${
+                        modSize === 'sm'
+                          ? 'grid-cols-1'
+                          : modSize === 'lg'
+                            ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
+                            : 'grid-cols-1 sm:grid-cols-2'
+                      }`}
+                    >
+                      {displayRooms.map((rm) => {
                         const anyOn = rm.onCount > 0;
                         const isDimOpen = dimmerRoom === rm.room;
                         const curBri = roomBrightnessDraft[rm.room] ?? (rm.avgBrightness || 80);
                         return (
                           <div
                             key={rm.room}
-                            className={`rounded-2xl border p-4 transition ${
+                            className={`rounded-2xl border transition ${modSize === 'sm' ? 'p-3' : 'p-4'} ${
                               anyOn
                                 ? 'border-amber-400/50 bg-amber-500/10'
                                 : 'border-slate-800 bg-slate-950/60'
@@ -521,16 +730,16 @@ export function KioskView({
                                 <div className="mt-0.5 text-xs text-slate-400">
                                   {anyOn
                                     ? lang === 'de'
-                                      ? `${rm.onCount} von ${rm.total} Lichtern an`
-                                      : `${rm.onCount} of ${rm.total} lights on`
+                                      ? `${rm.onCount}/${rm.total} an`
+                                      : `${rm.onCount}/${rm.total} on`
                                     : lang === 'de'
-                                      ? `Alle aus (${rm.total})`
-                                      : `All off (${rm.total})`}
+                                      ? `Aus (${rm.total})`
+                                      : `Off (${rm.total})`}
                                 </div>
                               </div>
 
                               <div className="flex shrink-0 items-center gap-1.5">
-                                {rm.dimmable && (
+                                {modSize !== 'sm' && rm.dimmable && (
                                   <button
                                     type="button"
                                     onClick={() => setDimmerRoom(isDimOpen ? null : rm.room)}
@@ -548,13 +757,15 @@ export function KioskView({
                                   type="button"
                                   onClick={() => void onRoomLights(rm.room, anyOn ? 'off' : 'on')}
                                   aria-label={`${rm.room} ${anyOn ? 'off' : 'on'}`}
-                                  className={`flex h-11 w-11 items-center justify-center rounded-2xl border transition active:scale-95 ${
+                                  className={`flex items-center justify-center rounded-2xl border transition active:scale-95 ${
+                                    modSize === 'sm' ? 'h-9 w-9' : 'h-11 w-11'
+                                  } ${
                                     anyOn
                                       ? 'border-amber-400 bg-amber-500 text-slate-950 shadow-lg shadow-amber-500/20'
                                       : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-cyan-500/40'
                                   }`}
                                 >
-                                  <Power className="h-5 w-5" />
+                                  <Power className={modSize === 'sm' ? 'h-4 w-4' : 'h-5 w-5'} />
                                 </button>
                               </div>
                             </div>
@@ -612,10 +823,14 @@ export function KioskView({
               );
             }
 
-            // ── Quick Scenes ────────────────────────────────────────────────
+            // ── Quick Scenes (sm / md / lg) ─────────────────────────────────
             if (mod.id === 'scenes') {
-              return (
-                <section key={mod.id} className={`np-card space-y-3 rounded-3xl p-5 ${spanClass}`}>
+              const limit = modSize === 'sm' ? 4 : modSize === 'md' ? 6 : 12;
+              return wrapTile(
+                mod,
+                vIdx,
+                modSize,
+                <section className={`np-card h-full space-y-3 rounded-3xl ${modSize === 'sm' ? 'p-4' : 'p-5'}`}>
                   <div className="flex items-center gap-2">
                     <Sparkles className="h-4 w-4 text-cyan-400" />
                     <h3 className="text-sm font-bold text-white">
@@ -627,16 +842,28 @@ export function KioskView({
                       {lang === 'de' ? 'Keine Hue-Szenen verfügbar.' : 'No scenes available.'}
                     </p>
                   ) : (
-                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-                      {hueScenes.slice(0, 9).map((sc) => (
+                    <div
+                      className={`grid gap-2 ${
+                        modSize === 'sm'
+                          ? 'grid-cols-2'
+                          : modSize === 'lg'
+                            ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4'
+                            : 'grid-cols-2 sm:grid-cols-3'
+                      }`}
+                    >
+                      {hueScenes.slice(0, limit).map((sc) => (
                         <button
                           key={sc.id}
                           type="button"
                           onClick={() => void onActivateScene(sc.id, sc.groupId)}
-                          className="flex flex-col items-start rounded-2xl border border-slate-800 bg-slate-950/70 p-3.5 text-left transition hover:border-cyan-500/50 hover:bg-cyan-500/10 active:scale-95"
+                          className={`flex flex-col items-start rounded-2xl border border-slate-800 bg-slate-950/70 text-left transition hover:border-cyan-500/50 hover:bg-cyan-500/10 active:scale-95 ${
+                            modSize === 'sm' ? 'p-2.5' : 'p-3.5'
+                          }`}
                         >
                           <span className="truncate text-xs font-bold text-white">{sc.name}</span>
-                          {sc.room && <span className="mt-0.5 truncate text-[10px] text-slate-400">{sc.room}</span>}
+                          {modSize !== 'sm' && sc.room && (
+                            <span className="mt-0.5 truncate text-[10px] text-slate-400">{sc.room}</span>
+                          )}
                         </button>
                       ))}
                     </div>
@@ -645,10 +872,14 @@ export function KioskView({
               );
             }
 
-            // ── Heating & Room Temperature ──────────────────────────────────
+            // ── Heating & Room Temperature (sm / md / lg) ───────────────────
             if (mod.id === 'climate') {
-              return (
-                <section key={mod.id} className={`np-card space-y-3 rounded-3xl p-5 ${spanClass}`}>
+              const limit = modSize === 'sm' ? 3 : modSize === 'md' ? 4 : 8;
+              return wrapTile(
+                mod,
+                vIdx,
+                modSize,
+                <section className={`np-card h-full space-y-3 rounded-3xl ${modSize === 'sm' ? 'p-4' : 'p-5'}`}>
                   <div className="flex items-center gap-2">
                     <Thermometer className="h-4 w-4 text-orange-400" />
                     <h3 className="text-sm font-bold text-white">
@@ -661,8 +892,16 @@ export function KioskView({
                       {lang === 'de' ? 'Keine Thermostate oder Temperatursensoren gefunden.' : 'No thermostats or temperature sensors found.'}
                     </p>
                   ) : (
-                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                      {climateEntities.slice(0, 6).map((cl) => {
+                    <div
+                      className={`grid gap-2.5 ${
+                        modSize === 'sm'
+                          ? 'grid-cols-1'
+                          : modSize === 'lg'
+                            ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
+                            : 'grid-cols-1 sm:grid-cols-2'
+                      }`}
+                    >
+                      {climateEntities.slice(0, limit).map((cl) => {
                         const target =
                           typeof cl.attributes.targetTemperature === 'number'
                             ? cl.attributes.targetTemperature
@@ -675,7 +914,7 @@ export function KioskView({
                         return (
                           <div
                             key={cl.id}
-                            className={`rounded-2xl border p-3.5 ${
+                            className={`rounded-2xl border ${modSize === 'sm' ? 'p-3' : 'p-3.5'} ${
                               heating
                                 ? 'border-orange-500/40 bg-orange-500/10'
                                 : 'border-slate-800 bg-slate-950/60'
@@ -690,42 +929,50 @@ export function KioskView({
                                     : cl.name}
                                 </div>
                               </div>
-                              {heating && <Flame className="h-4 w-4 shrink-0 text-orange-400" />}
+                              {modSize === 'sm' ? (
+                                <span className="font-mono text-sm font-bold text-orange-300 tabular-nums">
+                                  {target.toFixed(1)}°C
+                                </span>
+                              ) : (
+                                heating && <Flame className="h-4 w-4 shrink-0 text-orange-400" />
+                              )}
                             </div>
-                            <div className="mt-3 flex items-center justify-between gap-2">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void onSmartAction(cl.id, {
-                                    action: 'set_temperature',
-                                    value: Math.max(5, Math.round((target - 0.5) * 2) / 2),
-                                  })
-                                }
-                                className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-700 bg-slate-900 text-white hover:border-cyan-400 active:scale-95"
-                              >
-                                <Minus className="h-4 w-4" />
-                              </button>
-                              <span className="font-mono text-xl font-bold text-white tabular-nums">
-                                {target.toFixed(1)}°C
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void onSmartAction(cl.id, {
-                                    action: 'set_temperature',
-                                    value: Math.min(30, Math.round((target + 0.5) * 2) / 2),
-                                  })
-                                }
-                                className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-700 bg-slate-900 text-white hover:border-orange-400 active:scale-95"
-                              >
-                                <Plus className="h-4 w-4" />
-                              </button>
-                            </div>
+                            {modSize !== 'sm' && (
+                              <div className="mt-3 flex items-center justify-between gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void onSmartAction(cl.id, {
+                                      action: 'set_temperature',
+                                      value: Math.max(5, Math.round((target - 0.5) * 2) / 2),
+                                    })
+                                  }
+                                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-700 bg-slate-900 text-white hover:border-cyan-400 active:scale-95"
+                                >
+                                  <Minus className="h-4 w-4" />
+                                </button>
+                                <span className="font-mono text-xl font-bold text-white tabular-nums">
+                                  {target.toFixed(1)}°C
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void onSmartAction(cl.id, {
+                                      action: 'set_temperature',
+                                      value: Math.min(30, Math.round((target + 0.5) * 2) / 2),
+                                    })
+                                  }
+                                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-700 bg-slate-900 text-white hover:border-orange-400 active:scale-95"
+                                >
+                                  <Plus className="h-4 w-4" />
+                                </button>
+                              </div>
+                            )}
                           </div>
                         );
                       })}
-                      {climateEntities.length === 0 &&
-                        tempSensors.slice(0, 4).map((s) => (
+                      {(climateEntities.length === 0 || modSize === 'lg') &&
+                        tempSensors.slice(0, modSize === 'lg' ? 4 : 3).map((s) => (
                           <div key={s.id} className="rounded-2xl border border-slate-800 bg-slate-950/60 p-3.5">
                             <div className="truncate text-xs text-slate-400">{s.room || s.name}</div>
                             <div className="mt-1 font-mono text-2xl font-bold text-white tabular-nums">
@@ -739,10 +986,14 @@ export function KioskView({
               );
             }
 
-            // ── Today's Calendar ────────────────────────────────────────────
+            // ── Today's Calendar (sm / md / lg) ─────────────────────────────
             if (mod.id === 'calendars') {
-              return (
-                <section key={mod.id} className={`np-card space-y-3 rounded-3xl p-5 ${spanClass}`}>
+              const items = calendarList.slice(0, modSize === 'sm' ? 3 : modSize === 'md' ? 6 : 10);
+              return wrapTile(
+                mod,
+                vIdx,
+                modSize,
+                <section className={`np-card h-full space-y-3 rounded-3xl ${modSize === 'sm' ? 'p-4' : 'p-5'}`}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <Calendar className="h-4 w-4 text-cyan-400" />
@@ -750,8 +1001,9 @@ export function KioskView({
                         {lang === 'de' ? 'Kalender-Tagesübersicht' : 'Today’s Calendar'}
                       </h3>
                     </div>
-                    <div className="flex flex-wrap gap-1">
-                      {enabledNonUntisSources.map((src) => {
+                    {modSize !== 'sm' && (
+                      <div className="flex flex-wrap gap-1">
+                        {enabledNonUntisSources.map((src) => {
                           const active = visibleCalendarIds.length === 0 || visibleCalendarIds.includes(src.id);
                           return (
                             <button
@@ -769,13 +1021,14 @@ export function KioskView({
                             </button>
                           );
                         })}
-                    </div>
+                      </div>
+                    )}
                   </div>
-                  {calendarList.length === 0 ? (
+                  {items.length === 0 ? (
                     <p className="text-xs text-slate-500">{t('kiosk.noEvents')}</p>
                   ) : (
-                    <div className="space-y-2">
-                      {calendarList.map((ev) => {
+                    <div className={modSize === 'lg' ? 'grid grid-cols-1 gap-2 md:grid-cols-2' : 'space-y-2'}>
+                      {items.map((ev) => {
                         const isToday = toLocalDateKey(new Date(ev.start)) === todayKey;
                         return (
                           <button
@@ -785,13 +1038,15 @@ export function KioskView({
                             className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5 text-left transition hover:border-cyan-500/40"
                           >
                             <div className="flex min-w-0 items-center gap-2.5">
-                              <span className="h-8 w-1 shrink-0 rounded-full" style={{ backgroundColor: ev.color }} />
+                              <span className="h-7 w-1 shrink-0 rounded-full" style={{ backgroundColor: ev.color }} />
                               <div className="min-w-0">
                                 <div className="truncate text-sm font-semibold text-white">{ev.title}</div>
-                                <div className="truncate text-xs text-slate-400">
-                                  {ev.sourceName}
-                                  {ev.location ? ` · ${ev.location}` : ''}
-                                </div>
+                                {modSize !== 'sm' && (
+                                  <div className="truncate text-xs text-slate-400">
+                                    {ev.sourceName}
+                                    {modSize === 'lg' && ev.location ? ` · ${ev.location}` : ''}
+                                  </div>
+                                )}
                               </div>
                             </div>
                             <span className="shrink-0 font-mono text-xs text-cyan-300 tabular-nums">
@@ -808,10 +1063,14 @@ export function KioskView({
               );
             }
 
-            // ── Today's Timetable (WebUntis) ────────────────────────────────
+            // ── Today's Timetable (WebUntis, sm / md / lg) ──────────────────
             if (mod.id === 'timetables') {
-              return (
-                <section key={mod.id} className={`np-card space-y-3 rounded-3xl p-5 ${spanClass}`}>
+              const items = todayLessons.items.slice(0, modSize === 'sm' ? 3 : modSize === 'md' ? 6 : 12);
+              return wrapTile(
+                mod,
+                vIdx,
+                modSize,
+                <section className={`np-card h-full space-y-3 rounded-3xl ${modSize === 'sm' ? 'p-4' : 'p-5'}`}>
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <GraduationCap className="h-4 w-4 text-amber-400" />
@@ -831,13 +1090,21 @@ export function KioskView({
                       </span>
                     )}
                   </div>
-                  {todayLessons.items.length === 0 ? (
+                  {items.length === 0 ? (
                     <p className="text-xs text-slate-500">
                       {lang === 'de' ? 'Heute kein Unterricht eingetragen.' : 'No classes scheduled today.'}
                     </p>
                   ) : (
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                      {todayLessons.items.map((ev) => {
+                    <div
+                      className={`grid gap-2 ${
+                        modSize === 'sm'
+                          ? 'grid-cols-1'
+                          : modSize === 'lg'
+                            ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+                            : 'grid-cols-1 sm:grid-cols-2'
+                      }`}
+                    >
+                      {items.map((ev) => {
                         const cancelled = ev.meta?.code === 'cancelled';
                         return (
                           <button
@@ -854,9 +1121,12 @@ export function KioskView({
                               <div className={`truncate text-xs font-bold ${cancelled ? 'text-rose-300 line-through' : 'text-white'}`}>
                                 {ev.meta?.subject || ev.title}
                               </div>
-                              <div className="truncate text-[10px] text-slate-400">
-                                {ev.meta?.room ? `${lang === 'de' ? 'Raum' : 'Room'} ${ev.meta.room}` : ev.sourceName}
-                              </div>
+                              {modSize !== 'sm' && (
+                                <div className="truncate text-[10px] text-slate-400">
+                                  {ev.meta?.room ? `${lang === 'de' ? 'Raum' : 'Room'} ${ev.meta.room}` : ev.sourceName}
+                                  {modSize === 'lg' && ev.meta?.teacher ? ` · ${ev.meta.teacher}` : ''}
+                                </div>
+                              )}
                             </div>
                             <span className="shrink-0 font-mono text-[11px] text-amber-300 tabular-nums">
                               {new Date(ev.start).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}
@@ -870,10 +1140,21 @@ export function KioskView({
               );
             }
 
-            // ── Today's Meal Plan ───────────────────────────────────────────
+            // ── Today's Meal Plan (sm / md / lg) ────────────────────────────
             if (mod.id === 'meals') {
-              return (
-                <section key={mod.id} className={`np-card space-y-3 rounded-3xl p-5 ${spanClass}`}>
+              const mealRows = todayMeal
+                ? ([
+                    { key: 'breakfast' as const, label: lang === 'de' ? 'Morgens' : 'Breakfast', text: todayMeal.breakfast },
+                    { key: 'lunch' as const, label: lang === 'de' ? 'Mittags' : 'Lunch', text: todayMeal.lunch },
+                    { key: 'dinner' as const, label: lang === 'de' ? 'Abends' : 'Dinner', text: todayMeal.dinner },
+                  ] as const)
+                : [];
+              const primary = mealRows.find((r) => r.key === 'dinner' && r.text) ?? mealRows.find((r) => r.text);
+              return wrapTile(
+                mod,
+                vIdx,
+                modSize,
+                <section className={`np-card h-full space-y-3 rounded-3xl ${modSize === 'sm' ? 'p-4' : 'p-5'}`}>
                   <div className="flex items-center gap-2">
                     <UtensilsCrossed className="h-4 w-4 text-rose-400" />
                     <h3 className="text-sm font-bold text-white">
@@ -884,44 +1165,109 @@ export function KioskView({
                     <p className="text-xs text-slate-500">
                       {lang === 'de' ? 'Für heute sind keine Mahlzeiten geplant.' : 'No meals planned for today.'}
                     </p>
+                  ) : modSize === 'sm' ? (
+                    <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-3">
+                      <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                        {primary?.label ?? (lang === 'de' ? 'Heute' : 'Today')}
+                      </div>
+                      <div className="mt-0.5 text-sm font-bold text-white">{primary?.text || '—'}</div>
+                    </div>
                   ) : (
-                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                      {(
-                        [
-                          [lang === 'de' ? 'Morgens' : 'Breakfast', todayMeal.breakfast],
-                          [lang === 'de' ? 'Mittags' : 'Lunch', todayMeal.lunch],
-                          [lang === 'de' ? 'Abends' : 'Dinner', todayMeal.dinner],
-                        ] as const
-                      ).map(([slotLabel, mealText]) => (
-                        <div key={slotLabel} className="rounded-2xl border border-slate-800 bg-slate-950/60 p-3">
-                          <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-                            {slotLabel}
+                    <div className={`grid gap-2.5 ${modSize === 'lg' ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-1'}`}>
+                      {mealRows.map((row) => {
+                        const rec = todayMeal.recipes?.[row.key];
+                        return (
+                          <div key={row.key} className="flex items-center gap-3 rounded-2xl border border-slate-800 bg-slate-950/60 p-3">
+                            {modSize === 'lg' && rec?.imageUrl && (
+                              <img src={rec.imageUrl} alt={row.text} className="h-12 w-12 shrink-0 rounded-xl object-cover" />
+                            )}
+                            <div className="min-w-0">
+                              <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                                {row.label}
+                              </div>
+                              <div className="mt-0.5 truncate text-sm font-semibold text-white">
+                                {row.text || '—'}
+                              </div>
+                            </div>
                           </div>
-                          <div className="mt-1 text-sm font-semibold text-white">
-                            {mealText || '—'}
-                          </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </section>
               );
             }
 
-            // ── Public Transit Departures & Disruptions ─────────────────────
-            if (mod.id === 'transit') {
-              return (
-                <div key={mod.id} className={spanClass}>
-                  <TransitAlertsCompactWidget
-                    feed={transitFeed ?? null}
-                    limit={4}
-                    onOpenInApp={(url, title) => setEmbeddedTarget({ url, title })}
-                  />
-                </div>
+            // ── Shopping List (NEW Kiosk Widget, sm / md / lg) ──────────────
+            if (mod.id === 'shopping') {
+              const limit = modSize === 'sm' ? 4 : modSize === 'md' ? 8 : 12;
+              const items = openShoppingKiosk.slice(0, limit);
+              return wrapTile(
+                mod,
+                vIdx,
+                modSize,
+                <section className={`np-card h-full space-y-3 rounded-3xl ${modSize === 'sm' ? 'p-4' : 'p-5'}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <ShoppingCart className="h-4 w-4 text-emerald-400" />
+                      <h3 className="text-sm font-bold text-white">{t('nav.shopping')}</h3>
+                    </div>
+                    <span className="rounded-lg bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-300 tabular-nums">
+                      {openShoppingKiosk.length}
+                    </span>
+                  </div>
+                  {items.length === 0 ? (
+                    <p className="text-xs text-slate-500">
+                      {lang === 'de' ? 'Einkaufsliste ist leer.' : 'Shopping list is empty.'}
+                    </p>
+                  ) : (
+                    <div
+                      className={`grid gap-1.5 ${
+                        modSize === 'lg'
+                          ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+                          : modSize === 'md'
+                            ? 'grid-cols-1 sm:grid-cols-2'
+                            : 'grid-cols-1'
+                      }`}
+                    >
+                      {items.map((it) => {
+                        const match = findCatalogMatch(it.name);
+                        return (
+                          <div
+                            key={it.id}
+                            className="flex items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs"
+                          >
+                            <span className="flex min-w-0 items-center gap-1.5 truncate font-medium text-slate-100">
+                              {match && <span>{match.icon}</span>}
+                              <span className="truncate">{it.name}</span>
+                            </span>
+                            {it.quantity && (
+                              <span className="shrink-0 font-mono text-[10px] text-slate-400">{it.quantity}</span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
               );
             }
 
-            // ── Dedicated Kiosk Mini-Player Widget ──────────────────────────
+            // ── Public Transit Departures & Disruptions (sm / md / lg) ──────
+            if (mod.id === 'transit') {
+              return wrapTile(
+                mod,
+                vIdx,
+                modSize,
+                <TransitAlertsCompactWidget
+                  feed={transitFeed ?? null}
+                  size={modSize}
+                  onOpenInApp={(url, title) => setEmbeddedTarget({ url, title })}
+                />
+              );
+            }
+
+            // ── Dedicated Kiosk Mini-Player Widget (sm / md / lg) ───────────
             if (mod.id === 'media') {
               const m = mediaPlayback?.media;
               const active = Boolean(mediaPlayback?.sessionActive && m);
@@ -937,8 +1283,11 @@ export function KioskView({
                     ? Boolean(mediaPlayback?.playingSpotify)
                     : active;
               const MediaIcon = m?.kind === 'spotify' ? Disc3 : m?.kind === 'youtube' ? Tv : m?.kind === 'radio' ? Radio : Music;
-              return (
-                <section key={mod.id} className={`np-card space-y-3 rounded-3xl p-5 ${spanClass}`}>
+              return wrapTile(
+                mod,
+                vIdx,
+                modSize,
+                <section className={`np-card h-full space-y-3 rounded-3xl ${modSize === 'sm' ? 'p-4' : 'p-5'}`}>
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <Music className="h-4 w-4 text-cyan-400" />
@@ -952,13 +1301,13 @@ export function KioskView({
                         onClick={onOpenMediaFromKiosk}
                         className="text-xs font-medium text-cyan-400 hover:underline"
                       >
-                        {lang === 'de' ? 'Mediathek öffnen' : 'Open Media'}
+                        {lang === 'de' ? 'Mediathek' : 'Media'}
                       </button>
                     )}
                   </div>
 
                   {!active || !m ? (
-                    <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
+                    <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-950/60 p-3.5">
                       <span className="text-xs text-slate-400">
                         {lang === 'de' ? 'Aktuell läuft keine Wiedergabe.' : 'Nothing playing right now.'}
                       </span>
@@ -968,15 +1317,15 @@ export function KioskView({
                           onClick={onOpenMediaFromKiosk}
                           className="rounded-xl bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950"
                         >
-                          {lang === 'de' ? 'Musik starten' : 'Start Music'}
+                          {lang === 'de' ? 'Starten' : 'Start'}
                         </button>
                       )}
                     </div>
                   ) : (
-                    <div className="space-y-3 rounded-2xl border border-cyan-500/35 bg-slate-950/70 p-4">
+                    <div className="space-y-3 rounded-2xl border border-cyan-500/35 bg-slate-950/70 p-3.5">
                       <div className="flex items-center justify-between gap-3">
                         <div className="flex min-w-0 items-center gap-3">
-                          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-cyan-500/15 text-cyan-300">
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-cyan-500/15 text-cyan-300">
                             <MediaIcon className={`h-5 w-5 ${isPlaying ? 'animate-pulse' : ''}`} />
                           </div>
                           <div className="min-w-0">
@@ -991,7 +1340,7 @@ export function KioskView({
                             <button
                               type="button"
                               onClick={onMediaTogglePlay}
-                              className="flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-500 text-slate-950"
+                              className="flex h-9 w-9 items-center justify-center rounded-xl bg-cyan-500 text-slate-950"
                             >
                               {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
                             </button>
@@ -1000,40 +1349,42 @@ export function KioskView({
                             <button
                               type="button"
                               onClick={onMediaStop}
-                              className="flex h-10 w-10 items-center justify-center rounded-xl border border-rose-500/35 bg-rose-500/10 text-rose-300"
+                              className="flex h-9 w-9 items-center justify-center rounded-xl border border-rose-500/35 bg-rose-500/10 text-rose-300"
                             >
                               <Square className="h-4 w-4" />
                             </button>
                           )}
                         </div>
                       </div>
-                      {(isRadio || isYt) && onMediaToggleMute && onMediaChangeVolume ? (
-                        <div className="flex items-center gap-2">
-                          <button type="button" onClick={onMediaToggleMute} className="text-slate-400 hover:text-white">
-                            {mediaPlayback?.muted ? <VolumeX className="h-4 w-4 text-rose-300" /> : <Volume2 className="h-4 w-4" />}
-                          </button>
-                          <input
-                            type="range"
-                            min={0}
-                            max={1}
-                            step={0.05}
-                            value={mediaPlayback?.muted ? 0 : (mediaPlayback?.volume ?? 0.75)}
-                            onChange={(e) => onMediaChangeVolume(Number(e.target.value))}
-                            className="w-full accent-cyan-400"
-                          />
-                          <span className="w-9 shrink-0 text-right font-mono text-[11px] text-slate-400 tabular-nums">
-                            {mediaPlayback?.muted ? '0%' : `${Math.round((mediaPlayback?.volume ?? 0.75) * 100)}%`}
-                          </span>
-                        </div>
-                      ) : (
-                        <div className="flex items-center gap-2 text-[11px] text-slate-400">
-                          <Volume2 className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-                          <span>
-                            {lang === 'de'
-                              ? 'Lautstärke über Gerät/System regeln (Spotify-Embed sperrt Web-Lautstärke)'
-                              : 'Use device/system volume (Spotify embed blocks web volume control)'}
-                          </span>
-                        </div>
+                      {modSize !== 'sm' && (
+                        (isRadio || isYt) && onMediaToggleMute && onMediaChangeVolume ? (
+                          <div className="flex items-center gap-2">
+                            <button type="button" onClick={onMediaToggleMute} className="text-slate-400 hover:text-white">
+                              {mediaPlayback?.muted ? <VolumeX className="h-4 w-4 text-rose-300" /> : <Volume2 className="h-4 w-4" />}
+                            </button>
+                            <input
+                              type="range"
+                              min={0}
+                              max={1}
+                              step={0.05}
+                              value={mediaPlayback?.muted ? 0 : (mediaPlayback?.volume ?? 0.75)}
+                              onChange={(e) => onMediaChangeVolume(Number(e.target.value))}
+                              className="w-full accent-cyan-400"
+                            />
+                            <span className="w-9 shrink-0 text-right font-mono text-[11px] text-slate-400 tabular-nums">
+                              {mediaPlayback?.muted ? '0%' : `${Math.round((mediaPlayback?.volume ?? 0.75) * 100)}%`}
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-2 text-[11px] text-slate-400">
+                            <Volume2 className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                            <span>
+                              {lang === 'de'
+                                ? 'Lautstärke über Gerät/System regeln'
+                                : 'Use device/system volume'}
+                            </span>
+                          </div>
+                        )
                       )}
                     </div>
                   )}
@@ -1041,21 +1392,25 @@ export function KioskView({
               );
             }
 
-            // ── To-Dos ──────────────────────────────────────────────────────
+            // ── To-Dos (sm / md / lg) ───────────────────────────────────────
             if (mod.id === 'todos') {
-              return (
-                <section key={mod.id} className={`np-card space-y-3 rounded-3xl p-5 ${spanClass}`}>
+              const items = openTodos.slice(0, modSize === 'sm' ? 3 : modSize === 'md' ? 6 : 10);
+              return wrapTile(
+                mod,
+                vIdx,
+                modSize,
+                <section className={`np-card h-full space-y-3 rounded-3xl ${modSize === 'sm' ? 'p-4' : 'p-5'}`}>
                   <div className="flex items-center gap-2">
                     <CheckSquare className="h-4 w-4 text-emerald-400" />
                     <h3 className="text-sm font-bold text-white">{t('nav.todos')}</h3>
                   </div>
-                  {openTodos.length === 0 ? (
+                  {items.length === 0 ? (
                     <p className="text-xs text-slate-500">
                       {lang === 'de' ? 'Alle Aufgaben erledigt.' : 'All tasks done.'}
                     </p>
                   ) : (
-                    <div className="space-y-2">
-                      {openTodos.map((item) => (
+                    <div className={modSize === 'lg' ? 'grid grid-cols-1 gap-2 md:grid-cols-2' : 'space-y-2'}>
+                      {items.map((item) => (
                         <div
                           key={item.id}
                           className="flex items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5 text-xs"
@@ -1064,9 +1419,11 @@ export function KioskView({
                             <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: item.color }} />
                             <span className="truncate font-medium text-slate-100">{item.title}</span>
                           </div>
-                          <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
-                            {item.listName}
-                          </span>
+                          {modSize !== 'sm' && (
+                            <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
+                              {item.listName}
+                            </span>
+                          )}
                         </div>
                       ))}
                     </div>
@@ -1075,20 +1432,39 @@ export function KioskView({
               );
             }
 
-            // ── Dashboards ──────────────────────────────────────────────────
+            // ── Dashboards (sm / md / lg) ───────────────────────────────────
             if (mod.id === 'dashboards') {
-              return (
-                <section key={mod.id} className={`np-card space-y-3 rounded-3xl p-5 ${spanClass}`}>
+              const items = dashboards.slice(0, modSize === 'sm' ? 4 : modSize === 'md' ? 6 : 12);
+              return wrapTile(
+                mod,
+                vIdx,
+                modSize,
+                <section className={`np-card h-full space-y-3 rounded-3xl ${modSize === 'sm' ? 'p-4' : 'p-5'}`}>
                   <h3 className="text-sm font-bold text-white">{t('hub.dashboards.title')}</h3>
-                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                    {dashboards.map((svc) => (
+                  <div
+                    className={`grid gap-2.5 ${
+                      modSize === 'sm'
+                        ? 'grid-cols-1 sm:grid-cols-2'
+                        : modSize === 'lg'
+                          ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4'
+                          : 'grid-cols-2 sm:grid-cols-3'
+                    }`}
+                  >
+                    {items.map((svc) => (
                       <button
                         key={svc.id}
                         type="button"
                         onClick={() => setEmbeddedTarget({ url: svc.url, title: svc.name })}
                         className="flex items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-950/60 px-3 py-2.5 text-left text-xs transition hover:border-cyan-500/40"
                       >
-                        <span className="truncate font-semibold text-white">{svc.name}</span>
+                        <span className="flex min-w-0 items-center gap-2">
+                          <span
+                            className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                              svc.status === 'down' ? 'bg-rose-500' : 'bg-emerald-400'
+                            }`}
+                          />
+                          <span className="truncate font-semibold text-white">{svc.name}</span>
+                        </span>
                         <ExternalLink className="h-3.5 w-3.5 shrink-0 text-slate-500" />
                       </button>
                     ))}
@@ -1098,74 +1474,122 @@ export function KioskView({
             }
 
             return null;
-          })}
+          });
+        })()}
       </div>
 
-      {/* Kiosk Widget & Room Customizer Modal */}
+      {/* Kiosk Widget, Layout Presets & Room Customizer Modal */}
       {showCustomize && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
           onClick={() => setShowCustomize(false)}
         >
           <div
-            className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-slate-700 bg-slate-900 shadow-2xl"
+            className="flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-3xl border border-slate-700 bg-slate-900 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-slate-800 px-6 py-4">
-              <h3 className="text-sm font-bold text-white">
-                {lang === 'de' ? 'Kiosk-Widgets & Räume konfigurieren' : 'Configure Kiosk Widgets & Rooms'}
-              </h3>
+              <div>
+                <h3 className="text-sm font-bold text-white">
+                  {lang === 'de' ? 'Kiosk-Layout, Widgets & Größen (S / M / L)' : 'Configure Kiosk Layout, Widgets & Sizes'}
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  {lang === 'de'
+                    ? 'S = Einfach (1/3) · M = Normal (1/2) · L = Details (Volle Breite)'
+                    : 'S = Simple (1/3) · M = Normal (1/2) · L = Detailed (Full Width)'}
+                </p>
+              </div>
               <button type="button" onClick={() => setShowCustomize(false)} className="text-slate-400 hover:text-white">
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="flex-1 space-y-4 overflow-y-auto p-6">
+            <div className="flex-1 space-y-5 overflow-y-auto p-6">
+              {/* Layout Presets */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+                    {lang === 'de' ? 'Layout-Vorlagen' : 'Layout Presets'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void onUpdateKioskLayout?.(DEFAULT_KIOSK_LAYOUT)}
+                    className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-white"
+                  >
+                    <RotateCcw className="h-3 w-3" /> {lang === 'de' ? 'Zurücksetzen' : 'Reset'}
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {(Object.entries(KIOSK_PRESETS) as Array<[keyof typeof KIOSK_PRESETS, (typeof KIOSK_PRESETS)['default']]>).map(
+                    ([key, preset]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => void onUpdateKioskLayout?.(preset.layout)}
+                        className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-cyan-500/50 hover:text-cyan-200"
+                      >
+                        {lang === 'de' ? preset.labelDe : preset.labelEn}
+                      </button>
+                    )
+                  )}
+                </div>
+              </div>
+
               <div className="space-y-2">
                 <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-                  {lang === 'de' ? 'Kiosk-Widgets & Reihenfolge' : 'Kiosk Widgets & Order'}
+                  {lang === 'de' ? 'Kiosk-Widgets, Größe & Reihenfolge' : 'Kiosk Widgets, Size & Order'}
                 </div>
-                {layout.map((mod, idx) => (
-                  <div
-                    key={mod.id}
-                    className="flex items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs"
-                  >
-                    <label className="flex items-center gap-2.5 text-slate-200">
-                      <input
-                        type="checkbox"
-                        checked={mod.visible}
-                        onChange={(e) => updateModule(mod.id, { visible: e.target.checked })}
-                        className="h-4 w-4 accent-cyan-500"
-                      />
-                      <span className="font-medium">{getKioskModuleLabel(mod.id, lang)}</span>
-                    </label>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => updateModule(mod.id, { colSpan: mod.colSpan === 2 ? 1 : 2 })}
-                        className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-[10px] text-slate-300"
-                      >
-                        {mod.colSpan === 2 ? '2 Sp.' : '1 Sp.'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={idx === 0}
-                        onClick={() => moveModule(idx, -1)}
-                        className="rounded-lg border border-slate-700 bg-slate-900 p-1 text-slate-300 disabled:opacity-30"
-                      >
-                        <ArrowUp className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={idx === layout.length - 1}
-                        onClick={() => moveModule(idx, 1)}
-                        className="rounded-lg border border-slate-700 bg-slate-900 p-1 text-slate-300 disabled:opacity-30"
-                      >
-                        <ArrowDown className="h-3.5 w-3.5" />
-                      </button>
+                {layout.map((mod, idx) => {
+                  const modSize = resolveKioskSize(mod);
+                  return (
+                    <div
+                      key={mod.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs"
+                    >
+                      <label className="flex items-center gap-2.5 text-slate-200">
+                        <input
+                          type="checkbox"
+                          checked={mod.visible}
+                          onChange={(e) => updateModule(mod.id, { visible: e.target.checked })}
+                          className="h-4 w-4 accent-cyan-500"
+                        />
+                        <span className="font-medium">{getKioskModuleLabel(mod.id, lang)}</span>
+                      </label>
+                      <div className="flex items-center gap-1">
+                        <div className="mr-1 flex overflow-hidden rounded-lg border border-slate-700 bg-slate-900 font-mono text-[10px]">
+                          {(['sm', 'md', 'lg'] as const).map((sz) => (
+                            <button
+                              key={sz}
+                              type="button"
+                              onClick={() => setModuleSize(mod.id, sz)}
+                              className={`px-2 py-0.5 font-semibold transition ${
+                                modSize === sz ? 'bg-amber-400 text-slate-950' : 'text-slate-400 hover:text-white'
+                              }`}
+                            >
+                              {sz.toUpperCase()}
+                            </button>
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => moveModule(idx, -1)}
+                          className="rounded-lg border border-slate-700 bg-slate-900 p-1 text-slate-300 disabled:opacity-30"
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === layout.length - 1}
+                          onClick={() => moveModule(idx, 1)}
+                          className="rounded-lg border border-slate-700 bg-slate-900 p-1 text-slate-300 disabled:opacity-30"
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
 
               {allLightRooms.length > 0 && (

@@ -42,6 +42,7 @@ import type {
   KioskModuleConfig,
   NavLayout,
   NetworkSnapshot,
+  ProfileOverviewLayout,
   ServiceKind,
   SmartHomeActionRequest,
   TabStyle,
@@ -698,7 +699,7 @@ export default function App() {
     setSettings(saved);
   };
 
-  const handleUpdateOverviewLayout = async (next: { order: string[]; hidden: string[] }) => {
+  const handleUpdateOverviewLayout = async (next: ProfileOverviewLayout) => {
     const current = settings ?? (await fetchSettings());
     const profileKey = activeProfileId || '__family__';
     const prevMap = current.dashboardPrefs?.profileOverviewLayouts ?? {};
@@ -1873,6 +1874,7 @@ export default function App() {
                     snapshot={snapshot}
                     weather={weather}
                     transitFeed={transitFeed}
+                    hub={hub}
                     todoLists={hub.todoLists}
                     activeProfile={activeProfile}
                     hiddenServiceIds={hiddenServiceIds}

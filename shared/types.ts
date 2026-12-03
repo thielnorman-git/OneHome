@@ -568,6 +568,8 @@ export interface WeatherForecastData {
 
 export type AppLanguage = 'de' | 'en';
 
+export type WidgetSize = 'sm' | 'md' | 'lg';
+
 export type KioskModuleId =
   | 'weather'
   | 'rooms'
@@ -576,6 +578,7 @@ export type KioskModuleId =
   | 'calendars'
   | 'timetables'
   | 'meals'
+  | 'shopping'
   | 'transit'
   | 'media'
   | 'todos'
@@ -585,7 +588,9 @@ export type KioskModuleId =
 export interface KioskModuleConfig {
   id: KioskModuleId;
   visible: boolean;
-  colSpan: 1 | 2;
+  /** Legacy 1|2 supported; 1=small(4/12), 2=medium(6/12), 3=large(12/12). */
+  colSpan: 1 | 2 | 3;
+  size?: WidgetSize;
 }
 
 export type MediaBackgroundMode = 'mini_player' | 'background_only' | 'stop_on_leave';
@@ -597,6 +602,7 @@ export type TabStyle = 'classic' | 'pills' | 'compact';
 export interface ProfileOverviewLayout {
   order: string[];
   hidden: string[];
+  sizes?: Record<string, WidgetSize>;
 }
 
 export interface DashboardPrefs {

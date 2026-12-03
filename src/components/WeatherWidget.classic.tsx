@@ -15,7 +15,7 @@ import {
   Thermometer,
   Wind,
 } from 'lucide-react';
-import type { WeatherForecastData } from '@shared/types';
+import type { WeatherForecastData, WidgetSize } from '@shared/types';
 import { useI18n } from '../i18n';
 import {
   WeatherGlyph,
@@ -31,14 +31,16 @@ import {
 interface WeatherWidgetProps {
   weather: WeatherForecastData | null;
   compact?: boolean;
+  size?: WidgetSize;
   onRefresh?: () => void;
   onConfigure?: () => void;
 }
 
 type WeatherTab = 'overview' | 'hourly' | 'daily' | 'air';
 
-export function WeatherWidgetClassic({ weather, compact = false, onRefresh, onConfigure }: WeatherWidgetProps) {
+export function WeatherWidgetClassic({ weather, compact = false, size, onRefresh, onConfigure }: WeatherWidgetProps) {
   const { t, locale, lang } = useI18n();
+  const effectiveSize: WidgetSize = compact ? 'sm' : (size ?? 'lg');
   const [activeTab, setActiveTab] = useState<WeatherTab>('overview');
   const [selectedDayIdx, setSelectedDayIdx] = useState<number>(0);
 
@@ -80,43 +82,47 @@ export function WeatherWidgetClassic({ weather, compact = false, onRefresh, onCo
     minute: '2-digit',
   });
 
-  if (compact) {
+  if (effectiveSize === 'sm') {
     return (
-      <div className="np-card flex items-center justify-between gap-4 rounded-2xl p-4">
-        <div className="flex items-center gap-3">
-          <WeatherGlyph
-            icon={weather.current.icon}
-            isDay={weather.current.isDay ?? true}
-            className="h-9 w-9"
-            tone="classic"
-          />
-          <div>
-            <div className="flex items-baseline gap-2">
-              <span className="text-2xl font-bold text-white tabular-nums">
-                {weather.current.temp}
-                {unitSymbol}
-              </span>
-              {today && (
-                <span className="font-mono text-[11px] text-slate-400 tabular-nums">
-                  {today.maxTemp}°/{today.minTemp}°
+      <div className="np-card flex h-full flex-col justify-between gap-3 rounded-2xl p-4">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <WeatherGlyph
+              icon={weather.current.icon}
+              isDay={weather.current.isDay ?? true}
+              className="h-9 w-9"
+              tone="classic"
+            />
+            <div>
+              <div className="flex items-baseline gap-2">
+                <span className="text-2xl font-bold text-white tabular-nums">
+                  {weather.current.temp}
+                  {unitSymbol}
                 </span>
-              )}
-            </div>
-            <div className="text-xs text-slate-400">
-              {weather.locationName} · {curCondition}
-              {weather.airQuality?.europeanAqi !== undefined && (
-                <span className={`ml-1.5 font-mono text-[10px] ${aqiMeta.colorClass}`}>
-                  · AQI {weather.airQuality.europeanAqi}
-                </span>
-              )}
+                {today && (
+                  <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                    {today.maxTemp}°/{today.minTemp}°
+                  </span>
+                )}
+              </div>
+              <div className="text-xs text-slate-400">
+                {weather.locationName} · {curCondition}
+              </div>
             </div>
           </div>
+          {weather.airQuality?.europeanAqi !== undefined && (
+            <span className={`font-mono text-[10px] font-semibold ${aqiMeta.colorClass}`}>
+              AQI {weather.airQuality.europeanAqi}
+            </span>
+          )}
         </div>
-        <div className="flex gap-2">
-          {weather.daily.slice(0, 3).map((d) => (
-            <div key={d.date} className="rounded-xl border border-slate-800 bg-slate-950/60 px-2.5 py-1.5 text-center">
+        <div className="grid grid-cols-3 gap-2">
+          {weather.daily.slice(0, 3).map((d, idx) => (
+            <div key={d.date} className="rounded-xl border border-slate-800 bg-slate-950/60 px-2 py-1.5 text-center">
               <div className="text-[10px] text-slate-400">
-                {new Date(`${d.date}T12:00:00`).toLocaleDateString(locale, { weekday: 'short' })}
+                {idx === 0
+                  ? t('weather.today')
+                  : new Date(`${d.date}T12:00:00`).toLocaleDateString(locale, { weekday: 'short' })}
               </div>
               <WeatherGlyph icon={d.icon} className="mx-auto my-1 h-4 w-4" tone="classic" />
               <div className="font-mono text-[10px] text-slate-200 tabular-nums">
@@ -257,8 +263,12 @@ export function WeatherWidgetClassic({ weather, compact = false, onRefresh, onCo
             )}
           </div>
 
-          {/* 6 KPI Metric Chips */}
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+          {/* 4 (md) or 6 (lg) KPI Metric Chips */}
+          <div
+            className={`grid gap-2 ${
+              effectiveSize === 'md' ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-6'
+            }`}
+          >
             <div className="rounded-2xl border border-slate-800/80 bg-slate-950/60 p-2.5">
               <div className="flex items-center gap-1 text-[10px] text-slate-400">
                 <Wind className="h-3 w-3 text-cyan-400" /> {lang === 'de' ? 'Wind' : 'Wind'}
@@ -287,6 +297,7 @@ export function WeatherWidgetClassic({ weather, compact = false, onRefresh, onCo
               </div>
             </div>
 
+            {effectiveSize === 'lg' && (
             <div className="rounded-2xl border border-slate-800/80 bg-slate-950/60 p-2.5">
               <div className="flex items-center gap-1 text-[10px] text-slate-400">
                 <Gauge className="h-3 w-3 text-indigo-400" /> {lang === 'de' ? 'Druck' : 'Pressure'}
@@ -300,6 +311,7 @@ export function WeatherWidgetClassic({ weather, compact = false, onRefresh, onCo
                   : '—'}
               </div>
             </div>
+            )}
 
             <div className="rounded-2xl border border-slate-800/80 bg-slate-950/60 p-2.5">
               <div className="flex items-center gap-1 text-[10px] text-slate-400">
@@ -331,6 +343,7 @@ export function WeatherWidgetClassic({ weather, compact = false, onRefresh, onCo
               )}
             </div>
 
+            {effectiveSize === 'lg' && (
             <div className="rounded-2xl border border-slate-800/80 bg-slate-950/60 p-2.5">
               <div className="flex items-center gap-1 text-[10px] text-slate-400">
                 <Eye className="h-3 w-3 text-emerald-400" />{' '}
@@ -358,10 +371,11 @@ export function WeatherWidgetClassic({ weather, compact = false, onRefresh, onCo
                 </div>
               )}
             </div>
+            )}
           </div>
 
-          {/* Compact 24h strip */}
-          {compactHourly.length > 0 && (
+          {/* Compact 24h strip (lg) */}
+          {effectiveSize === 'lg' && compactHourly.length > 0 && (
             <div>
               <div className="mb-1.5 flex items-center justify-between">
                 <span className="text-[11px] font-medium text-slate-400">
@@ -404,9 +418,13 @@ export function WeatherWidgetClassic({ weather, compact = false, onRefresh, onCo
             </div>
           )}
 
-          {/* 7-Day Interactive Forecast Strip */}
-          <div className="grid grid-cols-4 gap-2 sm:grid-cols-7">
-            {weather.daily.slice(0, 7).map((day, idx) => {
+          {/* 5-Day (md) or 7-Day (lg) Interactive Forecast Strip */}
+          <div
+            className={`grid gap-2 ${
+              effectiveSize === 'md' ? 'grid-cols-5' : 'grid-cols-4 sm:grid-cols-7'
+            }`}
+          >
+            {weather.daily.slice(0, effectiveSize === 'md' ? 5 : 7).map((day, idx) => {
               const isSelected = idx === selectedDayIdx;
               const leftPct = ((day.minTemp - weekBounds.min) / (weekBounds.max - weekBounds.min)) * 100;
               const widthPct = Math.max(
@@ -447,7 +465,7 @@ export function WeatherWidgetClassic({ weather, compact = false, onRefresh, onCo
             })}
           </div>
 
-          {selectedDay && (
+          {effectiveSize === 'lg' && selectedDay && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-800/80 bg-slate-950/70 px-3.5 py-2 text-[11px] text-slate-400 tabular-nums">
               <span className="font-medium text-slate-200">
                 {selectedDayIdx === 0

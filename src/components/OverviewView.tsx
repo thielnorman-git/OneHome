@@ -1,34 +1,43 @@
 import { useMemo, useState } from 'react';
 import {
   Activity,
-  ArrowDown,
-  ArrowUp,
+  ArrowLeft,
+  ArrowRight,
   Calendar,
   Check,
   CheckSquare,
   ChevronRight,
+  Clock,
   Copy,
   ExternalLink,
   Eye,
   EyeOff,
+  GraduationCap,
   GripVertical,
   Home,
   LayoutDashboard,
+  LayoutGrid,
   Lightbulb,
+  Plus,
   RotateCcw,
   Router,
+  ShoppingCart,
   SlidersHorizontal,
   Sparkles,
+  UtensilsCrossed,
+  Video,
   Wifi,
 } from 'lucide-react';
 import type {
   CalendarEvent,
   FamilyProfile,
+  HubData,
   NetworkSnapshot,
   ProfileOverviewLayout,
   TodoList,
   TransitFeedSnapshot,
   WeatherForecastData,
+  WidgetSize,
 } from '@shared/types';
 import { WeatherWidget } from './WeatherWidget';
 import { TransitAlertsCompactWidget } from './TransitAlertsView';
@@ -36,9 +45,10 @@ import { CamerasView } from './CamerasView';
 import { EventDetailModal } from './calendar/EventDetailModal';
 import { SwissBadge, SwissMetricCell, SwissSection } from './ui/SwissLayout';
 import type { SmartHomeDrillView } from './SmartHomeView';
+import { toLocalDateKey } from './calendar/calendarUtils';
+import { SHOPPING_CATEGORIES, findCatalogMatch } from '../data/foodCatalog';
 import { useI18n } from '../i18n';
 import { useUiStyle } from '../uiStyle';
-import { OverviewViewClassic } from './OverviewView.classic';
 
 export type NavTab =
   | 'overview'
@@ -59,12 +69,163 @@ export type NavTab =
   | 'logs'
   | 'settings';
 
-const DEFAULT_OVERVIEW_ORDER = ['weather', 'transit', 'rooms', 'calendars', 'dashboards', 'todos'];
+export type OverviewWidgetId =
+  | 'weather'
+  | 'stats'
+  | 'transit'
+  | 'rooms'
+  | 'calendars'
+  | 'timetables'
+  | 'meals'
+  | 'shopping'
+  | 'todos'
+  | 'dashboards'
+  | 'cameras';
+
+const ALL_WIDGET_IDS: OverviewWidgetId[] = [
+  'weather',
+  'stats',
+  'transit',
+  'rooms',
+  'calendars',
+  'timetables',
+  'meals',
+  'shopping',
+  'todos',
+  'dashboards',
+  'cameras',
+];
+
+const DEFAULT_HIDDEN_WIDGETS: OverviewWidgetId[] = ['meals', 'shopping', 'cameras'];
+
+const DEFAULT_WIDGET_SIZES: Record<OverviewWidgetId, WidgetSize> = {
+  weather: 'lg',
+  stats: 'md',
+  transit: 'md',
+  rooms: 'lg',
+  calendars: 'md',
+  timetables: 'md',
+  meals: 'sm',
+  shopping: 'sm',
+  todos: 'md',
+  dashboards: 'md',
+  cameras: 'lg',
+};
+
+const WIDGET_META: Record<OverviewWidgetId, { de: string; en: string }> = {
+  weather: { de: 'Wetter', en: 'Weather' },
+  stats: { de: 'Schnellstatus', en: 'Quick Stats' },
+  transit: { de: 'Nahverkehr (ÖPNV)', en: 'Public Transit' },
+  rooms: { de: 'Smart Home & Räume', en: 'Smart Home & Rooms' },
+  calendars: { de: 'Kalender & Termine', en: 'Calendars & Schedule' },
+  timetables: { de: 'Stundenplan heute', en: 'Today’s Timetable' },
+  meals: { de: 'Essensplan heute', en: 'Today’s Meals' },
+  shopping: { de: 'Einkaufsliste', en: 'Shopping List' },
+  todos: { de: 'To-Do-Listen', en: 'To-Do Lists' },
+  dashboards: { de: 'Dienste & Dashboards', en: 'Services & Dashboards' },
+  cameras: { de: 'Kameras', en: 'Cameras' },
+};
+
+const LAYOUT_PRESETS: Record<
+  'default' | 'compact' | 'family' | 'detail',
+  { labelDe: string; labelEn: string; layout: ProfileOverviewLayout }
+> = {
+  default: {
+    labelDe: 'Standard',
+    labelEn: 'Default',
+    layout: {
+      order: [...ALL_WIDGET_IDS],
+      hidden: [...DEFAULT_HIDDEN_WIDGETS],
+      sizes: { ...DEFAULT_WIDGET_SIZES },
+    },
+  },
+  compact: {
+    labelDe: 'Kompakt',
+    labelEn: 'Compact',
+    layout: {
+      order: ['weather', 'stats', 'transit', 'calendars', 'timetables', 'meals', 'shopping', 'todos', 'rooms', 'dashboards', 'cameras'],
+      hidden: ['cameras'],
+      sizes: {
+        weather: 'sm',
+        stats: 'sm',
+        transit: 'sm',
+        calendars: 'sm',
+        timetables: 'sm',
+        meals: 'sm',
+        shopping: 'sm',
+        todos: 'sm',
+        rooms: 'md',
+        dashboards: 'md',
+        cameras: 'sm',
+      },
+    },
+  },
+  family: {
+    labelDe: 'Familie',
+    labelEn: 'Family',
+    layout: {
+      order: ['weather', 'calendars', 'timetables', 'meals', 'shopping', 'todos', 'transit', 'rooms', 'stats', 'dashboards', 'cameras'],
+      hidden: ['stats', 'dashboards', 'cameras'],
+      sizes: {
+        weather: 'md',
+        calendars: 'md',
+        timetables: 'md',
+        meals: 'md',
+        shopping: 'sm',
+        todos: 'sm',
+        transit: 'sm',
+        rooms: 'lg',
+        stats: 'sm',
+        dashboards: 'md',
+        cameras: 'md',
+      },
+    },
+  },
+  detail: {
+    labelDe: 'Fokus (Groß)',
+    labelEn: 'Focus (Large)',
+    layout: {
+      order: ['weather', 'rooms', 'calendars', 'timetables', 'transit', 'todos', 'meals', 'shopping', 'dashboards', 'stats', 'cameras'],
+      hidden: ['cameras'],
+      sizes: {
+        weather: 'lg',
+        stats: 'lg',
+        transit: 'lg',
+        rooms: 'lg',
+        calendars: 'lg',
+        timetables: 'lg',
+        meals: 'lg',
+        shopping: 'lg',
+        todos: 'lg',
+        dashboards: 'lg',
+        cameras: 'lg',
+      },
+    },
+  },
+};
+
+const SYSTEM_LABELS: Record<string, string> = {
+  hue: 'Philips Hue',
+  bosch: 'Bosch Smart Home',
+  home_assistant: 'Home Assistant',
+  shelly: 'Shelly',
+  tasmota: 'Tasmota',
+  esphome: 'ESPHome',
+  zigbee2mqtt: 'Zigbee2MQTT',
+  matter: 'Matter / HAP',
+};
+
+function colSpanClass(size: WidgetSize): string {
+  if (size === 'sm') return 'xl:col-span-4 md:col-span-6 col-span-1';
+  if (size === 'md') return 'xl:col-span-6 md:col-span-6 col-span-1';
+  return 'xl:col-span-12 md:col-span-12 col-span-1';
+}
 
 interface OverviewViewProps {
   snapshot: NetworkSnapshot;
   weather: WeatherForecastData | null;
   transitFeed?: TransitFeedSnapshot | null;
+  hub?: HubData;
   todoLists: TodoList[];
   activeProfile?: FamilyProfile | null;
   hiddenServiceIds: string[];
@@ -80,30 +241,11 @@ interface OverviewViewProps {
   onOpenInApp?: (url: string, title: string) => void;
 }
 
-const SECTION_META: Record<string, { de: string; en: string }> = {
-  weather: { de: 'Wetter & Schnellstatus', en: 'Weather & Quick Stats' },
-  transit: { de: 'Nahverkehr & Störungen', en: 'Public Transit & Alerts' },
-  rooms: { de: 'Smart Home & Räume', en: 'Smart Home & Rooms' },
-  calendars: { de: 'Kalender & Termine', en: 'Calendars & Schedule' },
-  dashboards: { de: 'Dienste & Dashboards', en: 'Services & Dashboards' },
-  todos: { de: 'To-Do-Listen', en: 'To-Do Lists' },
-};
-
-const SYSTEM_LABELS: Record<string, string> = {
-  hue: 'Philips Hue',
-  bosch: 'Bosch Smart Home',
-  home_assistant: 'Home Assistant',
-  shelly: 'Shelly',
-  tasmota: 'Tasmota',
-  esphome: 'ESPHome',
-  zigbee2mqtt: 'Zigbee2MQTT',
-  matter: 'Matter / HAP',
-};
-
-function OverviewViewSwiss({
+export function OverviewView({
   snapshot,
   weather,
   transitFeed,
+  hub,
   todoLists,
   activeProfile,
   hiddenServiceIds,
@@ -119,36 +261,57 @@ function OverviewViewSwiss({
   onOpenInApp,
 }: OverviewViewProps) {
   const { t, locale, lang } = useI18n();
-  const { stats, smartHome, hueScenes = [], services, calendarEvents, calendarSources } = snapshot;
+  const uiStyle = useUiStyle();
+  const isSwiss = uiStyle === 'swiss';
+  const { stats, smartHome, hueScenes = [], services, calendarEvents, calendarSources, webUntisData = [] } = snapshot;
+
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<CalendarEvent | null>(null);
   const [customizeMode, setCustomizeMode] = useState(false);
-  const [dragId, setDragId] = useState<string | null>(null);
+  const [dragId, setDragId] = useState<OverviewWidgetId | null>(null);
 
-  const orderedIds = useMemo(() => {
-    const base = overviewLayout?.order?.length ? overviewLayout.order : DEFAULT_OVERVIEW_ORDER;
-    const valid = base.filter((id) => DEFAULT_OVERVIEW_ORDER.includes(id));
-    for (const def of DEFAULT_OVERVIEW_ORDER) {
+  const todayKey = toLocalDateKey(new Date());
+
+  const orderedIds = useMemo<OverviewWidgetId[]>(() => {
+    const base = overviewLayout?.order?.length ? overviewLayout.order : ALL_WIDGET_IDS;
+    const valid = base.filter((id): id is OverviewWidgetId => ALL_WIDGET_IDS.includes(id as OverviewWidgetId));
+    for (const def of ALL_WIDGET_IDS) {
       if (!valid.includes(def)) valid.push(def);
     }
     return valid;
   }, [overviewLayout?.order]);
 
-  const hiddenSet = useMemo(
-    () => new Set((overviewLayout?.hidden ?? []).filter((id) => DEFAULT_OVERVIEW_ORDER.includes(id))),
-    [overviewLayout?.hidden]
-  );
+  const hiddenSet = useMemo(() => {
+    // If user never saved any layout yet, start with clean defaults (meals/shopping/cameras opt-in)
+    const hasCustomLayout =
+      Boolean(overviewLayout?.order?.length) ||
+      Boolean(overviewLayout?.hidden?.length) ||
+      Boolean(overviewLayout?.sizes && Object.keys(overviewLayout.sizes).length > 0);
+    const rawHidden = hasCustomLayout ? (overviewLayout?.hidden ?? []) : DEFAULT_HIDDEN_WIDGETS;
+    return new Set(rawHidden.filter((id): id is OverviewWidgetId => ALL_WIDGET_IDS.includes(id as OverviewWidgetId)));
+  }, [overviewLayout]);
+
+  const sizesMap = useMemo<Record<OverviewWidgetId, WidgetSize>>(() => {
+    const map = { ...DEFAULT_WIDGET_SIZES };
+    if (overviewLayout?.sizes) {
+      for (const id of ALL_WIDGET_IDS) {
+        const s = overviewLayout.sizes[id];
+        if (s === 'sm' || s === 'md' || s === 'lg') map[id] = s;
+      }
+    }
+    return map;
+  }, [overviewLayout?.sizes]);
 
   const visibleOrderedIds = useMemo(
     () => orderedIds.filter((id) => !hiddenSet.has(id)),
     [orderedIds, hiddenSet]
   );
 
-  const saveLayout = (order: string[], hidden: string[]) => {
-    void onUpdateOverviewLayout?.({ order, hidden });
+  const saveLayout = (order: OverviewWidgetId[], hidden: OverviewWidgetId[], sizes: Record<string, WidgetSize>) => {
+    void onUpdateOverviewLayout?.({ order, hidden, sizes });
   };
 
-  const toggleSectionVisibility = (id: string) => {
+  const toggleWidgetVisibility = (id: OverviewWidgetId) => {
     const nextHidden = new Set(hiddenSet);
     if (nextHidden.has(id)) {
       nextHidden.delete(id);
@@ -156,10 +319,14 @@ function OverviewViewSwiss({
       if (orderedIds.length - nextHidden.size <= 1) return;
       nextHidden.add(id);
     }
-    saveLayout(orderedIds, Array.from(nextHidden));
+    saveLayout(orderedIds, Array.from(nextHidden), sizesMap);
   };
 
-  const moveSection = (id: string, dir: -1 | 1) => {
+  const setWidgetSize = (id: OverviewWidgetId, size: WidgetSize) => {
+    saveLayout(orderedIds, Array.from(hiddenSet), { ...sizesMap, [id]: size });
+  };
+
+  const moveWidget = (id: OverviewWidgetId, dir: -1 | 1) => {
     const visibleIdx = visibleOrderedIds.indexOf(id);
     const targetVisibleIdx = visibleIdx + dir;
     if (visibleIdx < 0 || targetVisibleIdx < 0 || targetVisibleIdx >= visibleOrderedIds.length) return;
@@ -168,10 +335,10 @@ function OverviewViewSwiss({
     const fromIdx = next.indexOf(id);
     const toIdx = next.indexOf(targetId);
     [next[fromIdx], next[toIdx]] = [next[toIdx], next[fromIdx]];
-    saveLayout(next, Array.from(hiddenSet));
+    saveLayout(next, Array.from(hiddenSet), sizesMap);
   };
 
-  const dropSection = (targetId: string) => {
+  const dropWidget = (targetId: OverviewWidgetId) => {
     if (!dragId || dragId === targetId) return;
     const from = orderedIds.indexOf(dragId);
     const to = orderedIds.indexOf(targetId);
@@ -180,39 +347,76 @@ function OverviewViewSwiss({
     const [item] = next.splice(from, 1);
     next.splice(to, 0, item);
     setDragId(null);
-    saveLayout(next, Array.from(hiddenSet));
+    saveLayout(next, Array.from(hiddenSet), sizesMap);
   };
 
+  // ── Data Derivations ───────────────────────────────────────────────────────
   const hiddenSvcSet = new Set(hiddenServiceIds);
   const visibleServices = services.filter((s) => !hiddenSvcSet.has(s.id));
 
   const nonUntisSources = calendarSources.filter((s) => s.type !== 'webuntis' && s.enabled);
   const enabledNonUntisIds = new Set(nonUntisSources.map((s) => s.id));
   const activeCalSet = visibleCalendarIds.length > 0 ? new Set(visibleCalendarIds) : null;
-  const upcomingEvents = calendarEvents
-    .filter((ev) => {
-      if (ev.sourceType === 'webuntis') return false;
-      if (!enabledNonUntisIds.has(ev.sourceId)) return false;
-      if (activeCalSet && !activeCalSet.has(ev.sourceId)) return false;
-      return new Date(ev.end).getTime() >= Date.now();
-    })
-    .slice(0, 6);
+  const upcomingEventsAll = calendarEvents.filter((ev) => {
+    if (ev.sourceType === 'webuntis') return false;
+    if (!enabledNonUntisIds.has(ev.sourceId)) return false;
+    if (activeCalSet && !activeCalSet.has(ev.sourceId)) return false;
+    return new Date(ev.end).getTime() >= Date.now();
+  });
+
+  const enabledUntisIds = useMemo(
+    () => new Set(calendarSources.filter((s) => s.type === 'webuntis' && s.enabled).map((s) => s.id)),
+    [calendarSources]
+  );
+
+  const todayLessons = useMemo(() => {
+    const assigned =
+      activeProfile && activeProfile.assignedTimetableIds.length > 0
+        ? new Set(activeProfile.assignedTimetableIds)
+        : null;
+    const allUntis = calendarEvents.filter((ev) => {
+      if (ev.sourceType !== 'webuntis') return false;
+      if (!enabledUntisIds.has(ev.sourceId)) return false;
+      if (assigned && !assigned.has(ev.sourceId)) return false;
+      return true;
+    });
+    const forToday = allUntis.filter((ev) => toLocalDateKey(new Date(ev.start)) === todayKey);
+    if (forToday.length > 0) return { isToday: true, items: forToday };
+    return {
+      isToday: false,
+      items: allUntis.filter((ev) => new Date(ev.end).getTime() >= Date.now()).slice(0, 10),
+    };
+  }, [calendarEvents, enabledUntisIds, activeProfile, todayKey]);
+
+  const openHomeworks = useMemo(() => {
+    return webUntisData
+      .filter((d) => enabledUntisIds.has(d.sourceId))
+      .flatMap((d) => d.homeworks)
+      .filter((hw) => !hw.completed && hw.dueDate >= todayKey)
+      .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
+      .slice(0, 4);
+  }, [webUntisData, enabledUntisIds, todayKey]);
 
   const openTodos = useMemo(() => {
     const assignedTodoIds = activeProfile?.assignedTodoListIds ?? [];
     const filteredLists =
-      assignedTodoIds.length > 0
-        ? todoLists.filter((l) => assignedTodoIds.includes(l.id))
-        : todoLists;
+      assignedTodoIds.length > 0 ? todoLists.filter((l) => assignedTodoIds.includes(l.id)) : todoLists;
     const listsToUse = filteredLists.length > 0 ? filteredLists : todoLists;
-    return listsToUse
-      .flatMap((list) =>
-        list.items
-          .filter((i) => !i.done)
-          .map((item) => ({ ...item, listName: list.name, listColor: list.color }))
-      )
-      .slice(0, 6);
+    return listsToUse.flatMap((list) =>
+      list.items.filter((i) => !i.done).map((item) => ({ ...item, listName: list.name, listColor: list.color }))
+    );
   }, [todoLists, activeProfile]);
+
+  const todayMeal = useMemo(() => {
+    const entry = hub?.mealCalendar?.[todayKey];
+    if (entry && (entry.breakfast || entry.lunch || entry.dinner)) return entry;
+    return null;
+  }, [hub?.mealCalendar, todayKey]);
+
+  const openShoppingItems = useMemo(
+    () => (hub?.shoppingList ?? []).filter((i) => !i.checked),
+    [hub?.shoppingList]
+  );
 
   const roomTiles = useMemo(() => {
     const map = new Map<string, { room: string; total: number; active: number; temp?: string }>();
@@ -248,536 +452,1053 @@ function OverviewViewSwiss({
   const copyUrl = (id: string, url: string) => {
     void navigator.clipboard?.writeText(url);
     setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 1500);
+    setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1400);
   };
 
-  const renderReorderBar = (id: string, idx: number, title: string) =>
+  // ── Widget Edit Header (Drag, Reorder, S/M/L Size Switcher, Hide) ──────────
+  const renderWidgetEditBar = (id: OverviewWidgetId, idx: number, size: WidgetSize) =>
     customizeMode ? (
-      <div className="mb-2 flex items-center justify-between rounded-[2px] border border-amber-500/40 bg-zinc-900 px-3 py-1.5 text-xs text-amber-400">
-        <span className="inline-flex items-center gap-2 font-mono text-[11px] font-medium tracking-wider uppercase">
-          <GripVertical className="h-3.5 w-3.5 cursor-grab" />
-          {title}
+      <div
+        className={`mb-1.5 flex flex-wrap items-center justify-between gap-2 border px-2.5 py-1.5 text-[11px] ${
+          isSwiss
+            ? 'rounded-[2px] border-amber-400/50 bg-zinc-900'
+            : 'rounded-2xl border-cyan-500/40 bg-cyan-500/[0.08]'
+        }`}
+      >
+        <span className="inline-flex cursor-grab items-center gap-1.5 font-mono text-[10px] font-medium tracking-wider text-amber-400 uppercase">
+          <GripVertical className="h-3.5 w-3.5" />
+          <span>{WIDGET_META[id][lang]}</span>
         </span>
+
         <div className="flex items-center gap-1">
+          {/* S / M / L Size Switcher */}
+          <div className="mr-1 flex border border-zinc-700 bg-zinc-950 font-mono text-[10px]">
+            {(
+              [
+                { s: 'sm' as const, label: 'S', titleDe: 'Klein (Einfach)', titleEn: 'Small (Simple)' },
+                { s: 'md' as const, label: 'M', titleDe: 'Normal', titleEn: 'Medium (Normal)' },
+                { s: 'lg' as const, label: 'L', titleDe: 'Groß (Details)', titleEn: 'Large (Details)' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.s}
+                type="button"
+                title={lang === 'de' ? opt.titleDe : opt.titleEn}
+                onClick={() => setWidgetSize(id, opt.s)}
+                className={`border-r border-zinc-800 px-2 py-0.5 font-semibold transition last:border-r-0 ${
+                  size === opt.s
+                    ? 'bg-amber-400 text-zinc-950'
+                    : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
           <button
             type="button"
             disabled={idx === 0}
-            onClick={() => moveSection(id, -1)}
+            onClick={() => moveWidget(id, -1)}
+            title={lang === 'de' ? 'Nach vorne' : 'Move earlier'}
             className="rounded-[2px] border border-zinc-700 bg-zinc-950 p-1 text-zinc-300 hover:border-amber-400 hover:text-amber-400 disabled:opacity-30"
           >
-            <ArrowUp className="h-3.5 w-3.5" />
+            <ArrowLeft className="h-3 w-3" />
           </button>
           <button
             type="button"
             disabled={idx === visibleOrderedIds.length - 1}
-            onClick={() => moveSection(id, 1)}
+            onClick={() => moveWidget(id, 1)}
+            title={lang === 'de' ? 'Nach hinten' : 'Move later'}
             className="rounded-[2px] border border-zinc-700 bg-zinc-950 p-1 text-zinc-300 hover:border-amber-400 hover:text-amber-400 disabled:opacity-30"
           >
-            <ArrowDown className="h-3.5 w-3.5" />
+            <ArrowRight className="h-3 w-3" />
           </button>
           <button
             type="button"
             disabled={visibleOrderedIds.length <= 1}
-            onClick={() => toggleSectionVisibility(id)}
-            title={lang === 'de' ? 'Modul ausblenden' : 'Hide widget'}
+            onClick={() => toggleWidgetVisibility(id)}
+            title={lang === 'de' ? 'Widget entfernen' : 'Remove widget'}
             className="rounded-[2px] border border-zinc-700 bg-zinc-950 p-1 text-zinc-400 hover:border-rose-500 hover:text-rose-400 disabled:opacity-30"
           >
-            <EyeOff className="h-3.5 w-3.5" />
+            <EyeOff className="h-3 w-3" />
           </button>
         </div>
       </div>
     ) : null;
 
-  const renderSection = (id: string, idx: number) => {
-    const wrapProps = customizeMode
+  // Shared card container for Swiss vs Classic
+  const renderCard = (
+    title: string,
+    icon: React.ReactNode,
+    body: React.ReactNode,
+    opts?: { subtitle?: string; action?: React.ReactNode; noPadding?: boolean }
+  ) => {
+    if (isSwiss) {
+      return (
+        <SwissSection
+          title={title}
+          subtitle={opts?.subtitle}
+          icon={icon}
+          action={opts?.action}
+          noPadding={opts?.noPadding}
+          className="h-full"
+        >
+          {body}
+        </SwissSection>
+      );
+    }
+    return (
+      <section className="np-card flex h-full flex-col overflow-hidden rounded-3xl">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 px-5 py-3.5">
+          <div className="flex items-center gap-2">
+            <span className="text-cyan-400">{icon}</span>
+            <div>
+              <h2 className="text-sm font-semibold text-white">{title}</h2>
+              {opts?.subtitle && <p className="text-[11px] text-slate-400">{opts.subtitle}</p>}
+            </div>
+          </div>
+          {opts?.action}
+        </div>
+        <div className={opts?.noPadding ? 'flex-1' : 'flex-1 p-5'}>{body}</div>
+      </section>
+    );
+  };
+
+  // ── Adaptive Widget Renderer (sm = Simple, md = Normal, lg = Detailed) ─────
+  const renderWidget = (id: OverviewWidgetId, idx: number) => {
+    const size = sizesMap[id] ?? DEFAULT_WIDGET_SIZES[id];
+    const wrapClass = `${colSpanClass(size)} flex flex-col`;
+    const dragProps = customizeMode
       ? {
           draggable: true,
           onDragStart: () => setDragId(id),
           onDragOver: (e: React.DragEvent) => e.preventDefault(),
-          onDrop: () => dropSection(id),
+          onDrop: () => dropWidget(id),
         }
       : {};
 
-    if (id === 'transit') {
-      return (
-        <div key={id} {...wrapProps}>
-          {renderReorderBar(id, idx, lang === 'de' ? 'Nahverkehr & Störungen' : 'Public Transit & Alerts')}
-          <TransitAlertsCompactWidget
-            feed={transitFeed ?? null}
-            limit={4}
-            onOpenFull={() => onNavigate('transit')}
-            onOpenInApp={onOpenInApp}
-          />
-        </div>
-      );
-    }
+    let content: React.ReactNode = null;
 
+    // 1. WEATHER
     if (id === 'weather') {
-      return (
-        <div key={id} {...wrapProps}>
-          {renderReorderBar(id, idx, lang === 'de' ? 'Wetter & Schnellstatus' : 'Weather & Quick Stats')}
-          <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-            <div className="xl:col-span-8">
-              <WeatherWidget
-                weather={weather}
-                onRefresh={onRefreshWeather}
-                onConfigure={isAdmin ? () => onNavigate('settings') : undefined}
-              />
-            </div>
+      content = (
+        <WeatherWidget
+          weather={weather}
+          size={size}
+          onRefresh={onRefreshWeather}
+          onConfigure={isAdmin ? () => onNavigate('settings') : undefined}
+        />
+      );
+    }
 
-            {/* 2x2 Swiss Hairline Telemetry Matrix */}
-            <div className="grid grid-cols-2 gap-px rounded-[2px] border border-zinc-800 bg-zinc-800 xl:col-span-4">
-              <SwissMetricCell
-                label={t('hub.quickStats.lights')}
-                value={stats.activeLights}
-                meta={`${stats.smartHomeCount} ${t('sh.devicesCount')}`}
-                accent={stats.activeLights > 0 ? 'gold' : 'default'}
-                icon={<Lightbulb className="h-4 w-4 text-amber-400" />}
-                onClick={() => onNavigate('smarthome')}
-              />
-              <SwissMetricCell
-                label={t('hub.quickStats.events')}
-                value={upcomingEvents.length}
-                meta={`${nonUntisSources.length} ${t('nav.calendars')}`}
-                accent="default"
-                icon={<Calendar className="h-4 w-4 text-zinc-400" />}
-                onClick={() => onNavigate('calendars')}
-              />
-              <SwissMetricCell
-                label={t('hub.quickStats.dashboards')}
-                value={visibleServices.length}
-                meta={`${visibleServices.filter((s) => s.status !== 'down').length} online`}
-                accent="default"
-                icon={<LayoutDashboard className="h-4 w-4 text-zinc-400" />}
-                onClick={() => onNavigate('services')}
-              />
-              <SwissMetricCell
-                label={t('hub.quickStats.devices')}
-                value={stats.onlineDevices}
-                meta={
-                  <span className="inline-flex items-center gap-1 text-emerald-400">
-                    <Activity className="h-3 w-3" /> {stats.avgLatencyMs} ms
-                  </span>
-                }
-                accent="emerald"
-                icon={<Wifi className="h-4 w-4 text-emerald-400" />}
-                onClick={() => (isAdmin ? onNavigate('devices') : onNavigate('todos'))}
-              />
-            </div>
+    // 2. QUICK STATS / TELEMETRY
+    if (id === 'stats') {
+      if (size === 'sm') {
+        content = renderCard(
+          lang === 'de' ? 'Schnellstatus' : 'Quick Stats',
+          <Activity className="h-4 w-4" />,
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => onNavigate('smarthome')}
+              className="rounded-[2px] border border-zinc-800 bg-zinc-950 p-2.5 text-left hover:border-amber-400/50"
+            >
+              <div className="text-[10px] text-zinc-500 uppercase">{t('hub.quickStats.lights')}</div>
+              <div className="mt-0.5 font-mono text-lg font-semibold text-amber-400 tabular-nums">
+                {stats.activeLights}
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('calendars')}
+              className="rounded-[2px] border border-zinc-800 bg-zinc-950 p-2.5 text-left hover:border-cyan-400/50"
+            >
+              <div className="text-[10px] text-zinc-500 uppercase">{t('hub.quickStats.events')}</div>
+              <div className="mt-0.5 font-mono text-lg font-semibold text-zinc-100 tabular-nums">
+                {upcomingEventsAll.length}
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('services')}
+              className="rounded-[2px] border border-zinc-800 bg-zinc-950 p-2.5 text-left hover:border-cyan-400/50"
+            >
+              <div className="text-[10px] text-zinc-500 uppercase">{t('hub.quickStats.dashboards')}</div>
+              <div className="mt-0.5 font-mono text-lg font-semibold text-zinc-100 tabular-nums">
+                {visibleServices.length}
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => (isAdmin ? onNavigate('devices') : onNavigate('todos'))}
+              className="rounded-[2px] border border-zinc-800 bg-zinc-950 p-2.5 text-left hover:border-emerald-400/50"
+            >
+              <div className="text-[10px] text-zinc-500 uppercase">{t('hub.quickStats.devices')}</div>
+              <div className="mt-0.5 font-mono text-lg font-semibold text-emerald-400 tabular-nums">
+                {stats.onlineDevices}
+              </div>
+            </button>
           </div>
-        </div>
-      );
-    }
-
-    if (id === 'rooms') {
-      return (
-        <div key={id} {...wrapProps}>
-          {renderReorderBar(id, idx, `${t('hub.rooms.title')} & ${t('hub.scenes.title')}`)}
-          <SwissSection
-            title={t('hub.rooms.title')}
-            subtitle={t('hub.rooms.subtitle')}
-            icon={<Home className="h-4 w-4" />}
-            noPadding
-            action={
-              <button
-                type="button"
-                onClick={() => onOpenSmartHomeDrill({ kind: 'overview' })}
-                className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-amber-400 transition-colors hover:text-amber-300"
-              >
-                {t('nav.smarthome')} <ChevronRight className="h-3.5 w-3.5" />
-              </button>
-            }
+        );
+      } else {
+        content = (
+          <div
+            className={`grid h-full gap-px border border-zinc-800 bg-zinc-800 ${
+              isSwiss ? 'rounded-[2px]' : 'overflow-hidden rounded-3xl'
+            } ${size === 'lg' ? 'grid-cols-2 lg:grid-cols-4' : 'grid-cols-2'}`}
           >
-            {systemTiles.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2 border-b border-zinc-800 bg-zinc-950/60 px-5 py-2.5">
-                {systemTiles.map((sys) => (
-                  <button
-                    key={sys.source}
-                    type="button"
-                    onClick={() => onOpenSmartHomeDrill({ kind: 'system', source: sys.source })}
-                    className="inline-flex items-center gap-2 rounded-[2px] border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs font-medium text-zinc-300 transition-colors hover:border-amber-400/60 hover:text-zinc-100"
-                  >
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                    <span>{sys.label}</span>
-                    <span className="font-mono text-[10px] text-zinc-500 tabular-nums">{sys.count}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {roomTiles.length === 0 ? (
-              <p className="p-6 text-center text-xs text-zinc-500">{t('hub.rooms.empty')}</p>
-            ) : (
-              <div className="grid grid-cols-2 gap-px bg-zinc-800 sm:grid-cols-3 lg:grid-cols-4">
-                {roomTiles.slice(0, 8).map((rm) => (
-                  <button
-                    key={rm.room}
-                    type="button"
-                    onClick={() => onOpenSmartHomeDrill({ kind: 'room', room: rm.room })}
-                    className="flex flex-col justify-between bg-zinc-900 p-4 text-left transition-colors hover:bg-zinc-950"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-sm font-medium text-zinc-100">{rm.room}</span>
-                      <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-600" />
-                    </div>
-                    <div className="mt-3 flex items-center justify-between font-mono text-[11px] text-zinc-400 tabular-nums">
-                      <span>
-                        {rm.active > 0 ? (
-                          <strong className="text-amber-400">
-                            {rm.active} {t('sh.activeCount')}
-                          </strong>
-                        ) : (
-                          `${rm.total} ${t('sh.devicesCount')}`
-                        )}
-                      </span>
-                      {rm.temp && <span className="text-cyan-400">{rm.temp}</span>}
-                    </div>
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {hueScenes.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2 border-t border-zinc-800 bg-zinc-950/60 px-5 py-3">
-                <span className="mr-1 inline-flex items-center gap-1.5 text-[10px] font-medium tracking-wider text-zinc-400 uppercase">
-                  <Sparkles className="h-3 w-3 text-amber-400" />
-                  {t('hub.scenes.title')}
+            <SwissMetricCell
+              label={t('hub.quickStats.lights')}
+              value={stats.activeLights}
+              meta={`${stats.smartHomeCount} ${t('sh.devicesCount')}`}
+              accent={stats.activeLights > 0 ? 'gold' : 'default'}
+              icon={<Lightbulb className="h-4 w-4 text-amber-400" />}
+              onClick={() => onNavigate('smarthome')}
+            />
+            <SwissMetricCell
+              label={t('hub.quickStats.events')}
+              value={upcomingEventsAll.length}
+              meta={`${nonUntisSources.length} ${t('nav.calendars')}`}
+              accent="default"
+              icon={<Calendar className="h-4 w-4 text-zinc-400" />}
+              onClick={() => onNavigate('calendars')}
+            />
+            <SwissMetricCell
+              label={t('hub.quickStats.dashboards')}
+              value={visibleServices.length}
+              meta={`${visibleServices.filter((s) => s.status !== 'down').length} online`}
+              accent="default"
+              icon={<LayoutDashboard className="h-4 w-4 text-zinc-400" />}
+              onClick={() => onNavigate('services')}
+            />
+            <SwissMetricCell
+              label={t('hub.quickStats.devices')}
+              value={stats.onlineDevices}
+              meta={
+                <span className="inline-flex items-center gap-1 text-emerald-400">
+                  <Activity className="h-3 w-3" /> {stats.avgLatencyMs} ms
                 </span>
-                {hueScenes.slice(0, 10).map((scene) => (
-                  <button
-                    key={scene.id}
-                    type="button"
-                    onClick={() => onActivateScene(scene.id, scene.groupId)}
-                    className="rounded-[2px] border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs font-medium text-zinc-200 transition-colors hover:border-amber-400 hover:text-amber-400"
-                  >
-                    {scene.name}
-                    {scene.room ? <span className="ml-1 text-[10px] text-zinc-500">· {scene.room}</span> : null}
-                  </button>
-                ))}
-              </div>
-            )}
-          </SwissSection>
-        </div>
+              }
+              accent="emerald"
+              icon={<Wifi className="h-4 w-4 text-emerald-400" />}
+              onClick={() => (isAdmin ? onNavigate('devices') : onNavigate('todos'))}
+            />
+          </div>
+        );
+      }
+    }
+
+    // 3. PUBLIC TRANSIT
+    if (id === 'transit') {
+      content = (
+        <TransitAlertsCompactWidget
+          feed={transitFeed ?? null}
+          size={size}
+          onOpenFull={() => onNavigate('transit')}
+          onOpenInApp={onOpenInApp}
+        />
       );
     }
 
+    // 4. SMART HOME & ROOMS
+    if (id === 'rooms') {
+      const maxRooms = size === 'sm' ? 4 : size === 'md' ? 8 : 20;
+      content = renderCard(
+        t('hub.rooms.title'),
+        <Home className="h-4 w-4" />,
+        <div>
+          {size !== 'sm' && systemTiles.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 border-b border-zinc-800 bg-zinc-950/60 px-5 py-2.5">
+              {systemTiles.map((sys) => (
+                <button
+                  key={sys.source}
+                  type="button"
+                  onClick={() => onOpenSmartHomeDrill({ kind: 'system', source: sys.source })}
+                  className="inline-flex items-center gap-2 rounded-[2px] border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs font-medium text-zinc-300 transition-colors hover:border-amber-400/60 hover:text-zinc-100"
+                >
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                  <span>{sys.label}</span>
+                  <span className="font-mono text-[10px] text-zinc-500 tabular-nums">{sys.count}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {roomTiles.length === 0 ? (
+            <p className="p-6 text-center text-xs text-zinc-500">{t('hub.rooms.empty')}</p>
+          ) : (
+            <div
+              className={`grid gap-px bg-zinc-800 ${
+                size === 'sm'
+                  ? 'grid-cols-2'
+                  : size === 'md'
+                    ? 'grid-cols-2 sm:grid-cols-4'
+                    : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5'
+              }`}
+            >
+              {roomTiles.slice(0, maxRooms).map((tile) => (
+                <button
+                  key={tile.room}
+                  type="button"
+                  onClick={() => onOpenSmartHomeDrill({ kind: 'room', room: tile.room })}
+                  className={`group flex flex-col justify-between p-3.5 text-left transition-colors ${
+                    tile.active > 0
+                      ? 'border-t-2 border-t-amber-400 bg-zinc-950 hover:bg-zinc-900'
+                      : 'bg-zinc-900 hover:bg-zinc-950'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="truncate text-xs font-semibold text-zinc-100">{tile.room}</span>
+                    {tile.temp && (
+                      <span className="shrink-0 font-mono text-[11px] font-medium text-cyan-400 tabular-nums">
+                        {tile.temp}
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-2 flex items-center justify-between font-mono text-[10px] text-zinc-400 tabular-nums">
+                    <span>
+                      {tile.total} {t('sh.devicesCount')}
+                    </span>
+                    {tile.active > 0 && (
+                      <span className="font-semibold text-amber-400">
+                        {tile.active} {lang === 'de' ? 'AN' : 'ON'}
+                      </span>
+                    )}
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Hue Scenes Strip only in lg (Details) */}
+          {size === 'lg' && hueScenes.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 border-t border-zinc-800 bg-zinc-950/60 px-5 py-3">
+              <span className="inline-flex items-center gap-1.5 text-[10px] font-medium tracking-wider text-zinc-400 uppercase">
+                <Sparkles className="h-3 w-3 text-amber-400" /> {t('hub.scenes.title')}
+              </span>
+              {hueScenes.slice(0, 8).map((sc) => (
+                <button
+                  key={sc.id}
+                  type="button"
+                  onClick={() => onActivateScene(sc.id, sc.groupId)}
+                  className="rounded-[2px] border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition-colors hover:border-amber-400 hover:text-amber-400"
+                >
+                  {sc.name}
+                  {sc.room ? <span className="ml-1 text-zinc-500">· {sc.room}</span> : null}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>,
+        {
+          subtitle: size === 'sm' ? undefined : t('hub.rooms.subtitle'),
+          noPadding: true,
+          action: (
+            <button
+              type="button"
+              onClick={() => onOpenSmartHomeDrill({ kind: 'overview' })}
+              className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-amber-400 hover:text-amber-300"
+            >
+              {t('nav.smarthome')} <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          ),
+        }
+      );
+    }
+
+    // 5. CALENDARS
     if (id === 'calendars') {
-      return (
-        <div key={id} {...wrapProps}>
-          {renderReorderBar(id, idx, t('hub.calendar.title'))}
-          <SwissSection
-            title={t('hub.calendar.title')}
-            subtitle={t('hub.calendar.tapHint')}
-            icon={<Calendar className="h-4 w-4" />}
-            noPadding
-            action={
-              <button
-                type="button"
-                onClick={() => onNavigate('calendars')}
-                className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-amber-400 transition-colors hover:text-amber-300"
-              >
-                {t('nav.calendars')} <ChevronRight className="h-3.5 w-3.5" />
-              </button>
-            }
-          >
-            {nonUntisSources.length > 0 && (
-              <div className="flex flex-wrap gap-1.5 border-b border-zinc-800 bg-zinc-950/60 px-5 py-2.5">
-                {nonUntisSources.map((src) => {
-                  const visible = !activeCalSet || activeCalSet.has(src.id);
-                  return (
-                    <button
-                      key={src.id}
-                      type="button"
-                      onClick={() => onToggleCalendarVisibility(src.id)}
-                      className={`inline-flex items-center gap-1.5 rounded-[2px] border px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                        visible
-                          ? 'border-zinc-700 bg-zinc-900 text-zinc-200'
-                          : 'border-zinc-800 bg-zinc-950 text-zinc-600'
-                      }`}
-                    >
-                      <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: src.color }} />
-                      <span className="max-w-[130px] truncate">{src.name}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+      const limit = size === 'sm' ? 3 : size === 'md' ? 6 : 10;
+      const events = upcomingEventsAll.slice(0, limit);
+      content = renderCard(
+        lang === 'de' ? 'Kalender & Termine' : 'Calendars & Schedule',
+        <Calendar className="h-4 w-4" />,
+        <div>
+          {size !== 'sm' && nonUntisSources.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 border-b border-zinc-800 bg-zinc-950/60 px-5 py-2.5">
+              {nonUntisSources.map((src) => {
+                const active = visibleCalendarIds.length === 0 || visibleCalendarIds.includes(src.id);
+                return (
+                  <button
+                    key={src.id}
+                    type="button"
+                    onClick={() => onToggleCalendarVisibility(src.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-[2px] border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                      active
+                        ? 'border-zinc-700 bg-zinc-900 text-zinc-200'
+                        : 'border-zinc-800/60 bg-zinc-950 text-zinc-600 line-through'
+                    }`}
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: src.color }} />
+                    <span>{src.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
-            {upcomingEvents.length === 0 ? (
-              <div className="p-6 text-center text-xs text-zinc-500">{t('hub.calendar.empty')}</div>
-            ) : (
-              <div className="grid grid-cols-1 gap-px bg-zinc-800 md:grid-cols-2">
-                {upcomingEvents.map((ev) => {
-                  const startDate = new Date(ev.start);
-                  const endDate = new Date(ev.end);
-                  const dayLabel = startDate.toLocaleDateString(locale, {
-                    weekday: 'short',
-                    month: 'short',
-                    day: 'numeric',
-                  });
-                  const timeLabel = ev.allDay
-                    ? lang === 'de'
-                      ? 'Ganztägig'
-                      : 'All day'
-                    : `${startDate.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })} – ${endDate.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}`;
-                  return (
-                    <button
-                      key={ev.id}
-                      type="button"
-                      onClick={() => setSelectedEvent(ev)}
-                      className="flex w-full items-start gap-3 bg-zinc-900 p-4 text-left transition-colors hover:bg-zinc-950"
-                    >
-                      <div className="mt-1 h-8 w-0.5 shrink-0" style={{ backgroundColor: ev.color }} />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="truncate text-sm font-medium text-zinc-100">{ev.title}</span>
-                          <SwissBadge tone="neutral">{ev.sourceName}</SwissBadge>
+          {events.length === 0 ? (
+            <p className="p-6 text-center text-xs text-zinc-500">
+              {lang === 'de' ? 'Keine anstehenden Termine.' : 'No upcoming events.'}
+            </p>
+          ) : (
+            <div
+              className={
+                size === 'lg'
+                  ? 'grid grid-cols-1 gap-px bg-zinc-800 md:grid-cols-2'
+                  : 'divide-y divide-zinc-800'
+              }
+            >
+              {events.map((ev) => (
+                <button
+                  key={ev.id}
+                  type="button"
+                  onClick={() => setSelectedEvent(ev)}
+                  className="flex w-full items-center justify-between gap-3 bg-zinc-900 px-5 py-3 text-left transition-colors hover:bg-zinc-950"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="h-6 w-0.5 shrink-0" style={{ backgroundColor: ev.color }} />
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-medium text-zinc-100">{ev.title}</div>
+                      {size !== 'sm' && (
+                        <div className="truncate text-[11px] text-zinc-500">
+                          {ev.sourceName}
+                          {size === 'lg' && ev.location ? ` · ${ev.location}` : ''}
                         </div>
-                        <p className="mt-1 font-mono text-[11px] text-zinc-400 tabular-nums">
-                          {dayLabel} · {timeLabel}
-                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <div className="shrink-0 text-right font-mono text-[11px] text-zinc-400 tabular-nums">
+                    <div>
+                      {new Date(ev.start).toLocaleDateString(locale, {
+                        weekday: 'short',
+                        day: '2-digit',
+                        month: '2-digit',
+                      })}
+                    </div>
+                    {!ev.allDay && (
+                      <div className="text-[10px] text-amber-400">
+                        {new Date(ev.start).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}
                       </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </SwissSection>
-        </div>
+                    )}
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>,
+        {
+          noPadding: true,
+          action: (
+            <button
+              type="button"
+              onClick={() => onNavigate('calendars')}
+              className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-amber-400 hover:text-amber-300"
+            >
+              {t('nav.calendars')} <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          ),
+        }
       );
     }
 
-    if (id === 'dashboards') {
-      return (
-        <div key={id} {...wrapProps}>
-          {renderReorderBar(id, idx, t('hub.dashboards.title'))}
-          <SwissSection
-            title={t('hub.dashboards.title')}
-            icon={<Router className="h-4 w-4" />}
-            noPadding
-            action={
-              <button
-                type="button"
-                onClick={() => onNavigate('services')}
-                className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-amber-400 transition-colors hover:text-amber-300"
-              >
-                {t('action.openAll')} ({visibleServices.length}) <ChevronRight className="h-3.5 w-3.5" />
-              </button>
-            }
-          >
-            {visibleServices.length === 0 ? (
-              <p className="p-6 text-xs text-zinc-500">{t('hub.dashboards.empty')}</p>
-            ) : (
-              <div className="grid grid-cols-1 gap-px bg-zinc-800 sm:grid-cols-2 lg:grid-cols-3">
-                {visibleServices.slice(0, 6).map((svc) => (
-                  <div
-                    key={svc.id}
-                    className="group flex items-center justify-between bg-zinc-900 p-4 transition-colors hover:bg-zinc-950"
+    // 6. WEBUNTIS TIMETABLE TODAY
+    if (id === 'timetables') {
+      const limit = size === 'sm' ? 3 : size === 'md' ? 6 : 12;
+      const items = todayLessons.items.slice(0, limit);
+      content = renderCard(
+        todayLessons.isToday
+          ? lang === 'de'
+            ? 'Stundenplan heute'
+            : 'Today’s Timetable'
+          : lang === 'de'
+            ? 'Nächste Schulstunden'
+            : 'Upcoming Lessons',
+        <GraduationCap className="h-4 w-4 text-amber-400" />,
+        <div>
+          {items.length === 0 ? (
+            <p className="p-6 text-center text-xs text-zinc-500">
+              {lang === 'de' ? 'Keine aktiven WebUntis-Schulstunden.' : 'No active WebUntis lessons.'}
+            </p>
+          ) : (
+            <div
+              className={
+                size === 'lg'
+                  ? 'grid grid-cols-1 gap-px bg-zinc-800 md:grid-cols-2'
+                  : 'divide-y divide-zinc-800'
+              }
+            >
+              {items.map((ev) => {
+                const cancelled = ev.meta?.code === 'cancelled';
+                const irregular = ev.meta?.code === 'irregular';
+                return (
+                  <button
+                    key={ev.id}
+                    type="button"
+                    onClick={() => setSelectedEvent(ev)}
+                    className="flex w-full items-center justify-between gap-3 bg-zinc-900 px-4 py-2.5 text-left transition hover:bg-zinc-950"
                   >
-                    <button
-                      type="button"
-                      onClick={() => onOpenInApp?.(svc.url, svc.name)}
-                      className="min-w-0 flex-1 text-left"
-                    >
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                            svc.status === 'up'
-                              ? 'bg-emerald-400'
-                              : svc.status === 'auth_required'
-                                ? 'bg-amber-400'
-                                : 'bg-rose-500'
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span className="h-6 w-0.5 shrink-0" style={{ backgroundColor: ev.color }} />
+                      <div className="min-w-0">
+                        <div
+                          className={`truncate text-xs font-semibold ${
+                            cancelled ? 'text-rose-400 line-through' : 'text-zinc-100'
                           }`}
-                        />
-                        <span className="truncate text-sm font-medium text-zinc-100 group-hover:text-amber-400">
-                          {svc.name}
-                        </span>
-                        {svc.protocol === 'https' && <SwissBadge tone="emerald">TLS</SwissBadge>}
-                      </div>
-                      <p className="mt-1 truncate font-mono text-[11px] text-zinc-500">{svc.url}</p>
-                    </button>
-                    <div className="ml-2 flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => copyUrl(svc.id, svc.url)}
-                        className="rounded-[2px] border border-transparent p-1.5 text-zinc-500 transition-colors hover:border-zinc-700 hover:text-zinc-200"
-                      >
-                        {copiedId === svc.id ? (
-                          <Check className="h-3.5 w-3.5 text-emerald-400" />
-                        ) : (
-                          <Copy className="h-3.5 w-3.5" />
+                        >
+                          {ev.meta?.subject || ev.title}
+                        </div>
+                        {size !== 'sm' && (
+                          <div className="truncate text-[10px] text-zinc-500">
+                            {ev.sourceName}
+                            {ev.meta?.room ? ` · R ${ev.meta.room}` : ''}
+                            {size === 'lg' && ev.meta?.teacher ? ` · ${ev.meta.teacher}` : ''}
+                          </div>
                         )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onOpenInApp?.(svc.url, svc.name)}
-                        className="rounded-[2px] border border-transparent p-1.5 text-zinc-500 transition-colors hover:border-zinc-700 hover:text-amber-400"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" />
-                      </button>
+                      </div>
                     </div>
+                    <div className="shrink-0 text-right font-mono text-[11px] tabular-nums">
+                      <span className={cancelled ? 'text-rose-400' : irregular ? 'text-amber-400' : 'text-zinc-300'}>
+                        {new Date(ev.start).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}
+                      </span>
+                      {size === 'lg' && (cancelled || irregular) && (
+                        <div className={`text-[9px] uppercase ${cancelled ? 'text-rose-400' : 'text-amber-400'}`}>
+                          {cancelled ? (lang === 'de' ? 'Entfall' : 'Canc.') : lang === 'de' ? 'Änderung' : 'Sub'}
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Extra details in lg: upcoming homeworks */}
+          {size === 'lg' && openHomeworks.length > 0 && (
+            <div className="border-t border-zinc-800 bg-zinc-950/60 px-5 py-3">
+              <div className="mb-1.5 text-[10px] font-semibold tracking-wider text-amber-400 uppercase">
+                {lang === 'de' ? 'Offene Hausaufgaben' : 'Open Homework'} ({openHomeworks.length})
+              </div>
+              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                {openHomeworks.map((hw) => (
+                  <div
+                    key={hw.id}
+                    className="flex items-center justify-between gap-2 rounded-[2px] border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-[11px]"
+                  >
+                    <span className="truncate text-zinc-200">
+                      <strong className="text-amber-300">{hw.subject}:</strong> {hw.text}
+                    </span>
+                    <span className="shrink-0 font-mono text-[10px] text-zinc-500">{hw.dueDate.slice(5)}</span>
                   </div>
                 ))}
               </div>
-            )}
-          </SwissSection>
-        </div>
+            </div>
+          )}
+        </div>,
+        {
+          noPadding: true,
+          action: (
+            <button
+              type="button"
+              onClick={() => onNavigate('timetables')}
+              className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-amber-400 hover:text-amber-300"
+            >
+              WebUntis <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          ),
+        }
       );
     }
 
-    if (id === 'todos') {
-      return (
-        <div key={id} {...wrapProps}>
-          {renderReorderBar(id, idx, t('nav.todos'))}
-          <SwissSection
-            title={t('nav.todos')}
-            icon={<CheckSquare className="h-4 w-4" />}
-            noPadding
-            action={
-              <button
-                type="button"
-                onClick={() => onNavigate('todos')}
-                className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-amber-400 transition-colors hover:text-amber-300"
-              >
-                {t('action.openAll')} <ChevronRight className="h-3.5 w-3.5" />
-              </button>
-            }
-          >
-            {openTodos.length === 0 ? (
-              <p className="p-6 text-xs text-zinc-500">
-                {lang === 'de' ? 'Alle Aufgaben erledigt.' : 'All tasks completed.'}
-              </p>
-            ) : (
-              <div className="grid grid-cols-1 gap-px bg-zinc-800 sm:grid-cols-2 lg:grid-cols-3">
-                {openTodos.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => onNavigate('todos')}
-                    className="flex items-center justify-between gap-2 bg-zinc-900 px-4 py-3 text-left transition-colors hover:bg-zinc-950"
-                  >
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: item.listColor }} />
-                      <span className="truncate text-xs font-medium text-zinc-200">{item.title}</span>
-                    </div>
-                    <SwissBadge tone="neutral">{item.listName}</SwissBadge>
-                  </button>
-                ))}
+    // 7. TODAY'S MEAL PLAN
+    if (id === 'meals') {
+      const mealEntries = todayMeal
+        ? [
+            { slot: 'breakfast' as const, label: lang === 'de' ? 'Morgens' : 'Morning', val: todayMeal.breakfast, dot: 'bg-amber-400' },
+            { slot: 'lunch' as const, label: lang === 'de' ? 'Mittags' : 'Noon', val: todayMeal.lunch, dot: 'bg-cyan-400' },
+            { slot: 'dinner' as const, label: lang === 'de' ? 'Abends' : 'Evening', val: todayMeal.dinner, dot: 'bg-emerald-400' },
+          ]
+        : [];
+      const primaryMeal = mealEntries.find((m) => m.slot === 'dinner' && m.val) ?? mealEntries.find((m) => m.val);
+
+      content = renderCard(
+        lang === 'de' ? 'Essensplan heute' : 'Today’s Meals',
+        <UtensilsCrossed className="h-4 w-4 text-amber-400" />,
+        !todayMeal ? (
+          <p className="text-xs text-zinc-500">
+            {lang === 'de' ? 'Heute noch nichts im Wochenplan eingetragen.' : 'No meals planned for today.'}
+          </p>
+        ) : size === 'sm' ? (
+          <div className="space-y-1.5">
+            {primaryMeal && (
+              <div>
+                <div className="text-[10px] tracking-wider text-zinc-500 uppercase">{primaryMeal.label}</div>
+                <div className="text-sm font-semibold text-zinc-100">{primaryMeal.val}</div>
               </div>
             )}
-          </SwissSection>
-        </div>
+            {mealEntries.filter((m) => m.val && m.slot !== primaryMeal?.slot).length > 0 && (
+              <div className="text-[11px] text-zinc-400">
+                {mealEntries
+                  .filter((m) => m.val && m.slot !== primaryMeal?.slot)
+                  .map((m) => `${m.label}: ${m.val}`)
+                  .join(' · ')}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className={`grid gap-2.5 ${size === 'lg' ? 'grid-cols-1 md:grid-cols-3' : 'grid-cols-1'}`}>
+            {mealEntries.map((m) => {
+              const rec = todayMeal.recipes?.[m.slot];
+              return (
+                <div
+                  key={m.slot}
+                  className="flex items-center gap-3 rounded-[2px] border border-zinc-800 bg-zinc-950 p-3"
+                >
+                  {size === 'lg' && rec?.imageUrl && (
+                    <img
+                      src={rec.imageUrl}
+                      alt={m.val}
+                      className="h-12 w-12 shrink-0 rounded-[2px] object-cover"
+                      loading="lazy"
+                    />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 text-[10px] tracking-wider text-zinc-500 uppercase">
+                      <span className={`h-1.5 w-1.5 rounded-full ${m.dot}`} />
+                      <span>{m.label}</span>
+                    </div>
+                    <div className={`mt-0.5 truncate text-xs font-semibold ${m.val ? 'text-zinc-100' : 'text-zinc-600'}`}>
+                      {m.val || '—'}
+                    </div>
+                    {size === 'lg' && (rec?.prepTime || (rec?.ingredients.length ?? 0) > 0) && (
+                      <div className="mt-1 flex items-center gap-2 font-mono text-[10px] text-zinc-500">
+                        {rec?.prepTime && (
+                          <span className="inline-flex items-center gap-0.5">
+                            <Clock className="h-2.5 w-2.5" /> {rec.prepTime}
+                          </span>
+                        )}
+                        {rec && rec.ingredients.length > 0 && <span>{rec.ingredients.length} Zut.</span>}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ),
+        {
+          action: (
+            <button
+              type="button"
+              onClick={() => onNavigate('meals')}
+              className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-amber-400 hover:text-amber-300"
+            >
+              {lang === 'de' ? 'Wochenplan' : 'Meals'} <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          ),
+        }
       );
     }
 
-    return null;
+    // 8. SHOPPING LIST
+    if (id === 'shopping') {
+      const limit = size === 'sm' ? 4 : size === 'md' ? 8 : 14;
+      const items = openShoppingItems.slice(0, limit);
+      content = renderCard(
+        lang === 'de' ? `Einkaufsliste (${openShoppingItems.length})` : `Shopping List (${openShoppingItems.length})`,
+        <ShoppingCart className="h-4 w-4 text-emerald-400" />,
+        items.length === 0 ? (
+          <p className="text-xs text-zinc-500">
+            {lang === 'de' ? 'Keine offenen Artikel auf der Einkaufsliste.' : 'No open items on shopping list.'}
+          </p>
+        ) : size === 'lg' ? (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {SHOPPING_CATEGORIES.map((cat) => {
+              const catItems = items.filter((i) => i.category === cat.id);
+              if (!catItems.length) return null;
+              return (
+                <div key={cat.id} className="rounded-[2px] border border-zinc-800 bg-zinc-950 p-3">
+                  <div className={`mb-1.5 text-[10px] font-semibold uppercase ${cat.accent}`}>
+                    {cat.icon} {lang === 'de' ? cat.labelDe : cat.labelEn}
+                  </div>
+                  <div className="space-y-1">
+                    {catItems.map((it) => (
+                      <div key={it.id} className="flex items-center justify-between gap-2 text-xs text-zinc-200">
+                        <span className="truncate">{it.name}</span>
+                        {it.quantity && <span className="font-mono text-[10px] text-zinc-500">{it.quantity}</span>}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className={`grid gap-1.5 ${size === 'md' ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
+            {items.map((it) => {
+              const match = findCatalogMatch(it.name);
+              return (
+                <div
+                  key={it.id}
+                  className="flex items-center justify-between gap-2 rounded-[2px] border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs"
+                >
+                  <span className="flex min-w-0 items-center gap-1.5 truncate text-zinc-200">
+                    {match && <span>{match.icon}</span>}
+                    <span className="truncate">{it.name}</span>
+                  </span>
+                  {it.quantity && (
+                    <span className="shrink-0 font-mono text-[10px] text-zinc-500">{it.quantity}</span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ),
+        {
+          action: (
+            <button
+              type="button"
+              onClick={() => onNavigate('shopping')}
+              className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-emerald-400 hover:text-emerald-300"
+            >
+              {t('nav.shopping')} <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          ),
+        }
+      );
+    }
+
+    // 9. TO-DO LISTS
+    if (id === 'todos') {
+      const limit = size === 'sm' ? 3 : size === 'md' ? 6 : 10;
+      const items = openTodos.slice(0, limit);
+      content = renderCard(
+        t('nav.todos'),
+        <CheckSquare className="h-4 w-4 text-emerald-400" />,
+        items.length === 0 ? (
+          <p className="p-6 text-center text-xs text-zinc-500">
+            {lang === 'de' ? 'Alle Aufgaben erledigt.' : 'All tasks done.'}
+          </p>
+        ) : (
+          <div
+            className={
+              size === 'lg'
+                ? 'grid grid-cols-1 gap-px bg-zinc-800 md:grid-cols-2'
+                : 'divide-y divide-zinc-800'
+            }
+          >
+            {items.map((item) => (
+              <div
+                key={item.id}
+                className="flex items-center justify-between gap-3 bg-zinc-900 px-5 py-2.5 transition-colors hover:bg-zinc-950"
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: item.listColor }} />
+                  <span className="truncate text-xs font-medium text-zinc-200">{item.title}</span>
+                </div>
+                {size !== 'sm' && (
+                  <div className="flex shrink-0 items-center gap-2">
+                    {size === 'lg' && item.dueDate && (
+                      <span className="font-mono text-[10px] text-amber-400">{item.dueDate}</span>
+                    )}
+                    <span className="font-mono text-[10px] text-zinc-500 uppercase">{item.listName}</span>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        ),
+        {
+          noPadding: true,
+          action: (
+            <button
+              type="button"
+              onClick={() => onNavigate('todos')}
+              className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-amber-400 hover:text-amber-300"
+            >
+              {t('nav.todos')} <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          ),
+        }
+      );
+    }
+
+    // 10. SERVICES & DASHBOARDS
+    if (id === 'dashboards') {
+      const limit = size === 'sm' ? 4 : size === 'md' ? 6 : 16;
+      const items = visibleServices.slice(0, limit);
+      content = renderCard(
+        t('hub.dashboards.title'),
+        <LayoutDashboard className="h-4 w-4" />,
+        items.length === 0 ? (
+          <p className="p-6 text-center text-xs text-zinc-500">{t('hub.dashboards.empty')}</p>
+        ) : (
+          <div
+            className={`grid gap-px bg-zinc-800 ${
+              size === 'sm'
+                ? 'grid-cols-1'
+                : size === 'md'
+                  ? 'grid-cols-1 sm:grid-cols-2'
+                  : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
+            }`}
+          >
+            {items.map((svc) => (
+              <div
+                key={svc.id}
+                className="flex flex-col justify-between gap-2.5 bg-zinc-900 p-3.5 transition-colors hover:bg-zinc-950"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span
+                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                        svc.status === 'down' ? 'bg-rose-500' : 'bg-emerald-400'
+                      }`}
+                    />
+                    <span className="truncate text-xs font-semibold text-zinc-100">{svc.name}</span>
+                  </div>
+                  {size !== 'sm' && <SwissBadge tone="neutral">{svc.kind.toUpperCase()}</SwissBadge>}
+                </div>
+
+                {size === 'lg' && (
+                  <div className="truncate font-mono text-[10px] text-zinc-500">{svc.url}</div>
+                )}
+
+                <div className="flex items-center gap-1.5">
+                  {onOpenInApp ? (
+                    <button
+                      type="button"
+                      onClick={() => onOpenInApp(svc.url, svc.name)}
+                      className="inline-flex flex-1 items-center justify-center gap-1 rounded-[2px] border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] font-medium text-zinc-200 transition-colors hover:border-amber-400 hover:text-amber-400"
+                    >
+                      {t('action.open')} <ExternalLink className="h-3 w-3" />
+                    </button>
+                  ) : (
+                    <a
+                      href={svc.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex flex-1 items-center justify-center gap-1 rounded-[2px] border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] font-medium text-zinc-200 transition-colors hover:border-amber-400 hover:text-amber-400"
+                    >
+                      {t('action.open')} <ExternalLink className="h-3 w-3" />
+                    </a>
+                  )}
+                  {size === 'lg' && (
+                    <button
+                      type="button"
+                      onClick={() => copyUrl(svc.id, svc.url)}
+                      className="rounded-[2px] border border-zinc-800 bg-zinc-950 p-1 text-zinc-400 hover:border-zinc-600 hover:text-zinc-100"
+                      title={lang === 'de' ? 'URL kopieren' : 'Copy URL'}
+                    >
+                      {copiedId === svc.id ? (
+                        <Check className="h-3 w-3 text-emerald-400" />
+                      ) : (
+                        <Copy className="h-3 w-3" />
+                      )}
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        ),
+        {
+          noPadding: true,
+          action: (
+            <button
+              type="button"
+              onClick={() => onNavigate('services')}
+              className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-amber-400 hover:text-amber-300"
+            >
+              {t('nav.services')} <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          ),
+        }
+      );
+    }
+
+    // 11. CAMERAS
+    if (id === 'cameras') {
+      content = renderCard(
+        lang === 'de' ? 'Kameras' : 'Cameras',
+        <Video className="h-4 w-4 text-cyan-400" />,
+        <CamerasView
+          compact
+          isAdmin={isAdmin}
+          activeProfile={activeProfile ?? null}
+          onOpenAdminSettings={() => onNavigate('settings')}
+        />
+      );
+    }
+
+    if (!content) return null;
+
+    return (
+      <div
+        key={id}
+        {...dragProps}
+        className={`${wrapClass} ${customizeMode ? 'transition-all' : ''}`}
+      >
+        {renderWidgetEditBar(id, idx, size)}
+        <div className="flex-1">{content}</div>
+      </div>
+    );
   };
 
-  const activeOwnerLabel = activeProfile
-    ? activeProfile.displayName || activeProfile.name
-    : lang === 'de'
-      ? 'Alle / Familie'
-      : 'All / Family';
-
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-3">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-zinc-100">
-            {lang === 'de' ? 'Übersicht' : 'Overview'}
-          </h1>
-          <p className="font-mono text-[11px] text-zinc-400">
-            {activeOwnerLabel}
-          </p>
+    <div className="space-y-5">
+      {/* Top Customize Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-3">
+        <div className="flex items-center gap-2 text-xs text-zinc-400">
+          <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+          <span className="text-[11px] font-medium tracking-wider uppercase">
+            {activeProfile
+              ? `${lang === 'de' ? 'Dashboard' : 'Dashboard'} · ${activeProfile.displayName || activeProfile.name}`
+              : lang === 'de'
+                ? 'Familien-Dashboard'
+                : 'Family Dashboard'}
+          </span>
+          <span className="font-mono text-[10px] text-zinc-600 tabular-nums">
+            · {visibleOrderedIds.length}/{ALL_WIDGET_IDS.length} {lang === 'de' ? 'Widgets' : 'widgets'}
+          </span>
         </div>
+
         <button
           type="button"
           onClick={() => setCustomizeMode((v) => !v)}
-          className={`inline-flex items-center gap-1.5 rounded-[2px] border px-3 py-1.5 text-xs font-medium transition-colors ${
+          className={`inline-flex items-center gap-1.5 border px-3 py-1.5 text-xs font-medium transition-colors ${
+            isSwiss ? 'rounded-[2px]' : 'rounded-xl'
+          } ${
             customizeMode
-              ? 'border-amber-500 bg-amber-500/10 text-amber-400'
-              : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-600 hover:text-zinc-100'
+              ? 'border-amber-400 bg-amber-400/15 text-amber-400'
+              : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-700 hover:text-zinc-100'
           }`}
         >
           <SlidersHorizontal className="h-3.5 w-3.5" />
           <span>
             {customizeMode
               ? lang === 'de'
-                ? 'Ansicht speichern'
+                ? 'Layout fertig'
                 : 'Done'
               : lang === 'de'
-                ? 'Layout anpassen'
-                : 'Customize Layout'}
+                ? 'Layout & Widgets anpassen'
+                : 'Customize Layout & Widgets'}
           </span>
         </button>
       </div>
 
+      {/* Expanded Layout Editor: Presets + Add/Remove Widget Catalog */}
       {customizeMode && (
-        <div className="space-y-3 rounded-[2px] border border-amber-500/40 bg-zinc-900 p-4">
+        <div
+          className={`space-y-4 border p-4 ${
+            isSwiss
+              ? 'rounded-[2px] border-amber-400/40 bg-zinc-900'
+              : 'np-card rounded-3xl border-cyan-500/35'
+          }`}
+        >
+          {/* Presets Row */}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <div className="text-xs font-medium tracking-wider text-amber-400 uppercase">
-                {lang === 'de'
-                  ? `Layout-Konfiguration · ${activeOwnerLabel}`
-                  : `Layout Configuration · ${activeOwnerLabel}`}
-              </div>
-              <p className="mt-0.5 text-[11px] text-zinc-400">
-                {lang === 'de'
-                  ? 'Module ein-/ausblenden oder per Pfeil/Drag neu anordnen.'
-                  : 'Toggle or reorder dashboard modules below.'}
-              </p>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 inline-flex items-center gap-1 text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">
+                <LayoutGrid className="h-3.5 w-3.5 text-amber-400" />
+                {lang === 'de' ? 'Layout-Vorlagen:' : 'Layout Presets:'}
+              </span>
+              {(Object.entries(LAYOUT_PRESETS) as Array<[keyof typeof LAYOUT_PRESETS, (typeof LAYOUT_PRESETS)['default']]>).map(
+                ([key, preset]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => void onUpdateOverviewLayout?.(preset.layout)}
+                    className="rounded-[2px] border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:border-amber-400 hover:text-amber-300"
+                  >
+                    {lang === 'de' ? preset.labelDe : preset.labelEn}
+                  </button>
+                )
+              )}
             </div>
+
             <button
               type="button"
-              onClick={() => saveLayout([...DEFAULT_OVERVIEW_ORDER], [])}
-              className="inline-flex items-center gap-1.5 rounded-[2px] border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-[11px] font-medium text-zinc-300 hover:border-zinc-500 hover:text-zinc-100"
+              onClick={() => void onUpdateOverviewLayout?.(LAYOUT_PRESETS.default.layout)}
+              className="inline-flex items-center gap-1 rounded-[2px] border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-[11px] text-zinc-400 hover:border-zinc-600 hover:text-zinc-100"
             >
-              <RotateCcw className="h-3 w-3" />
-              <span>{lang === 'de' ? 'Standard' : 'Reset'}</span>
+              <RotateCcw className="h-3 w-3" /> {lang === 'de' ? 'Zurücksetzen' : 'Reset'}
             </button>
           </div>
 
-          <div className="flex flex-wrap gap-1.5">
-            {DEFAULT_OVERVIEW_ORDER.map((id) => {
-              const visible = !hiddenSet.has(id);
-              const meta = SECTION_META[id];
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => toggleSectionVisibility(id)}
-                  className={`inline-flex items-center gap-1.5 rounded-[2px] border px-2.5 py-1 text-xs font-medium transition-colors ${
-                    visible
-                      ? 'border-amber-500/50 bg-amber-500/10 text-amber-400'
-                      : 'border-zinc-800 bg-zinc-950 text-zinc-500 hover:text-zinc-300'
-                  }`}
-                >
-                  {visible ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
-                  <span>{meta ? (lang === 'de' ? meta.de : meta.en) : id}</span>
-                </button>
-              );
-            })}
+          {/* Add / Remove Widgets */}
+          <div className="space-y-2 border-t border-zinc-800 pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
+              <span className="font-medium text-zinc-200">
+                {lang === 'de'
+                  ? 'Widgets hinzufügen / entfernen · Unten per Drag & Drop sortieren & Größe wählen (S = Einfach, M = Normal, L = Details):'
+                  : 'Add / remove widgets · Reorder via drag & drop and pick size (S = Simple, M = Normal, L = Detailed):'}
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {ALL_WIDGET_IDS.map((id) => {
+                const visible = !hiddenSet.has(id);
+                const sz = sizesMap[id] ?? DEFAULT_WIDGET_SIZES[id];
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => toggleWidgetVisibility(id)}
+                    className={`inline-flex items-center gap-1.5 rounded-[2px] border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      visible
+                        ? 'border-amber-400/50 bg-amber-400/10 text-amber-300'
+                        : 'border-zinc-800 bg-zinc-950 text-zinc-500 hover:border-zinc-700 hover:text-zinc-300'
+                    }`}
+                  >
+                    {visible ? <Eye className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+                    <span>{WIDGET_META[id][lang]}</span>
+                    {visible && (
+                      <span className="rounded-[2px] bg-zinc-950 px-1 font-mono text-[9px] text-zinc-400 uppercase">
+                        {sz}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
       )}
 
-      {visibleOrderedIds.map((id, idx) => renderSection(id, idx))}
+      {/* 12-Column Responsive Adaptive Widget Grid */}
+      <div className="grid grid-cols-1 gap-5 md:grid-cols-12">
+        {visibleOrderedIds.map((id, idx) => renderWidget(id, idx))}
+      </div>
 
-      <CamerasView
-        isAdmin={isAdmin}
-        activeProfile={activeProfile ?? null}
-        compact
-        onlyOverviewEnabled
-      />
-
-      {selectedEvent && (
-        <EventDetailModal event={selectedEvent} onClose={() => setSelectedEvent(null)} />
+      {/* Admin Network Bar */}
+      {isAdmin && (
+        <div
+          className={`flex flex-wrap items-center justify-between gap-3 border px-5 py-3 text-xs ${
+            isSwiss
+              ? 'rounded-[2px] border-zinc-800 bg-zinc-900 text-zinc-400'
+              : 'np-card rounded-2xl text-slate-400'
+          }`}
+        >
+          <span className="inline-flex items-center gap-2 font-mono text-[11px] tabular-nums">
+            <Router className="h-3.5 w-3.5 text-amber-400" />
+            <span>
+              {stats.onlineDevices}/{stats.totalDevices} {t('sh.devicesCount')} · {stats.avgLatencyMs} ms
+              {stats.untrustedDevices > 0
+                ? ` · ${stats.untrustedDevices} ${lang === 'de' ? 'neue Geräte' : 'new devices'}`
+                : ''}
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={() => onNavigate('devices')}
+            className="font-mono text-[11px] font-medium text-amber-400 transition-colors hover:text-amber-300"
+          >
+            {t('nav.devices')} →
+          </button>
+        </div>
       )}
+
+      {selectedEvent && <EventDetailModal event={selectedEvent} onClose={() => setSelectedEvent(null)} />}
     </div>
   );
-}
-
-export function OverviewView(props: OverviewViewProps) {
-  const uiStyle = useUiStyle();
-  return uiStyle === 'classic' ? <OverviewViewClassic {...props} /> : <OverviewViewSwiss {...props} />;
 }
