@@ -122,7 +122,7 @@ export function TimetablesView({
   const [inspectedEvent, setInspectedEvent] = useState<CalendarEvent | null>(null);
   const [showLiveFrame, setShowLiveFrame] = useState(false);
   const [copiedIcs, setCopiedIcs] = useState(false);
-  const [scopeFilter, setScopeFilter] = useState<'week' | 'all'>('week');
+  const [scopeFilter, setScopeFilter] = useState<'week' | 'all'>('all');
   const [hwStatusFilter, setHwStatusFilter] = useState<'all' | 'open'>('all');
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -703,19 +703,25 @@ export function TimetablesView({
                     id: 'exams_hw',
                     label: lang === 'de' ? 'Prüfungen & HA' : 'Exams & HW',
                     icon: Award,
-                    badge: allExams.length + allHomeworks.length,
+                    badge:
+                      scopeFilter === 'week'
+                        ? weekExams.length + weekHomeworks.length
+                        : allExams.length + allHomeworks.length,
                   },
                   {
                     id: 'messages',
                     label: lang === 'de' ? 'Mitteilungen' : 'Messages',
                     icon: Mail,
-                    badge: allMessages.length,
+                    badge: scopeFilter === 'week' ? weekMessages.length : allMessages.length,
                   },
                   {
                     id: 'classbook',
                     label: lang === 'de' ? 'Klassenbuch & Fehlzeiten' : 'Classbook & Absences',
                     icon: UserCheck,
-                    badge: allAbsences.length + allClassbook.length,
+                    badge:
+                      scopeFilter === 'week'
+                        ? weekAbsences.length + weekClassbook.length
+                        : allAbsences.length + allClassbook.length,
                   },
                 ] as const
               ).map((item) => {
@@ -734,42 +740,60 @@ export function TimetablesView({
                   >
                     <Icon className="h-3.5 w-3.5" />
                     <span>{item.label}</span>
-                    {item.badge > 0 && (
-                      <span
-                        className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] ${
-                          active ? 'bg-amber-500/25 text-amber-100' : 'bg-slate-800 text-slate-400'
-                        }`}
-                      >
-                        {item.badge}
-                      </span>
-                    )}
+                    <span
+                      className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] ${
+                        active ? 'bg-amber-500/25 text-amber-100' : 'bg-slate-800 text-slate-400'
+                      }`}
+                    >
+                      {item.badge}
+                    </span>
                   </button>
                 );
               })}
             </div>
 
-            {subTab !== 'timetable' && (
-              <div className="inline-flex items-center rounded-xl border border-slate-800 bg-slate-950 p-0.5 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setScopeFilter('week')}
-                  className={`rounded-lg px-2.5 py-1 font-medium transition ${
-                    scopeFilter === 'week' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  {lang === 'de' ? `KW ${kwNumber}` : `W${kwNumber}`}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setScopeFilter('all')}
-                  className={`rounded-lg px-2.5 py-1 font-medium transition ${
-                    scopeFilter === 'all' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  {lang === 'de' ? 'Gesamtes Schuljahr' : 'Full school year'}
-                </button>
-              </div>
-            )}
+            {subTab !== 'timetable' && (() => {
+              const activeWeekCount =
+                subTab === 'exams_hw'
+                  ? weekExams.length + weekHomeworks.length
+                  : subTab === 'messages'
+                    ? weekMessages.length
+                    : weekAbsences.length + weekClassbook.length;
+              const activeAllCount =
+                subTab === 'exams_hw'
+                  ? allExams.length + allHomeworks.length
+                  : subTab === 'messages'
+                    ? allMessages.length
+                    : allAbsences.length + allClassbook.length;
+              return (
+                <div className="inline-flex items-center rounded-xl border border-slate-800 bg-slate-950 p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setScopeFilter('week')}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium transition ${
+                      scopeFilter === 'week' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <span>{lang === 'de' ? `KW ${kwNumber}` : `W${kwNumber}`}</span>
+                    <span className="rounded bg-slate-900/90 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                      {activeWeekCount}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setScopeFilter('all')}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium transition ${
+                      scopeFilter === 'all' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <span>{lang === 'de' ? 'Gesamtes Schuljahr' : 'Full school year'}</span>
+                    <span className="rounded bg-slate-900/90 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                      {activeAllCount}
+                    </span>
+                  </button>
+                </div>
+              );
+            })()}
           </div>
 
           {/* ═══════════════════════════════════════════════════════════════════ */}
@@ -1466,7 +1490,24 @@ export function TimetablesView({
 
                 {visibleExams.length === 0 ? (
                   <div className="rounded-2xl border border-slate-800 bg-slate-950/40 p-8 text-center text-xs text-slate-500">
-                    {lang === 'de' ? 'Keine Prüfungen im gewählten Zeitraum.' : 'No exams in the selected range.'}
+                    <div>
+                      {lang === 'de'
+                        ? scopeFilter === 'week'
+                          ? `Keine Prüfungen in KW ${kwNumber}.`
+                          : 'Keine Prüfungen vorhanden.'
+                        : 'No exams in the selected range.'}
+                    </div>
+                    {scopeFilter === 'week' && allExams.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setScopeFilter('all')}
+                        className="mt-2.5 rounded-lg bg-fuchsia-500/20 px-3 py-1.5 text-xs font-semibold text-fuchsia-200 hover:bg-fuchsia-500/30"
+                      >
+                        {lang === 'de'
+                          ? `Alle ${allExams.length} im Schuljahr anzeigen`
+                          : `Show all ${allExams.length} in school year`}
+                      </button>
+                    )}
                   </div>
                 ) : (
                   <div className="space-y-2.5">
@@ -1578,7 +1619,24 @@ export function TimetablesView({
 
                 {visibleHomeworks.length === 0 ? (
                   <div className="rounded-2xl border border-slate-800 bg-slate-950/40 p-8 text-center text-xs text-slate-500">
-                    {lang === 'de' ? 'Keine Hausaufgaben im gewählten Filter.' : 'No homeworks matching the filter.'}
+                    <div>
+                      {lang === 'de'
+                        ? scopeFilter === 'week'
+                          ? `Keine Hausaufgaben in KW ${kwNumber}.`
+                          : 'Keine Hausaufgaben im gewählten Filter.'
+                        : 'No homeworks matching the filter.'}
+                    </div>
+                    {scopeFilter === 'week' && allHomeworks.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setScopeFilter('all')}
+                        className="mt-2.5 rounded-lg bg-emerald-500/20 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/30"
+                      >
+                        {lang === 'de'
+                          ? `Alle ${allHomeworks.length} im Schuljahr anzeigen`
+                          : `Show all ${allHomeworks.length} in school year`}
+                      </button>
+                    )}
                   </div>
                 ) : (
                   <div className="space-y-2.5">
@@ -1688,9 +1746,24 @@ export function TimetablesView({
 
               {visibleMessages.length === 0 ? (
                 <div className="rounded-2xl border border-slate-800 bg-slate-950/40 p-8 text-center text-xs text-slate-500">
-                  {lang === 'de'
-                    ? 'Keine Mitteilungen im gewählten Zeitraum. Wechsle oben rechts auf „Gesamtes Schuljahr“, um ältere Mitteilungen zu sehen.'
-                    : 'No messages in this period. Switch to "Full school year" to see older messages.'}
+                  <div>
+                    {lang === 'de'
+                      ? scopeFilter === 'week'
+                        ? `Keine Mitteilungen in KW ${kwNumber}.`
+                        : 'Keine Mitteilungen vorhanden.'
+                      : 'No messages in this period.'}
+                  </div>
+                  {scopeFilter === 'week' && allMessages.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setScopeFilter('all')}
+                      className="mt-2.5 rounded-lg bg-sky-500/20 px-3 py-1.5 text-xs font-semibold text-sky-200 hover:bg-sky-500/30"
+                    >
+                      {lang === 'de'
+                        ? `Alle ${allMessages.length} im Schuljahr anzeigen`
+                        : `Show all ${allMessages.length} in school year`}
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-3">
@@ -1802,11 +1875,24 @@ export function TimetablesView({
 
                   {visibleAbsences.length === 0 ? (
                     <div className="rounded-2xl border border-slate-800 bg-slate-950/40 p-8 text-center text-xs text-slate-500">
-                      {lang === 'de'
-                        ? allAbsences.length > 0
-                          ? `Keine Fehlzeiten oder Verspätungen in KW ${kwNumber} (${allAbsences.length} im gesamten Schuljahr).`
-                          : 'Keine Fehlzeiten oder Verspätungen erfasst.'
-                        : 'No absences or tardiness recorded.'}
+                      <div>
+                        {lang === 'de'
+                          ? scopeFilter === 'week'
+                            ? `Keine Fehlzeiten oder Verspätungen in KW ${kwNumber}.`
+                            : 'Keine Fehlzeiten oder Verspätungen erfasst.'
+                          : 'No absences or tardiness recorded.'}
+                      </div>
+                      {scopeFilter === 'week' && allAbsences.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setScopeFilter('all')}
+                          className="mt-2.5 rounded-lg bg-orange-500/20 px-3 py-1.5 text-xs font-semibold text-orange-200 hover:bg-orange-500/30"
+                        >
+                          {lang === 'de'
+                            ? `Alle ${allAbsences.length} im Schuljahr anzeigen`
+                            : `Show all ${allAbsences.length} in school year`}
+                        </button>
+                      )}
                     </div>
                   ) : (
                     <div className="space-y-2.5">
@@ -1904,11 +1990,24 @@ export function TimetablesView({
 
                   {visibleClassbook.length === 0 ? (
                     <div className="rounded-2xl border border-slate-800 bg-slate-950/40 p-8 text-center text-xs text-slate-500">
-                      {lang === 'de'
-                        ? allClassbook.length > 0
-                          ? `Keine Klassenbucheinträge in KW ${kwNumber} (${allClassbook.length} im gesamten Schuljahr — wechsle oben rechts auf „Gesamtes Schuljahr“).`
-                          : 'Keine Klassenbucheinträge vorhanden.'
-                        : 'No classbook entries found.'}
+                      <div>
+                        {lang === 'de'
+                          ? scopeFilter === 'week'
+                            ? `Keine Klassenbucheinträge in KW ${kwNumber}.`
+                            : 'Keine Klassenbucheinträge vorhanden.'
+                          : 'No classbook entries found.'}
+                      </div>
+                      {scopeFilter === 'week' && allClassbook.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setScopeFilter('all')}
+                          className="mt-2.5 rounded-lg bg-indigo-500/20 px-3 py-1.5 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/30"
+                        >
+                          {lang === 'de'
+                            ? `Alle ${allClassbook.length} im Schuljahr anzeigen`
+                            : `Show all ${allClassbook.length} in school year`}
+                        </button>
+                      )}
                     </div>
                   ) : (
                     <div className="space-y-2.5">
