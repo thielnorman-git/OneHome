@@ -89,7 +89,9 @@ import {
   executeSmartHomeAction,
   fetchHomeAssistantEntities,
   fetchHueEntities,
+  fetchHueLightsStateOnly,
   probeConfiguredServices,
+  startHueEventStream,
 } from './integrations.js';
 import {
   buildGoogleOAuthUrl,
@@ -324,7 +326,151 @@ async function performEntityActionOnSnapshot(
   };
   snapshot.stats = computeStats(snapshot);
   broadcastSnapshot();
+  if (entity.source === 'hue') {
+    scheduleHueLiveRefresh(250);
+  }
   return { ok: true, newState: res.newState };
+}
+
+// ── Live Philips Hue Real-Time Sync (CLIP v2 SSE + Lightweight Fallback Poll) ─
+let stopHueEventStreamFn: (() => void) | null = null;
+let huePollTimer: ReturnType<typeof setInterval> | null = null;
+let hueDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+let hueRefreshInFlight = false;
+let hueRefreshQueued = false;
+let huePollTick = 0;
+
+async function refreshHueLightsLive(): Promise<boolean> {
+  if (!currentSettings.hue.enabled || !currentSettings.hue.bridgeIp?.trim() || !currentSettings.hue.apiKey?.trim()) {
+    return false;
+  }
+  if (hueRefreshInFlight) {
+    hueRefreshQueued = true;
+    return false;
+  }
+  hueRefreshInFlight = true;
+  try {
+    const liveMap = await fetchHueLightsStateOnly(currentSettings);
+    if (!liveMap) return false;
+
+    const existingHueLightIds = new Set(
+      snapshot.smartHome
+        .filter((e) => e.source === 'hue' && e.domain === 'light' && e.entityId)
+        .map((e) => e.entityId as string)
+    );
+    const hasMissingLight = Array.from(liveMap.keys()).some((id) => !existingHueLightIds.has(id));
+
+    if (hasMissingLight) {
+      const fullHue = await fetchHueEntities(currentSettings);
+      if (fullHue.entities.length > 0) {
+        const nonHueLights = snapshot.smartHome.filter((e) => !(e.source === 'hue' && e.domain !== 'hub'));
+        const nextBase = {
+          ...snapshot,
+          smartHome: [...nonHueLights, ...fullHue.entities],
+          hueScenes: fullHue.scenes.length > 0 ? fullHue.scenes : snapshot.hueScenes,
+        };
+        snapshot = { ...nextBase, stats: computeStats(nextBase) };
+        broadcastSnapshot();
+        return true;
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    let changed = false;
+    const updatedSmartHome = snapshot.smartHome.map((e) => {
+      if (e.source !== 'hue' || e.domain !== 'light' || !e.entityId) return e;
+      const live = liveMap.get(e.entityId);
+      if (!live) return e;
+
+      const nextState = live.on ? 'on' : 'off';
+      const nextBrightness = live.brightness ?? e.numericValue;
+      const prevReachable = e.attributes.reachable !== false;
+      const prevHex = typeof e.attributes.hexColor === 'string' ? e.attributes.hexColor : undefined;
+      const prevCtK = typeof e.attributes.colorTempK === 'number' ? e.attributes.colorTempK : undefined;
+
+      const entityChanged =
+        nextState !== e.state ||
+        nextBrightness !== e.numericValue ||
+        live.reachable !== prevReachable ||
+        (live.hexColor !== undefined && live.hexColor !== prevHex) ||
+        (live.colorTempK !== undefined && live.colorTempK !== prevCtK);
+
+      if (!entityChanged) return e;
+      changed = true;
+      return {
+        ...e,
+        state: nextState,
+        numericValue: nextBrightness,
+        attributes: {
+          ...e.attributes,
+          reachable: live.reachable,
+          ...(live.hexColor ? { hexColor: live.hexColor } : {}),
+          ...(live.colorTempK ? { colorTempK: live.colorTempK, colorTemp: `${live.colorTempK}K` } : {}),
+        },
+        lastUpdated: nowIso,
+      };
+    });
+
+    if (changed) {
+      const nextBase = { ...snapshot, smartHome: updatedSmartHome };
+      snapshot = { ...nextBase, stats: computeStats(nextBase) };
+      broadcastSnapshot();
+    }
+    return changed;
+  } finally {
+    hueRefreshInFlight = false;
+    if (hueRefreshQueued) {
+      hueRefreshQueued = false;
+      scheduleHueLiveRefresh(150);
+    }
+  }
+}
+
+function scheduleHueLiveRefresh(delayMs = 150): void {
+  if (hueDebounceTimer) {
+    clearTimeout(hueDebounceTimer);
+  }
+  hueDebounceTimer = setTimeout(() => {
+    hueDebounceTimer = null;
+    void refreshHueLightsLive();
+  }, delayMs);
+}
+
+function stopHueLiveMonitor(): void {
+  if (stopHueEventStreamFn) {
+    stopHueEventStreamFn();
+    stopHueEventStreamFn = null;
+  }
+  if (huePollTimer) {
+    clearInterval(huePollTimer);
+    huePollTimer = null;
+  }
+  if (hueDebounceTimer) {
+    clearTimeout(hueDebounceTimer);
+    hueDebounceTimer = null;
+  }
+}
+
+function syncHueLiveMonitor(): void {
+  stopHueLiveMonitor();
+  const bridgeIp = currentSettings.hue.bridgeIp?.trim() ?? '';
+  const apiKey = currentSettings.hue.apiKey?.trim() ?? '';
+  if (!currentSettings.hue.enabled || !bridgeIp || !apiKey) return;
+
+  // 1. Sub-second real-time push via Hue Bridge CLIP v2 EventStream
+  stopHueEventStreamFn = startHueEventStream(bridgeIp, apiKey, () => {
+    scheduleHueLiveRefresh(120);
+  });
+
+  // 2. Lightweight fallback poller (3s when UI clients are open, 15s when idle)
+  huePollTick = 0;
+  huePollTimer = setInterval(() => {
+    huePollTick += 1;
+    if (sseClients.size === 0 && huePollTick % 5 !== 0) return;
+    void refreshHueLightsLive();
+  }, 3000);
+
+  logEvent('info', 'hue', `Live Hue state monitor active for bridge ${bridgeIp} (CLIP v2 SSE + 3s poll)`);
 }
 
 async function runAutomationPass(forceRuleId?: string): Promise<void> {
@@ -598,6 +744,7 @@ app.get('/api/events', (req, res) => {
   res.flushHeaders();
   res.write(`event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`);
   sseClients.add(res);
+  void refreshHueLightsLive();
 
   const keepAlive = setInterval(() => {
     try {
@@ -725,6 +872,9 @@ app.post('/api/smarthome/room/:room/lights', async (req, res) => {
       const action = state === 'on' ? 'turn_on' : 'turn_off';
       await performEntityActionOnSnapshot(t.id, { action });
     }
+  }
+  if (targets.some((t) => t.source === 'hue')) {
+    scheduleHueLiveRefresh(250);
   }
   res.json({ ok: true, count: targets.length, snapshot });
 });
@@ -856,6 +1006,7 @@ app.post('/api/hue/pair', async (req, res) => {
         apiKey: result.apiKey,
       },
     });
+    syncHueLiveMonitor();
     void performFullRefresh(true);
     res.json({
       status: 'paired',
@@ -877,8 +1028,13 @@ app.post('/api/hue/scenes/:id/activate', async (req, res) => {
     res.status(400).json(result);
     return;
   }
-  void performFullRefresh(true);
+  scheduleHueLiveRefresh(250);
   res.json({ ok: true, snapshot });
+});
+
+app.post('/api/hue/refresh', async (_req, res) => {
+  const updated = await refreshHueLightsLive();
+  res.json({ ok: true, updated, snapshot });
 });
 
 // ── Google Calendar OAuth Setup Agent Endpoints ──────────────────────────────
@@ -1844,6 +2000,7 @@ app.put('/api/settings', async (req, res) => {
     deviceOverrides: body.deviceOverrides ?? currentSettings.deviceOverrides ?? {},
   });
   rescheduleAutoScan();
+  syncHueLiveMonitor();
   syncMotionDetectors(currentSettings.cameras);
   void performFullRefresh(true);
   res.json({ ok: true, settings: currentSettings });
@@ -2287,6 +2444,7 @@ const httpServer = app.listen(PORT, () => {
   console.log(`OneHome API listening on http://localhost:${PORT}`);
   logEvent('info', 'system', `OneHome API started on port ${PORT}`);
   rescheduleAutoScan();
+  syncHueLiveMonitor();
   syncMotionDetectors(currentSettings.cameras, (ev) => {
     logEvent(
       'info',
@@ -2311,6 +2469,7 @@ httpServer.on('upgrade', (req, socket, head) => {
 });
 
 const handleServerShutdown = () => {
+  stopHueLiveMonitor();
   shutdownAllCameraStreams();
   process.exit(0);
 };

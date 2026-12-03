@@ -433,6 +433,7 @@ export function SmartHomeView({
 
   // ── Shared Clean Entity Cards (Compact, Progressive Disclosure) ────────────
   const renderLightCard = (entity: SmartHomeEntity) => {
+    const isUnreachable = entity.attributes.reachable === false;
     const isOn = entity.state === 'on';
     const brightness = entity.numericValue ?? (isOn ? 100 : 0);
     const hasColorExtras = Boolean(entity.attributes.supportsColorTemp || entity.attributes.supportsColor);
@@ -458,9 +459,19 @@ export function SmartHomeView({
             </div>
             <div className="min-w-0">
               <div className="truncate text-sm font-semibold text-white">{entity.name}</div>
-              <div className="truncate text-[11px] text-slate-400">
-                {isOn ? `${brightness}%` : lang === 'de' ? 'Aus' : 'Off'} ·{' '}
-                {SYSTEM_LABELS[entity.source] ?? entity.source}
+              <div className="flex items-center gap-1.5 truncate text-[11px] text-slate-400">
+                <span>
+                  {isOn ? `${brightness}%` : lang === 'de' ? 'Aus' : 'Off'} ·{' '}
+                  {SYSTEM_LABELS[entity.source] ?? entity.source}
+                </span>
+                {isUnreachable && (
+                  <span
+                    className="inline-flex items-center gap-0.5 text-rose-400"
+                    title={lang === 'de' ? 'Lampe momentan nicht erreichbar (evtl. stromlos)' : 'Light currently unreachable'}
+                  >
+                    · <WifiOff className="h-3 w-3" /> {lang === 'de' ? 'Offline' : 'Offline'}
+                  </span>
+                )}
               </div>
             </div>
           </div>

@@ -57,6 +57,7 @@ import {
   fetchSnapshot,
   fetchTransitAlertsApi,
   fetchWeatherApi,
+  refreshHueLiveApi,
   refreshTransitAlertsApi,
   runAutomationNow,
   saveHubDataApi,
@@ -324,6 +325,29 @@ export default function App() {
     });
     return () => es.close();
   }, [loadSnapshot, loadAuxData]);
+
+  // Trigger an immediate lightweight Hue bridge sync when opening Smart Home / Overview or waking the browser tab
+  useEffect(() => {
+    const syncHueNow = () => {
+      void refreshHueLiveApi()
+        .then((res) => {
+          if (res.ok && res.snapshot) setSnapshot(res.snapshot);
+        })
+        .catch(() => {
+          // ignore transient network errors
+        });
+    };
+    if (tab === 'smarthome' || tab === 'overview') {
+      syncHueNow();
+    }
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && (tab === 'smarthome' || tab === 'overview')) {
+        syncHueNow();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [tab]);
 
   useEffect(() => {
     applyThemeToDocument(designPreset, colorMode);

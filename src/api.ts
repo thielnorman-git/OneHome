@@ -158,6 +158,16 @@ export async function pairHueBridgeApi(
   };
 }
 
+export async function refreshHueLiveApi(): Promise<{
+  ok: boolean;
+  updated?: boolean;
+  snapshot?: NetworkSnapshot;
+}> {
+  const res = await fetch('/api/hue/refresh', { method: 'POST' });
+  if (!res.ok) return { ok: false };
+  return (await res.json()) as { ok: boolean; updated?: boolean; snapshot?: NetworkSnapshot };
+}
+
 export async function discoverBoschControllersApi(ip?: string): Promise<DiscoveredBoschController[]> {
   const qs = ip?.trim() ? `?ip=${encodeURIComponent(ip.trim())}` : '';
   const res = await fetch(`/api/bosch/discover${qs}`);

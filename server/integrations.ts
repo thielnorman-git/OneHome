@@ -1,3 +1,4 @@
+import https from 'node:https';
 import type {
   HueScene,
   IntegrationSettings,
@@ -280,8 +281,11 @@ export async function fetchHueEntities(settings: IntegrationSettings): Promise<{
         domain: 'light',
         room: lightRoomMap.get(lightId) || 'Philips Hue',
         state: light.state?.on ? 'on' : 'off',
-        numericValue: light.state?.bri ? Math.round((light.state.bri / 254) * 100) : undefined,
-        unit: light.state?.bri ? '%' : undefined,
+        numericValue:
+          typeof light.state?.bri === 'number'
+            ? Math.max(light.state?.on ? 1 : 0, Math.round((light.state.bri / 254) * 100))
+            : undefined,
+        unit: typeof light.state?.bri === 'number' ? '%' : undefined,
         attributes: {
           model: light.modelid ?? null,
           type: light.type ?? null,
@@ -346,6 +350,173 @@ export async function fetchHueEntities(settings: IntegrationSettings): Promise<{
       warning: `Philips Hue unreachable: ${err instanceof Error ? err.message : 'unknown error'}`,
     };
   }
+}
+
+export interface HueLightLiveState {
+  on: boolean;
+  brightness?: number;
+  hexColor?: string;
+  colorTempK?: number;
+  reachable: boolean;
+}
+
+/**
+ * Lightweight single-request live state fetch for all Philips Hue lights (~15ms on LAN).
+ * Used by both the CLIP v2 EventStream trigger and the fast background state poller.
+ */
+export async function fetchHueLightsStateOnly(
+  settings: IntegrationSettings
+): Promise<Map<string, HueLightLiveState> | null> {
+  if (!settings.hue.enabled || !settings.hue.bridgeIp?.trim() || !settings.hue.apiKey?.trim()) {
+    return null;
+  }
+  const url = `http://${settings.hue.bridgeIp.trim()}/api/${settings.hue.apiKey.trim()}/lights`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2500);
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) return null;
+    const data = (await res.json()) as
+      | Record<
+          string,
+          {
+            state?: {
+              on?: boolean;
+              bri?: number;
+              xy?: [number, number];
+              ct?: number;
+              reachable?: boolean;
+            };
+          }
+        >
+      | Array<{ error?: { description?: string } }>;
+    if (!data || Array.isArray(data)) return null;
+
+    const map = new Map<string, HueLightLiveState>();
+    for (const [lightId, light] of Object.entries(data)) {
+      const st = light.state;
+      if (!st) continue;
+      const on = Boolean(st.on);
+      const brightness =
+        typeof st.bri === 'number'
+          ? Math.max(on ? 1 : 0, Math.round((st.bri / 254) * 100))
+          : undefined;
+      const colorTempK =
+        typeof st.ct === 'number' && st.ct > 0 ? Math.round(1_000_000 / st.ct) : undefined;
+      const hexColor = Array.isArray(st.xy) ? hueXyToRgbHex(st.xy, st.bri ?? 254) : undefined;
+      map.set(lightId, {
+        on,
+        brightness,
+        hexColor,
+        colorTempK,
+        reachable: st.reachable ?? true,
+      });
+    }
+    return map;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Subscribe to the Philips Hue Bridge CLIP v2 real-time SSE EventStream
+ * (https://<bridgeIp>/eventstream/clip/v2) so wall switches, Hue app toggles,
+ * scenes, and motion sensors propagate to OneHome in < 200ms.
+ */
+export function startHueEventStream(
+  bridgeIp: string,
+  apiKey: string,
+  onLightEvent: () => void
+): () => void {
+  let stopped = false;
+  let activeReq: ReturnType<typeof https.request> | null = null;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let backoffMs = 5000;
+
+  const scheduleReconnect = () => {
+    if (stopped || reconnectTimer) return;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      connect();
+    }, backoffMs);
+    backoffMs = Math.min(30000, Math.round(backoffMs * 1.5));
+  };
+
+  const connect = () => {
+    if (stopped) return;
+    try {
+      const req = https.request(
+        {
+          hostname: bridgeIp.trim(),
+          port: 443,
+          path: '/eventstream/clip/v2',
+          method: 'GET',
+          rejectUnauthorized: false,
+          headers: {
+            'hue-application-key': apiKey.trim(),
+            Accept: 'text/event-stream',
+            'Cache-Control': 'no-cache',
+            Connection: 'keep-alive',
+          },
+        },
+        (res) => {
+          if (res.statusCode !== 200) {
+            res.resume();
+            scheduleReconnect();
+            return;
+          }
+          backoffMs = 5000;
+          let buf = '';
+          res.setEncoding('utf8');
+          res.on('data', (chunk: string) => {
+            if (stopped) return;
+            buf += chunk.replace(/\r\n/g, '\n');
+            if (buf.length > 262_144) buf = buf.slice(-65_536);
+            const parts = buf.split('\n\n');
+            buf = parts.pop() ?? '';
+            for (const part of parts) {
+              if (
+                part.includes('"light"') ||
+                part.includes('"grouped_light"') ||
+                part.includes('"zigbee_connectivity"') ||
+                part.includes('"on"') ||
+                part.includes('"dimming"')
+              ) {
+                onLightEvent();
+              }
+            }
+          });
+          res.on('end', scheduleReconnect);
+          res.on('error', scheduleReconnect);
+        }
+      );
+      req.on('error', scheduleReconnect);
+      req.end();
+      activeReq = req;
+    } catch {
+      scheduleReconnect();
+    }
+  };
+
+  connect();
+
+  return () => {
+    stopped = true;
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    if (activeReq) {
+      try {
+        activeReq.destroy();
+      } catch {
+        // ignore
+      }
+      activeReq = null;
+    }
+  };
 }
 
 export async function activateHueScene(
@@ -546,6 +717,14 @@ export async function executeSmartHomeAction(
         }
       );
       if (!res.ok) return { ok: false, error: `Hue bridge returned HTTP ${res.status}` };
+      try {
+        const json = (await res.json()) as Array<{ error?: { description?: string } }>;
+        if (Array.isArray(json) && json.length > 0 && json.every((entry) => Boolean(entry.error))) {
+          return { ok: false, error: json[0].error?.description || 'Hue command rejected' };
+        }
+      } catch {
+        // ignore JSON parse issues on empty body
+      }
       return { ok: true, newState: resolvedState, newNumericValue: req.value };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'Request failed' };
