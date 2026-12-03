@@ -145,15 +145,7 @@ export function sanitizeHubForClient(hub: HubData): HubData {
 }
 
 export const DEFAULT_HUB_DATA: HubData = {
-  mealPlan: [
-    { day: 'Monday', breakfast: 'Oatmeal & Berries', lunch: 'Chicken Caesar Wrap', dinner: 'Pasta Pesto', ingredients: ['Oats', 'Berries', 'Pasta', 'Basil Pesto'] },
-    { day: 'Tuesday', breakfast: 'Greek Yogurt', lunch: 'Tomato Soup', dinner: 'Stir-Fry Veggies & Rice', ingredients: ['Rice', 'Broccoli', 'Bell Pepper', 'Soy Sauce'] },
-    { day: 'Wednesday', breakfast: 'Avocado Toast', lunch: 'Quinoa Salad', dinner: 'Grilled Salmon & Potatoes', ingredients: ['Avocado', 'Bread', 'Salmon', 'Potatoes'] },
-    { day: 'Thursday', breakfast: 'Scrambled Eggs', lunch: 'Leftover Salmon Bowl', dinner: 'Homemade Pizza', ingredients: ['Eggs', 'Pizza Dough', 'Mozzarella', 'Tomato Sauce'] },
-    { day: 'Friday', breakfast: 'Smoothie Bowl', lunch: 'Mediterranean Sandwich', dinner: 'Taco Night', ingredients: ['Tortillas', 'Ground Beef', 'Salsa', 'Cheese'] },
-    { day: 'Saturday', breakfast: 'Pancakes', lunch: 'Caprese Panini', dinner: 'Herb Roast Chicken', ingredients: ['Flour', 'Milk', 'Chicken', 'Rosemary'] },
-    { day: 'Sunday', breakfast: 'Croissants & Coffee', lunch: 'Garden Salad', dinner: 'Creamy Mushroom Risotto', ingredients: ['Arborio Rice', 'Mushrooms', 'Parmesan'] },
-  ],
+  mealPlan: [],
   shoppingList: [
     { id: 'shop-1', name: 'Milk', quantity: '2L', category: 'Dairy', checked: false, addedAt: new Date().toISOString() },
     { id: 'shop-2', name: 'Fresh Berries', quantity: '250g', category: 'Produce', checked: false, addedAt: new Date().toISOString() },
@@ -291,7 +283,7 @@ export async function loadHubData(): Promise<HubData> {
       };
     }
     return {
-      mealPlan: Array.isArray(parsed.mealPlan) && parsed.mealPlan.length ? parsed.mealPlan : DEFAULT_HUB_DATA.mealPlan,
+      mealPlan: Array.isArray(parsed.mealPlan) ? parsed.mealPlan : [],
       mealCalendar:
         parsed.mealCalendar && typeof parsed.mealCalendar === 'object' ? parsed.mealCalendar : {},
       savedRecipes: Array.isArray(parsed.savedRecipes) ? parsed.savedRecipes : DEFAULT_HUB_DATA.savedRecipes,

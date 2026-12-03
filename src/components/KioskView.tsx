@@ -347,10 +347,8 @@ export function KioskView({
   const todayMeal = useMemo(() => {
     const calEntry = hub.mealCalendar?.[todayKey];
     if (calEntry && (calEntry.breakfast || calEntry.lunch || calEntry.dinner)) return calEntry;
-    const jsDay = now.getDay();
-    const monIdx = jsDay === 0 ? 6 : jsDay - 1;
-    return hub.mealPlan[monIdx] ?? null;
-  }, [hub.mealCalendar, hub.mealPlan, todayKey, now]);
+    return null;
+  }, [hub.mealCalendar, todayKey]);
 
   // ── 6. To-Dos & Dashboards ──────────────────────────────────────────────────
   const openTodos = useMemo(() => {

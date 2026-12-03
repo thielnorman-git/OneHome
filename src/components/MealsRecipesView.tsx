@@ -7,12 +7,12 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Copy,
   Edit3,
   ExternalLink,
   Heart,
   Image as ImageIcon,
   LayoutGrid,
-  List,
   Loader2,
   Plus,
   Search,
@@ -29,7 +29,6 @@ import type {
   FamilyProfile,
   HubData,
   MealCalendarEntry,
-  MealDayPlan,
   MealRecipe,
   ShoppingItem,
 } from '@shared/types';
@@ -45,6 +44,7 @@ import {
   toLocalDateKey,
 } from './calendar/calendarUtils';
 import { useI18n } from '../i18n';
+import { useUiStyle } from '../uiStyle';
 
 interface MealsRecipesViewProps {
   hub: HubData;
@@ -54,6 +54,8 @@ interface MealsRecipesViewProps {
   onOpenShoppingList?: () => void;
 }
 
+type MealSlotKey = 'breakfast' | 'lunch' | 'dinner';
+
 const EMPTY_MEAL: MealCalendarEntry = {
   breakfast: '',
   lunch: '',
@@ -61,31 +63,36 @@ const EMPTY_MEAL: MealCalendarEntry = {
   ingredients: [],
 };
 
+function hasAnyMeal(entry: MealCalendarEntry | undefined): boolean {
+  if (!entry) return false;
+  return Boolean(entry.breakfast?.trim() || entry.lunch?.trim() || entry.dinner?.trim());
+}
+
 export function MealsRecipesView({
   hub,
+  bring,
   activeProfile,
   onSaveHub,
   onOpenShoppingList,
 }: MealsRecipesViewProps) {
   const { t, lang, locale } = useI18n();
+  const uiStyle = useUiStyle();
+  const isSwiss = uiStyle === 'swiss';
 
-  // Top sub-tabs inside "Essen & Rezepte": Calendar / Recipes (Own + Chefkoch) / Weekly Template
-  const [subTab, setSubTab] = useState<'calendar' | 'recipes' | 'template'>('calendar');
-  const [calendarView, setCalendarView] = useState<'month' | 'week'>('month');
+  // Only 2 clean sub-tabs: Weekly/Monthly Meal Plan & Recipes/Chefkoch (legacy dummy weekly template removed)
+  const [subTab, setSubTab] = useState<'planner' | 'recipes'>('planner');
+  const [calendarView, setCalendarView] = useState<'week' | 'month'>('week');
   const [weekAnchor, setWeekAnchor] = useState<Date>(() => atLocalNoon(new Date()));
   const [selectedDateKey, setSelectedDateKey] = useState<string>(() => toLocalDateKey(new Date()));
-  const [quickPickerSlot, setQuickPickerSlot] = useState<{
-    dateKey: string;
-    slot: 'breakfast' | 'lunch' | 'dinner';
-  } | null>(null);
+
+  // Inline quick-add slot popover (direct text entry OR recipe book pick)
+  const [quickSlot, setQuickSlot] = useState<{ dateKey: string; slot: MealSlotKey } | null>(null);
+  const [quickTitle, setQuickTitle] = useState('');
+
+  // Full day inline edit state
   const [editingDateKey, setEditingDateKey] = useState<string | null>(null);
   const [dateDraft, setDateDraft] = useState<MealCalendarEntry | null>(null);
-
-  // Weekly template editing
-  const [editingIndex, setEditingIndex] = useState<number | null>(null);
-  const [draft, setDraft] = useState<MealDayPlan | null>(null);
-  const [newDayName, setNewDayName] = useState('');
-  const [showAddDay, setShowAddDay] = useState(false);
+  const [weekBringSending, setWeekBringSending] = useState(false);
 
   // Own Recipe Book state
   const [recipeSearch, setRecipeSearch] = useState('');
@@ -107,7 +114,7 @@ export function MealsRecipesView({
   const [ckResults, setCkResults] = useState<ChefkochRecipe[]>([]);
   const [ckError, setCkError] = useState<string | null>(null);
   const [ckTargetDate, setCkTargetDate] = useState<string>(() => toLocalDateKey(new Date()));
-  const [ckTargetSlot, setCkTargetSlot] = useState<'breakfast' | 'lunch' | 'dinner'>('dinner');
+  const [ckTargetSlot, setCkTargetSlot] = useState<MealSlotKey>('dinner');
   const [ckAddIngredientsAlso, setCkAddIngredientsAlso] = useState(true);
   const [ckSaveToBook, setCkSaveToBook] = useState(true);
   const [pendingAssignRecipe, setPendingAssignRecipe] = useState<MealRecipe | null>(null);
@@ -115,11 +122,10 @@ export function MealsRecipesView({
 
   // Recipe & Cooking Instructions Modal
   const [activeRecipeModal, setActiveRecipeModal] = useState<{
-    mode: 'calendar' | 'template' | 'book';
+    mode: 'calendar' | 'book';
     dateKey?: string;
-    dayIndex?: number;
     dayLabel: string;
-    slot?: 'breakfast' | 'lunch' | 'dinner';
+    slot?: MealSlotKey;
     recipe: MealRecipe;
   } | null>(null);
   const [editingRecipeInModal, setEditingRecipeInModal] = useState(false);
@@ -137,6 +143,7 @@ export function MealsRecipesView({
   const kwNumber = getIsoWeekNumber(weekStart);
   const todayKey = toLocalDateKey(new Date());
   const selectedDateObj = useMemo(() => new Date(`${selectedDateKey}T12:00:00`), [selectedDateKey]);
+  const canEditMeals = !activeProfile || activeProfile.permissions.canEditMeals;
 
   const weekdayHeaders = useMemo(
     () =>
@@ -144,6 +151,36 @@ export function MealsRecipesView({
         ? ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So']
         : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
     [lang]
+  );
+
+  const mealSlots = useMemo(
+    () => [
+      {
+        slot: 'breakfast' as const,
+        label: lang === 'de' ? 'Morgens' : 'Morning',
+        dot: 'bg-amber-400',
+        badge: isSwiss
+          ? 'border-amber-400/40 bg-amber-400/10 text-amber-300'
+          : 'border-amber-500/35 bg-amber-500/15 text-amber-200',
+      },
+      {
+        slot: 'lunch' as const,
+        label: lang === 'de' ? 'Mittags' : 'Noon',
+        dot: 'bg-cyan-400',
+        badge: isSwiss
+          ? 'border-cyan-400/40 bg-cyan-400/10 text-cyan-300'
+          : 'border-cyan-500/35 bg-cyan-500/15 text-cyan-200',
+      },
+      {
+        slot: 'dinner' as const,
+        label: lang === 'de' ? 'Abends' : 'Evening',
+        dot: 'bg-emerald-400',
+        badge: isSwiss
+          ? 'border-emerald-400/40 bg-emerald-400/10 text-emerald-300'
+          : 'border-emerald-500/35 bg-emerald-500/15 text-emerald-200',
+      },
+    ],
+    [lang, isSwiss]
   );
 
   const navigateCalendar = (dir: -1 | 1) => {
@@ -160,12 +197,13 @@ export function MealsRecipesView({
     setSelectedDateKey(toLocalDateKey(now));
   };
 
-  const canEditMeals = !activeProfile || activeProfile.permissions.canEditMeals;
+  // Honest calendar lookup — no hidden dummy template fallback!
+  const getMealForDate = (date: Date): MealCalendarEntry => {
+    const key = toLocalDateKey(date);
+    return mealCalendar[key] ?? EMPTY_MEAL;
+  };
 
-  const resolveSlotRecipe = (
-    entry: MealCalendarEntry,
-    slot: 'breakfast' | 'lunch' | 'dinner'
-  ): MealRecipe | null => {
+  const resolveSlotRecipe = (entry: MealCalendarEntry, slot: MealSlotKey): MealRecipe | null => {
     const embedded = entry.recipes?.[slot];
     const title = (embedded?.title || entry[slot] || '').trim();
     const bookMatch = title
@@ -193,48 +231,94 @@ export function MealsRecipesView({
     };
   };
 
-  const getDayHero = (
-    entry: MealCalendarEntry
-  ): { slot: 'breakfast' | 'lunch' | 'dinner'; recipe: MealRecipe | null; imageUrl?: string } => {
-    for (const slot of ['dinner', 'lunch', 'breakfast'] as const) {
-      if (!entry[slot] && !entry.recipes?.[slot]) continue;
-      const rec = resolveSlotRecipe(entry, slot);
-      if (rec?.imageUrl) return { slot, recipe: rec, imageUrl: rec.imageUrl };
+  const collectDayIngredients = (entry: MealCalendarEntry): string[] => {
+    const set = new Set<string>();
+    for (const ing of entry.ingredients ?? []) {
+      const clean = ing.trim();
+      if (clean) set.add(clean);
     }
-    for (const slot of ['dinner', 'lunch', 'breakfast'] as const) {
-      if (entry[slot] || entry.recipes?.[slot]) {
-        return { slot, recipe: resolveSlotRecipe(entry, slot) };
+    for (const slot of ['breakfast', 'lunch', 'dinner'] as const) {
+      const rec = resolveSlotRecipe(entry, slot);
+      for (const ing of rec?.ingredients ?? []) {
+        const clean = ing.trim();
+        if (clean) set.add(clean);
       }
     }
-    return { slot: 'dinner', recipe: null };
+    return Array.from(set);
   };
 
-  const getMealForDate = (date: Date): MealCalendarEntry => {
-    const key = toLocalDateKey(date);
-    if (mealCalendar[key]) return mealCalendar[key];
-    const jsDay = date.getDay();
-    const monIdx = jsDay === 0 ? 6 : jsDay - 1;
-    const tpl = hub.mealPlan[monIdx];
-    if (tpl) {
-      return {
-        breakfast: tpl.breakfast,
-        lunch: tpl.lunch,
-        dinner: tpl.dinner,
-        ingredients: tpl.ingredients,
-        recipeUrl: tpl.recipeUrl,
-        recipes: tpl.recipes,
-      };
+  // Aggregate weekly summary & ingredients across the active KW
+  const weekSummary = useMemo(() => {
+    let plannedDays = 0;
+    let totalMeals = 0;
+    const ingSet = new Set<string>();
+    for (const d of weekDays) {
+      const entry = mealCalendar[toLocalDateKey(d)];
+      if (!entry) continue;
+      const slots = [entry.breakfast, entry.lunch, entry.dinner].filter((v) => Boolean(v?.trim()));
+      if (slots.length > 0) {
+        plannedDays += 1;
+        totalMeals += slots.length;
+      }
+      for (const ing of collectDayIngredients(entry)) ingSet.add(ing);
     }
-    return EMPTY_MEAL;
-  };
+    return {
+      plannedDays,
+      totalMeals,
+      ingredients: Array.from(ingSet),
+    };
+  }, [weekDays, mealCalendar, savedRecipes]);
+
+  // Check if previous week has any planned meals (for 1-click "Copy Previous Week")
+  const prevWeekPlannedCount = useMemo(() => {
+    let count = 0;
+    for (const d of weekDays) {
+      const prevKey = toLocalDateKey(addDays(d, -7));
+      if (hasAnyMeal(mealCalendar[prevKey])) count += 1;
+    }
+    return count;
+  }, [weekDays, mealCalendar]);
 
   const saveMealForDate = async (dateKey: string, entry: MealCalendarEntry) => {
-    await onSaveHub({
-      mealCalendar: {
-        ...mealCalendar,
-        [dateKey]: entry,
-      },
-    });
+    const nextCal = { ...mealCalendar };
+    if (!hasAnyMeal(entry) && entry.ingredients.length === 0) {
+      delete nextCal[dateKey];
+    } else {
+      nextCal[dateKey] = entry;
+    }
+    await onSaveHub({ mealCalendar: nextCal });
+  };
+
+  const handleCopyPreviousWeek = async () => {
+    const nextCal = { ...mealCalendar };
+    let copied = 0;
+    for (const d of weekDays) {
+      const targetKey = toLocalDateKey(d);
+      const prevKey = toLocalDateKey(addDays(d, -7));
+      const prevEntry = mealCalendar[prevKey];
+      if (!hasAnyMeal(prevEntry)) continue;
+      if (hasAnyMeal(nextCal[targetKey])) continue; // keep already planned days intact
+      nextCal[targetKey] = {
+        ...prevEntry,
+        ingredients: [...(prevEntry.ingredients ?? [])],
+        recipes: prevEntry.recipes ? { ...prevEntry.recipes } : undefined,
+      };
+      copied += 1;
+    }
+    if (copied === 0) {
+      setFeedback(
+        lang === 'de'
+          ? 'Keine offenen Tage zum Übernehmen aus der Vorwoche.'
+          : 'No open days to copy from previous week.'
+      );
+      return;
+    }
+    await onSaveHub({ mealCalendar: nextCal });
+    setFeedback(
+      lang === 'de'
+        ? `${copied} Tag(e) aus der Vorwoche übernommen.`
+        : `Copied ${copied} day(s) from previous week.`
+    );
   };
 
   const addIngredientsToShoppingList = async (ingredients: string[]) => {
@@ -249,11 +333,26 @@ export function MealsRecipesView({
         checked: false,
         addedAt: new Date().toISOString(),
       }));
-    if (!additions.length) {
-      return 0;
-    }
+    if (!additions.length) return 0;
     await onSaveHub({ shoppingList: [...hub.shoppingList, ...additions] });
     return additions.length;
+  };
+
+  const handleSendWeekToBring = async () => {
+    if (!weekSummary.ingredients.length) return;
+    setWeekBringSending(true);
+    try {
+      const res = await syncBringItemsApi(weekSummary.ingredients.map((name) => ({ name })));
+      setFeedback(
+        res.ok
+          ? lang === 'de'
+            ? `${res.sentCount} Wochen-Zutaten direkt an Bring! gesendet.`
+            : `Sent ${res.sentCount} weekly ingredients to Bring!`
+          : res.error || 'Bring! sync failed'
+      );
+    } finally {
+      setWeekBringSending(false);
+    }
   };
 
   const saveRecipeToBook = async (recipe: MealRecipe) => {
@@ -302,7 +401,7 @@ export function MealsRecipesView({
     );
   };
 
-  const clearCalendarSlot = async (date: Date, slot: 'breakfast' | 'lunch' | 'dinner') => {
+  const clearCalendarSlot = async (date: Date, slot: MealSlotKey) => {
     const key = toLocalDateKey(date);
     const current = getMealForDate(date);
     const nextRecipes = { ...(current.recipes ?? {}) };
@@ -312,55 +411,97 @@ export function MealsRecipesView({
 
   const deleteCalendarDay = async (date: Date) => {
     const key = toLocalDateKey(date);
-    await saveMealForDate(key, {
-      breakfast: '',
-      lunch: '',
-      dinner: '',
-      ingredients: [],
-      recipeUrl: undefined,
-      recipes: {},
-    });
+    await saveMealForDate(key, EMPTY_MEAL);
     if (editingDateKey === key) {
       setEditingDateKey(null);
       setDateDraft(null);
     }
   };
 
+  const applyRecipeToCalendarDate = async (
+    recipe: MealRecipe,
+    dateKey: string,
+    slot: MealSlotKey,
+    alsoAddToShopping: boolean,
+    alsoSaveToBook: boolean
+  ) => {
+    const parsedDate = new Date(`${dateKey}T12:00:00`);
+    const existing = getMealForDate(parsedDate);
+    const mergedIngredients = Array.from(new Set([...existing.ingredients, ...recipe.ingredients]));
+
+    await saveMealForDate(dateKey, {
+      ...existing,
+      [slot]: recipe.title,
+      ingredients: mergedIngredients,
+      recipeUrl: recipe.url || existing.recipeUrl,
+      requestedByProfileId: activeProfile?.id ?? existing.requestedByProfileId,
+      recipes: {
+        ...(existing.recipes ?? {}),
+        [slot]: recipe,
+      },
+    });
+
+    if (alsoSaveToBook) {
+      await saveRecipeToBook(recipe);
+    }
+    if (alsoAddToShopping && recipe.ingredients.length > 0) {
+      await addIngredientsToShoppingList(recipe.ingredients);
+    }
+
+    const slotLabel = mealSlots.find((s) => s.slot === slot)?.label ?? slot;
+    const dayFmt = parsedDate.toLocaleDateString(locale, { weekday: 'short', day: '2-digit', month: '2-digit' });
+    setFeedback(
+      lang === 'de'
+        ? `„${recipe.title}“ am ${dayFmt} (${slotLabel}) eingeplant.`
+        : `Scheduled "${recipe.title}" on ${dayFmt} (${slotLabel}).`
+    );
+  };
+
+  const handleQuickAddTitle = async (dateKey: string, slot: MealSlotKey, rawTitle: string) => {
+    const title = rawTitle.trim();
+    if (!title) return;
+    const bookMatch = savedRecipes.find((r) => r.title.trim().toLowerCase() === title.toLowerCase());
+    if (bookMatch) {
+      await applyRecipeToCalendarDate(bookMatch, dateKey, slot, false, false);
+    } else {
+      const parsedDate = new Date(`${dateKey}T12:00:00`);
+      const existing = getMealForDate(parsedDate);
+      await saveMealForDate(dateKey, {
+        ...existing,
+        [slot]: title,
+        requestedByProfileId: activeProfile?.id ?? existing.requestedByProfileId,
+      });
+    }
+    setQuickSlot(null);
+    setQuickTitle('');
+  };
+
   const openMealRecipeModal = (params: {
-    mode: 'calendar' | 'template' | 'book';
+    mode: 'calendar' | 'book';
     dateKey?: string;
-    dayIndex?: number;
     dayLabel: string;
-    slot?: 'breakfast' | 'lunch' | 'dinner';
+    slot?: MealSlotKey;
     title: string;
     existingRecipe?: MealRecipe;
     fallbackIngredients: string[];
     fallbackUrl?: string;
   }) => {
-    // Also match saved recipe book by title if slot doesn't have an embedded recipe yet
     const bookMatch =
       !params.existingRecipe && params.title
         ? savedRecipes.find((r) => r.title.toLowerCase() === params.title.trim().toLowerCase())
         : undefined;
-
     const base = params.existingRecipe ?? bookMatch;
     const recipe: MealRecipe = base
-      ? {
-          ...base,
-          title: base.title || params.title,
-          ingredients: [...base.ingredients],
-        }
+      ? { ...base, title: base.title || params.title, ingredients: [...base.ingredients] }
       : {
           title: params.title,
           ingredients: [...params.fallbackIngredients],
           instructions: '',
           url: params.fallbackUrl,
         };
-
     setActiveRecipeModal({
       mode: params.mode,
       dateKey: params.dateKey,
-      dayIndex: params.dayIndex,
       dayLabel: params.dayLabel,
       slot: params.slot,
       recipe,
@@ -389,21 +530,6 @@ export function MealsRecipesView({
           [activeRecipeModal.slot]: nextRecipe,
         },
       });
-    } else if (activeRecipeModal.mode === 'template' && activeRecipeModal.dayIndex !== undefined && activeRecipeModal.slot) {
-      const nextPlan = hub.mealPlan.map((m, i) => {
-        if (i !== activeRecipeModal.dayIndex) return m;
-        return {
-          ...m,
-          [activeRecipeModal.slot!]: nextRecipe.title,
-          ingredients: Array.from(new Set([...m.ingredients, ...nextRecipe.ingredients])),
-          recipeUrl: nextRecipe.url || m.recipeUrl,
-          recipes: {
-            ...(m.recipes ?? {}),
-            [activeRecipeModal.slot!]: nextRecipe,
-          },
-        };
-      });
-      await onSaveHub({ mealPlan: nextPlan });
     }
     setActiveRecipeModal({ ...activeRecipeModal, recipe: nextRecipe });
     setRecipeDraft(nextRecipe);
@@ -456,56 +582,6 @@ export function MealsRecipesView({
     }
   };
 
-  const applyRecipeToCalendarDate = async (
-    recipe: MealRecipe,
-    dateKey: string,
-    slot: 'breakfast' | 'lunch' | 'dinner',
-    alsoAddToShopping: boolean,
-    alsoSaveToBook: boolean
-  ) => {
-    const parsedDate = new Date(`${dateKey}T12:00:00`);
-    const existing = getMealForDate(parsedDate);
-    const mergedIngredients = Array.from(new Set([...existing.ingredients, ...recipe.ingredients]));
-
-    await saveMealForDate(dateKey, {
-      ...existing,
-      [slot]: recipe.title,
-      ingredients: mergedIngredients,
-      recipeUrl: recipe.url || existing.recipeUrl,
-      requestedByProfileId: activeProfile?.id ?? existing.requestedByProfileId,
-      recipes: {
-        ...(existing.recipes ?? {}),
-        [slot]: recipe,
-      },
-    });
-
-    if (alsoSaveToBook) {
-      await saveRecipeToBook(recipe);
-    }
-    if (alsoAddToShopping && recipe.ingredients.length > 0) {
-      await addIngredientsToShoppingList(recipe.ingredients);
-    }
-
-    const slotLabel =
-      slot === 'breakfast'
-        ? lang === 'de'
-          ? 'Morgens'
-          : 'Morning'
-        : slot === 'lunch'
-          ? lang === 'de'
-            ? 'Mittags'
-            : 'Noon'
-          : lang === 'de'
-            ? 'Abends'
-            : 'Evening';
-    const dayFmt = parsedDate.toLocaleDateString(locale, { weekday: 'short', day: '2-digit', month: '2-digit' });
-    setFeedback(
-      lang === 'de'
-        ? `„${recipe.title}“ am ${dayFmt} (${slotLabel}) im Essenskalender eingetragen.`
-        : `Added "${recipe.title}" on ${dayFmt} (${slotLabel}) to meal calendar.`
-    );
-  };
-
   const handlePickChefkochResult = async (recipe: ChefkochRecipe) => {
     setCkImportingId(recipe.id);
     setCkError(null);
@@ -553,7 +629,7 @@ export function MealsRecipesView({
     }
   };
 
-  // Profile meal wishes across family
+  // Family meal wishes
   const allMealWishes = useMemo(() => {
     const relevant = activeProfile ? [activeProfile] : familyProfiles;
     return relevant.flatMap((p) =>
@@ -574,39 +650,83 @@ export function MealsRecipesView({
     );
   }, [savedRecipes, recipeSearch]);
 
+  const quickFilteredRecipes = useMemo(() => {
+    const q = quickTitle.trim().toLowerCase();
+    if (!q) return savedRecipes.slice(0, 5);
+    return savedRecipes.filter((r) => r.title.toLowerCase().includes(q)).slice(0, 5);
+  }, [savedRecipes, quickTitle]);
+
+  const cardShell = isSwiss
+    ? 'rounded-[2px] border border-zinc-800 bg-zinc-900 shadow-none'
+    : 'np-card rounded-3xl';
+
+  const headerTitle =
+    calendarView === 'month'
+      ? weekAnchor.toLocaleDateString(locale, { month: 'long', year: 'numeric' })
+      : `${lang === 'de' ? `KW ${kwNumber}` : `W${kwNumber}`} · ${weekDays[0].toLocaleDateString(locale, {
+          day: '2-digit',
+          month: '2-digit',
+        })} – ${weekDays[6].toLocaleDateString(locale, {
+          day: '2-digit',
+          month: '2-digit',
+          year: 'numeric',
+        })}`;
+
   return (
     <div className="space-y-5">
-      {/* Top Sub-Navigation Bar for "Essen & Rezepte" */}
-      <div className="np-card flex flex-wrap items-center justify-between gap-3 rounded-3xl p-3.5">
-        <div className="flex flex-wrap gap-1.5">
+      {/* Top Bar: 2 Clean Tabs (Wochenplan | Rezepte & Chefkoch) + Shopping shortcut */}
+      <div className={`${cardShell} flex flex-wrap items-center justify-between gap-3 p-3.5`}>
+        <div className="flex flex-wrap items-center gap-1.5">
           {(
             [
-              { id: 'calendar', icon: Calendar, label: lang === 'de' ? 'Essenskalender' : 'Meal Calendar' },
-              { id: 'recipes', icon: BookOpen, label: `${lang === 'de' ? 'Rezepte & Chefkoch' : 'Recipes & Chefkoch'} (${savedRecipes.length})` },
-              { id: 'template', icon: List, label: lang === 'de' ? 'Wochenvorlage' : 'Weekly Template' },
+              {
+                id: 'planner' as const,
+                icon: CalendarDays,
+                label: `${lang === 'de' ? 'Wochenplan' : 'Meal Planner'} (${weekSummary.plannedDays}/7)`,
+              },
+              {
+                id: 'recipes' as const,
+                icon: BookOpen,
+                label: `${lang === 'de' ? 'Rezepte & Chefkoch' : 'Recipes & Chefkoch'} (${savedRecipes.length})`,
+              },
             ] as const
-          ).map(({ id, icon: Icon, label }) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setSubTab(id)}
-              className={`inline-flex items-center gap-1.5 rounded-2xl px-3.5 py-2 text-xs font-semibold transition ${
-                subTab === id
-                  ? 'bg-cyan-500/15 text-cyan-200 ring-1 ring-cyan-500/40'
-                  : 'text-slate-300 hover:bg-slate-800/80'
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              <span>{label}</span>
-            </button>
-          ))}
+          ).map(({ id, icon: Icon, label }) => {
+            const active = subTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setSubTab(id)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold transition ${
+                  isSwiss
+                    ? `rounded-[2px] border ${
+                        active
+                          ? 'border-amber-400/60 bg-zinc-950 text-amber-400'
+                          : 'border-zinc-800 bg-zinc-950/60 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                      }`
+                    : `rounded-2xl ${
+                        active
+                          ? 'bg-cyan-500/15 text-cyan-200 ring-1 ring-cyan-500/40'
+                          : 'text-slate-300 hover:bg-slate-800/80'
+                      }`
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span>{label}</span>
+              </button>
+            );
+          })}
         </div>
 
         {onOpenShoppingList && (
           <button
             type="button"
             onClick={onOpenShoppingList}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20"
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold transition ${
+              isSwiss
+                ? 'rounded-[2px] border border-emerald-400/40 bg-emerald-400/10 text-emerald-400 hover:bg-emerald-400/20'
+                : 'rounded-xl border border-emerald-500/35 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
+            }`}
           >
             <ShoppingCart className="h-3.5 w-3.5" />
             <span>
@@ -617,18 +737,24 @@ export function MealsRecipesView({
       </div>
 
       {feedback && (
-        <div className="flex items-center justify-between rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-200">
+        <div
+          className={`flex items-center justify-between border px-4 py-2.5 text-xs ${
+            isSwiss
+              ? 'rounded-[2px] border-emerald-400/40 bg-emerald-400/10 text-emerald-300'
+              : 'rounded-2xl border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+          }`}
+        >
           <span>{feedback}</span>
-          <button type="button" onClick={() => setFeedback(null)} className="text-emerald-300 hover:text-white">
+          <button type="button" onClick={() => setFeedback(null)} className="hover:text-white">
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
       )}
 
-      {/* Family Meal Wishes Strip (linked to Family Profiles) */}
+      {/* Family Meal Wishes Strip */}
       {allMealWishes.length > 0 && (
-        <div className="np-card flex flex-wrap items-center gap-2 rounded-3xl p-3.5">
-          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-300">
+        <div className={`${cardShell} flex flex-wrap items-center gap-2 p-3.5`}>
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-400">
             <Heart className="h-3.5 w-3.5" />
             {lang === 'de' ? 'Essenswünsche:' : 'Meal Wishes:'}
           </span>
@@ -638,465 +764,354 @@ export function MealsRecipesView({
               type="button"
               onClick={() => {
                 const match = savedRecipes.find((r) => r.title.toLowerCase() === w.wish.toLowerCase());
-                setPendingAssignRecipe(
-                  match ?? {
-                    title: w.wish,
-                    ingredients: [],
-                    instructions: '',
-                  }
-                );
+                setPendingAssignRecipe(match ?? { title: w.wish, ingredients: [], instructions: '' });
               }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950/70 px-2.5 py-1 text-xs text-slate-200 transition hover:border-cyan-500/40"
+              className={`inline-flex items-center gap-1.5 border px-2.5 py-1 text-xs transition ${
+                isSwiss
+                  ? 'rounded-[2px] border-zinc-800 bg-zinc-950 text-zinc-200 hover:border-amber-400/50'
+                  : 'rounded-xl border-slate-800 bg-slate-950/70 text-slate-200 hover:border-cyan-500/40'
+              }`}
               title={lang === 'de' ? 'Klicken zum Einplanen' : 'Click to schedule'}
             >
               <span>{w.avatar}</span>
               <span className="font-medium">{w.wish}</span>
-              <span className="text-[10px] text-slate-500">({w.profileName})</span>
+              <span className="text-[10px] text-zinc-500">({w.profileName})</span>
             </button>
           ))}
         </div>
       )}
 
-      {/* ── SUB-TAB 1: MEAL CALENDAR (MONTH & WEEK VISUAL CALENDAR) ─────────── */}
-      {subTab === 'calendar' && (() => {
-        const mealSlots = [
-          {
-            slot: 'breakfast' as const,
-            label: lang === 'de' ? 'Morgens' : 'Morning',
-            short: lang === 'de' ? 'M' : 'B',
-            dot: 'bg-amber-400',
-            badge: 'border-amber-500/35 bg-amber-500/15 text-amber-200',
-            gradient: 'from-amber-500/20 via-orange-500/10 to-slate-950',
-          },
-          {
-            slot: 'lunch' as const,
-            label: lang === 'de' ? 'Mittags' : 'Noon',
-            short: lang === 'de' ? 'Mi' : 'L',
-            dot: 'bg-cyan-400',
-            badge: 'border-cyan-500/35 bg-cyan-500/15 text-cyan-200',
-            gradient: 'from-cyan-500/20 via-sky-500/10 to-slate-950',
-          },
-          {
-            slot: 'dinner' as const,
-            label: lang === 'de' ? 'Abends' : 'Evening',
-            short: lang === 'de' ? 'A' : 'D',
-            dot: 'bg-emerald-400',
-            badge: 'border-emerald-500/35 bg-emerald-500/15 text-emerald-200',
-            gradient: 'from-emerald-500/20 via-teal-500/10 to-slate-950',
-          },
-        ];
-
-        const headerTitle =
-          calendarView === 'month'
-            ? weekAnchor.toLocaleDateString(locale, { month: 'long', year: 'numeric' })
-            : `${lang === 'de' ? `KW ${kwNumber}` : `W${kwNumber}`} · ${weekDays[0].toLocaleDateString(locale, {
-                day: '2-digit',
-                month: '2-digit',
-              })} – ${weekDays[6].toLocaleDateString(locale, {
-                day: '2-digit',
-                month: '2-digit',
-                year: 'numeric',
-              })}`;
-
-        const selectedEntry = getMealForDate(selectedDateObj);
-        const selectedIsCustom = Boolean(mealCalendar[selectedDateKey]);
-        const selectedIsEditing = editingDateKey === selectedDateKey && Boolean(dateDraft);
-        const selectedRequester = selectedEntry.requestedByProfileId
-          ? familyProfiles.find((p) => p.id === selectedEntry.requestedByProfileId)
-          : null;
-        const selectedDayTitle = selectedDateObj.toLocaleDateString(locale, {
-          weekday: 'long',
-          day: '2-digit',
-          month: 'long',
-          year: 'numeric',
-        });
-
-        return (
-          <div className="space-y-5">
-            <section className="np-card space-y-4 rounded-3xl p-5">
-              {/* Calendar Toolbar: Title + Month/Week Switch + Prev/Today/Next */}
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-amber-500/15 text-amber-400">
-                    <UtensilsCrossed className="h-4.5 w-4.5" />
-                  </div>
-                  <div>
-                    <h2 className="text-base font-bold text-white capitalize">{headerTitle}</h2>
-                    <p className="text-[11px] text-slate-400">
-                      {lang === 'de'
-                        ? 'Tag anklicken für Rezeptbilder & Details · Klick auf Gericht öffnet Kochanleitung'
-                        : 'Select a day for recipe photos & details · Click any meal for instructions'}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  {/* Month / Week Toggle */}
-                  <div className="flex items-center rounded-xl border border-slate-800 bg-slate-950 p-0.5 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => setCalendarView('month')}
-                      className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-semibold transition ${
-                        calendarView === 'month'
-                          ? 'bg-cyan-500/20 text-cyan-200'
-                          : 'text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      <LayoutGrid className="h-3.5 w-3.5" />
-                      <span>{lang === 'de' ? 'Monat' : 'Month'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setCalendarView('week')}
-                      className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-semibold transition ${
-                        calendarView === 'week'
-                          ? 'bg-cyan-500/20 text-cyan-200'
-                          : 'text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      <CalendarDays className="h-3.5 w-3.5" />
-                      <span>{lang === 'de' ? 'Woche' : 'Week'}</span>
-                    </button>
-                  </div>
-
-                  {/* Prev / Today / Next */}
-                  <div className="flex items-center rounded-xl border border-slate-800 bg-slate-950 p-0.5">
-                    <button
-                      type="button"
-                      onClick={() => navigateCalendar(-1)}
-                      aria-label={lang === 'de' ? 'Zurück' : 'Previous'}
-                      className="rounded-lg p-1.5 text-slate-300 hover:bg-slate-800"
-                    >
-                      <ChevronLeft className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={jumpToToday}
-                      className="rounded-lg px-3 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-800"
-                    >
-                      {lang === 'de' ? 'Heute' : 'Today'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => navigateCalendar(1)}
-                      aria-label={lang === 'de' ? 'Weiter' : 'Next'}
-                      className="rounded-lg p-1.5 text-slate-300 hover:bg-slate-800"
-                    >
-                      <ChevronRight className="h-4 w-4" />
-                    </button>
-                  </div>
+      {/* ── SUB-TAB 1: WEEKLY & MONTHLY MEAL PLANNER ────────────────────────── */}
+      {subTab === 'planner' && (
+        <section className={`${cardShell} overflow-hidden`}>
+          {/* Toolbar */}
+          <div
+            className={`flex flex-wrap items-center justify-between gap-3 border-b p-4 sm:px-5 ${
+              isSwiss ? 'border-zinc-800' : 'border-slate-800/80'
+            }`}
+          >
+            <div className="flex items-center gap-3">
+              <div
+                className={`flex h-9 w-9 shrink-0 items-center justify-center ${
+                  isSwiss
+                    ? 'rounded-[2px] border border-zinc-800 bg-zinc-950 text-amber-400'
+                    : 'rounded-2xl bg-amber-500/15 text-amber-400'
+                }`}
+              >
+                <UtensilsCrossed className="h-4 w-4" />
+              </div>
+              <div>
+                <h2 className="text-base font-semibold tracking-tight text-white capitalize">{headerTitle}</h2>
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[11px] text-zinc-400 tabular-nums">
+                  <span>
+                    {weekSummary.plannedDays}/7 {lang === 'de' ? 'Tage geplant' : 'days planned'}
+                  </span>
+                  <span>·</span>
+                  <span>
+                    {weekSummary.totalMeals} {lang === 'de' ? 'Mahlzeiten' : 'meals'}
+                  </span>
+                  {weekSummary.ingredients.length > 0 && (
+                    <>
+                      <span>·</span>
+                      <span className="text-emerald-400">
+                        {weekSummary.ingredients.length} {t('meals.ingredients')}
+                      </span>
+                    </>
+                  )}
                 </div>
               </div>
+            </div>
 
-              {/* Legend */}
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
-                <div className="flex flex-wrap items-center gap-3">
-                  {mealSlots.map((s) => (
-                    <span key={s.slot} className="inline-flex items-center gap-1.5">
-                      <span className={`h-2 w-2 rounded-full ${s.dot}`} />
-                      <span>{s.label}</span>
-                    </span>
-                  ))}
-                </div>
-                <span className="text-[10px] text-slate-500">
-                  {lang === 'de'
-                    ? 'Grüner Punkt = Individuell im Kalender geplant'
-                    : 'Green dot = Custom planned on this date'}
-                </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Weekly Actions */}
+              {calendarView === 'week' && weekSummary.ingredients.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const count = await addIngredientsToShoppingList(weekSummary.ingredients);
+                      setFeedback(
+                        lang === 'de'
+                          ? `${count} neue Zutat(en) dieser Woche auf die Einkaufsliste gesetzt.`
+                          : `Added ${count} weekly ingredient(s) to Shopping List.`
+                      );
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                      isSwiss
+                        ? 'rounded-[2px] border border-cyan-400/40 bg-cyan-400/10 text-cyan-300 hover:bg-cyan-400/20'
+                        : 'rounded-xl border border-cyan-500/35 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20'
+                    }`}
+                  >
+                    <ShoppingCart className="h-3.5 w-3.5" />
+                    <span>{lang === 'de' ? 'Woche → Einkaufsliste' : 'Week → Shopping'}</span>
+                  </button>
+                  {bring?.enabled && (
+                    <button
+                      type="button"
+                      disabled={weekBringSending}
+                      onClick={() => void handleSendWeekToBring()}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold transition disabled:opacity-50 ${
+                        isSwiss
+                          ? 'rounded-[2px] border border-emerald-400/50 bg-emerald-400/15 text-emerald-300 hover:bg-emerald-400/25'
+                          : 'rounded-xl bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
+                      }`}
+                    >
+                      {weekBringSending ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Send className="h-3.5 w-3.5" />
+                      )}
+                      <span>Bring!</span>
+                    </button>
+                  )}
+                </>
+              )}
+
+              {calendarView === 'week' && canEditMeals && prevWeekPlannedCount > 0 && weekSummary.plannedDays < 7 && (
+                <button
+                  type="button"
+                  onClick={() => void handleCopyPreviousWeek()}
+                  title={
+                    lang === 'de'
+                      ? 'Geplante Tage der Vorwoche in noch leere Tage dieser Woche kopieren'
+                      : 'Copy planned days from previous week into empty slots'
+                  }
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium transition ${
+                    isSwiss
+                      ? 'rounded-[2px] border border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-amber-400/50 hover:text-amber-300'
+                      : 'rounded-xl border border-slate-700 bg-slate-900 text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  <span>{lang === 'de' ? 'Vorwoche übernehmen' : 'Copy prev. week'}</span>
+                </button>
+              )}
+
+              {/* Week / Month Switch */}
+              <div
+                className={`flex items-center border p-0.5 text-xs ${
+                  isSwiss
+                    ? 'rounded-[2px] border-zinc-800 bg-zinc-950'
+                    : 'rounded-xl border-slate-800 bg-slate-950'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => setCalendarView('week')}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 font-semibold transition ${
+                    isSwiss
+                      ? calendarView === 'week'
+                        ? 'bg-zinc-900 text-amber-400'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                      : `rounded-lg ${
+                          calendarView === 'week' ? 'bg-cyan-500/20 text-cyan-200' : 'text-slate-400 hover:text-white'
+                        }`
+                  }`}
+                >
+                  <CalendarDays className="h-3.5 w-3.5" />
+                  <span>{lang === 'de' ? 'Woche' : 'Week'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCalendarView('month')}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 font-semibold transition ${
+                    isSwiss
+                      ? calendarView === 'month'
+                        ? 'bg-zinc-900 text-amber-400'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                      : `rounded-lg ${
+                          calendarView === 'month' ? 'bg-cyan-500/20 text-cyan-200' : 'text-slate-400 hover:text-white'
+                        }`
+                  }`}
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" />
+                  <span>{lang === 'de' ? 'Monat' : 'Month'}</span>
+                </button>
               </div>
 
-              {calendarView === 'month' ? (
-                /* ── TRUE 7-COLUMN MONTH CALENDAR GRID ── */
-                <div className="space-y-1.5">
-                  <div className="grid grid-cols-7 gap-1.5 sm:gap-2">
-                    {weekdayHeaders.map((wd, i) => (
-                      <div
-                        key={wd}
-                        className={`py-1.5 text-center text-[11px] font-bold tracking-wider uppercase ${
-                          i >= 5 ? 'text-amber-300/80' : 'text-slate-400'
-                        }`}
-                      >
-                        {wd}
-                      </div>
-                    ))}
+              {/* Prev / Today / Next */}
+              <div
+                className={`flex items-center border p-0.5 ${
+                  isSwiss
+                    ? 'rounded-[2px] border-zinc-800 bg-zinc-950'
+                    : 'rounded-xl border-slate-800 bg-slate-950'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => navigateCalendar(-1)}
+                  aria-label={lang === 'de' ? 'Zurück' : 'Previous'}
+                  className="p-1.5 text-zinc-300 hover:text-white"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={jumpToToday}
+                  className="px-2.5 py-1 text-xs font-semibold text-zinc-200 hover:text-white"
+                >
+                  {lang === 'de' ? 'Heute' : 'Today'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigateCalendar(1)}
+                  aria-label={lang === 'de' ? 'Weiter' : 'Next'}
+                  className="p-1.5 text-zinc-300 hover:text-white"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {calendarView === 'week' ? (
+            /* ── CLEAN 7-DAY ROW-BASED WEEKLY PLANNER (Mo–So × Morgens/Mittags/Abends) ── */
+            <div>
+              {/* Column Header Row (desktop) */}
+              <div
+                className={`hidden border-b px-5 py-2 text-[10px] font-medium tracking-wider uppercase lg:grid lg:grid-cols-12 lg:gap-4 ${
+                  isSwiss
+                    ? 'border-zinc-800 bg-zinc-950 text-zinc-500'
+                    : 'border-slate-800/80 bg-slate-950/60 text-slate-400'
+                }`}
+              >
+                <div className="col-span-2">{lang === 'de' ? 'Tag' : 'Day'}</div>
+                {mealSlots.map((s) => (
+                  <div key={s.slot} className="col-span-3 flex items-center gap-1.5">
+                    <span className={`h-1.5 w-1.5 rounded-full ${s.dot}`} />
+                    <span>{s.label}</span>
                   </div>
+                ))}
+                <div className="col-span-1 text-right">{lang === 'de' ? 'Aktion' : 'Actions'}</div>
+              </div>
 
-                  <div className="grid grid-cols-7 gap-1.5 sm:gap-2">
-                    {monthGridDays.map((date) => {
-                      const dateKey = toLocalDateKey(date);
-                      const isCurrentMonth = date.getMonth() === weekAnchor.getMonth();
-                      const isToday = dateKey === todayKey;
-                      const isSelected = dateKey === selectedDateKey;
-                      const isCustom = Boolean(mealCalendar[dateKey]);
-                      const entry = getMealForDate(date);
-                      const hero = getDayHero(entry);
-                      const requester = entry.requestedByProfileId
-                        ? familyProfiles.find((p) => p.id === entry.requestedByProfileId)
-                        : null;
-                      const dayLabelShort = date.toLocaleDateString(locale, {
-                        weekday: 'long',
-                        day: '2-digit',
-                        month: '2-digit',
-                      });
+              <div className={`divide-y ${isSwiss ? 'divide-zinc-800' : 'divide-slate-800/80'}`}>
+                {weekDays.map((date, dayIdx) => {
+                  const dateKey = toLocalDateKey(date);
+                  const isToday = dateKey === todayKey;
+                  const isWeekend = dayIdx >= 5;
+                  const entry = getMealForDate(date);
+                  const dayIngs = collectDayIngredients(entry);
+                  const isEditing = editingDateKey === dateKey && Boolean(dateDraft);
+                  const requester = entry.requestedByProfileId
+                    ? familyProfiles.find((p) => p.id === entry.requestedByProfileId)
+                    : null;
+                  const dayTitle = date.toLocaleDateString(locale, {
+                    weekday: 'long',
+                    day: '2-digit',
+                    month: '2-digit',
+                  });
 
-                      return (
-                        <div
-                          key={dateKey}
-                          role="button"
-                          tabIndex={0}
-                          onClick={() => {
-                            setSelectedDateKey(dateKey);
-                            setCkTargetDate(dateKey);
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              setSelectedDateKey(dateKey);
-                              setCkTargetDate(dateKey);
-                            }
-                          }}
-                          className={`group relative flex min-h-[118px] cursor-pointer flex-col overflow-hidden rounded-2xl border text-left transition sm:min-h-[146px] ${
-                            isSelected
-                              ? 'border-cyan-400 bg-cyan-500/10 ring-2 ring-cyan-400/50'
-                              : isToday
-                                ? 'border-amber-400/60 bg-amber-500/[0.06] hover:border-amber-400'
-                                : 'border-slate-800/90 bg-slate-950/65 hover:border-slate-600'
-                          } ${!isCurrentMonth ? 'opacity-45 hover:opacity-80' : ''}`}
-                        >
-                          {/* Optional Recipe Cover Thumbnail at top of Calendar Cell */}
-                          {hero.imageUrl ? (
-                            <div className="relative h-14 w-full shrink-0 overflow-hidden bg-slate-900 sm:h-16">
-                              <img
-                                src={hero.imageUrl}
-                                alt={hero.recipe?.title || ''}
-                                className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                                loading="lazy"
-                              />
-                              <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/35 to-black/25" />
-                              <div className="absolute top-1.5 right-1.5 left-1.5 flex items-center justify-between gap-1">
-                                <span
-                                  className={`inline-flex h-6 min-w-6 items-center justify-center rounded-lg px-1.5 text-[11px] font-bold shadow ${
-                                    isToday
-                                      ? 'bg-amber-400 text-slate-950'
-                                      : isSelected
-                                        ? 'bg-cyan-400 text-slate-950'
-                                        : 'bg-slate-950/80 text-white backdrop-blur-sm'
-                                  }`}
-                                >
-                                  {date.getDate()}
-                                </span>
-                                <div className="flex items-center gap-1">
-                                  {requester && (
-                                    <span className="rounded-md bg-slate-950/80 px-1 py-0.5 text-[10px]">
-                                      {requester.avatar}
-                                    </span>
-                                  )}
-                                  {isCustom && (
-                                    <span
-                                      className="h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-slate-950/80"
-                                      title={lang === 'de' ? 'Individuell geplant' : 'Custom planned'}
-                                    />
-                                  )}
-                                </div>
-                              </div>
-                            </div>
-                          ) : (
-                            <div className="flex items-center justify-between gap-1 px-2 pt-2 pb-1">
+                  return (
+                    <div
+                      key={dateKey}
+                      className={`grid grid-cols-1 items-start gap-3 px-4 py-3.5 sm:px-5 lg:grid-cols-12 lg:gap-4 ${
+                        isToday
+                          ? isSwiss
+                            ? 'border-l-2 border-l-amber-400 bg-zinc-950/80'
+                            : 'bg-cyan-500/[0.06]'
+                          : isWeekend
+                            ? isSwiss
+                              ? 'bg-zinc-950/35'
+                              : 'bg-slate-950/30'
+                            : ''
+                      }`}
+                    >
+                      {/* Day Label Column */}
+                      <div className="flex items-center justify-between lg:col-span-2 lg:block">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`text-sm font-semibold capitalize ${
+                                isToday
+                                  ? isSwiss
+                                    ? 'text-amber-400'
+                                    : 'text-cyan-300'
+                                  : isWeekend
+                                    ? 'text-amber-200/90'
+                                    : 'text-zinc-100'
+                              }`}
+                            >
+                              {date.toLocaleDateString(locale, { weekday: 'long' })}
+                            </span>
+                            {isToday && (
                               <span
-                                className={`inline-flex h-6 min-w-6 items-center justify-center rounded-lg px-1.5 text-[11px] font-bold ${
-                                  isToday
-                                    ? 'bg-amber-400 text-slate-950'
-                                    : isSelected
-                                      ? 'bg-cyan-400 text-slate-950'
-                                      : 'text-slate-200'
+                                className={`px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase ${
+                                  isSwiss
+                                    ? 'rounded-[2px] bg-amber-400 text-zinc-950'
+                                    : 'rounded bg-amber-400 text-slate-950'
                                 }`}
                               >
-                                {date.getDate()}
+                                {lang === 'de' ? 'Heute' : 'Today'}
                               </span>
-                              <div className="flex items-center gap-1">
-                                {requester && <span className="text-[10px]">{requester.avatar}</span>}
-                                {isCustom && (
-                                  <span
-                                    className="h-2 w-2 rounded-full bg-emerald-400"
-                                    title={lang === 'de' ? 'Individuell geplant' : 'Custom planned'}
-                                  />
-                                )}
-                              </div>
-                            </div>
-                          )}
+                            )}
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-[11px] text-zinc-500 tabular-nums">
+                            <span>{date.toLocaleDateString(locale, { day: '2-digit', month: '2-digit' })}</span>
+                            {dayIngs.length > 0 && (
+                              <span className="text-emerald-400/90">
+                                · {dayIngs.length} {lang === 'de' ? 'Zut.' : 'ing.'}
+                              </span>
+                            )}
+                            {requester && (
+                              <span className="text-[10px] text-zinc-400">
+                                {requester.avatar} {requester.name}
+                              </span>
+                            )}
+                          </div>
+                        </div>
 
-                          {/* Meal Pills inside Calendar Cell */}
-                          <div className="flex flex-1 flex-col justify-between gap-1 p-1.5 sm:p-2">
-                            <div className="space-y-1">
-                              {mealSlots.map((s) => {
-                                const title = entry[s.slot];
-                                if (!title) return null;
-                                const rec = resolveSlotRecipe(entry, s.slot);
-                                return (
-                                  <button
-                                    key={s.slot}
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setSelectedDateKey(dateKey);
-                                      openMealRecipeModal({
-                                        mode: 'calendar',
-                                        dateKey,
-                                        dayLabel: dayLabelShort,
-                                        slot: s.slot,
-                                        title,
-                                        existingRecipe: rec ?? entry.recipes?.[s.slot],
-                                        fallbackIngredients: entry.ingredients,
-                                        fallbackUrl: entry.recipeUrl,
-                                      });
-                                    }}
-                                    title={`${s.label}: ${title}${rec?.prepTime ? ` (${rec.prepTime})` : ''}`}
-                                    className="flex w-full items-center gap-1 rounded-md bg-slate-900/80 px-1.5 py-0.5 text-left text-[10px] transition hover:bg-slate-800"
-                                  >
-                                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${s.dot}`} />
-                                    <span
-                                      className={`truncate ${
-                                        s.slot === 'dinner' ? 'font-semibold text-white' : 'text-slate-300'
-                                      }`}
-                                    >
-                                      {title}
-                                    </span>
-                                    {rec?.instructions && (
-                                      <BookOpen className="ml-auto hidden h-2.5 w-2.5 shrink-0 text-emerald-400 sm:block" />
-                                    )}
-                                  </button>
+                        {/* Mobile Actions */}
+                        <div className="flex items-center gap-1 lg:hidden">
+                          {dayIngs.length > 0 && !isEditing && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const count = await addIngredientsToShoppingList(dayIngs);
+                                setFeedback(
+                                  lang === 'de'
+                                    ? `${count} neue Zutat(en) auf die Einkaufsliste gesetzt.`
+                                    : `Added ${count} ingredient(s) to Shopping List.`
                                 );
-                              })}
-                            </div>
-
-                            {hero.recipe?.prepTime && (
-                              <div className="hidden items-center gap-1 text-[9px] text-slate-400 sm:flex">
-                                <Clock className="h-2.5 w-2.5 text-cyan-400" />
-                                <span className="truncate">{hero.recipe.prepTime}</span>
-                                {hero.recipe.servings && (
-                                  <>
-                                    <span>·</span>
-                                    <span>{hero.recipe.servings}P</span>
-                                  </>
-                                )}
-                              </div>
-                            )}
-                          </div>
+                              }}
+                              title={lang === 'de' ? 'Zutaten auf Einkaufsliste' : 'Add to Shopping List'}
+                              className="rounded border border-emerald-500/35 bg-emerald-500/10 p-1.5 text-emerald-400"
+                            >
+                              <ShoppingCart className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                          {canEditMeals && !isEditing && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingDateKey(dateKey);
+                                setDateDraft({ ...entry, ingredients: [...entry.ingredients] });
+                              }}
+                              title={t('action.edit')}
+                              className="rounded border border-zinc-800 bg-zinc-950 p-1.5 text-zinc-400 hover:text-white"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                         </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              ) : (
-                /* ── TRUE 7-COLUMN WEEK VISUAL CALENDAR GRID ── */
-                <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-7">
-                  {weekDays.map((date) => {
-                    const dateKey = toLocalDateKey(date);
-                    const isToday = dateKey === todayKey;
-                    const isCustom = Boolean(mealCalendar[dateKey]);
-                    const entry = getMealForDate(date);
-                    const isEditing = editingDateKey === dateKey && dateDraft;
-                    const requester = entry.requestedByProfileId
-                      ? familyProfiles.find((p) => p.id === entry.requestedByProfileId)
-                      : null;
-                    const dayTitle = date.toLocaleDateString(locale, {
-                      weekday: 'long',
-                      day: '2-digit',
-                      month: '2-digit',
-                    });
+                      </div>
 
-                    return (
-                      <div
-                        key={dateKey}
-                        className={`flex flex-col rounded-2xl border p-3 transition ${
-                          isToday
-                            ? 'border-cyan-500/55 bg-cyan-500/[0.07]'
-                            : 'border-slate-800/90 bg-slate-950/65'
-                        }`}
-                      >
-                        {/* Day Column Header */}
-                        <div className="mb-2.5 flex items-start justify-between gap-1.5 border-b border-slate-800/80 pb-2">
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-xs font-bold text-cyan-300 capitalize">
-                                {date.toLocaleDateString(locale, { weekday: 'short' })}
-                              </span>
-                              <span className="text-xs font-semibold text-white">
-                                {date.toLocaleDateString(locale, { day: '2-digit', month: '2-digit' })}
-                              </span>
-                              {isCustom && <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />}
-                            </div>
-                            <div className="mt-0.5 flex flex-wrap items-center gap-1">
-                              {isToday && (
-                                <span className="rounded bg-amber-400 px-1.5 py-0.5 text-[9px] font-bold text-slate-950">
-                                  {lang === 'de' ? 'HEUTE' : 'TODAY'}
-                                </span>
-                              )}
-                              {requester && (
-                                <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] text-slate-300">
-                                  {requester.avatar} {requester.name}
-                                </span>
-                              )}
-                            </div>
+                      {/* Meal Slots OR Inline Full-Day Editor */}
+                      {isEditing && dateDraft ? (
+                        <div className="space-y-2.5 lg:col-span-10">
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                            {mealSlots.map((s) => (
+                              <input
+                                key={s.slot}
+                                type="text"
+                                value={dateDraft[s.slot]}
+                                onChange={(e) => setDateDraft({ ...dateDraft, [s.slot]: e.target.value })}
+                                placeholder={s.label}
+                                className="rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white focus:border-amber-400 focus:outline-none"
+                              />
+                            ))}
                           </div>
-
-                          <div className="flex shrink-0 items-center gap-1">
-                            {entry.ingredients.length > 0 && !isEditing && (
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  const count = await addIngredientsToShoppingList(entry.ingredients);
-                                  setFeedback(
-                                    lang === 'de'
-                                      ? `${count} neue Zutat(en) auf die Einkaufsliste gesetzt.`
-                                      : `Added ${count} new ingredient(s) to Shopping List.`
-                                  );
-                                }}
-                                title={lang === 'de' ? 'Zutaten auf Einkaufsliste' : 'Add to shopping list'}
-                                className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-1 text-emerald-300 hover:bg-emerald-500/20"
-                              >
-                                <ShoppingCart className="h-3 w-3" />
-                              </button>
-                            )}
-                            {canEditMeals && !isEditing && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingDateKey(dateKey);
-                                  setDateDraft({ ...entry, ingredients: [...entry.ingredients] });
-                                }}
-                                title={t('action.edit')}
-                                className="rounded-lg border border-slate-800 bg-slate-900 p-1 text-slate-400 hover:text-white"
-                              >
-                                <Edit3 className="h-3 w-3" />
-                              </button>
-                            )}
-                          </div>
-                        </div>
-
-                        {isEditing ? (
-                          <div className="space-y-2">
-                            <input
-                              type="text"
-                              value={dateDraft.breakfast}
-                              onChange={(e) => setDateDraft({ ...dateDraft, breakfast: e.target.value })}
-                              placeholder={lang === 'de' ? 'Morgens' : 'Morning'}
-                              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-white"
-                            />
-                            <input
-                              type="text"
-                              value={dateDraft.lunch}
-                              onChange={(e) => setDateDraft({ ...dateDraft, lunch: e.target.value })}
-                              placeholder={lang === 'de' ? 'Mittags' : 'Noon'}
-                              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-white"
-                            />
-                            <input
-                              type="text"
-                              value={dateDraft.dinner}
-                              onChange={(e) => setDateDraft({ ...dateDraft, dinner: e.target.value })}
-                              placeholder={lang === 'de' ? 'Abends' : 'Evening'}
-                              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-white"
-                            />
+                          <div className="flex flex-wrap items-center gap-2">
                             <input
                               type="text"
                               value={dateDraft.ingredients.join(', ')}
@@ -1105,81 +1120,177 @@ export function MealsRecipesView({
                                   ...dateDraft,
                                   ingredients: e.target.value
                                     .split(',')
-                                    .map((s) => s.trim())
+                                    .map((x) => x.trim())
                                     .filter(Boolean),
                                 })
                               }
-                              placeholder={t('meals.ingredients')}
-                              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-200"
+                              placeholder={`${t('meals.ingredients')} (kommagetrennt)`}
+                              className="min-w-[200px] flex-1 rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-200 focus:border-amber-400 focus:outline-none"
                             />
-                            <div className="flex justify-end gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingDateKey(null);
-                                  setDateDraft(null);
-                                }}
-                                className="rounded-lg border border-slate-700 px-2 py-1 text-[10px] text-slate-300"
-                              >
-                                {t('action.cancel')}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  if (!editingDateKey || !dateDraft) return;
-                                  await saveMealForDate(editingDateKey, dateDraft);
-                                  setEditingDateKey(null);
-                                  setDateDraft(null);
-                                }}
-                                className="rounded-lg bg-cyan-500 px-2 py-1 text-[10px] font-semibold text-slate-950"
-                              >
-                                {t('action.save')}
-                              </button>
-                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingDateKey(null);
+                                setDateDraft(null);
+                              }}
+                              className="rounded-[2px] border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300"
+                            >
+                              {t('action.cancel')}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await saveMealForDate(dateKey, dateDraft);
+                                setEditingDateKey(null);
+                                setDateDraft(null);
+                              }}
+                              className="rounded-[2px] bg-amber-400 px-3.5 py-1.5 text-xs font-semibold text-zinc-950"
+                            >
+                              {t('action.save')}
+                            </button>
                           </div>
-                        ) : (
-                          <div className="flex flex-1 flex-col gap-2">
-                            {mealSlots.map((s) => {
-                              const title = entry[s.slot];
-                              const rec = resolveSlotRecipe(entry, s.slot);
-                              return (
-                                <div
-                                  key={s.slot}
-                                  className="group relative flex flex-col overflow-hidden rounded-xl border border-slate-800/80 bg-slate-900/70 transition hover:border-cyan-500/45"
-                                >
-                                  {rec?.imageUrl && (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        openMealRecipeModal({
-                                          mode: 'calendar',
-                                          dateKey,
-                                          dayLabel: dayTitle,
-                                          slot: s.slot,
-                                          title: title || rec.title,
-                                          existingRecipe: rec,
-                                          fallbackIngredients: entry.ingredients,
-                                          fallbackUrl: entry.recipeUrl,
-                                        })
-                                      }
-                                      className="relative h-20 w-full overflow-hidden bg-slate-950"
-                                    >
-                                      <img
-                                        src={rec.imageUrl}
-                                        alt={title || rec.title}
-                                        className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                                        loading="lazy"
-                                      />
-                                      <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-transparent to-transparent" />
-                                      <span
-                                        className={`absolute top-1.5 left-1.5 rounded border px-1.5 py-0.5 text-[9px] font-bold uppercase backdrop-blur-sm ${s.badge}`}
-                                      >
-                                        {s.label}
-                                      </span>
-                                    </button>
-                                  )}
+                        </div>
+                      ) : (
+                        <>
+                          {mealSlots.map((s) => {
+                            const title = entry[s.slot]?.trim() || '';
+                            const rec = resolveSlotRecipe(entry, s.slot);
+                            const isQuickOpen = quickSlot?.dateKey === dateKey && quickSlot?.slot === s.slot;
 
-                                  <div className="flex items-start justify-between gap-1 p-2">
+                            return (
+                              <div key={s.slot} className="lg:col-span-3">
+                                {/* Mobile Slot Label */}
+                                <div className="mb-1 flex items-center gap-1.5 text-[10px] font-medium tracking-wider text-zinc-500 uppercase lg:hidden">
+                                  <span className={`h-1.5 w-1.5 rounded-full ${s.dot}`} />
+                                  <span>{s.label}</span>
+                                </div>
+
+                                {isQuickOpen ? (
+                                  <div
+                                    className={`space-y-2 border p-2.5 ${
+                                      isSwiss
+                                        ? 'rounded-[2px] border-amber-400/60 bg-zinc-950'
+                                        : 'rounded-2xl border-cyan-500/50 bg-slate-950'
+                                    }`}
+                                  >
+                                    <div className="flex items-center gap-1.5">
+                                      <input
+                                        type="text"
+                                        autoFocus
+                                        value={quickTitle}
+                                        onChange={(e) => setQuickTitle(e.target.value)}
+                                        onKeyDown={(e) => {
+                                          if (e.key === 'Enter' && quickTitle.trim()) {
+                                            void handleQuickAddTitle(dateKey, s.slot, quickTitle);
+                                          } else if (e.key === 'Escape') {
+                                            setQuickSlot(null);
+                                            setQuickTitle('');
+                                          }
+                                        }}
+                                        placeholder={
+                                          lang === 'de' ? 'Gericht tippen + Enter…' : 'Type meal + Enter…'
+                                        }
+                                        className="min-w-0 flex-1 rounded-[2px] border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-white focus:border-amber-400 focus:outline-none"
+                                      />
+                                      <button
+                                        type="button"
+                                        disabled={!quickTitle.trim()}
+                                        onClick={() => void handleQuickAddTitle(dateKey, s.slot, quickTitle)}
+                                        className="rounded-[2px] bg-amber-400 px-2 py-1 text-[11px] font-semibold text-zinc-950 disabled:opacity-40"
+                                      >
+                                        OK
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setQuickSlot(null);
+                                          setQuickTitle('');
+                                        }}
+                                        className="p-1 text-zinc-500 hover:text-white"
+                                      >
+                                        <X className="h-3.5 w-3.5" />
+                                      </button>
+                                    </div>
+
+                                    {quickFilteredRecipes.length > 0 && (
+                                      <div className="space-y-1">
+                                        <div className="text-[9px] font-medium tracking-wider text-zinc-500 uppercase">
+                                          {lang === 'de' ? 'Aus Rezeptbuch' : 'From Recipe Book'}
+                                        </div>
+                                        {quickFilteredRecipes.map((r, idx) => (
+                                          <button
+                                            key={r.id ?? `${r.title}-${idx}`}
+                                            type="button"
+                                            onClick={async () => {
+                                              await applyRecipeToCalendarDate(r, dateKey, s.slot, false, false);
+                                              setQuickSlot(null);
+                                              setQuickTitle('');
+                                            }}
+                                            className="flex w-full items-center gap-2 rounded-[2px] border border-zinc-800 bg-zinc-900 px-2 py-1 text-left text-[11px] text-zinc-200 hover:border-amber-400/50 hover:text-white"
+                                          >
+                                            {r.imageUrl ? (
+                                              <img
+                                                src={r.imageUrl}
+                                                alt=""
+                                                className="h-5 w-5 shrink-0 rounded-[2px] object-cover"
+                                              />
+                                            ) : (
+                                              <BookOpen className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
+                                            )}
+                                            <span className="truncate">{r.title}</span>
+                                          </button>
+                                        ))}
+                                      </div>
+                                    )}
+
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setCkTargetDate(dateKey);
+                                        setCkTargetSlot(s.slot);
+                                        setQuickSlot(null);
+                                        setSubTab('recipes');
+                                      }}
+                                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-[2px] border border-emerald-400/30 bg-emerald-400/10 py-1 text-[10px] font-semibold text-emerald-300 hover:bg-emerald-400/20"
+                                    >
+                                      <ChefHat className="h-3 w-3" />
+                                      <span>{lang === 'de' ? 'Auf Chefkoch suchen' : 'Search Chefkoch'}</span>
+                                    </button>
+                                  </div>
+                                ) : title ? (
+                                  <div
+                                    className={`group flex items-center gap-2.5 border p-2 transition ${
+                                      isSwiss
+                                        ? 'rounded-[2px] border-zinc-800 bg-zinc-950/75 hover:border-amber-400/50'
+                                        : 'rounded-2xl border-slate-800 bg-slate-950/70 hover:border-cyan-500/45'
+                                    }`}
+                                  >
+                                    {rec?.imageUrl && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          openMealRecipeModal({
+                                            mode: 'calendar',
+                                            dateKey,
+                                            dayLabel: dayTitle,
+                                            slot: s.slot,
+                                            title,
+                                            existingRecipe: rec,
+                                            fallbackIngredients: entry.ingredients,
+                                            fallbackUrl: entry.recipeUrl,
+                                          })
+                                        }
+                                        className="h-10 w-10 shrink-0 overflow-hidden rounded-[2px] bg-zinc-900"
+                                      >
+                                        <img
+                                          src={rec.imageUrl}
+                                          alt={title}
+                                          className="h-full w-full object-cover"
+                                          loading="lazy"
+                                        />
+                                      </button>
+                                    )}
+
                                     <button
                                       type="button"
                                       onClick={() =>
@@ -1188,7 +1299,7 @@ export function MealsRecipesView({
                                           dateKey,
                                           dayLabel: dayTitle,
                                           slot: s.slot,
-                                          title: title || '',
+                                          title,
                                           existingRecipe: rec ?? entry.recipes?.[s.slot],
                                           fallbackIngredients: entry.ingredients,
                                           fallbackUrl: entry.recipeUrl,
@@ -1196,23 +1307,11 @@ export function MealsRecipesView({
                                       }
                                       className="min-w-0 flex-1 text-left"
                                     >
-                                      {!rec?.imageUrl && (
-                                        <div className="mb-0.5 flex items-center gap-1">
-                                          <span className={`h-1.5 w-1.5 rounded-full ${s.dot}`} />
-                                          <span className="text-[9px] font-bold tracking-wider text-slate-400 uppercase">
-                                            {s.label}
-                                          </span>
-                                        </div>
-                                      )}
-                                      <div
-                                        className={`line-clamp-2 text-xs font-semibold ${
-                                          title ? 'text-white' : 'text-slate-500'
-                                        }`}
-                                      >
-                                        {title || (lang === 'de' ? '+ Gericht wählen' : '+ Pick meal')}
+                                      <div className="truncate text-xs font-semibold text-zinc-100 group-hover:text-white">
+                                        {title}
                                       </div>
-                                      {(rec?.prepTime || rec?.servings || (rec?.ingredients.length ?? 0) > 0) && (
-                                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
+                                      {(rec?.prepTime || rec?.servings || (rec?.ingredients.length ?? 0) > 0 || rec?.instructions) && (
+                                        <div className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-[10px] text-zinc-500 tabular-nums">
                                           {rec?.prepTime && (
                                             <span className="inline-flex items-center gap-0.5">
                                               <Clock className="h-2.5 w-2.5 text-cyan-400" />
@@ -1234,456 +1333,248 @@ export function MealsRecipesView({
                                         </div>
                                       )}
                                     </button>
-                                    {canEditMeals && title && (
+
+                                    {canEditMeals && (
                                       <button
                                         type="button"
                                         onClick={() => void clearCalendarSlot(date, s.slot)}
-                                        className="rounded p-0.5 text-slate-600 opacity-0 transition group-hover:opacity-100 hover:text-rose-400"
+                                        title={lang === 'de' ? 'Entfernen' : 'Remove'}
+                                        className="shrink-0 p-1 text-zinc-600 opacity-0 transition group-hover:opacity-100 hover:text-rose-400"
                                       >
-                                        <X className="h-3 w-3" />
+                                        <X className="h-3.5 w-3.5" />
                                       </button>
                                     )}
                                   </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-
-            {/* ── SELECTED DAY VISUAL DETAIL PANEL (in Month View) ── */}
-            {calendarView === 'month' && (
-              <section className="np-card space-y-4 rounded-3xl p-5">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 pb-3.5">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-base font-bold text-white capitalize">{selectedDayTitle}</h3>
-                      {selectedDateKey === todayKey && (
-                        <span className="rounded-md bg-amber-400 px-2 py-0.5 text-[10px] font-bold text-slate-950">
-                          {lang === 'de' ? 'HEUTE' : 'TODAY'}
-                        </span>
-                      )}
-                      <span
-                        className={`rounded-md px-2 py-0.5 text-[10px] font-semibold ${
-                          selectedIsCustom
-                            ? 'bg-emerald-500/15 text-emerald-300'
-                            : 'bg-slate-800 text-slate-400'
-                        }`}
-                      >
-                        {selectedIsCustom
-                          ? lang === 'de'
-                            ? 'Individuell geplant'
-                            : 'Custom planned'
-                          : lang === 'de'
-                            ? 'Aus Wochenvorlage'
-                            : 'From weekly template'}
-                      </span>
-                      {selectedRequester && (
-                        <span className="rounded-md bg-slate-800 px-2 py-0.5 text-[10px] text-slate-200">
-                          {selectedRequester.avatar} {selectedRequester.displayName || selectedRequester.name}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {selectedEntry.ingredients.length > 0 && !selectedIsEditing && (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const count = await addIngredientsToShoppingList(selectedEntry.ingredients);
-                          setFeedback(
-                            lang === 'de'
-                              ? `${count} neue Zutat(en) auf die Einkaufsliste gesetzt.`
-                              : `Added ${count} new ingredient(s) to Shopping List.`
-                          );
-                        }}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20"
-                      >
-                        <ShoppingCart className="h-3.5 w-3.5" />
-                        <span>+ {lang === 'de' ? 'Alle Zutaten auf Einkaufsliste' : 'All to Shopping List'}</span>
-                      </button>
-                    )}
-
-                    {canEditMeals && !selectedIsEditing && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setCkTargetDate(selectedDateKey);
-                            setSubTab('recipes');
-                          }}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/35 bg-cyan-500/10 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/20"
-                        >
-                          <ChefHat className="h-3.5 w-3.5" />
-                          <span>{lang === 'de' ? 'Chefkoch / Rezeptbuch' : 'Chefkoch / Book'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingDateKey(selectedDateKey);
-                            setDateDraft({ ...selectedEntry, ingredients: [...selectedEntry.ingredients] });
-                          }}
-                          className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
-                        >
-                          <Edit3 className="h-3.5 w-3.5" />
-                          <span>{t('action.edit')}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void deleteCalendarDay(selectedDateObj)}
-                          title={lang === 'de' ? 'Tag leeren' : 'Clear day'}
-                          className="rounded-xl border border-slate-800 bg-slate-900 p-1.5 text-slate-400 hover:border-rose-500/40 hover:text-rose-400"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </>
-                    )}
-
-                    {canEditMeals && selectedIsEditing && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingDateKey(null);
-                            setDateDraft(null);
-                          }}
-                          className="rounded-xl border border-slate-700 px-3 py-1.5 text-xs text-slate-300"
-                        >
-                          {t('action.cancel')}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            if (!editingDateKey || !dateDraft) return;
-                            await saveMealForDate(editingDateKey, dateDraft);
-                            setEditingDateKey(null);
-                            setDateDraft(null);
-                          }}
-                          className="rounded-xl bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950"
-                        >
-                          {t('action.save')}
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </div>
-
-                {selectedIsEditing && dateDraft ? (
-                  <div className="space-y-2.5">
-                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                      <input
-                        type="text"
-                        value={dateDraft.breakfast}
-                        onChange={(e) => setDateDraft({ ...dateDraft, breakfast: e.target.value })}
-                        placeholder={lang === 'de' ? 'Morgens' : 'Morning'}
-                        className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
-                      />
-                      <input
-                        type="text"
-                        value={dateDraft.lunch}
-                        onChange={(e) => setDateDraft({ ...dateDraft, lunch: e.target.value })}
-                        placeholder={lang === 'de' ? 'Mittags' : 'Noon'}
-                        className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
-                      />
-                      <input
-                        type="text"
-                        value={dateDraft.dinner}
-                        onChange={(e) => setDateDraft({ ...dateDraft, dinner: e.target.value })}
-                        placeholder={lang === 'de' ? 'Abends' : 'Evening'}
-                        className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
-                      />
-                    </div>
-                    <input
-                      type="text"
-                      value={dateDraft.ingredients.join(', ')}
-                      onChange={(e) =>
-                        setDateDraft({
-                          ...dateDraft,
-                          ingredients: e.target.value
-                            .split(',')
-                            .map((s) => s.trim())
-                            .filter(Boolean),
-                        })
-                      }
-                      placeholder={`${t('meals.ingredients')} (kommagetrennt)`}
-                      className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-200"
-                    />
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-                    {mealSlots.map((s) => {
-                      const title = selectedEntry[s.slot];
-                      const rec = resolveSlotRecipe(selectedEntry, s.slot);
-                      const slotIngredients =
-                        rec && rec.ingredients.length > 0
-                          ? rec.ingredients
-                          : s.slot === 'dinner'
-                            ? selectedEntry.ingredients
-                            : [];
-                      const isPickerOpen =
-                        quickPickerSlot?.dateKey === selectedDateKey && quickPickerSlot?.slot === s.slot;
-
-                      return (
-                        <div
-                          key={s.slot}
-                          className="flex flex-col overflow-hidden rounded-2xl border border-slate-800 bg-slate-950/75 transition hover:border-slate-700"
-                        >
-                          {/* Recipe Hero Photo or Stylish Culinary Fallback */}
-                          <div className={`relative h-40 w-full overflow-hidden bg-gradient-to-br ${s.gradient}`}>
-                            {rec?.imageUrl ? (
-                              <img
-                                src={rec.imageUrl}
-                                alt={title || rec.title}
-                                className="h-full w-full object-cover"
-                                loading="lazy"
-                              />
-                            ) : (
-                              <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-slate-500">
-                                <UtensilsCrossed className="h-8 w-8 opacity-40" />
-                                <span className="text-[11px] font-medium opacity-70">
-                                  {title
-                                    ? lang === 'de'
-                                      ? 'Kein Rezeptbild hinterlegt'
-                                      : 'No recipe image yet'
-                                    : lang === 'de'
-                                      ? 'Noch nichts geplant'
-                                      : 'Nothing planned'}
-                                </span>
-                              </div>
-                            )}
-                            <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/25 to-transparent" />
-
-                            <div className="absolute top-2.5 right-2.5 left-2.5 flex items-center justify-between gap-2">
-                              <span className={`rounded-lg border px-2 py-0.5 text-[10px] font-bold uppercase backdrop-blur-md ${s.badge}`}>
-                                {s.label}
-                              </span>
-                              <div className="flex items-center gap-1">
-                                {rec?.prepTime && (
-                                  <span className="inline-flex items-center gap-1 rounded-lg bg-slate-950/80 px-2 py-0.5 text-[10px] font-semibold text-slate-200 backdrop-blur-sm">
-                                    <Clock className="h-3 w-3 text-cyan-400" />
-                                    {rec.prepTime}
-                                  </span>
-                                )}
-                                {rec?.servings && (
-                                  <span className="inline-flex items-center gap-1 rounded-lg bg-slate-950/80 px-2 py-0.5 text-[10px] font-semibold text-slate-200 backdrop-blur-sm">
-                                    <Users className="h-3 w-3 text-amber-400" />
-                                    {rec.servings}
-                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={!canEditMeals}
+                                    onClick={() => {
+                                      setQuickSlot({ dateKey, slot: s.slot });
+                                      setQuickTitle('');
+                                    }}
+                                    className={`flex w-full items-center gap-1.5 border border-dashed px-2.5 py-2 text-left text-[11px] transition disabled:cursor-default disabled:opacity-40 ${
+                                      isSwiss
+                                        ? 'rounded-[2px] border-zinc-800/90 text-zinc-600 hover:border-zinc-600 hover:bg-zinc-950 hover:text-zinc-300'
+                                        : 'rounded-xl border-slate-800/80 text-slate-600 hover:border-slate-600 hover:bg-slate-950/60 hover:text-slate-300'
+                                    }`}
+                                  >
+                                    <Plus className="h-3 w-3 shrink-0" />
+                                    <span>{lang === 'de' ? 'Planen' : 'Plan'}</span>
+                                  </button>
                                 )}
                               </div>
-                            </div>
+                            );
+                          })}
 
-                            <div className="absolute right-3 bottom-2.5 left-3">
-                              <div className="line-clamp-2 text-sm font-bold text-white drop-shadow">
-                                {title || (lang === 'de' ? '— Noch offen —' : '— Open —')}
-                              </div>
-                            </div>
-                          </div>
-
-                          {/* Recipe Details Body */}
-                          <div className="flex flex-1 flex-col justify-between gap-3 p-3.5">
-                            <div className="space-y-2.5">
-                              {/* Ingredients Chips */}
-                              {slotIngredients.length > 0 && (
-                                <div>
-                                  <div className="mb-1 text-[10px] font-bold tracking-wider text-slate-400 uppercase">
-                                    {t('meals.ingredients')} ({slotIngredients.length})
-                                  </div>
-                                  <div className="flex flex-wrap gap-1">
-                                    {slotIngredients.slice(0, 5).map((ing, idx) => (
-                                      <span
-                                        key={`${ing}-${idx}`}
-                                        className="rounded-md border border-slate-800 bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-300"
-                                      >
-                                        {ing}
-                                      </span>
-                                    ))}
-                                    {slotIngredients.length > 5 && (
-                                      <span className="rounded-md bg-slate-800/80 px-1.5 py-0.5 text-[10px] text-cyan-300">
-                                        +{slotIngredients.length - 5}
-                                      </span>
-                                    )}
-                                  </div>
-                                </div>
-                              )}
-
-                              {/* Instructions Preview */}
-                              {rec?.instructions ? (
-                                <p className="line-clamp-3 text-xs leading-relaxed text-slate-300">
-                                  {rec.instructions}
-                                </p>
-                              ) : (
-                                title && (
-                                  <p className="text-[11px] text-slate-500">
-                                    {lang === 'de'
-                                      ? 'Klicke auf „Rezept & Details“, um Bild, Zutaten oder Kochanleitung hinzuzufügen.'
-                                      : 'Click "Recipe & Details" to add a photo, ingredients or instructions.'}
-                                  </p>
-                                )
-                              )}
-
-                              {/* Inline Quick Recipe Book Picker */}
-                              {isPickerOpen && (
-                                <div className="space-y-1.5 rounded-xl border border-cyan-500/35 bg-slate-900/95 p-2.5">
-                                  <div className="flex items-center justify-between text-[10px] font-bold text-cyan-300 uppercase">
-                                    <span>{lang === 'de' ? 'Rezept aus Buch wählen' : 'Pick from Recipe Book'}</span>
-                                    <button
-                                      type="button"
-                                      onClick={() => setQuickPickerSlot(null)}
-                                      className="text-slate-400 hover:text-white"
-                                    >
-                                      <X className="h-3 w-3" />
-                                    </button>
-                                  </div>
-                                  {savedRecipes.length === 0 ? (
-                                    <div className="text-[11px] text-slate-400">
-                                      {lang === 'de'
-                                        ? 'Noch keine Rezepte im Rezeptbuch.'
-                                        : 'No saved recipes yet.'}
-                                    </div>
-                                  ) : (
-                                    <div className="max-h-40 space-y-1 overflow-y-auto pr-1">
-                                      {savedRecipes.map((bookRec, idx) => (
-                                        <button
-                                          key={bookRec.id ?? `${bookRec.title}-${idx}`}
-                                          type="button"
-                                          onClick={async () => {
-                                            await applyRecipeToCalendarDate(
-                                              bookRec,
-                                              selectedDateKey,
-                                              s.slot,
-                                              false,
-                                              false
-                                            );
-                                            setQuickPickerSlot(null);
-                                          }}
-                                          className="flex w-full items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/80 p-1.5 text-left transition hover:border-cyan-500/40"
-                                        >
-                                          {bookRec.imageUrl ? (
-                                            <img
-                                              src={bookRec.imageUrl}
-                                              alt={bookRec.title}
-                                              className="h-8 w-8 shrink-0 rounded-md object-cover"
-                                            />
-                                          ) : (
-                                            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-slate-800 text-slate-500">
-                                              <BookOpen className="h-3.5 w-3.5" />
-                                            </div>
-                                          )}
-                                          <div className="min-w-0 flex-1">
-                                            <div className="truncate text-[11px] font-semibold text-white">
-                                              {bookRec.title}
-                                            </div>
-                                            {bookRec.prepTime && (
-                                              <div className="text-[9px] text-slate-400">{bookRec.prepTime}</div>
-                                            )}
-                                          </div>
-                                        </button>
-                                      ))}
-                                    </div>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-
-                            {/* Action Row */}
-                            <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-slate-800/80 pt-2.5">
+                          {/* Desktop Day Actions Column */}
+                          <div className="hidden items-center justify-end gap-1 lg:col-span-1 lg:flex">
+                            {dayIngs.length > 0 && (
                               <button
                                 type="button"
-                                onClick={() =>
-                                  openMealRecipeModal({
-                                    mode: 'calendar',
-                                    dateKey: selectedDateKey,
-                                    dayLabel: selectedDayTitle,
-                                    slot: s.slot,
-                                    title: title || '',
-                                    existingRecipe: rec ?? selectedEntry.recipes?.[s.slot],
-                                    fallbackIngredients: selectedEntry.ingredients,
-                                    fallbackUrl: selectedEntry.recipeUrl,
-                                  })
-                                }
-                                className="inline-flex items-center gap-1 rounded-xl bg-cyan-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25"
+                                onClick={async () => {
+                                  const count = await addIngredientsToShoppingList(dayIngs);
+                                  setFeedback(
+                                    lang === 'de'
+                                      ? `${count} neue Zutat(en) auf die Einkaufsliste gesetzt.`
+                                      : `Added ${count} ingredient(s) to Shopping List.`
+                                  );
+                                }}
+                                title={lang === 'de' ? 'Tageszutaten auf Einkaufsliste' : 'Day ingredients to Shopping List'}
+                                className="rounded-[2px] border border-emerald-400/30 bg-emerald-400/10 p-1.5 text-emerald-400 hover:bg-emerald-400/20"
                               >
-                                <BookOpen className="h-3 w-3" />
-                                <span>
-                                  {title
-                                    ? lang === 'de'
-                                      ? 'Rezept & Details'
-                                      : 'Recipe & Details'
-                                    : lang === 'de'
-                                      ? 'Gericht eintragen'
-                                      : 'Add Meal'}
-                                </span>
+                                <ShoppingCart className="h-3.5 w-3.5" />
                               </button>
+                            )}
+                            {canEditMeals && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingDateKey(dateKey);
+                                  setDateDraft({ ...entry, ingredients: [...entry.ingredients] });
+                                }}
+                                title={t('action.edit')}
+                                className="rounded-[2px] border border-zinc-800 bg-zinc-950 p-1.5 text-zinc-400 hover:border-zinc-600 hover:text-white"
+                              >
+                                <Edit3 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                            {canEditMeals && hasAnyMeal(entry) && (
+                              <button
+                                type="button"
+                                onClick={() => void deleteCalendarDay(date)}
+                                title={lang === 'de' ? 'Tag leeren' : 'Clear day'}
+                                className="rounded-[2px] border border-zinc-800 bg-zinc-950 p-1.5 text-zinc-500 hover:border-rose-500/40 hover:text-rose-400"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            /* ── CLEAN MONTH OVERVIEW (only real planned meals, zero dummy ghosts) ── */
+            <div className="space-y-4 p-4 sm:p-5">
+              <div className="grid grid-cols-7 gap-1.5">
+                {weekdayHeaders.map((wd, i) => (
+                  <div
+                    key={wd}
+                    className={`py-1 text-center text-[10px] font-semibold tracking-wider uppercase ${
+                      i >= 5 ? 'text-amber-400/80' : 'text-zinc-500'
+                    }`}
+                  >
+                    {wd}
+                  </div>
+                ))}
+                {monthGridDays.map((date) => {
+                  const dateKey = toLocalDateKey(date);
+                  const isCurrentMonth = date.getMonth() === weekAnchor.getMonth();
+                  const isToday = dateKey === todayKey;
+                  const isSelected = dateKey === selectedDateKey;
+                  const entry = getMealForDate(date);
+                  const planned = hasAnyMeal(entry);
+                  return (
+                    <button
+                      key={dateKey}
+                      type="button"
+                      onClick={() => {
+                        setSelectedDateKey(dateKey);
+                        setCkTargetDate(dateKey);
+                      }}
+                      className={`flex min-h-[86px] flex-col justify-between border p-2 text-left transition ${
+                        isSwiss ? 'rounded-[2px]' : 'rounded-2xl'
+                      } ${
+                        isSelected
+                          ? isSwiss
+                            ? 'border-amber-400 bg-zinc-950'
+                            : 'border-cyan-400 bg-cyan-500/10'
+                          : isToday
+                            ? 'border-amber-400/50 bg-amber-400/[0.06]'
+                            : 'border-zinc-800/90 bg-zinc-950/60 hover:border-zinc-700'
+                      } ${!isCurrentMonth ? 'opacity-40' : ''}`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span
+                          className={`font-mono text-xs font-semibold tabular-nums ${
+                            isToday ? 'text-amber-400' : 'text-zinc-200'
+                          }`}
+                        >
+                          {date.getDate()}
+                        </span>
+                        {planned && <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />}
+                      </div>
+                      <div className="mt-1 space-y-0.5">
+                        {mealSlots.map((s) => {
+                          const title = entry[s.slot]?.trim();
+                          if (!title) return null;
+                          return (
+                            <div key={s.slot} className="flex items-center gap-1 text-[10px]">
+                              <span className={`h-1 w-1 shrink-0 rounded-full ${s.dot}`} />
+                              <span className="truncate text-zinc-200">{title}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
 
-                              <div className="flex items-center gap-1">
-                                {canEditMeals && savedRecipes.length > 0 && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setQuickPickerSlot(
-                                        isPickerOpen ? null : { dateKey: selectedDateKey, slot: s.slot }
-                                      )
-                                    }
-                                    title={lang === 'de' ? 'Aus Rezeptbuch wählen' : 'Choose from Recipe Book'}
-                                    className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-semibold text-slate-300 hover:border-cyan-500/40 hover:text-white"
-                                  >
-                                    {lang === 'de' ? 'Rezeptbuch' : 'Book'}
-                                  </button>
-                                )}
-                                {rec?.url && (
-                                  <a
-                                    href={rec.url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    title={lang === 'de' ? 'Originalrezept öffnen' : 'Open source recipe'}
-                                    className="rounded-lg border border-slate-800 bg-slate-900 p-1.5 text-slate-400 hover:text-cyan-300"
-                                  >
-                                    <ExternalLink className="h-3 w-3" />
-                                  </a>
-                                )}
-                                {canEditMeals && title && (
-                                  <button
-                                    type="button"
-                                    onClick={() => void clearCalendarSlot(selectedDateObj, s.slot)}
-                                    title={lang === 'de' ? 'Mahlzeit entfernen' : 'Clear meal'}
-                                    className="rounded-lg border border-slate-800 bg-slate-900 p-1.5 text-slate-400 hover:border-rose-500/40 hover:text-rose-400"
-                                  >
-                                    <X className="h-3 w-3" />
-                                  </button>
-                                )}
+              {/* Selected Day Detail Bar inside Month View */}
+              {(() => {
+                const selEntry = getMealForDate(selectedDateObj);
+                const selLabel = selectedDateObj.toLocaleDateString(locale, {
+                  weekday: 'long',
+                  day: '2-digit',
+                  month: 'long',
+                });
+                return (
+                  <div
+                    className={`border p-4 ${
+                      isSwiss ? 'rounded-[2px] border-zinc-800 bg-zinc-950' : 'rounded-2xl border-slate-800 bg-slate-950/70'
+                    }`}
+                  >
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-sm font-semibold text-white capitalize">{selLabel}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setWeekAnchor(atLocalNoon(selectedDateObj));
+                          setCalendarView('week');
+                        }}
+                        className="font-mono text-[11px] text-amber-400 hover:underline"
+                      >
+                        {lang === 'de' ? 'Diese Woche im Wochenplan öffnen →' : 'Open week in planner →'}
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                      {mealSlots.map((s) => {
+                        const title = selEntry[s.slot]?.trim();
+                        const rec = resolveSlotRecipe(selEntry, s.slot);
+                        return (
+                          <button
+                            key={s.slot}
+                            type="button"
+                            onClick={() =>
+                              openMealRecipeModal({
+                                mode: 'calendar',
+                                dateKey: selectedDateKey,
+                                dayLabel: selLabel,
+                                slot: s.slot,
+                                title: title || '',
+                                existingRecipe: rec ?? selEntry.recipes?.[s.slot],
+                                fallbackIngredients: selEntry.ingredients,
+                                fallbackUrl: selEntry.recipeUrl,
+                              })
+                            }
+                            className={`flex items-center gap-2.5 border p-2.5 text-left transition ${
+                              isSwiss
+                                ? 'rounded-[2px] border-zinc-800 bg-zinc-900 hover:border-amber-400/50'
+                                : 'rounded-xl border-slate-800 bg-slate-900/70 hover:border-cyan-500/40'
+                            }`}
+                          >
+                            <span className={`h-2 w-2 shrink-0 rounded-full ${s.dot}`} />
+                            <div className="min-w-0">
+                              <div className="text-[10px] tracking-wider text-zinc-500 uppercase">{s.label}</div>
+                              <div className={`truncate text-xs font-semibold ${title ? 'text-white' : 'text-zinc-500'}`}>
+                                {title || (lang === 'de' ? '+ Gericht eintragen' : '+ Add meal')}
                               </div>
                             </div>
-                          </div>
-                        </div>
-                      );
-                    })}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                )}
-              </section>
-            )}
-          </div>
-        );
-      })()}
+                );
+              })()}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* ── SUB-TAB 2: RECIPES (CHEFKOCH IMPORT + OWN RECIPE BOOK) ──────────── */}
       {subTab === 'recipes' && (
-        <div className="space-y-6">
+        <div className="space-y-5">
           {/* Chefkoch Search & URL Import */}
-          <section className="np-card space-y-4 rounded-3xl p-5">
+          <section className={`${cardShell} space-y-4 p-5`}>
             <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-400">
+              <div
+                className={`flex h-9 w-9 items-center justify-center ${
+                  isSwiss
+                    ? 'rounded-[2px] border border-zinc-800 bg-zinc-950 text-emerald-400'
+                    : 'rounded-2xl bg-emerald-500/15 text-emerald-400'
+                }`}
+              >
                 <ChefHat className="h-5 w-5" />
               </div>
               <div>
                 <h2 className="text-sm font-semibold text-white">{t('meals.chefkoch.title')}</h2>
-                <p className="text-[11px] text-slate-400">
+                <p className="text-[11px] text-zinc-400">
                   {lang === 'de'
                     ? 'Chefkoch.de durchsuchen oder URL importieren (inkl. Zutaten & Kochanleitung)'
                     : 'Search chefkoch.de or import URL (incl. ingredients & cooking instructions)'}
@@ -1694,21 +1585,21 @@ export function MealsRecipesView({
             <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-12">
               <div className="flex gap-2 lg:col-span-7">
                 <div className="relative flex-1">
-                  <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-500" />
+                  <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-zinc-500" />
                   <input
                     type="text"
                     value={ckQuery}
                     onChange={(e) => setCkQuery(e.target.value)}
                     onKeyDown={(e) => e.key === 'Enter' && void handleChefkochSearch()}
                     placeholder={t('meals.chefkoch.searchPlaceholder')}
-                    className="w-full rounded-xl border border-slate-800 bg-slate-950 py-2 pr-3 pl-9 text-xs text-white placeholder-slate-500"
+                    className="w-full rounded-[2px] border border-zinc-800 bg-zinc-950 py-2 pr-3 pl-9 text-xs text-white placeholder-zinc-500"
                   />
                 </div>
                 <button
                   type="button"
                   onClick={() => void handleChefkochSearch()}
                   disabled={ckLoading || !ckQuery.trim()}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-[2px] bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-50"
                 >
                   {ckLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
                   <span>{t('media.search')}</span>
@@ -1721,13 +1612,13 @@ export function MealsRecipesView({
                   onChange={(e) => setCkUrl(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && void handleImportChefkochUrl()}
                   placeholder={t('meals.chefkoch.urlPlaceholder')}
-                  className="flex-1 rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-200 placeholder-slate-500"
+                  className="flex-1 rounded-[2px] border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-200 placeholder-zinc-500"
                 />
                 <button
                   type="button"
                   onClick={() => void handleImportChefkochUrl()}
                   disabled={ckLoading || !ckUrl.trim()}
-                  className="rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+                  className="rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs font-medium text-zinc-200 hover:border-zinc-500 disabled:opacity-50"
                 >
                   {t('meals.chefkoch.importUrl')}
                 </button>
@@ -1735,7 +1626,7 @@ export function MealsRecipesView({
             </div>
 
             {ckError && (
-              <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+              <div className="rounded-[2px] border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
                 {ckError}
               </div>
             )}
@@ -1743,13 +1634,23 @@ export function MealsRecipesView({
             {ckResults.length > 0 && (
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
                 {ckResults.map((recipe) => (
-                  <div key={recipe.id} className="flex flex-col justify-between rounded-2xl border border-slate-800 bg-slate-950/70 p-3">
+                  <div
+                    key={recipe.id}
+                    className={`flex flex-col justify-between border p-3 ${
+                      isSwiss ? 'rounded-[2px] border-zinc-800 bg-zinc-950' : 'rounded-2xl border-slate-800 bg-slate-950/70'
+                    }`}
+                  >
                     <div>
                       {recipe.imageUrl && (
-                        <img src={recipe.imageUrl} alt={recipe.title} className="mb-2.5 h-28 w-full rounded-xl object-cover" loading="lazy" />
+                        <img
+                          src={recipe.imageUrl}
+                          alt={recipe.title}
+                          className="mb-2.5 h-28 w-full rounded-[2px] object-cover"
+                          loading="lazy"
+                        />
                       )}
                       <div className="line-clamp-2 text-xs font-semibold text-white">{recipe.title}</div>
-                      <div className="mt-1 flex items-center gap-2 text-[10px] text-slate-400">
+                      <div className="mt-1 flex items-center gap-2 font-mono text-[10px] text-zinc-400">
                         {recipe.prepTime && <span>{recipe.prepTime}</span>}
                         {recipe.rating && <span>★ {recipe.rating}</span>}
                       </div>
@@ -1758,9 +1659,13 @@ export function MealsRecipesView({
                       type="button"
                       disabled={ckImportingId === recipe.id}
                       onClick={() => void handlePickChefkochResult(recipe)}
-                      className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-500/15 px-3 py-1.5 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50"
+                      className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-[2px] bg-emerald-500/15 px-3 py-1.5 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50"
                     >
-                      {ckImportingId === recipe.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Plus className="h-3 w-3" />}
+                      {ckImportingId === recipe.id ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Plus className="h-3 w-3" />
+                      )}
                       <span>{t('meals.chefkoch.importBtn')}</span>
                     </button>
                   </div>
@@ -1770,7 +1675,7 @@ export function MealsRecipesView({
           </section>
 
           {/* Own Saved Recipe Book */}
-          <section className="np-card space-y-4 rounded-3xl p-5">
+          <section className={`${cardShell} space-y-4 p-5`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <BookOpen className="h-4 w-4 text-cyan-400" />
@@ -1784,13 +1689,13 @@ export function MealsRecipesView({
                   value={recipeSearch}
                   onChange={(e) => setRecipeSearch(e.target.value)}
                   placeholder={lang === 'de' ? 'Rezepte filtern…' : 'Filter recipes…'}
-                  className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-white"
+                  className="rounded-[2px] border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-xs text-white"
                 />
                 {canEditMeals && (
                   <button
                     type="button"
                     onClick={() => setShowNewRecipeForm((v) => !v)}
-                    className="inline-flex items-center gap-1 rounded-xl bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400"
+                    className="inline-flex items-center gap-1 rounded-[2px] bg-amber-400 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-amber-300"
                   >
                     <Plus className="h-3.5 w-3.5" /> {lang === 'de' ? 'Eigenes Rezept' : 'New Recipe'}
                   </button>
@@ -1799,47 +1704,43 @@ export function MealsRecipesView({
             </div>
 
             {showNewRecipeForm && (
-              <div className="space-y-3 rounded-2xl border border-cyan-500/35 bg-slate-950/80 p-4">
+              <div className="space-y-3 rounded-[2px] border border-amber-400/40 bg-zinc-950 p-4">
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                   <input
                     type="text"
                     value={newRecipe.title}
                     onChange={(e) => setNewRecipe({ ...newRecipe, title: e.target.value })}
                     placeholder={lang === 'de' ? 'Rezeptname…' : 'Recipe title…'}
-                    className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                    className="rounded-[2px] border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-white"
                   />
                   <input
                     type="text"
                     value={newRecipe.prepTime ?? ''}
                     onChange={(e) => setNewRecipe({ ...newRecipe, prepTime: e.target.value })}
                     placeholder={lang === 'de' ? 'Zeit (z. B. 30 min)' : 'Prep time'}
-                    className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                    className="rounded-[2px] border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-white"
                   />
                   <input
                     type="text"
                     value={newRecipe.servings ?? ''}
                     onChange={(e) => setNewRecipe({ ...newRecipe, servings: e.target.value })}
                     placeholder={lang === 'de' ? 'Portionen (z. B. 4)' : 'Servings'}
-                    className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                    className="rounded-[2px] border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-white"
                   />
                 </div>
                 <div className="flex items-center gap-2">
                   <div className="relative flex-1">
-                    <ImageIcon className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                    <ImageIcon className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
                     <input
                       type="url"
                       value={newRecipe.imageUrl ?? ''}
                       onChange={(e) => setNewRecipe({ ...newRecipe, imageUrl: e.target.value.trim() || undefined })}
                       placeholder={lang === 'de' ? 'Bild-URL (optional, z. B. https://…)' : 'Image URL (optional)'}
-                      className="w-full rounded-xl border border-slate-700 bg-slate-900 py-2 pr-3 pl-8 text-xs text-white"
+                      className="w-full rounded-[2px] border border-zinc-800 bg-zinc-900 py-2 pr-3 pl-8 text-xs text-white"
                     />
                   </div>
                   {newRecipe.imageUrl && (
-                    <img
-                      src={newRecipe.imageUrl}
-                      alt=""
-                      className="h-9 w-12 shrink-0 rounded-lg border border-slate-700 object-cover"
-                    />
+                    <img src={newRecipe.imageUrl} alt="" className="h-9 w-12 shrink-0 rounded-[2px] object-cover" />
                   )}
                 </div>
                 <textarea
@@ -1847,27 +1748,27 @@ export function MealsRecipesView({
                   value={newRecipeIngText}
                   onChange={(e) => setNewRecipeIngText(e.target.value)}
                   placeholder={lang === 'de' ? 'Zutaten (eine pro Zeile oder kommagetrennt)…' : 'Ingredients (one per line)…'}
-                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                  className="w-full rounded-[2px] border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-white"
                 />
                 <textarea
                   rows={4}
                   value={newRecipe.instructions}
                   onChange={(e) => setNewRecipe({ ...newRecipe, instructions: e.target.value })}
                   placeholder={lang === 'de' ? 'Kochanleitung / Zubereitung…' : 'Cooking instructions…'}
-                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                  className="w-full rounded-[2px] border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-white"
                 />
                 <div className="flex justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => setShowNewRecipeForm(false)}
-                    className="rounded-xl border border-slate-700 px-3 py-1.5 text-xs text-slate-300"
+                    className="rounded-[2px] border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300"
                   >
                     {t('action.cancel')}
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleCreateOwnRecipe()}
-                    className="rounded-xl bg-cyan-500 px-4 py-1.5 text-xs font-semibold text-slate-950"
+                    className="rounded-[2px] bg-amber-400 px-4 py-1.5 text-xs font-semibold text-zinc-950"
                   >
                     {t('action.save')}
                   </button>
@@ -1876,7 +1777,7 @@ export function MealsRecipesView({
             )}
 
             {filteredSavedRecipes.length === 0 ? (
-              <p className="rounded-2xl border border-dashed border-slate-800 p-8 text-center text-xs text-slate-500">
+              <p className="rounded-[2px] border border-dashed border-zinc-800 p-8 text-center text-xs text-zinc-500">
                 {lang === 'de' ? 'Noch keine Rezepte im Rezeptbuch.' : 'No recipes in your recipe book yet.'}
               </p>
             ) : (
@@ -1884,11 +1785,18 @@ export function MealsRecipesView({
                 {filteredSavedRecipes.map((rec, i) => (
                   <div
                     key={rec.id ?? `${rec.title}-${i}`}
-                    className="flex flex-col justify-between rounded-2xl border border-slate-800 bg-slate-950/70 p-4"
+                    className={`flex flex-col justify-between border p-4 ${
+                      isSwiss ? 'rounded-[2px] border-zinc-800 bg-zinc-950' : 'rounded-2xl border-slate-800 bg-slate-950/70'
+                    }`}
                   >
                     <div>
                       {rec.imageUrl && (
-                        <img src={rec.imageUrl} alt={rec.title} className="mb-3 h-32 w-full rounded-xl object-cover" loading="lazy" />
+                        <img
+                          src={rec.imageUrl}
+                          alt={rec.title}
+                          className="mb-3 h-32 w-full rounded-[2px] object-cover"
+                          loading="lazy"
+                        />
                       )}
                       <button
                         type="button"
@@ -1902,18 +1810,20 @@ export function MealsRecipesView({
                             fallbackUrl: rec.url,
                           })
                         }
-                        className="text-left text-sm font-bold text-white hover:text-cyan-300"
+                        className="text-left text-sm font-bold text-white hover:text-amber-400"
                       >
                         {rec.title}
                       </button>
-                      <div className="mt-1 flex flex-wrap gap-2 text-[10px] text-slate-400">
-                        {rec.prepTime && <span>⏱ {rec.prepTime}</span>}
-                        {rec.servings && <span>👥 {rec.servings}</span>}
-                        <span>🥕 {rec.ingredients.length} {t('meals.ingredients')}</span>
+                      <div className="mt-1 flex flex-wrap gap-2 font-mono text-[10px] text-zinc-400">
+                        {rec.prepTime && <span>{rec.prepTime}</span>}
+                        {rec.servings && <span>{rec.servings}P</span>}
+                        <span>
+                          {rec.ingredients.length} {t('meals.ingredients')}
+                        </span>
                       </div>
                     </div>
 
-                    <div className="mt-3 flex items-center justify-between gap-1.5 border-t border-slate-800/80 pt-3">
+                    <div className="mt-3 flex items-center justify-between gap-1.5 border-t border-zinc-800 pt-3">
                       <button
                         type="button"
                         onClick={() =>
@@ -1926,14 +1836,14 @@ export function MealsRecipesView({
                             fallbackUrl: rec.url,
                           })
                         }
-                        className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-cyan-300 hover:bg-slate-700"
+                        className="inline-flex items-center gap-1 rounded-[2px] border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-cyan-300 hover:border-zinc-600"
                       >
                         <BookOpen className="h-3 w-3" /> {lang === 'de' ? 'Anleitung' : 'Recipe'}
                       </button>
                       <button
                         type="button"
                         onClick={() => setPendingAssignRecipe(rec)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/25"
+                        className="inline-flex items-center gap-1 rounded-[2px] border border-emerald-400/40 bg-emerald-400/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-400/20"
                       >
                         <Calendar className="h-3 w-3" /> {lang === 'de' ? 'Einplanen' : 'Schedule'}
                       </button>
@@ -1941,7 +1851,7 @@ export function MealsRecipesView({
                         <button
                           type="button"
                           onClick={() => void deleteSavedRecipe(rec.id!)}
-                          className="rounded-lg p-1 text-slate-500 hover:text-rose-400"
+                          className="p-1 text-zinc-500 hover:text-rose-400"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -1955,183 +1865,6 @@ export function MealsRecipesView({
         </div>
       )}
 
-      {/* ── SUB-TAB 3: WEEKLY TEMPLATE ──────────────────────────────────────── */}
-      {subTab === 'template' && (
-        <section className="np-card space-y-4 rounded-3xl p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-base font-semibold text-white">{t('meals.weeklyPlan')}</h2>
-            {canEditMeals && (
-              <button
-                type="button"
-                onClick={() => setShowAddDay((v) => !v)}
-                className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
-              >
-                <Plus className="h-3.5 w-3.5" /> {t('meals.addDay')}
-              </button>
-            )}
-          </div>
-
-          {showAddDay && (
-            <div className="flex gap-2 rounded-2xl border border-slate-800 bg-slate-950/70 p-3">
-              <input
-                type="text"
-                value={newDayName}
-                onChange={(e) => setNewDayName(e.target.value)}
-                onKeyDown={async (e) => {
-                  if (e.key === 'Enter' && newDayName.trim()) {
-                    await onSaveHub({
-                      mealPlan: [
-                        ...hub.mealPlan,
-                        { id: `meal-${Date.now()}`, day: newDayName.trim(), breakfast: '', lunch: '', dinner: '', ingredients: [] },
-                      ],
-                    });
-                    setNewDayName('');
-                    setShowAddDay(false);
-                  }
-                }}
-                placeholder="z. B. Montag"
-                className="flex-1 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
-              />
-              <button
-                type="button"
-                onClick={async () => {
-                  if (!newDayName.trim()) return;
-                  await onSaveHub({
-                    mealPlan: [
-                      ...hub.mealPlan,
-                      { id: `meal-${Date.now()}`, day: newDayName.trim(), breakfast: '', lunch: '', dinner: '', ingredients: [] },
-                    ],
-                  });
-                  setNewDayName('');
-                  setShowAddDay(false);
-                }}
-                className="rounded-xl bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950"
-              >
-                {t('action.add')}
-              </button>
-            </div>
-          )}
-
-          <div className="space-y-3">
-            {hub.mealPlan.map((plan, idx) => {
-              const isEditing = editingIndex === idx && draft;
-              return (
-                <div key={`${plan.id ?? plan.day}-${idx}`} className="rounded-2xl border border-slate-800/90 bg-slate-950/60 p-4">
-                  <div className="mb-2.5 flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold tracking-wider text-cyan-300 uppercase">{plan.day}</span>
-                    {canEditMeals && (
-                      <div className="flex items-center gap-1.5">
-                        {isEditing ? (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingIndex(null);
-                                setDraft(null);
-                              }}
-                              className="rounded-lg border border-slate-700 px-2.5 py-1 text-[11px] text-slate-300"
-                            >
-                              {t('action.cancel')}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                if (!draft) return;
-                                await onSaveHub({
-                                  mealPlan: hub.mealPlan.map((m, i) => (i === idx ? draft : m)),
-                                });
-                                setEditingIndex(null);
-                                setDraft(null);
-                              }}
-                              className="rounded-lg bg-cyan-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950"
-                            >
-                              {t('action.save')}
-                            </button>
-                          </>
-                        ) : (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingIndex(idx);
-                                setDraft({ ...plan, ingredients: [...plan.ingredients] });
-                              }}
-                              className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-300"
-                            >
-                              {t('action.edit')}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void onSaveHub({ mealPlan: hub.mealPlan.filter((_, i) => i !== idx) })
-                              }
-                              className="rounded-lg border border-slate-800 bg-slate-900 p-1 text-slate-400 hover:text-rose-400"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  {isEditing ? (
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                      <input
-                        type="text"
-                        value={draft.breakfast}
-                        onChange={(e) => setDraft({ ...draft, breakfast: e.target.value })}
-                        placeholder={t('meals.breakfast')}
-                        className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
-                      />
-                      <input
-                        type="text"
-                        value={draft.lunch}
-                        onChange={(e) => setDraft({ ...draft, lunch: e.target.value })}
-                        placeholder={t('meals.lunch')}
-                        className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
-                      />
-                      <input
-                        type="text"
-                        value={draft.dinner}
-                        onChange={(e) => setDraft({ ...draft, dinner: e.target.value })}
-                        placeholder={t('meals.dinner')}
-                        className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
-                      />
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-3">
-                      {(['breakfast', 'lunch', 'dinner'] as const).map((slot) => (
-                        <button
-                          key={slot}
-                          type="button"
-                          onClick={() =>
-                            openMealRecipeModal({
-                              mode: 'template',
-                              dayIndex: idx,
-                              dayLabel: plan.day,
-                              slot,
-                              title: plan[slot] || '',
-                              existingRecipe: plan.recipes?.[slot],
-                              fallbackIngredients: plan.ingredients,
-                              fallbackUrl: plan.recipeUrl,
-                            })
-                          }
-                          className="rounded-xl border border-transparent bg-slate-900/60 px-2.5 py-2 text-left hover:border-emerald-500/40"
-                        >
-                          <span className="text-[10px] text-slate-500 uppercase">{t(`meals.${slot}`)}</span>
-                          <div className="truncate font-medium text-slate-200">{plan[slot] || '—'}</div>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
       {/* Recipe & Cooking Instructions Modal */}
       {activeRecipeModal && (
         <div
@@ -2139,31 +1872,23 @@ export function MealsRecipesView({
           onClick={() => setActiveRecipeModal(null)}
         >
           <div
-            className="max-h-[88vh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-slate-700 bg-slate-900 p-6 shadow-2xl"
+            className={`max-h-[88vh] w-full max-w-2xl overflow-y-auto border p-6 ${
+              isSwiss
+                ? 'rounded-[2px] border-zinc-700 bg-zinc-900'
+                : 'rounded-3xl border-slate-700 bg-slate-900 shadow-2xl'
+            }`}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-400">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[2px] border border-zinc-800 bg-zinc-950 text-emerald-400">
                   <BookOpen className="h-5 w-5" />
                 </div>
                 <div>
-                  <div className="text-[11px] font-semibold tracking-wider text-cyan-300 uppercase">
+                  <div className="text-[11px] font-semibold tracking-wider text-amber-400 uppercase">
                     {activeRecipeModal.dayLabel}
                     {activeRecipeModal.slot
-                      ? ` · ${
-                          activeRecipeModal.slot === 'breakfast'
-                            ? lang === 'de'
-                              ? 'Morgens'
-                              : 'Morning'
-                            : activeRecipeModal.slot === 'lunch'
-                              ? lang === 'de'
-                                ? 'Mittags'
-                                : 'Noon'
-                              : lang === 'de'
-                                ? 'Abends'
-                                : 'Evening'
-                        }`
+                      ? ` · ${mealSlots.find((s) => s.slot === activeRecipeModal.slot)?.label ?? ''}`
                       : ''}
                   </div>
                   <h3 className="text-lg font-bold text-white">
@@ -2182,13 +1907,17 @@ export function MealsRecipesView({
                         ingredients: [...activeRecipeModal.recipe.ingredients],
                       });
                     }}
-                    className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-700"
+                    className="inline-flex items-center gap-1 rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-200 hover:border-zinc-500"
                   >
                     <Edit3 className="h-3.5 w-3.5" />
                     <span>{editingRecipeInModal ? t('action.cancel') : t('action.edit')}</span>
                   </button>
                 )}
-                <button type="button" onClick={() => setActiveRecipeModal(null)} className="rounded-lg p-1.5 text-slate-400 hover:text-white">
+                <button
+                  type="button"
+                  onClick={() => setActiveRecipeModal(null)}
+                  className="p-1.5 text-zinc-400 hover:text-white"
+                >
                   <X className="h-4 w-4" />
                 </button>
               </div>
@@ -2201,7 +1930,7 @@ export function MealsRecipesView({
                   value={recipeDraft.title}
                   onChange={(e) => setRecipeDraft({ ...recipeDraft, title: e.target.value })}
                   placeholder={lang === 'de' ? 'Rezeptname' : 'Recipe Title'}
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                  className="w-full rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
                 />
                 <div className="grid grid-cols-2 gap-2">
                   <input
@@ -2209,29 +1938,26 @@ export function MealsRecipesView({
                     value={recipeDraft.prepTime ?? ''}
                     onChange={(e) => setRecipeDraft({ ...recipeDraft, prepTime: e.target.value })}
                     placeholder={lang === 'de' ? 'Zubereitungszeit' : 'Prep time'}
-                    className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200"
+                    className="rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-zinc-200"
                   />
                   <input
                     type="text"
                     value={recipeDraft.servings ?? ''}
                     onChange={(e) => setRecipeDraft({ ...recipeDraft, servings: e.target.value })}
                     placeholder={lang === 'de' ? 'Portionen' : 'Servings'}
-                    className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200"
+                    className="rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-zinc-200"
                   />
                 </div>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <div className="relative">
-                    <ImageIcon className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
-                    <input
-                      type="url"
-                      value={recipeDraft.imageUrl ?? ''}
-                      onChange={(e) =>
-                        setRecipeDraft({ ...recipeDraft, imageUrl: e.target.value.trim() || undefined })
-                      }
-                      placeholder={lang === 'de' ? 'Rezeptbild-URL (optional)' : 'Recipe image URL (optional)'}
-                      className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2 pr-3 pl-8 text-xs text-slate-200"
-                    />
-                  </div>
+                  <input
+                    type="url"
+                    value={recipeDraft.imageUrl ?? ''}
+                    onChange={(e) =>
+                      setRecipeDraft({ ...recipeDraft, imageUrl: e.target.value.trim() || undefined })
+                    }
+                    placeholder={lang === 'de' ? 'Rezeptbild-URL (optional)' : 'Recipe image URL (optional)'}
+                    className="rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-zinc-200"
+                  />
                   <input
                     type="url"
                     value={recipeDraft.url ?? ''}
@@ -2239,16 +1965,9 @@ export function MealsRecipesView({
                       setRecipeDraft({ ...recipeDraft, url: e.target.value.trim() || undefined })
                     }
                     placeholder={lang === 'de' ? 'Rezept-Link / Chefkoch-URL (optional)' : 'Source URL (optional)'}
-                    className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200"
+                    className="rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-zinc-200"
                   />
                 </div>
-                {recipeDraft.imageUrl && (
-                  <img
-                    src={recipeDraft.imageUrl}
-                    alt={recipeDraft.title}
-                    className="h-32 w-full rounded-xl border border-slate-800 object-cover"
-                  />
-                )}
                 <textarea
                   rows={4}
                   value={recipeDraft.ingredients.join('\n')}
@@ -2262,27 +1981,27 @@ export function MealsRecipesView({
                     })
                   }
                   placeholder={lang === 'de' ? 'Zutaten (eine pro Zeile)…' : 'Ingredients…'}
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+                  className="w-full rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-zinc-100"
                 />
                 <textarea
-                  rows={7}
+                  rows={6}
                   value={recipeDraft.instructions}
                   onChange={(e) => setRecipeDraft({ ...recipeDraft, instructions: e.target.value })}
                   placeholder={lang === 'de' ? 'Kochanleitung / Zubereitung…' : 'Cooking instructions…'}
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs leading-relaxed text-slate-100"
+                  className="w-full rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs leading-relaxed text-zinc-100"
                 />
                 <div className="flex justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => setEditingRecipeInModal(false)}
-                    className="rounded-xl border border-slate-700 px-3.5 py-2 text-xs text-slate-300"
+                    className="rounded-[2px] border border-zinc-700 px-3.5 py-2 text-xs text-zinc-300"
                   >
                     {t('action.cancel')}
                   </button>
                   <button
                     type="button"
                     onClick={() => void saveActiveRecipeModal(recipeDraft)}
-                    className="rounded-xl bg-cyan-500 px-4 py-2 text-xs font-semibold text-slate-950"
+                    className="rounded-[2px] bg-amber-400 px-4 py-2 text-xs font-semibold text-zinc-950"
                   >
                     {t('action.save')}
                   </button>
@@ -2291,17 +2010,21 @@ export function MealsRecipesView({
             ) : (
               <div className="mt-4 space-y-5">
                 {activeRecipeModal.recipe.imageUrl && (
-                  <img src={activeRecipeModal.recipe.imageUrl} alt={activeRecipeModal.recipe.title} className="h-48 w-full rounded-2xl object-cover" />
+                  <img
+                    src={activeRecipeModal.recipe.imageUrl}
+                    alt={activeRecipeModal.recipe.title}
+                    className="h-48 w-full rounded-[2px] object-cover"
+                  />
                 )}
 
-                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-300">
                   {activeRecipeModal.recipe.prepTime && (
-                    <span className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1">
+                    <span className="inline-flex items-center gap-1 rounded-[2px] border border-zinc-800 bg-zinc-950 px-2.5 py-1">
                       <Clock className="h-3.5 w-3.5 text-cyan-400" /> {activeRecipeModal.recipe.prepTime}
                     </span>
                   )}
                   {activeRecipeModal.recipe.servings && (
-                    <span className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1">
+                    <span className="inline-flex items-center gap-1 rounded-[2px] border border-zinc-800 bg-zinc-950 px-2.5 py-1">
                       <Users className="h-3.5 w-3.5 text-amber-400" /> {activeRecipeModal.recipe.servings}{' '}
                       {lang === 'de' ? 'Portionen' : 'servings'}
                     </span>
@@ -2311,7 +2034,7 @@ export function MealsRecipesView({
                       href={activeRecipeModal.recipe.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:border-cyan-500/40 hover:text-cyan-200"
+                      className="inline-flex items-center gap-1 rounded-[2px] border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:border-cyan-400/50 hover:text-cyan-300"
                     >
                       <ExternalLink className="h-3 w-3 text-cyan-400" />
                       <span>{lang === 'de' ? 'Originalrezept' : 'Source Recipe'}</span>
@@ -2327,7 +2050,7 @@ export function MealsRecipesView({
                           text: lang === 'de' ? 'Im Rezeptbuch gespeichert.' : 'Saved to Recipe Book.',
                         });
                       }}
-                      className="rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-medium text-cyan-300"
+                      className="rounded-[2px] border border-cyan-400/40 bg-cyan-400/10 px-2.5 py-1 text-[11px] font-medium text-cyan-300"
                     >
                       + {lang === 'de' ? 'Im Rezeptbuch sichern' : 'Save to Recipe Book'}
                     </button>
@@ -2335,9 +2058,9 @@ export function MealsRecipesView({
                 </div>
 
                 {/* Ingredients + Direct Shopping List & Bring! Actions */}
-                <div className="space-y-2.5 rounded-2xl border border-slate-800 bg-slate-950/70 p-4">
+                <div className="space-y-2.5 rounded-[2px] border border-zinc-800 bg-zinc-950 p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h4 className="text-xs font-bold tracking-wider text-emerald-300 uppercase">
+                    <h4 className="text-xs font-bold tracking-wider text-emerald-400 uppercase">
                       {t('meals.ingredients')} ({activeRecipeModal.recipe.ingredients.length})
                     </h4>
                     {activeRecipeModal.recipe.ingredients.length > 0 && (
@@ -2355,7 +2078,7 @@ export function MealsRecipesView({
                             });
                           }}
                           disabled={recipeSelectedIngs.size === 0}
-                          className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-semibold text-cyan-200 disabled:opacity-40"
+                          className="inline-flex items-center gap-1 rounded-[2px] border border-cyan-400/40 bg-cyan-400/10 px-2.5 py-1 text-[11px] font-semibold text-cyan-300 disabled:opacity-40"
                         >
                           <ShoppingCart className="h-3 w-3" /> {lang === 'de' ? 'In Einkaufsliste' : 'To Shopping List'}
                         </button>
@@ -2363,9 +2086,13 @@ export function MealsRecipesView({
                           type="button"
                           onClick={() => void handleSendRecipeIngredientsToBring()}
                           disabled={recipeSelectedIngs.size === 0 || recipeBringSending}
-                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 disabled:opacity-40"
+                          className="inline-flex items-center gap-1 rounded-[2px] bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-zinc-950 disabled:opacity-40"
                         >
-                          {recipeBringSending ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />}
+                          {recipeBringSending ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Send className="h-3 w-3" />
+                          )}
                           <span>{lang === 'de' ? 'An Bring!' : 'To Bring!'}</span>
                         </button>
                       </div>
@@ -2374,7 +2101,7 @@ export function MealsRecipesView({
 
                   {recipeActionMsg && (
                     <div
-                      className={`rounded-lg px-2.5 py-1.5 text-[11px] ${
+                      className={`rounded-[2px] px-2.5 py-1.5 text-[11px] ${
                         recipeActionMsg.ok ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'
                       }`}
                     >
@@ -2383,11 +2110,14 @@ export function MealsRecipesView({
                   )}
 
                   {activeRecipeModal.recipe.ingredients.length === 0 ? (
-                    <p className="text-xs text-slate-500">—</p>
+                    <p className="text-xs text-zinc-500">—</p>
                   ) : (
                     <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                       {activeRecipeModal.recipe.ingredients.map((ing) => (
-                        <label key={ing} className="flex cursor-pointer items-center gap-2 rounded-xl bg-slate-900/70 px-2.5 py-1.5 text-xs text-slate-200">
+                        <label
+                          key={ing}
+                          className="flex cursor-pointer items-center gap-2 rounded-[2px] bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-200"
+                        >
                           <input
                             type="checkbox"
                             checked={recipeSelectedIngs.has(ing)}
@@ -2409,16 +2139,16 @@ export function MealsRecipesView({
                 </div>
 
                 {/* Cooking Instructions */}
-                <div className="space-y-2 rounded-2xl border border-slate-800 bg-slate-950/70 p-4">
-                  <h4 className="text-xs font-bold tracking-wider text-amber-300 uppercase">
+                <div className="space-y-2 rounded-[2px] border border-zinc-800 bg-zinc-950 p-4">
+                  <h4 className="text-xs font-bold tracking-wider text-amber-400 uppercase">
                     {lang === 'de' ? 'Kochanleitung / Zubereitung' : 'Cooking Instructions'}
                   </h4>
                   {activeRecipeModal.recipe.instructions ? (
-                    <div className="whitespace-pre-line text-sm leading-relaxed text-slate-200">
+                    <div className="whitespace-pre-line text-sm leading-relaxed text-zinc-200">
                       {activeRecipeModal.recipe.instructions}
                     </div>
                   ) : (
-                    <p className="text-xs text-slate-400">
+                    <p className="text-xs text-zinc-400">
                       {lang === 'de'
                         ? 'Noch keine Kochanleitung gespeichert. Klicke oben auf „Bearbeiten“.'
                         : 'No cooking instructions stored yet. Click Edit above.'}
@@ -2438,36 +2168,44 @@ export function MealsRecipesView({
           onClick={() => setPendingAssignRecipe(null)}
         >
           <div
-            className="w-full max-w-md rounded-3xl border border-slate-700 bg-slate-900 p-6 shadow-2xl"
+            className={`w-full max-w-md border p-6 ${
+              isSwiss
+                ? 'rounded-[2px] border-zinc-700 bg-zinc-900'
+                : 'rounded-3xl border-slate-700 bg-slate-900 shadow-2xl'
+            }`}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-400">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[2px] border border-zinc-800 bg-zinc-950 text-emerald-400">
                   <ChefHat className="h-5 w-5" />
                 </div>
                 <div>
                   <h3 className="text-sm font-bold text-white">
-                    {lang === 'de' ? 'In Essenskalender einplanen' : 'Schedule in Meal Calendar'}
+                    {lang === 'de' ? 'In Wochenplan eintragen' : 'Add to Meal Planner'}
                   </h3>
-                  <p className="line-clamp-1 text-xs text-emerald-300">{pendingAssignRecipe.title}</p>
+                  <p className="line-clamp-1 text-xs text-emerald-400">{pendingAssignRecipe.title}</p>
                 </div>
               </div>
-              <button type="button" onClick={() => setPendingAssignRecipe(null)} className="rounded-lg p-1 text-slate-400 hover:text-white">
+              <button
+                type="button"
+                onClick={() => setPendingAssignRecipe(null)}
+                className="p-1 text-zinc-400 hover:text-white"
+              >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
             <div className="mt-4 space-y-4">
               <div>
-                <label className="mb-1.5 block text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+                <label className="mb-1.5 block text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
                   {lang === 'de' ? 'Datum & Wochentag' : 'Date & Weekday'}
                 </label>
                 <input
                   type="date"
                   value={ckTargetDate}
                   onChange={(e) => setCkTargetDate(e.target.value)}
-                  className="mb-2 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                  className="mb-2 w-full rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
                 />
                 <div className="grid grid-cols-4 gap-1.5">
                   {weekDays.map((d) => {
@@ -2477,10 +2215,10 @@ export function MealsRecipesView({
                         key={key}
                         type="button"
                         onClick={() => setCkTargetDate(key)}
-                        className={`rounded-xl border px-2 py-1.5 text-[11px] font-medium ${
+                        className={`rounded-[2px] border px-2 py-1.5 text-[11px] font-medium ${
                           ckTargetDate === key
-                            ? 'border-cyan-500/60 bg-cyan-500/15 text-cyan-200'
-                            : 'border-slate-800 bg-slate-950 text-slate-300'
+                            ? 'border-amber-400 bg-amber-400/15 text-amber-300'
+                            : 'border-zinc-800 bg-zinc-950 text-zinc-300'
                         }`}
                       >
                         {d.toLocaleDateString(locale, { weekday: 'short', day: '2-digit' })}
@@ -2491,25 +2229,19 @@ export function MealsRecipesView({
               </div>
 
               <div>
-                <label className="mb-1.5 block text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+                <label className="mb-1.5 block text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
                   {lang === 'de' ? 'Tageszeit' : 'Meal Time'}
                 </label>
                 <div className="grid grid-cols-3 gap-2">
-                  {(
-                    [
-                      { id: 'breakfast', label: lang === 'de' ? 'Morgens' : 'Morning' },
-                      { id: 'lunch', label: lang === 'de' ? 'Mittags' : 'Noon' },
-                      { id: 'dinner', label: lang === 'de' ? 'Abends' : 'Evening' },
-                    ] as const
-                  ).map((slot) => (
+                  {mealSlots.map((slot) => (
                     <button
-                      key={slot.id}
+                      key={slot.slot}
                       type="button"
-                      onClick={() => setCkTargetSlot(slot.id)}
-                      className={`rounded-xl border py-2 text-xs font-semibold ${
-                        ckTargetSlot === slot.id
-                          ? 'border-emerald-500/60 bg-emerald-500/20 text-emerald-200'
-                          : 'border-slate-800 bg-slate-950 text-slate-300'
+                      onClick={() => setCkTargetSlot(slot.slot)}
+                      className={`rounded-[2px] border py-2 text-xs font-semibold ${
+                        ckTargetSlot === slot.slot
+                          ? 'border-emerald-400/60 bg-emerald-400/15 text-emerald-300'
+                          : 'border-zinc-800 bg-zinc-950 text-zinc-300'
                       }`}
                     >
                       {slot.label}
@@ -2519,12 +2251,17 @@ export function MealsRecipesView({
               </div>
 
               <div className="space-y-1.5">
-                <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-300">
-                  <input type="checkbox" checked={ckSaveToBook} onChange={(e) => setCkSaveToBook(e.target.checked)} className="accent-cyan-500" />
+                <label className="flex cursor-pointer items-center gap-2 rounded-[2px] border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-300">
+                  <input
+                    type="checkbox"
+                    checked={ckSaveToBook}
+                    onChange={(e) => setCkSaveToBook(e.target.checked)}
+                    className="accent-amber-400"
+                  />
                   <span>{lang === 'de' ? 'Auch im Rezeptbuch speichern' : 'Also save to Recipe Book'}</span>
                 </label>
                 {pendingAssignRecipe.ingredients.length > 0 && (
-                  <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-300">
+                  <label className="flex cursor-pointer items-center gap-2 rounded-[2px] border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-300">
                     <input
                       type="checkbox"
                       checked={ckAddIngredientsAlso}
@@ -2545,7 +2282,7 @@ export function MealsRecipesView({
               <button
                 type="button"
                 onClick={() => setPendingAssignRecipe(null)}
-                className="rounded-xl border border-slate-700 px-3.5 py-2 text-xs text-slate-300"
+                className="rounded-[2px] border border-zinc-700 px-3.5 py-2 text-xs text-zinc-300"
               >
                 {t('action.cancel')}
               </button>
@@ -2554,11 +2291,17 @@ export function MealsRecipesView({
                 onClick={async () => {
                   const chosen = pendingAssignRecipe;
                   setPendingAssignRecipe(null);
-                  await applyRecipeToCalendarDate(chosen, ckTargetDate, ckTargetSlot, ckAddIngredientsAlso, ckSaveToBook);
+                  await applyRecipeToCalendarDate(
+                    chosen,
+                    ckTargetDate,
+                    ckTargetSlot,
+                    ckAddIngredientsAlso,
+                    ckSaveToBook
+                  );
                 }}
-                className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+                className="rounded-[2px] bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400"
               >
-                {t('meals.chefkoch.importBtn')}
+                {lang === 'de' ? 'Einplanen' : 'Schedule'}
               </button>
             </div>
           </div>
