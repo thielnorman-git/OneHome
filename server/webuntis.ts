@@ -428,8 +428,13 @@ async function fetchHomeworks(
     const text = stripHtml(String(hw.text ?? '')).trim();
     const remark = stripHtml(String(hw.remark ?? '')).trim() || undefined;
     const teachers = Array.from(teachersByHwId.get(hwId) ?? []);
+    const numericHwId = Number(hw.id);
+    const hasRealHwId = Number.isFinite(numericHwId) && numericHwId > 0;
+    const hwKey = hasRealHwId
+      ? String(numericHwId)
+      : `${dueDate}-${subject.toLowerCase().replace(/[^a-z0-9]+/gi, '_')}-${text.slice(0, 24).toLowerCase().replace(/[^a-z0-9]+/gi, '_')}`;
     items.push({
-      id: `${source.id}-hw-${Number.isFinite(hwId) ? hwId : `${dueDate}-${subject}-${text.slice(0, 20)}`}`,
+      id: `${source.id}-hw-${hwKey}`,
       sourceId: source.id,
       sourceName: source.name,
       subject,
@@ -503,7 +508,13 @@ async function fetchExams(
     const startTime = untisNumToTimeStr(ex.startTime);
     const endTime = untisNumToTimeStr(ex.endTime);
 
-    const exId = ex.id !== undefined ? String(ex.id) : `${examDate}-${subject}-${startTime ?? 'all'}`;
+    // WebUntis returns id: 0 for ALL exams on many student accounts — only trust positive numeric IDs!
+    const numericExId = Number(ex.id);
+    const hasRealExId = Number.isFinite(numericExId) && numericExId > 0;
+    const slugPart = (v?: string) => (v ?? '').toLowerCase().replace(/[^a-z0-9äöüß]+/gi, '_').slice(0, 32);
+    const exId = hasRealExId
+      ? String(numericExId)
+      : `${examDate}-${startTime ?? 'all'}-${slugPart(subject)}-${slugPart(examType)}-${slugPart(name)}`;
     items.push({
       id: `${source.id}-exam-${exId}`,
       sourceId: source.id,
@@ -1096,9 +1107,11 @@ export async function fetchWebUntisSource(source: CalendarSource): Promise<{
     const rangeEndDate = addDaysLocal(thisMonday, weeksAhead * 7 + 6);
     const startNum = formatUntisDateNum(rangeStartDate);
     const endNum = formatUntisDateNum(rangeEndDate);
-    // Wider semester/school-year window for classbook & absences so full term history is visible
+    // Wider semester/school-year window for classbook, absences & exams so full term history + upcoming exams are visible
     const classregStartDate = addDaysLocal(thisMonday, -Math.max(weeksBack, 24) * 7);
     const classregStartNum = formatUntisDateNum(classregStartDate);
+    const examEndDate = addDaysLocal(thisMonday, Math.max(weeksAhead, 8) * 7 + 6);
+    const examEndNum = formatUntisDateNum(examEndDate);
 
     // 1) Timetable via JSON-RPC
     const tt = await untisRpc<UntisPeriod[]>(
@@ -1125,7 +1138,7 @@ export async function fetchWebUntisSource(source: CalendarSource): Promise<{
     // 2) Parallel fault-tolerant fetches for Homeworks, Exams, Messages, Absences, Classbook
     const [hwRes, examRes, msgRes, absRes, cbRes] = await Promise.all([
       fetchHomeworks(base, jar, bearerToken, startNum, endNum, source),
-      fetchExams(base, jar, bearerToken, startNum, endNum, source),
+      fetchExams(base, jar, bearerToken, classregStartNum, examEndNum, source),
       fetchMessages(base, jar, bearerToken, source),
       fetchAbsences(base, jar, bearerToken, classregStartNum, endNum, resolvedStudentId, source),
       fetchClassbookEntries(base, jar, bearerToken, classregStartNum, endNum, resolvedStudentId, targetId, targetType, source),
@@ -1332,7 +1345,7 @@ export async function fetchWebUntisSource(source: CalendarSource): Promise<{
     const cutoffKey = toDateStr(addDaysLocal(today, -MAX_HISTORY_DAYS));
 
     const mergedEvents = mergeEventsPreservingHistory(
-      prevRecord?.events ?? [],
+      (prevRecord?.events ?? []).filter((ev) => !/-exam-0$/.test(ev.id)),
       freshEvents,
       todayKey,
       cutoffKey
@@ -1354,7 +1367,7 @@ export async function fetchWebUntisSource(source: CalendarSource): Promise<{
         hwRes.status !== 'ok'
       ),
       exams: mergeByDatePreservingHistory(
-        prevExtras?.exams ?? [],
+        (prevExtras?.exams ?? []).filter((e) => !/-exam-0$/.test(e.id)),
         examRes.items,
         (e) => e.examDate,
         todayKey,
