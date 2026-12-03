@@ -419,6 +419,9 @@ export async function importChefkochApi(
 export async function listBringListsApi(payload?: {
   email?: string;
   password?: string;
+  accessToken?: string;
+  refreshToken?: string;
+  userUuid?: string;
 }): Promise<{ ok: boolean; lists: Array<{ listUuid: string; name: string }>; error?: string }> {
   const res = await fetch('/api/bring/lists', {
     method: 'POST',
@@ -426,6 +429,63 @@ export async function listBringListsApi(payload?: {
     body: JSON.stringify(payload ?? {}),
   });
   return (await res.json()) as { ok: boolean; lists: Array<{ listUuid: string; name: string }>; error?: string };
+}
+
+export async function connectBringApi(payload: {
+  authProvider?: 'email' | 'apple' | 'google' | 'facebook' | 'token';
+  email?: string;
+  password?: string;
+  accessToken?: string;
+  refreshToken?: string;
+  userUuid?: string;
+  listUuid?: string;
+  listName?: string;
+}): Promise<{
+  ok: boolean;
+  lists: Array<{ listUuid: string; name: string }>;
+  bring?: IntegrationSettings['bring'];
+  error?: string;
+}> {
+  const res = await fetch('/api/bring/connect', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return (await res.json()) as {
+    ok: boolean;
+    lists: Array<{ listUuid: string; name: string }>;
+    bring?: IntegrationSettings['bring'];
+    error?: string;
+  };
+}
+
+export async function disconnectBringApi(): Promise<{
+  ok: boolean;
+  bring?: IntegrationSettings['bring'];
+}> {
+  const res = await fetch('/api/bring/disconnect', { method: 'POST' });
+  return (await res.json()) as { ok: boolean; bring?: IntegrationSettings['bring'] };
+}
+
+export async function pullBringItemsApi(listUuid?: string): Promise<{
+  ok: boolean;
+  purchase: Array<{ name: string; specification: string }>;
+  recently: Array<{ name: string; specification: string }>;
+  listUuid?: string;
+  error?: string;
+}> {
+  const res = await fetch('/api/bring/pull', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ listUuid }),
+  });
+  return (await res.json()) as {
+    ok: boolean;
+    purchase: Array<{ name: string; specification: string }>;
+    recently: Array<{ name: string; specification: string }>;
+    listUuid?: string;
+    error?: string;
+  };
 }
 
 export async function syncBringItemsApi(

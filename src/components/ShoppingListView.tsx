@@ -3,89 +3,256 @@ import {
   BookOpen,
   Calendar,
   Check,
+  CheckCircle2,
+  ClipboardCopy,
+  Download,
   Edit3,
+  ExternalLink,
+  KeyRound,
+  Link2,
   Loader2,
+  LogOut,
   Plus,
+  Search,
   Send,
+  ShoppingBag,
   ShoppingCart,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
-import type { BringSettings, FamilyProfile, HubData, ShoppingItem } from '@shared/types';
-import { syncBringItemsApi } from '../api';
+import type {
+  BringAuthProvider,
+  BringSettings,
+  FamilyProfile,
+  HubData,
+  ShoppingCategory,
+  ShoppingItem,
+} from '@shared/types';
+import {
+  connectBringApi,
+  disconnectBringApi,
+  listBringListsApi,
+  pullBringItemsApi,
+  syncBringItemsApi,
+} from '../api';
 import { atLocalNoon, getWeekDays, startOfIsoWeek, toLocalDateKey } from './calendar/calendarUtils';
 import { useI18n } from '../i18n';
+import { useUiStyle } from '../uiStyle';
+import {
+  FOOD_CATALOG,
+  SHOPPING_CATEGORIES,
+  findCatalogMatch,
+  inferCategoryFromName,
+  type FoodCatalogItem,
+} from '../data/foodCatalog';
 
 interface ShoppingListViewProps {
   hub: HubData;
   bring?: BringSettings;
   activeProfile?: FamilyProfile | null;
   onSaveHub: (next: Partial<HubData>) => Promise<void>;
+  onBringSettingsChanged?: (nextBring: BringSettings) => void;
 }
 
-const CATEGORIES: ShoppingItem['category'][] = ['Produce', 'Dairy', 'Pantry', 'Household', 'Other'];
-
-const CATEGORY_LABELS_DE: Record<ShoppingItem['category'], string> = {
-  Produce: 'Obst & Gemüse',
-  Dairy: 'Milchprodukte & Kühlung',
-  Pantry: 'Vorrat & Trockenwaren',
-  Household: 'Haushalt',
-  Other: 'Sonstiges',
+const PROVIDER_LABELS: Record<BringAuthProvider, string> = {
+  apple: 'Apple ID',
+  google: 'Google',
+  facebook: 'Facebook',
+  email: 'E-Mail',
+  token: 'Web-Session',
 };
 
-export function ShoppingListView({ hub, bring, activeProfile, onSaveHub }: ShoppingListViewProps) {
+const WEB_SESSION_SNIPPET =
+  `copy(JSON.stringify(Object.entries(localStorage).reduce((a,[k,v])=>{try{const p=JSON.parse(v);if(p?.access_token||p?.accessToken)return p}catch{}if(/token|auth|user/i.test(k))a[k]=v;return a},{})))`;
+
+/** Parse either a raw JWT string or a pasted JSON blob from web.getbring.com localStorage. */
+function parseBringSessionPaste(raw: string): {
+  accessToken?: string;
+  refreshToken?: string;
+  userUuid?: string;
+  email?: string;
+} {
+  const trimmed = raw.trim();
+  if (!trimmed) return {};
+  try {
+    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+    const pickStr = (...keys: string[]): string | undefined => {
+      for (const k of keys) {
+        const v = parsed[k];
+        if (typeof v === 'string' && v.trim()) return v.trim();
+      }
+      return undefined;
+    };
+    const directAccess = pickStr('access_token', 'accessToken', 'token', 'bearer');
+    const directRefresh = pickStr('refresh_token', 'refreshToken');
+    const directUuid = pickStr('uuid', 'userUuid', 'user_uuid', 'sub');
+    const directEmail = pickStr('email');
+    if (directAccess || directRefresh) {
+      return {
+        accessToken: directAccess,
+        refreshToken: directRefresh,
+        userUuid: directUuid,
+        email: directEmail,
+      };
+    }
+    // Search one level deeper (if user pasted an entire localStorage map)
+    for (const val of Object.values(parsed)) {
+      if (typeof val === 'string' && val.startsWith('{')) {
+        const nested = parseBringSessionPaste(val);
+        if (nested.accessToken || nested.refreshToken) return nested;
+      } else if (val && typeof val === 'object') {
+        const nested = parseBringSessionPaste(JSON.stringify(val));
+        if (nested.accessToken || nested.refreshToken) return nested;
+      }
+    }
+  } catch {
+    // Raw JWT token pasted directly
+    const clean = trimmed.replace(/^Bearer\s+/i, '').trim();
+    if (clean.split('.').length === 3) {
+      return { accessToken: clean };
+    }
+  }
+  return {};
+}
+
+export function ShoppingListView({
+  hub,
+  bring,
+  activeProfile,
+  onSaveHub,
+  onBringSettingsChanged,
+}: ShoppingListViewProps) {
   const { t, lang, locale } = useI18n();
+  const uiStyle = useUiStyle();
+  const isSwiss = uiStyle === 'swiss';
+
+  // Quick-add input + autocomplete
   const [newItemName, setNewItemName] = useState('');
   const [newItemQty, setNewItemQty] = useState('');
-  const [newItemCat, setNewItemCat] = useState<ShoppingItem['category']>('Produce');
+  const [newItemCat, setNewItemCat] = useState<ShoppingCategory | 'AUTO'>('AUTO');
+  const [showSuggestions, setShowSuggestions] = useState(false);
+
+  // Inline item edit
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [editQty, setEditQty] = useState('');
+  const [editCat, setEditCat] = useState<ShoppingCategory>('Pantry');
+
+  // Right sidebar tab: Food Catalog vs. Weekly Meals & Recipes
+  const [sideTab, setSideTab] = useState<'catalog' | 'sources'>('catalog');
+  const [catalogCategory, setCatalogCategory] = useState<'POPULAR' | 'ALL' | ShoppingCategory>('POPULAR');
+  const [catalogSearch, setCatalogSearch] = useState('');
+
+  // Bring! Sync & Auth Modal state
   const [selectedForBring, setSelectedForBring] = useState<Set<string>>(() => new Set());
   const [bringSyncing, setBringSyncing] = useState(false);
+  const [bringPulling, setBringPulling] = useState(false);
   const [bringStatus, setBringStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [importFeedback, setImportFeedback] = useState<string | null>(null);
+
+  const [showBringModal, setShowBringModal] = useState(false);
+  const [authTab, setAuthTab] = useState<BringAuthProvider>(bring?.authProvider ?? 'apple');
+  const [socialMethod, setSocialMethod] = useState<'password' | 'session'>('password');
+  const [loginEmail, setLoginEmail] = useState(bring?.email ?? '');
+  const [loginPassword, setLoginPassword] = useState(bring?.password ?? '');
+  const [sessionPaste, setSessionPaste] = useState('');
+  const [manualUuid, setManualUuid] = useState(bring?.userUuid ?? '');
+  const [bringLists, setBringLists] = useState<Array<{ listUuid: string; name: string }>>([]);
+  const [pickedListUuid, setPickedListUuid] = useState(bring?.listUuid ?? '');
+  const [bringConnecting, setBringConnecting] = useState(false);
+  const [bringModalMsg, setBringModalMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [copiedSnippet, setCopiedSnippet] = useState(false);
 
   const canEdit = !activeProfile || activeProfile.permissions.canEditShopping;
   const savedRecipes = hub.savedRecipes ?? [];
   const mealCalendar = hub.mealCalendar ?? {};
 
-  // Current week planned meals with ingredients for 1-click import
+  const bringConnected = Boolean(
+    bring?.enabled && ((bring?.email && bring?.password) || bring?.accessToken || bring?.refreshToken)
+  );
+
+  const activeNamesLower = useMemo(
+    () => new Set(hub.shoppingList.filter((i) => !i.checked).map((i) => i.name.trim().toLowerCase())),
+    [hub.shoppingList]
+  );
+
+  // Live Autocomplete Suggestions from Catalog
+  const autocompleteMatches = useMemo(() => {
+    const q = newItemName.trim().toLowerCase();
+    if (q.length < 1) return [];
+    return FOOD_CATALOG.filter((item) => {
+      const hay = `${item.nameDe} ${item.nameEn} ${(item.aliases ?? []).join(' ')}`.toLowerCase();
+      return hay.includes(q);
+    }).slice(0, 6);
+  }, [newItemName]);
+
+  // Filtered Food Catalog for right-hand browser
+  const filteredCatalog = useMemo(() => {
+    const q = catalogSearch.trim().toLowerCase();
+    return FOOD_CATALOG.filter((item) => {
+      if (q) {
+        const hay = `${item.nameDe} ${item.nameEn} ${(item.aliases ?? []).join(' ')}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      } else if (catalogCategory === 'POPULAR') {
+        if (!item.popular) return false;
+      } else if (catalogCategory !== 'ALL') {
+        if (item.category !== catalogCategory) return false;
+      }
+      return true;
+    });
+  }, [catalogCategory, catalogSearch]);
+
+  // Current week planned meals with ingredients
   const weekMealSources = useMemo(() => {
     const days = getWeekDays(startOfIsoWeek(atLocalNoon(new Date())));
     return days
       .map((d) => {
         const key = toLocalDateKey(d);
         const entry = mealCalendar[key];
-        const ings = entry?.ingredients ?? [];
+        const ingSet = new Set<string>(entry?.ingredients ?? []);
+        for (const slot of ['breakfast', 'lunch', 'dinner'] as const) {
+          for (const ing of entry?.recipes?.[slot]?.ingredients ?? []) {
+            if (ing.trim()) ingSet.add(ing.trim());
+          }
+        }
         const label = [entry?.breakfast, entry?.lunch, entry?.dinner].filter(Boolean).join(' / ');
         return {
           key,
           dayLabel: d.toLocaleDateString(locale, { weekday: 'short', day: '2-digit', month: '2-digit' }),
           mealLabel: label,
-          ingredients: ings,
+          ingredients: Array.from(ingSet),
         };
       })
       .filter((x) => x.ingredients.length > 0);
   }, [mealCalendar, locale]);
 
-  const addIngredientsBatch = async (ingredients: string[], sourceLabel: string) => {
-    const existing = new Set(hub.shoppingList.map((i) => i.name.toLowerCase()));
-    const additions: ShoppingItem[] = ingredients
-      .map((name) => name.trim())
-      .filter((name) => name && !existing.has(name.toLowerCase()))
-      .map((name, idx) => ({
+  const addIngredientsBatch = async (
+    ingredients: Array<string | { name: string; quantity?: string }>,
+    sourceLabel: string
+  ) => {
+    const existing = new Set(hub.shoppingList.filter((i) => !i.checked).map((i) => i.name.trim().toLowerCase()));
+    const additions: ShoppingItem[] = [];
+    ingredients.forEach((raw, idx) => {
+      const name = (typeof raw === 'string' ? raw : raw.name).trim();
+      const quantity = typeof raw === 'string' ? undefined : raw.quantity?.trim() || undefined;
+      if (!name || existing.has(name.toLowerCase())) return;
+      existing.add(name.toLowerCase());
+      additions.push({
         id: `shop-${Date.now()}-${idx}`,
         name,
-        category: 'Pantry',
+        quantity,
+        category: inferCategoryFromName(name),
         checked: false,
         addedAt: new Date().toISOString(),
-      }));
+      });
+    });
+
     if (!additions.length) {
       setImportFeedback(
         lang === 'de'
-          ? `Alle Zutaten aus „${sourceLabel}“ stehen bereits auf der Liste.`
-          : `All ingredients from "${sourceLabel}" are already on the list.`
+          ? `Alle Artikel aus „${sourceLabel}“ stehen bereits auf der Liste.`
+          : `All items from "${sourceLabel}" are already on the list.`
       );
       return;
     }
@@ -97,24 +264,59 @@ export function ShoppingListView({ hub, bring, activeProfile, onSaveHub }: Shopp
     });
     setImportFeedback(
       lang === 'de'
-        ? `${additions.length} Zutat(en) aus „${sourceLabel}“ übernommen & für Bring! markiert.`
-        : `Added ${additions.length} ingredient(s) from "${sourceLabel}" & selected for Bring!.`
+        ? `${additions.length} Artikel aus „${sourceLabel}“ übernommen.`
+        : `Added ${additions.length} item(s) from "${sourceLabel}".`
     );
   };
 
-  const addShoppingItem = async () => {
-    if (!newItemName.trim() || !canEdit) return;
+  const addCatalogItemToggle = async (catItem: FoodCatalogItem) => {
+    if (!canEdit) return;
+    const label = lang === 'de' ? catItem.nameDe : catItem.nameEn;
+    const lower = label.toLowerCase();
+    const existingOpen = hub.shoppingList.find((i) => !i.checked && i.name.trim().toLowerCase() === lower);
+    if (existingOpen) {
+      await onSaveHub({ shoppingList: hub.shoppingList.filter((i) => i.id !== existingOpen.id) });
+      setSelectedForBring((prev) => {
+        const next = new Set(prev);
+        next.delete(existingOpen.id);
+        return next;
+      });
+      return;
+    }
+    const item: ShoppingItem = {
+      id: `shop-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: label,
+      quantity: catItem.defaultQty,
+      category: catItem.category,
+      checked: false,
+      addedAt: new Date().toISOString(),
+    };
+    await onSaveHub({ shoppingList: [...hub.shoppingList, item] });
+  };
+
+  const addShoppingItem = async (override?: FoodCatalogItem) => {
+    if (!canEdit) return;
+    const name = override ? (lang === 'de' ? override.nameDe : override.nameEn) : newItemName.trim();
+    if (!name) return;
+    const cat: ShoppingCategory = override
+      ? override.category
+      : newItemCat === 'AUTO'
+        ? inferCategoryFromName(name)
+        : newItemCat;
+    const qty = override ? newItemQty.trim() || override.defaultQty : newItemQty.trim() || undefined;
+
     const item: ShoppingItem = {
       id: `shop-${Date.now()}`,
-      name: newItemName.trim(),
-      quantity: newItemQty.trim() || undefined,
-      category: newItemCat,
+      name,
+      quantity: qty,
+      category: cat,
       checked: false,
       addedAt: new Date().toISOString(),
     };
     await onSaveHub({ shoppingList: [...hub.shoppingList, item] });
     setNewItemName('');
     setNewItemQty('');
+    setShowSuggestions(false);
   };
 
   const toggleItemChecked = async (id: string) => {
@@ -128,7 +330,7 @@ export function ShoppingListView({ hub, bring, activeProfile, onSaveHub }: Shopp
     await onSaveHub({
       shoppingList: hub.shoppingList.map((i) =>
         i.id === editingItemId
-          ? { ...i, name: editName.trim(), quantity: editQty.trim() || undefined }
+          ? { ...i, name: editName.trim(), quantity: editQty.trim() || undefined, category: editCat }
           : i
       ),
     });
@@ -161,10 +363,167 @@ export function ShoppingListView({ hub, bring, activeProfile, onSaveHub }: Shopp
     setSelectedForBring(new Set(hub.shoppingList.filter((i) => !i.checked).map((i) => i.id)));
   };
 
+  const openBringAuthModal = async () => {
+    setShowBringModal(true);
+    setBringModalMsg(null);
+    setLoginEmail(bring?.email ?? '');
+    setLoginPassword(bring?.password ?? '');
+    setPickedListUuid(bring?.listUuid ?? '');
+    if (bring?.authProvider) setAuthTab(bring.authProvider);
+    if (bringConnected) {
+      const res = await listBringListsApi().catch(() => ({ ok: false, lists: [] }));
+      if (res.ok) setBringLists(res.lists);
+    }
+  };
+
+  const handleConnectBring = async () => {
+    setBringConnecting(true);
+    setBringModalMsg(null);
+    try {
+      const useSession =
+        authTab === 'token' ||
+        ((authTab === 'apple' || authTab === 'google' || authTab === 'facebook') && socialMethod === 'session');
+
+      let payload: Parameters<typeof connectBringApi>[0];
+      if (useSession) {
+        const parsed = parseBringSessionPaste(sessionPaste);
+        if (!parsed.accessToken && !parsed.refreshToken) {
+          setBringModalMsg({
+            ok: false,
+            text:
+              lang === 'de'
+                ? 'Kein gültiger Bring!-Token erkannt. Bitte JSON-Block oder Bearer-Token aus web.getbring.com einfügen.'
+                : 'No valid Bring! token detected. Paste the JSON block or Bearer token from web.getbring.com.',
+          });
+          return;
+        }
+        payload = {
+          authProvider: authTab,
+          email: parsed.email || loginEmail.trim() || undefined,
+          accessToken: parsed.accessToken,
+          refreshToken: parsed.refreshToken,
+          userUuid: parsed.userUuid || manualUuid.trim() || undefined,
+          listUuid: pickedListUuid || undefined,
+        };
+      } else {
+        if (!loginEmail.trim() || !loginPassword.trim()) {
+          setBringModalMsg({
+            ok: false,
+            text:
+              lang === 'de'
+                ? 'Bitte E-Mail-Adresse und Passwort eingeben.'
+                : 'Please enter both email and password.',
+          });
+          return;
+        }
+        payload = {
+          authProvider: authTab,
+          email: loginEmail.trim(),
+          password: loginPassword,
+          listUuid: pickedListUuid || undefined,
+        };
+      }
+
+      const res = await connectBringApi(payload);
+      if (!res.ok) {
+        setBringModalMsg({ ok: false, text: res.error || 'Bring! Anmeldung fehlgeschlagen.' });
+        return;
+      }
+
+      setBringLists(res.lists);
+      if (res.bring) {
+        setPickedListUuid(res.bring.listUuid ?? '');
+        onBringSettingsChanged?.(res.bring);
+      }
+      setBringModalMsg({
+        ok: true,
+        text:
+          lang === 'de'
+            ? `Verbunden! ${res.lists.length} Bring!-Liste(n) gefunden${res.bring?.listName ? ` · Aktiv: „${res.bring.listName}“` : ''}.`
+            : `Connected! Found ${res.lists.length} Bring! list(s).`,
+      });
+    } finally {
+      setBringConnecting(false);
+    }
+  };
+
+  const handleSelectBringList = async (listUuid: string) => {
+    const picked = bringLists.find((l) => l.listUuid === listUuid);
+    setPickedListUuid(listUuid);
+    const res = await connectBringApi({
+      authProvider: bring?.authProvider ?? authTab,
+      listUuid,
+      listName: picked?.name,
+    });
+    if (res.ok && res.bring) {
+      onBringSettingsChanged?.(res.bring);
+      setBringModalMsg({
+        ok: true,
+        text: lang === 'de' ? `Aktive Liste geändert auf „${picked?.name ?? listUuid}“.` : `Switched to "${picked?.name ?? listUuid}".`,
+      });
+    }
+  };
+
+  const handleDisconnectBring = async () => {
+    const res = await disconnectBringApi();
+    if (res.ok && res.bring) {
+      onBringSettingsChanged?.(res.bring);
+      setBringLists([]);
+      setLoginPassword('');
+      setSessionPaste('');
+      setBringModalMsg({
+        ok: true,
+        text: lang === 'de' ? 'Bring!-Verbindung getrennt.' : 'Disconnected from Bring!.',
+      });
+    }
+  };
+
+  const handlePullFromBring = async () => {
+    if (!bringConnected) {
+      void openBringAuthModal();
+      return;
+    }
+    setBringPulling(true);
+    setBringStatus(null);
+    try {
+      const res = await pullBringItemsApi();
+      if (!res.ok) {
+        setBringStatus({ ok: false, text: res.error || 'Bring! Abruf fehlgeschlagen.' });
+        return;
+      }
+      if (res.purchase.length === 0) {
+        setBringStatus({
+          ok: true,
+          text: lang === 'de' ? 'Deine Bring!-Liste ist aktuell leer.' : 'Your Bring! list is currently empty.',
+        });
+        return;
+      }
+      await addIngredientsBatch(
+        res.purchase.map((p) => ({ name: p.name, quantity: p.specification })),
+        `Bring! (${bring?.listName || 'Liste'})`
+      );
+      setBringStatus({
+        ok: true,
+        text:
+          lang === 'de'
+            ? `${res.purchase.length} Artikel aus Bring! abgeglichen.`
+            : `Synced ${res.purchase.length} item(s) from Bring!.`,
+      });
+    } finally {
+      setBringPulling(false);
+    }
+  };
+
   const handleSendToBring = async () => {
-    const itemsToSend = hub.shoppingList
-      .filter((i) => selectedForBring.has(i.id))
-      .map((i) => ({ name: i.name, quantity: i.quantity }));
+    if (!bringConnected) {
+      void openBringAuthModal();
+      return;
+    }
+    const itemsToSend = (
+      selectedForBring.size > 0
+        ? hub.shoppingList.filter((i) => selectedForBring.has(i.id))
+        : hub.shoppingList.filter((i) => !i.checked)
+    ).map((i) => ({ name: i.name, quantity: i.quantity }));
     if (itemsToSend.length === 0) return;
 
     setBringSyncing(true);
@@ -188,59 +547,148 @@ export function ShoppingListView({ hub, bring, activeProfile, onSaveHub }: Shopp
     }
   };
 
-  const uncheckedCount = hub.shoppingList.filter((i) => !i.checked).length;
+  const openItems = hub.shoppingList.filter((i) => !i.checked);
+  const checkedItems = hub.shoppingList.filter((i) => i.checked);
   const selectedCount = hub.shoppingList.filter((i) => selectedForBring.has(i.id)).length;
-  const bringConfigured = Boolean(bring?.email && bring?.password);
+  const cardShell = isSwiss
+    ? 'rounded-[2px] border border-zinc-800 bg-zinc-900 shadow-none'
+    : 'np-card rounded-3xl';
 
   return (
     <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-      {/* Main Shopping List + Bring! Sync */}
-      <section className="np-card space-y-4 rounded-3xl p-5 xl:col-span-8">
+      {/* ── LEFT (7 COLS): ACTIVE SHOPPING LIST + BRING! 2-WAY SYNC ────────── */}
+      <section className={`${cardShell} space-y-4 p-5 xl:col-span-7`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
             <ShoppingCart className="h-5 w-5 text-emerald-400" />
-            <h2 className="text-base font-bold text-white">{t('meals.shopping.title')}</h2>
-            <span className="rounded-lg bg-slate-800 px-2 py-0.5 font-mono text-xs text-cyan-300 tabular-nums">
-              {uncheckedCount} {lang === 'de' ? 'offen' : 'open'}
+            <h2 className="text-base font-semibold tracking-tight text-white">{t('meals.shopping.title')}</h2>
+            <span
+              className={`px-2 py-0.5 font-mono text-xs tabular-nums ${
+                isSwiss
+                  ? 'rounded-[2px] border border-zinc-800 bg-zinc-950 text-amber-400'
+                  : 'rounded-lg bg-slate-800 text-cyan-300'
+              }`}
+            >
+              {openItems.length} {lang === 'de' ? 'offen' : 'open'}
             </span>
           </div>
           <div className="flex items-center gap-3 text-xs">
-            <button
-              type="button"
-              onClick={selectedCount > 0 ? () => setSelectedForBring(new Set()) : selectAllUnchecked}
-              className="text-cyan-400 hover:underline"
-            >
-              {selectedCount > 0 ? t('meals.shopping.deselectAll') : t('meals.shopping.selectAll')}
-            </button>
-            {hub.shoppingList.some((i) => i.checked) && canEdit && (
+            {openItems.length > 0 && (
+              <button
+                type="button"
+                onClick={selectedCount > 0 ? () => setSelectedForBring(new Set()) : selectAllUnchecked}
+                className="text-cyan-400 hover:underline"
+              >
+                {selectedCount > 0 ? t('meals.shopping.deselectAll') : t('meals.shopping.selectAll')}
+              </button>
+            )}
+            {checkedItems.length > 0 && canEdit && (
               <button type="button" onClick={() => void clearChecked()} className="text-rose-400 hover:underline">
-                {t('meals.shopping.clearChecked')}
+                {t('meals.shopping.clearChecked')} ({checkedItems.length})
               </button>
             )}
           </div>
         </div>
 
-        {/* Bring! Action Bar */}
-        <div className="rounded-2xl border border-emerald-500/25 bg-emerald-500/5 p-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="text-xs text-slate-300">
-              <strong className="text-emerald-300">Bring!</strong> · {selectedCount} {t('meals.shopping.selected')}
-              {bring?.listName ? ` → ${bring.listName}` : ''}
+        {/* Bring! 2-Way Sync Bar */}
+        <div
+          className={`border p-3.5 ${
+            isSwiss
+              ? 'rounded-[2px] border-emerald-400/30 bg-zinc-950'
+              : 'rounded-2xl border-emerald-500/25 bg-emerald-500/5'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex min-w-0 items-center gap-2 text-xs">
+              <span
+                className={`h-2 w-2 shrink-0 rounded-full ${
+                  bringConnected ? 'bg-emerald-400' : 'bg-zinc-600'
+                }`}
+              />
+              <strong className="text-emerald-400">Bring!</strong>
+              {bringConnected ? (
+                <span className="truncate text-zinc-300">
+                  {bring?.authProvider ? `${PROVIDER_LABELS[bring.authProvider]} · ` : ''}
+                  {bring?.listName || (lang === 'de' ? 'Verbunden' : 'Connected')}
+                </span>
+              ) : (
+                <span className="text-zinc-400">
+                  {lang === 'de' ? 'Apple ID, Google, Facebook oder E-Mail' : 'Apple ID, Google, Facebook or Email'}
+                </span>
+              )}
             </div>
-            <button
-              type="button"
-              disabled={selectedCount === 0 || bringSyncing}
-              onClick={() => void handleSendToBring()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
-            >
-              {bringSyncing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-              <span>{bringSyncing ? t('meals.shopping.sendingBring') : t('meals.shopping.sendToBring')}</span>
-            </button>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void openBringAuthModal()}
+                className={`inline-flex items-center gap-1.5 border px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                  isSwiss
+                    ? 'rounded-[2px] border-zinc-700 bg-zinc-900 text-zinc-200 hover:border-amber-400 hover:text-amber-300'
+                    : 'rounded-xl border-slate-700 bg-slate-900 text-slate-200 hover:text-white'
+                }`}
+              >
+                <Link2 className="h-3.5 w-3.5 text-amber-400" />
+                <span>
+                  {bringConnected
+                    ? lang === 'de'
+                      ? 'Konto & Liste'
+                      : 'Account'
+                    : lang === 'de'
+                      ? 'Mit Bring! anmelden'
+                      : 'Sign in to Bring!'}
+                </span>
+              </button>
+
+              {bringConnected && (
+                <>
+                  <button
+                    type="button"
+                    disabled={bringPulling}
+                    onClick={() => void handlePullFromBring()}
+                    className={`inline-flex items-center gap-1 border px-2.5 py-1.5 text-[11px] font-semibold transition disabled:opacity-40 ${
+                      isSwiss
+                        ? 'rounded-[2px] border-cyan-400/40 bg-cyan-400/10 text-cyan-300 hover:bg-cyan-400/20'
+                        : 'rounded-xl border-cyan-500/35 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20'
+                    }`}
+                  >
+                    {bringPulling ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Download className="h-3.5 w-3.5" />
+                    )}
+                    <span>{lang === 'de' ? 'Laden' : 'Pull'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={(selectedCount === 0 && openItems.length === 0) || bringSyncing}
+                    onClick={() => void handleSendToBring()}
+                    className={`inline-flex items-center gap-1 px-3 py-1.5 text-[11px] font-semibold transition disabled:opacity-40 ${
+                      isSwiss
+                        ? 'rounded-[2px] bg-emerald-400 text-zinc-950 hover:bg-emerald-300'
+                        : 'rounded-xl bg-emerald-500 text-slate-950 hover:bg-emerald-400'
+                    }`}
+                  >
+                    {bringSyncing ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Send className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {selectedCount > 0
+                        ? `${lang === 'de' ? 'Senden' : 'Send'} (${selectedCount})`
+                        : `${lang === 'de' ? 'Alle senden' : 'Send all'} (${openItems.length})`}
+                    </span>
+                  </button>
+                </>
+              )}
+            </div>
           </div>
-          {!bringConfigured && <p className="mt-1.5 text-[11px] text-slate-400">{t('meals.shopping.bringConfigHint')}</p>}
+
           {bringStatus && (
             <div
-              className={`mt-2 rounded-lg px-2.5 py-1.5 text-[11px] ${
+              className={`mt-2 rounded-[2px] px-2.5 py-1.5 text-[11px] ${
                 bringStatus.ok ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'
               }`}
             >
@@ -249,252 +697,868 @@ export function ShoppingListView({ hub, bring, activeProfile, onSaveHub }: Shopp
           )}
         </div>
 
-        {/* Add Item Row */}
+        {/* Smart Add Item Input with Live Catalog Autocomplete */}
         {canEdit && (
-          <div className="grid grid-cols-12 gap-2">
-            <input
-              type="text"
-              value={newItemName}
-              onChange={(e) => setNewItemName(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && void addShoppingItem()}
-              placeholder={t('meals.shopping.addItem')}
-              className="col-span-6 rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white sm:col-span-5"
-            />
-            <input
-              type="text"
-              value={newItemQty}
-              onChange={(e) => setNewItemQty(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && void addShoppingItem()}
-              placeholder={t('meals.shopping.qty')}
-              className="col-span-2 rounded-xl border border-slate-800 bg-slate-950 px-2 py-2 text-xs text-white"
-            />
-            <select
-              value={newItemCat}
-              onChange={(e) => setNewItemCat(e.target.value as ShoppingItem['category'])}
-              className="col-span-4 rounded-xl border border-slate-800 bg-slate-950 px-2 py-2 text-xs text-slate-200 sm:col-span-3"
-            >
-              {CATEGORIES.map((c) => (
-                <option key={c} value={c}>
-                  {lang === 'de' ? CATEGORY_LABELS_DE[c] : c}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              onClick={() => void addShoppingItem()}
-              className="col-span-12 inline-flex items-center justify-center gap-1 rounded-xl bg-cyan-500 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 sm:col-span-2"
-            >
-              <Plus className="h-3.5 w-3.5" /> {t('action.add')}
+          <div className="relative">
+            <div className="grid grid-cols-12 gap-2">
+              <div className="relative col-span-12 sm:col-span-5">
+                <input
+                  type="text"
+                  value={newItemName}
+                  onFocus={() => setShowSuggestions(true)}
+                  onBlur={() => setTimeout(() => setShowSuggestions(false), 160)}
+                  onChange={(e) => {
+                    setNewItemName(e.target.value);
+                    setShowSuggestions(true);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void addShoppingItem();
+                    }
+                  }}
+                  placeholder={
+                    lang === 'de' ? 'Artikel tippen (z. B. Tomaten, Milch…)' : 'Type item (e.g. Tomatoes, Milk…)'
+                  }
+                  className={`w-full border px-3 py-2 text-xs text-white focus:outline-none ${
+                    isSwiss
+                      ? 'rounded-[2px] border-zinc-800 bg-zinc-950 focus:border-amber-400'
+                      : 'rounded-xl border-slate-800 bg-slate-950 focus:border-cyan-500'
+                  }`}
+                />
+              </div>
+              <input
+                type="text"
+                value={newItemQty}
+                onChange={(e) => setNewItemQty(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && void addShoppingItem()}
+                placeholder={t('meals.shopping.qty')}
+                className={`col-span-4 border px-2.5 py-2 text-xs text-white sm:col-span-2 ${
+                  isSwiss ? 'rounded-[2px] border-zinc-800 bg-zinc-950' : 'rounded-xl border-slate-800 bg-slate-950'
+                }`}
+              />
+              <select
+                value={newItemCat}
+                onChange={(e) => setNewItemCat(e.target.value as ShoppingCategory | 'AUTO')}
+                className={`col-span-5 border px-2 py-2 text-xs text-zinc-200 sm:col-span-3 ${
+                  isSwiss ? 'rounded-[2px] border-zinc-800 bg-zinc-950' : 'rounded-xl border-slate-800 bg-slate-950'
+                }`}
+              >
+                <option value="AUTO">{lang === 'de' ? '✨ Auto-Gang' : '✨ Auto aisle'}</option>
+                {SHOPPING_CATEGORIES.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.icon} {lang === 'de' ? c.labelDe : c.labelEn}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => void addShoppingItem()}
+                className={`col-span-3 inline-flex items-center justify-center gap-1 py-2 text-xs font-semibold sm:col-span-2 ${
+                  isSwiss
+                    ? 'rounded-[2px] bg-amber-400 text-zinc-950 hover:bg-amber-300'
+                    : 'rounded-xl bg-cyan-500 text-slate-950 hover:bg-cyan-400'
+                }`}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">{t('action.add')}</span>
+              </button>
+            </div>
+
+            {/* Autocomplete Dropdown */}
+            {showSuggestions && autocompleteMatches.length > 0 && (
+              <div
+                className={`absolute right-0 left-0 z-20 mt-1 border p-1.5 shadow-xl ${
+                  isSwiss
+                    ? 'rounded-[2px] border-zinc-700 bg-zinc-950'
+                    : 'rounded-2xl border-slate-700 bg-slate-950'
+                }`}
+              >
+                <div className="px-2 py-1 text-[10px] font-medium tracking-wider text-zinc-500 uppercase">
+                  {lang === 'de' ? 'Katalog-Vorschläge' : 'Catalog Suggestions'}
+                </div>
+                {autocompleteMatches.map((item) => {
+                  const catInfo = SHOPPING_CATEGORIES.find((c) => c.id === item.category);
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        void addShoppingItem(item);
+                      }}
+                      className="flex w-full items-center justify-between gap-2 rounded-[2px] px-2.5 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-900 hover:text-white"
+                    >
+                      <span className="flex items-center gap-2">
+                        <span>{item.icon}</span>
+                        <span className="font-medium">{lang === 'de' ? item.nameDe : item.nameEn}</span>
+                        {item.defaultQty && (
+                          <span className="font-mono text-[10px] text-zinc-500">({item.defaultQty})</span>
+                        )}
+                      </span>
+                      <span className="text-[10px] text-zinc-500">
+                        {catInfo ? (lang === 'de' ? catInfo.labelDe : catInfo.labelEn) : item.category}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {importFeedback && (
+          <div className="flex items-center justify-between rounded-[2px] border border-cyan-400/35 bg-cyan-400/10 px-3 py-2 text-xs text-cyan-300">
+            <span>{importFeedback}</span>
+            <button type="button" onClick={() => setImportFeedback(null)}>
+              <X className="h-3.5 w-3.5" />
             </button>
           </div>
         )}
 
-        {/* Categorized Checklist */}
+        {/* Active Items Grouped by Supermarket Aisle */}
         <div className="space-y-4">
           {hub.shoppingList.length === 0 ? (
-            <p className="rounded-2xl border border-dashed border-slate-800 p-8 text-center text-xs text-slate-500">
-              {lang === 'de' ? 'Einkaufsliste ist leer.' : 'Shopping list is empty.'}
-            </p>
+            <div className="rounded-[2px] border border-dashed border-zinc-800 p-8 text-center text-xs text-zinc-500">
+              {lang === 'de'
+                ? 'Deine Einkaufsliste ist leer – tippe Artikel ein oder wähle rechts aus dem Lebensmittelkatalog.'
+                : 'Your shopping list is empty — type items above or pick from the food catalog on the right.'}
+            </div>
           ) : (
-            CATEGORIES.map((cat) => {
-              const items = hub.shoppingList.filter((i) => i.category === cat);
-              if (items.length === 0) return null;
-              return (
-                <div key={cat} className="space-y-1.5">
-                  <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-                    {lang === 'de' ? CATEGORY_LABELS_DE[cat] : cat}
-                  </div>
-                  {items.map((item) => {
-                    const isSelected = selectedForBring.has(item.id);
-                    const isEditing = editingItemId === item.id;
-                    return (
-                      <div
-                        key={item.id}
-                        className={`flex items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 transition ${
-                          isSelected
-                            ? 'border-emerald-500/40 bg-emerald-500/10'
-                            : item.checked
-                              ? 'border-slate-800/50 bg-slate-950/30 opacity-60'
-                              : 'border-slate-800 bg-slate-950/70'
-                        }`}
-                      >
-                        {isEditing ? (
-                          <div className="flex w-full items-center gap-2">
-                            <input
-                              type="text"
-                              value={editName}
-                              onChange={(e) => setEditName(e.target.value)}
-                              onKeyDown={(e) => e.key === 'Enter' && void saveEditItem()}
-                              className="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-white"
-                            />
-                            <input
-                              type="text"
-                              value={editQty}
-                              onChange={(e) => setEditQty(e.target.value)}
-                              placeholder={t('meals.shopping.qty')}
-                              className="w-20 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => void saveEditItem()}
-                              className="rounded-lg bg-cyan-500 px-2.5 py-1 text-xs font-semibold text-slate-950"
-                            >
-                              {t('action.save')}
-                            </button>
-                            <button type="button" onClick={() => setEditingItemId(null)} className="text-slate-400">
-                              <X className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        ) : (
-                          <>
-                            <input
-                              type="checkbox"
-                              checked={isSelected}
-                              onChange={() => toggleSelectForBring(item.id)}
-                              title="Bring!"
-                              className="h-3.5 w-3.5 shrink-0 cursor-pointer accent-emerald-500"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => void toggleItemChecked(item.id)}
-                              className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
-                            >
-                              <span
-                                className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
-                                  item.checked
-                                    ? 'border-cyan-500 bg-cyan-500 text-slate-950'
-                                    : 'border-slate-600'
-                                }`}
-                              >
-                                {item.checked && <Check className="h-2.5 w-2.5" />}
-                              </span>
-                              <span
-                                className={`truncate text-sm font-medium ${
-                                  item.checked ? 'text-slate-500 line-through' : 'text-slate-100'
-                                }`}
-                              >
-                                {item.name}
-                              </span>
-                              {item.quantity && (
-                                <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
-                                  {item.quantity}
-                                </span>
-                              )}
-                            </button>
-                            {canEdit && (
-                              <div className="flex items-center gap-1">
+            <>
+              {SHOPPING_CATEGORIES.map((cat) => {
+                const items = openItems.filter((i) => i.category === cat.id);
+                if (items.length === 0) return null;
+                return (
+                  <div key={cat.id} className="space-y-1.5">
+                    <div className="flex items-center justify-between border-b border-zinc-800/80 pb-1">
+                      <span className={`text-[11px] font-semibold tracking-wider uppercase ${cat.accent}`}>
+                        {cat.icon} {lang === 'de' ? cat.labelDe : cat.labelEn}
+                      </span>
+                      <span className="font-mono text-[10px] text-zinc-500 tabular-nums">{items.length}</span>
+                    </div>
+                    <div className="space-y-1">
+                      {items.map((item) => {
+                        const isSelected = selectedForBring.has(item.id);
+                        const isEditing = editingItemId === item.id;
+                        const match = findCatalogMatch(item.name);
+                        return (
+                          <div
+                            key={item.id}
+                            className={`flex items-center justify-between gap-2 border px-3 py-2 transition ${
+                              isSwiss ? 'rounded-[2px]' : 'rounded-2xl'
+                            } ${
+                              isSelected
+                                ? 'border-emerald-400/45 bg-emerald-400/10'
+                                : isSwiss
+                                  ? 'border-zinc-800 bg-zinc-950/70'
+                                  : 'border-slate-800 bg-slate-950/70'
+                            }`}
+                          >
+                            {isEditing ? (
+                              <div className="flex w-full flex-wrap items-center gap-1.5">
+                                <input
+                                  type="text"
+                                  value={editName}
+                                  onChange={(e) => setEditName(e.target.value)}
+                                  onKeyDown={(e) => e.key === 'Enter' && void saveEditItem()}
+                                  className="min-w-[120px] flex-1 rounded-[2px] border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-white"
+                                />
+                                <input
+                                  type="text"
+                                  value={editQty}
+                                  onChange={(e) => setEditQty(e.target.value)}
+                                  placeholder={t('meals.shopping.qty')}
+                                  className="w-20 rounded-[2px] border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-white"
+                                />
+                                <select
+                                  value={editCat}
+                                  onChange={(e) => setEditCat(e.target.value as ShoppingCategory)}
+                                  className="rounded-[2px] border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-zinc-200"
+                                >
+                                  {SHOPPING_CATEGORIES.map((c) => (
+                                    <option key={c.id} value={c.id}>
+                                      {lang === 'de' ? c.labelDe : c.labelEn}
+                                    </option>
+                                  ))}
+                                </select>
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    setEditingItemId(item.id);
-                                    setEditName(item.name);
-                                    setEditQty(item.quantity ?? '');
-                                  }}
-                                  className="rounded p-1 text-slate-500 hover:text-cyan-300"
+                                  onClick={() => void saveEditItem()}
+                                  className="rounded-[2px] bg-amber-400 px-2.5 py-1 text-xs font-semibold text-zinc-950"
                                 >
-                                  <Edit3 className="h-3.5 w-3.5" />
+                                  {t('action.save')}
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => void deleteItem(item.id)}
-                                  className="rounded p-1 text-slate-500 hover:text-rose-400"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
+                                <button type="button" onClick={() => setEditingItemId(null)} className="text-zinc-400">
+                                  <X className="h-3.5 w-3.5" />
                                 </button>
                               </div>
+                            ) : (
+                              <>
+                                <input
+                                  type="checkbox"
+                                  checked={isSelected}
+                                  onChange={() => toggleSelectForBring(item.id)}
+                                  title={lang === 'de' ? 'Für Bring! auswählen' : 'Select for Bring!'}
+                                  className="h-3.5 w-3.5 shrink-0 cursor-pointer accent-emerald-400"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => void toggleItemChecked(item.id)}
+                                  className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                                >
+                                  <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-zinc-600" />
+                                  {match && <span className="text-sm">{match.icon}</span>}
+                                  <span className="truncate text-sm font-medium text-zinc-100">{item.name}</span>
+                                  {item.quantity && (
+                                    <span className="rounded-[2px] border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+                                      {item.quantity}
+                                    </span>
+                                  )}
+                                </button>
+                                {canEdit && (
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setEditingItemId(item.id);
+                                        setEditName(item.name);
+                                        setEditQty(item.quantity ?? '');
+                                        setEditCat(item.category);
+                                      }}
+                                      className="p-1 text-zinc-500 hover:text-amber-400"
+                                    >
+                                      <Edit3 className="h-3.5 w-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => void deleteItem(item.id)}
+                                      className="p-1 text-zinc-500 hover:text-rose-400"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                )}
+                              </>
                             )}
-                          </>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+
+              {/* Checked / Completed Items */}
+              {checkedItems.length > 0 && (
+                <div className="space-y-1.5 pt-2">
+                  <div className="flex items-center justify-between border-b border-zinc-800/80 pb-1">
+                    <span className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
+                      ✓ {lang === 'de' ? 'Im Einkaufswagen / Erledigt' : 'Checked Off'} ({checkedItems.length})
+                    </span>
+                  </div>
+                  <div className="space-y-1">
+                    {checkedItems.map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between gap-2 rounded-[2px] border border-zinc-800/60 bg-zinc-950/35 px-3 py-1.5 opacity-60"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => void toggleItemChecked(item.id)}
+                          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                        >
+                          <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-emerald-400 bg-emerald-400 text-zinc-950">
+                            <Check className="h-2.5 w-2.5" />
+                          </span>
+                          <span className="truncate text-xs text-zinc-400 line-through">{item.name}</span>
+                          {item.quantity && (
+                            <span className="font-mono text-[10px] text-zinc-500">{item.quantity}</span>
+                          )}
+                        </button>
+                        {canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => void deleteItem(item.id)}
+                            className="p-1 text-zinc-600 hover:text-rose-400"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
                         )}
                       </div>
-                    );
-                  })}
+                    ))}
+                  </div>
                 </div>
-              );
-            })
+              )}
+            </>
           )}
         </div>
       </section>
 
-      {/* Right: Quick Ingredient Import from Meal Plan & Saved Recipes */}
-      <aside className="np-card space-y-5 rounded-3xl p-5 xl:col-span-4">
-        <div>
-          <h3 className="text-sm font-bold text-white">
-            {lang === 'de' ? 'Zutaten übernehmen' : 'Import Ingredients'}
-          </h3>
-          <p className="mt-0.5 text-[11px] text-slate-400">
-            {lang === 'de'
-              ? '1-Klick-Übernahme aus deinem Essensplan & Rezeptbuch direkt in die Einkaufsliste.'
-              : 'One-click import from your meal calendar & recipe book into your shopping list.'}
-          </p>
+      {/* ── RIGHT (5 COLS): INTERACTIVE FOOD CATALOG + MEAL/RECIPE IMPORT ──── */}
+      <aside className={`${cardShell} flex flex-col overflow-hidden xl:col-span-5`}>
+        {/* Sidebar Switcher */}
+        <div className="flex items-center border-b border-zinc-800 bg-zinc-950">
+          <button
+            type="button"
+            onClick={() => setSideTab('catalog')}
+            className={`flex flex-1 items-center justify-center gap-1.5 border-r border-zinc-800 px-3 py-3 text-xs font-semibold transition ${
+              sideTab === 'catalog'
+                ? 'border-b-2 border-b-amber-400 bg-zinc-900 text-amber-400'
+                : 'text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            <ShoppingBag className="h-3.5 w-3.5" />
+            <span>{lang === 'de' ? 'Lebensmittelkatalog' : 'Food Catalog'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSideTab('sources')}
+            className={`flex flex-1 items-center justify-center gap-1.5 px-3 py-3 text-xs font-semibold transition ${
+              sideTab === 'sources'
+                ? 'border-b-2 border-b-amber-400 bg-zinc-900 text-amber-400'
+                : 'text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            <BookOpen className="h-3.5 w-3.5" />
+            <span>
+              {lang === 'de' ? 'Wochenplan & Rezepte' : 'Meals & Recipes'} ({weekMealSources.length + savedRecipes.length})
+            </span>
+          </button>
         </div>
 
-        {importFeedback && (
-          <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
-            {importFeedback}
-          </div>
-        )}
-
-        {/* From Meal Calendar */}
-        <div className="space-y-2">
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-cyan-300 uppercase">
-            <Calendar className="h-3.5 w-3.5" />
-            <span>{lang === 'de' ? 'Aus aktuellem Essenskalender' : 'From Current Meal Calendar'}</span>
-          </div>
-          {weekMealSources.length === 0 ? (
-            <p className="text-xs text-slate-500">
-              {lang === 'de' ? 'Keine Zutaten diese Woche geplant.' : 'No ingredients planned this week.'}
-            </p>
-          ) : (
-            weekMealSources.map((src) => (
-              <div key={src.key} className="flex items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-950/70 p-3">
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold text-white">{src.dayLabel}</div>
-                  <div className="truncate text-[11px] text-slate-400">{src.mealLabel || `${src.ingredients.length} Zutaten`}</div>
-                </div>
+        {sideTab === 'catalog' ? (
+          <div className="flex flex-1 flex-col gap-3 p-4">
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+              <input
+                type="text"
+                value={catalogSearch}
+                onChange={(e) => setCatalogSearch(e.target.value)}
+                placeholder={lang === 'de' ? 'Katalog durchsuchen (z. B. Käse, Obst, Zewa)…' : 'Search catalog…'}
+                className={`w-full border py-2 pr-8 pl-8 text-xs text-white focus:outline-none ${
+                  isSwiss
+                    ? 'rounded-[2px] border-zinc-800 bg-zinc-950 focus:border-amber-400'
+                    : 'rounded-xl border-slate-800 bg-slate-950 focus:border-cyan-500'
+                }`}
+              />
+              {catalogSearch && (
                 <button
                   type="button"
-                  onClick={() => void addIngredientsBatch(src.ingredients, src.dayLabel)}
-                  className="shrink-0 rounded-xl bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/25"
+                  onClick={() => setCatalogSearch('')}
+                  className="absolute top-1/2 right-2.5 -translate-y-1/2 text-zinc-500 hover:text-white"
                 >
-                  + {src.ingredients.length}
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            {/* Category Filter Chips */}
+            {!catalogSearch && (
+              <div className="flex flex-wrap gap-1">
+                <button
+                  type="button"
+                  onClick={() => setCatalogCategory('POPULAR')}
+                  className={`inline-flex items-center gap-1 border px-2 py-1 text-[10px] font-semibold transition ${
+                    isSwiss ? 'rounded-[2px]' : 'rounded-lg'
+                  } ${
+                    catalogCategory === 'POPULAR'
+                      ? 'border-amber-400/60 bg-amber-400/15 text-amber-300'
+                      : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  <Sparkles className="h-2.5 w-2.5" />
+                  {lang === 'de' ? 'Beliebt' : 'Popular'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCatalogCategory('ALL')}
+                  className={`border px-2 py-1 text-[10px] font-semibold transition ${
+                    isSwiss ? 'rounded-[2px]' : 'rounded-lg'
+                  } ${
+                    catalogCategory === 'ALL'
+                      ? 'border-amber-400/60 bg-amber-400/15 text-amber-300'
+                      : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {lang === 'de' ? 'Alle' : 'All'} ({FOOD_CATALOG.length})
+                </button>
+                {SHOPPING_CATEGORIES.filter((c) => c.id !== 'Other').map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => setCatalogCategory(c.id)}
+                    className={`border px-2 py-1 text-[10px] font-medium transition ${
+                      isSwiss ? 'rounded-[2px]' : 'rounded-lg'
+                    } ${
+                      catalogCategory === c.id
+                        ? 'border-amber-400/60 bg-amber-400/15 text-amber-300'
+                        : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    {c.icon} {lang === 'de' ? c.labelDe.split(' ')[0] : c.labelEn.split(' ')[0]}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Bring!-Style 1-Click Tile Grid */}
+            <div className="grid max-h-[540px] grid-cols-2 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-3">
+              {filteredCatalog.map((item) => {
+                const label = lang === 'de' ? item.nameDe : item.nameEn;
+                const onList = activeNamesLower.has(label.toLowerCase());
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    disabled={!canEdit}
+                    onClick={() => void addCatalogItemToggle(item)}
+                    className={`group flex flex-col items-start justify-between border p-2.5 text-left transition ${
+                      isSwiss ? 'rounded-[2px]' : 'rounded-2xl'
+                    } ${
+                      onList
+                        ? 'border-emerald-400/60 bg-emerald-400/15 text-emerald-200'
+                        : isSwiss
+                          ? 'border-zinc-800 bg-zinc-950/80 text-zinc-200 hover:border-amber-400/50 hover:bg-zinc-950'
+                          : 'border-slate-800 bg-slate-950/70 text-slate-200 hover:border-cyan-500/40'
+                    }`}
+                  >
+                    <div className="flex w-full items-center justify-between">
+                      <span className="text-lg leading-none">{item.icon}</span>
+                      {onList ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                      ) : (
+                        <Plus className="h-3 w-3 text-zinc-600 group-hover:text-amber-400" />
+                      )}
+                    </div>
+                    <div className="mt-2 w-full">
+                      <div className="truncate text-xs font-semibold">{label}</div>
+                      {item.defaultQty && (
+                        <div className="font-mono text-[9px] text-zinc-500">{item.defaultQty}</div>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {filteredCatalog.length === 0 && (
+              <div className="py-8 text-center text-xs text-zinc-500">
+                {lang === 'de' ? 'Kein passender Artikel im Katalog.' : 'No matching item in catalog.'}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-4 p-4">
+            {/* From This Week's Meal Planner */}
+            <div className="space-y-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
+                <Calendar className="h-3.5 w-3.5 text-amber-400" />
+                <span>{lang === 'de' ? 'Aus dem Wochenplan' : 'From Weekly Meal Plan'}</span>
+              </div>
+              {weekMealSources.length === 0 ? (
+                <p className="text-xs text-zinc-500">
+                  {lang === 'de'
+                    ? 'Diese Woche sind noch keine Gerichte mit Zutaten geplant.'
+                    : 'No meals with ingredients planned this week.'}
+                </p>
+              ) : (
+                <div className="space-y-1.5">
+                  {weekMealSources.map((day) => (
+                    <div
+                      key={day.key}
+                      className="flex items-center justify-between gap-2 rounded-[2px] border border-zinc-800 bg-zinc-950 px-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-semibold text-amber-400">{day.dayLabel}</div>
+                        <div className="truncate text-xs text-zinc-200">{day.mealLabel}</div>
+                        <div className="font-mono text-[10px] text-zinc-500">
+                          {day.ingredients.length} {t('meals.ingredients')}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void addIngredientsBatch(day.ingredients, day.dayLabel)}
+                        className="shrink-0 rounded-[2px] border border-emerald-400/40 bg-emerald-400/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-400/20"
+                      >
+                        + {lang === 'de' ? 'Übernehmen' : 'Add'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* From Saved Recipe Book */}
+            <div className="space-y-2 border-t border-zinc-800 pt-3">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
+                <BookOpen className="h-3.5 w-3.5 text-cyan-400" />
+                <span>{lang === 'de' ? 'Aus dem Rezeptbuch' : 'From Recipe Book'}</span>
+              </div>
+              {savedRecipes.filter((r) => r.ingredients.length > 0).length === 0 ? (
+                <p className="text-xs text-zinc-500">
+                  {lang === 'de' ? 'Noch keine gespeicherten Rezepte mit Zutaten.' : 'No saved recipes with ingredients.'}
+                </p>
+              ) : (
+                <div className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
+                  {savedRecipes
+                    .filter((r) => r.ingredients.length > 0)
+                    .map((rec, i) => (
+                      <div
+                        key={rec.id ?? `${rec.title}-${i}`}
+                        className="flex items-center justify-between gap-2 rounded-[2px] border border-zinc-800 bg-zinc-950 px-3 py-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate text-xs font-semibold text-zinc-100">{rec.title}</div>
+                          <div className="font-mono text-[10px] text-zinc-500">
+                            {rec.ingredients.length} {t('meals.ingredients')}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void addIngredientsBatch(rec.ingredients, rec.title)}
+                          className="shrink-0 rounded-[2px] border border-cyan-400/40 bg-cyan-400/10 px-2.5 py-1 text-[11px] font-semibold text-cyan-300 hover:bg-cyan-400/20"
+                        >
+                          + {lang === 'de' ? 'Zutaten' : 'Add'}
+                        </button>
+                      </div>
+                    ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </aside>
+
+      {/* ── BRING! AUTH & LIST MODAL (Apple ID / Google / Facebook / Email) ── */}
+      {showBringModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          onClick={() => setShowBringModal(false)}
+        >
+          <div
+            className={`max-h-[90vh] w-full max-w-xl overflow-y-auto border p-6 ${
+              isSwiss
+                ? 'rounded-[2px] border-zinc-700 bg-zinc-900'
+                : 'rounded-3xl border-slate-700 bg-slate-900 shadow-2xl'
+            }`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="text-[10px] font-semibold tracking-wider text-emerald-400 uppercase">
+                  Bring! Integration
+                </div>
+                <h3 className="mt-0.5 text-lg font-bold text-white">
+                  {lang === 'de' ? 'Mit Bring! anmelden & verbinden' : 'Sign in & Connect Bring!'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBringModal(false)}
+                className="p-1 text-zinc-400 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Provider Selector Buttons */}
+            <div className="mt-4 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+              {(
+                [
+                  { id: 'apple' as const, label: 'Apple ID', badge: '' },
+                  { id: 'google' as const, label: 'Google', badge: 'G' },
+                  { id: 'facebook' as const, label: 'Facebook', badge: 'f' },
+                  { id: 'email' as const, label: 'E-Mail', badge: '@' },
+                ] as const
+              ).map((p) => {
+                const active = authTab === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => {
+                      setAuthTab(p.id);
+                      setBringModalMsg(null);
+                    }}
+                    className={`flex items-center justify-center gap-1.5 border px-3 py-2 text-xs font-semibold transition ${
+                      isSwiss ? 'rounded-[2px]' : 'rounded-xl'
+                    } ${
+                      active
+                        ? 'border-emerald-400 bg-emerald-400/15 text-emerald-300'
+                        : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                    }`}
+                  >
+                    <span className="font-mono text-sm">{p.badge}</span>
+                    <span>{p.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Social Login Guidance + Dual Method Switch for Apple / Google / Facebook */}
+            {(authTab === 'apple' || authTab === 'google' || authTab === 'facebook') && (
+              <div className="mt-4 space-y-3 rounded-[2px] border border-zinc-800 bg-zinc-950 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-zinc-200">
+                    {PROVIDER_LABELS[authTab]} {lang === 'de' ? 'Anmeldeweg wählen:' : 'Sign-in method:'}
+                  </span>
+                  <div className="flex border border-zinc-800 bg-zinc-900 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setSocialMethod('password')}
+                      className={`px-2.5 py-1 font-medium ${
+                        socialMethod === 'password' ? 'bg-amber-400/15 text-amber-300' : 'text-zinc-400'
+                      }`}
+                    >
+                      {lang === 'de' ? 'App-Passwort (Empfohlen)' : 'App Password (Recommended)'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSocialMethod('session')}
+                      className={`px-2.5 py-1 font-medium ${
+                        socialMethod === 'session' ? 'bg-amber-400/15 text-amber-300' : 'text-zinc-400'
+                      }`}
+                    >
+                      {lang === 'de' ? 'Web-Session Import' : 'Web Session Import'}
+                    </button>
+                  </div>
+                </div>
+
+                {socialMethod === 'password' ? (
+                  <div className="space-y-2 text-[11px] leading-relaxed text-zinc-400">
+                    <p>
+                      {lang === 'de'
+                        ? `Bring! erlaubt externen Smart-Home-Apps keinen direkten ${PROVIDER_LABELS[authTab]}-OAuth-Login. Du kannst dein ${PROVIDER_LABELS[authTab]}-Konto aber dauerhaft verbinden, indem du in Bring! einmalig ein Passwort festlegst:`
+                        : `Bring! does not expose public ${PROVIDER_LABELS[authTab]} OAuth for third-party apps. Link your ${PROVIDER_LABELS[authTab]} account permanently by setting a Bring! password once:`}
+                    </p>
+                    <ol className="list-inside list-decimal space-y-1 text-zinc-300">
+                      <li>
+                        {lang === 'de' ? (
+                          <>
+                            Öffne die Bring!-App (oder{' '}
+                            <a
+                              href="https://web.getbring.com"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-cyan-400 underline"
+                            >
+                              web.getbring.com
+                            </a>
+                            ) und melde dich mit <strong>{PROVIDER_LABELS[authTab]}</strong> an.
+                          </>
+                        ) : (
+                          <>
+                            Open the Bring! app (or{' '}
+                            <a
+                              href="https://web.getbring.com"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-cyan-400 underline"
+                            >
+                              web.getbring.com
+                            </a>
+                            ) and sign in with <strong>{PROVIDER_LABELS[authTab]}</strong>.
+                          </>
+                        )}
+                      </li>
+                      <li>
+                        {lang === 'de'
+                          ? 'Gehe zu Profil → Einstellungen → Weitere Einstellungen → Passwort ändern / festlegen.'
+                          : 'Go to Profile → Settings → More Settings → Change / Set Password.'}
+                      </li>
+                      {authTab === 'apple' && (
+                        <li className="text-amber-300">
+                          {lang === 'de'
+                            ? 'Wichtig bei Apple ID: Nutze die im Bring!-Profil angezeigte E-Mail (bei „E-Mail verbergen“ ist das deine @privaterelay.appleid.com Adresse).'
+                            : 'Apple ID note: Use the email shown in your Bring! profile (may be a @privaterelay.appleid.com address).'}
+                        </li>
+                      )}
+                    </ol>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5 text-[11px] leading-relaxed text-zinc-400">
+                    <p>
+                      {lang === 'de'
+                        ? `Direkt mit ${PROVIDER_LABELS[authTab]} in der offiziellen Bring!-Web-App anmelden und Session-Token übernehmen (ohne Passwort zu setzen):`
+                        : `Sign in directly with ${PROVIDER_LABELS[authTab]} on Bring! Web and import your session token:`}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <a
+                        href="https://web.getbring.com"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 rounded-[2px] border border-emerald-400/50 bg-emerald-400/15 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-400/25"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        <span>
+                          {lang === 'de'
+                            ? `web.getbring.com mit ${PROVIDER_LABELS[authTab]} öffnen`
+                            : `Open web.getbring.com with ${PROVIDER_LABELS[authTab]}`}
+                        </span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(WEB_SESSION_SNIPPET);
+                          setCopiedSnippet(true);
+                          setTimeout(() => setCopiedSnippet(false), 2000);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-[2px] border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] text-zinc-300 hover:text-white"
+                      >
+                        <ClipboardCopy className="h-3 w-3" />
+                        <span>
+                          {copiedSnippet
+                            ? lang === 'de'
+                              ? 'Konsole-Befehl kopiert!'
+                              : 'Snippet copied!'
+                            : lang === 'de'
+                              ? 'DevTools-Snippet kopieren'
+                              : 'Copy DevTools snippet'}
+                        </span>
+                      </button>
+                    </div>
+                    <p className="text-[10px] text-zinc-500">
+                      {lang === 'de'
+                        ? 'Nach dem Login auf web.getbring.com: F12 → Konsole → Befehl einfügen & Enter → das kopierte JSON unten einfügen.'
+                        : 'After signing in on web.getbring.com: F12 → Console → paste snippet & Enter → paste copied JSON below.'}
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Credentials Form OR Session Paste Form */}
+            <div className="mt-4 space-y-3">
+              {(authTab === 'email' || socialMethod === 'password') && authTab !== 'token' ? (
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[10px] font-medium tracking-wider text-zinc-400 uppercase">
+                      {authTab === 'apple'
+                        ? 'Apple / Bring! E-Mail'
+                        : authTab === 'google'
+                          ? 'Google / Bring! E-Mail'
+                          : authTab === 'facebook'
+                            ? 'Facebook / Bring! E-Mail'
+                            : 'Bring! E-Mail'}
+                    </label>
+                    <input
+                      type="email"
+                      value={loginEmail}
+                      onChange={(e) => setLoginEmail(e.target.value)}
+                      placeholder={
+                        authTab === 'apple' ? 'name@privaterelay.appleid.com' : 'name@example.com'
+                      }
+                      className="w-full rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] font-medium tracking-wider text-zinc-400 uppercase">
+                      {lang === 'de' ? 'Bring! Passwort' : 'Bring! Password'}
+                    </label>
+                    <input
+                      type="password"
+                      value={loginPassword}
+                      onChange={(e) => setLoginPassword(e.target.value)}
+                      onKeyDown={(e) => e.key === 'Enter' && void handleConnectBring()}
+                      placeholder="••••••••••••"
+                      className="w-full rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <label className="block text-[10px] font-medium tracking-wider text-zinc-400 uppercase">
+                    {lang === 'de' ? 'Bring! Session JSON oder Bearer-Token' : 'Bring! Session JSON or Bearer Token'}
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={sessionPaste}
+                    onChange={(e) => setSessionPaste(e.target.value)}
+                    placeholder='{"access_token":"eyJ...","refresh_token":"...","uuid":"..."}'
+                    className="w-full rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 font-mono text-[11px] text-zinc-100 focus:border-emerald-400 focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={manualUuid}
+                    onChange={(e) => setManualUuid(e.target.value)}
+                    placeholder={lang === 'de' ? 'User-UUID (optional, wird aus JWT erkannt)' : 'User UUID (optional)'}
+                    className="w-full rounded-[2px] border border-zinc-800 bg-zinc-950 px-3 py-1.5 font-mono text-[11px] text-zinc-300"
+                  />
+                </div>
+              )}
+
+              {/* Bring! List Picker when lists are loaded */}
+              {bringLists.length > 0 && (
+                <div>
+                  <label className="mb-1 block text-[10px] font-medium tracking-wider text-zinc-400 uppercase">
+                    {lang === 'de' ? 'Aktive Bring!-Einkaufsliste' : 'Active Bring! List'}
+                  </label>
+                  <select
+                    value={pickedListUuid}
+                    onChange={(e) => void handleSelectBringList(e.target.value)}
+                    className="w-full rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
+                  >
+                    {bringLists.map((l) => (
+                      <option key={l.listUuid} value={l.listUuid}>
+                        {l.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {bringModalMsg && (
+                <div
+                  className={`rounded-[2px] px-3 py-2 text-xs ${
+                    bringModalMsg.ok ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'
+                  }`}
+                >
+                  {bringModalMsg.text}
+                </div>
+              )}
+            </div>
+
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800 pt-4">
+              {bringConnected ? (
+                <button
+                  type="button"
+                  onClick={() => void handleDisconnectBring()}
+                  className="inline-flex items-center gap-1.5 rounded-[2px] border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-300 hover:bg-rose-500/20"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>{lang === 'de' ? 'Trennen' : 'Disconnect'}</span>
+                </button>
+              ) : (
+                <span />
+              )}
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowBringModal(false)}
+                  className="rounded-[2px] border border-zinc-700 px-3.5 py-2 text-xs text-zinc-300"
+                >
+                  {lang === 'de' ? 'Schließen' : 'Close'}
+                </button>
+                <button
+                  type="button"
+                  disabled={bringConnecting}
+                  onClick={() => void handleConnectBring()}
+                  className="inline-flex items-center gap-1.5 rounded-[2px] bg-emerald-400 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-300 disabled:opacity-50"
+                >
+                  {bringConnecting ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <KeyRound className="h-3.5 w-3.5" />
+                  )}
+                  <span>{lang === 'de' ? 'Verbinden & Listen laden' : 'Connect & Load Lists'}</span>
                 </button>
               </div>
-            ))
-          )}
-        </div>
-
-        {/* From Saved Recipe Book */}
-        <div className="space-y-2 border-t border-slate-800 pt-4">
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-amber-300 uppercase">
-            <BookOpen className="h-3.5 w-3.5" />
-            <span>{lang === 'de' ? 'Aus dem Rezeptbuch' : 'From Recipe Book'}</span>
+            </div>
           </div>
-          {savedRecipes.filter((r) => r.ingredients.length > 0).length === 0 ? (
-            <p className="text-xs text-slate-500">—</p>
-          ) : (
-            savedRecipes
-              .filter((r) => r.ingredients.length > 0)
-              .slice(0, 8)
-              .map((rec, i) => (
-                <div key={rec.id ?? i} className="flex items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-950/70 p-3">
-                  <div className="min-w-0">
-                    <div className="truncate text-xs font-semibold text-white">{rec.title}</div>
-                    <div className="text-[10px] text-slate-400">
-                      {rec.ingredients.length} {t('meals.ingredients')}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void addIngredientsBatch(rec.ingredients, rec.title)}
-                    className="shrink-0 rounded-xl bg-cyan-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25"
-                  >
-                    + {rec.ingredients.length}
-                  </button>
-                </div>
-              ))
-          )}
         </div>
-      </aside>
+      )}
     </div>
   );
 }

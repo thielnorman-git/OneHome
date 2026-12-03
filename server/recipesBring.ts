@@ -258,11 +258,35 @@ const BRING_HEADERS: Record<string, string> = {
 interface BringAuthResponse {
   uuid: string;
   access_token: string;
+  refresh_token?: string;
   bringListUUID?: string;
+  email?: string;
   name?: string;
 }
 
-async function authenticateBring(
+export interface BringCredentialsInput {
+  email?: string;
+  password?: string;
+  accessToken?: string;
+  refreshToken?: string;
+  userUuid?: string;
+}
+
+/** Decode JWT payload (without signature check) to extract user UUID ("sub") if omitted. */
+function extractUuidFromBringJwt(token?: string): string | undefined {
+  if (!token) return undefined;
+  const parts = token.trim().replace(/^Bearer\s+/i, '').split('.');
+  if (parts.length < 2) return undefined;
+  try {
+    const json = Buffer.from(parts[1].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
+    const payload = JSON.parse(json) as { sub?: string; uuid?: string; userUuid?: string };
+    return payload.sub || payload.uuid || payload.userUuid || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function authenticateBringWithPassword(
   email: string,
   password: string
 ): Promise<{ ok: boolean; auth?: BringAuthResponse; error?: string }> {
@@ -289,9 +313,10 @@ async function authenticateBring(
     if (!res.ok) {
       return {
         ok: false,
-        error: res.status === 401
-          ? 'Bring! rejected email or password (HTTP 401).'
-          : `Bring! login failed (HTTP ${res.status}).`,
+        error:
+          res.status === 401
+            ? 'Bring! hat E-Mail oder Passwort abgelehnt (HTTP 401). Hinweis: Bei Apple ID / Google / Facebook bitte App-Passwort in der Bring!-App setzen oder Web-Session-Token importieren.'
+            : `Bring! Login fehlgeschlagen (HTTP ${res.status}).`,
       };
     }
 
@@ -305,57 +330,273 @@ async function authenticateBring(
   }
 }
 
-export async function listBringLists(
-  email: string,
-  password: string
-): Promise<{ ok: boolean; lists: Array<{ listUuid: string; name: string }>; error?: string }> {
-  const login = await authenticateBring(email, password);
-  if (!login.ok || !login.auth) {
-    return { ok: false, lists: [], error: login.error };
-  }
-
+async function refreshBringAccessToken(
+  refreshToken: string,
+  fallbackUuid?: string
+): Promise<{ ok: boolean; auth?: BringAuthResponse; error?: string }> {
   try {
-    const res = await fetch(`${BRING_API_BASE}/bringusers/${encodeURIComponent(login.auth.uuid)}/lists`, {
+    const body = new URLSearchParams({
+      grant_type: 'refresh_token',
+      refresh_token: refreshToken.trim(),
+    });
+    const res = await fetch(`${BRING_API_BASE}/bringauth/token`, {
+      method: 'POST',
       headers: {
         ...BRING_HEADERS,
-        Authorization: `Bearer ${login.auth.access_token}`,
-        'X-BRING-USER-UUID': login.auth.uuid,
+        'Content-Type': 'application/x-www-form-urlencoded',
       },
+      body: body.toString(),
       signal: AbortSignal.timeout(8000),
     });
     if (!res.ok) {
-      return { ok: false, lists: [], error: `Bring! lists request failed (HTTP ${res.status}).` };
+      return { ok: false, error: `Bring! token refresh failed (HTTP ${res.status}).` };
     }
-    const data = (await res.json()) as { lists?: Array<{ listUuid: string; name: string }> };
-    return { ok: true, lists: data.lists ?? [] };
+    const json = (await res.json()) as Partial<BringAuthResponse>;
+    const accessToken = json.access_token;
+    const uuid = json.uuid || fallbackUuid || extractUuidFromBringJwt(accessToken);
+    if (!accessToken || !uuid) {
+      return { ok: false, error: 'Bring! token refresh returned incomplete data.' };
+    }
+    return {
+      ok: true,
+      auth: {
+        uuid,
+        access_token: accessToken,
+        refresh_token: json.refresh_token || refreshToken,
+        bringListUUID: json.bringListUUID,
+      },
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Bring! token refresh failed' };
+  }
+}
+
+async function resolveBringAuth(
+  creds: BringCredentialsInput
+): Promise<{ ok: boolean; auth?: BringAuthResponse; refreshed?: boolean; error?: string }> {
+  const cleanAccess = creds.accessToken?.trim().replace(/^Bearer\s+/i, '');
+  const cleanRefresh = creds.refreshToken?.trim();
+  const cleanUuid = creds.userUuid?.trim() || extractUuidFromBringJwt(cleanAccess);
+
+  if (cleanAccess && cleanUuid) {
+    return {
+      ok: true,
+      auth: {
+        uuid: cleanUuid,
+        access_token: cleanAccess,
+        refresh_token: cleanRefresh,
+      },
+    };
+  }
+
+  if (cleanRefresh) {
+    const refreshed = await refreshBringAccessToken(cleanRefresh, cleanUuid);
+    if (refreshed.ok && refreshed.auth) {
+      return { ok: true, auth: refreshed.auth, refreshed: true };
+    }
+  }
+
+  if (creds.email?.trim() && creds.password?.trim()) {
+    return authenticateBringWithPassword(creds.email, creds.password);
+  }
+
+  return {
+    ok: false,
+    error: 'Bring! Zugangsdaten oder Session-Token fehlen. Bitte zuerst mit Bring! verbinden.',
+  };
+}
+
+async function bringFetchWithAutoRefresh(
+  creds: BringCredentialsInput,
+  buildRequest: (auth: BringAuthResponse) => { url: string; init: RequestInit }
+): Promise<{
+  ok: boolean;
+  res?: Response;
+  auth?: BringAuthResponse;
+  error?: string;
+}> {
+  const initial = await resolveBringAuth(creds);
+  if (!initial.ok || !initial.auth) {
+    return { ok: false, error: initial.error };
+  }
+
+  let auth = initial.auth;
+  const req1 = buildRequest(auth);
+  let res = await fetch(req1.url, { ...req1.init, signal: AbortSignal.timeout(8000) });
+
+  if (res.status === 401) {
+    // Try refresh token first, then password fallback
+    if (auth.refresh_token) {
+      const ref = await refreshBringAccessToken(auth.refresh_token, auth.uuid);
+      if (ref.ok && ref.auth) {
+        auth = ref.auth;
+        const req2 = buildRequest(auth);
+        res = await fetch(req2.url, { ...req2.init, signal: AbortSignal.timeout(8000) });
+      }
+    } else if (creds.email?.trim() && creds.password?.trim()) {
+      const relogin = await authenticateBringWithPassword(creds.email, creds.password);
+      if (relogin.ok && relogin.auth) {
+        auth = relogin.auth;
+        const req2 = buildRequest(auth);
+        res = await fetch(req2.url, { ...req2.init, signal: AbortSignal.timeout(8000) });
+      }
+    }
+  }
+
+  return { ok: true, res, auth };
+}
+
+export async function listBringLists(
+  input: BringCredentialsInput | string,
+  legacyPassword?: string
+): Promise<{
+  ok: boolean;
+  lists: Array<{ listUuid: string; name: string }>;
+  auth?: BringAuthResponse;
+  error?: string;
+}> {
+  const creds: BringCredentialsInput =
+    typeof input === 'string' ? { email: input, password: legacyPassword ?? '' } : input;
+
+  try {
+    const req = await bringFetchWithAutoRefresh(creds, (auth) => ({
+      url: `${BRING_API_BASE}/bringusers/${encodeURIComponent(auth.uuid)}/lists`,
+      init: {
+        headers: {
+          ...BRING_HEADERS,
+          Authorization: `Bearer ${auth.access_token}`,
+          'X-BRING-USER-UUID': auth.uuid,
+        },
+      },
+    }));
+
+    if (!req.ok || !req.res || !req.auth) {
+      return { ok: false, lists: [], error: req.error || 'Bring! authentication failed' };
+    }
+    if (!req.res.ok) {
+      return {
+        ok: false,
+        lists: [],
+        error:
+          req.res.status === 401
+            ? 'Bring! Session abgelaufen oder ungültig (HTTP 401). Bitte neu anmelden.'
+            : `Bring! Listen konnten nicht geladen werden (HTTP ${req.res.status}).`,
+      };
+    }
+    const data = (await req.res.json()) as { lists?: Array<{ listUuid: string; name: string }> };
+    return { ok: true, lists: data.lists ?? [], auth: req.auth };
   } catch (err) {
     return { ok: false, lists: [], error: err instanceof Error ? err.message : 'Failed to load Bring! lists' };
+  }
+}
+
+export async function fetchBringListItems(
+  cfg: BringSettings
+): Promise<{
+  ok: boolean;
+  purchase: Array<{ name: string; specification: string }>;
+  recently: Array<{ name: string; specification: string }>;
+  listUuid?: string;
+  auth?: BringAuthResponse;
+  error?: string;
+}> {
+  try {
+    const loginCheck = await resolveBringAuth(cfg);
+    if (!loginCheck.ok || !loginCheck.auth) {
+      return { ok: false, purchase: [], recently: [], error: loginCheck.error };
+    }
+    let targetListUuid = cfg.listUuid?.trim() || loginCheck.auth.bringListUUID;
+    if (!targetListUuid) {
+      const listsRes = await listBringLists(cfg);
+      targetListUuid = listsRes.lists[0]?.listUuid;
+    }
+    if (!targetListUuid) {
+      return { ok: false, purchase: [], recently: [], error: 'Keine Bring!-Einkaufsliste ausgewählt.' };
+    }
+
+    const req = await bringFetchWithAutoRefresh(cfg, (auth) => ({
+      url: `${BRING_API_BASE}/bringlists/${encodeURIComponent(targetListUuid!)}`,
+      init: {
+        headers: {
+          ...BRING_HEADERS,
+          Authorization: `Bearer ${auth.access_token}`,
+          'X-BRING-USER-UUID': auth.uuid,
+        },
+      },
+    }));
+
+    if (!req.ok || !req.res || !req.auth) {
+      return { ok: false, purchase: [], recently: [], error: req.error || 'Bring! Abruf fehlgeschlagen.' };
+    }
+    if (!req.res.ok) {
+      return {
+        ok: false,
+        purchase: [],
+        recently: [],
+        error: `Bring! Liste konnte nicht abgerufen werden (HTTP ${req.res.status}).`,
+      };
+    }
+
+    const data = (await req.res.json()) as {
+      purchase?: Array<{ name?: string; specification?: string }>;
+      recently?: Array<{ name?: string; specification?: string }>;
+    };
+    const normalize = (arr?: Array<{ name?: string; specification?: string }>) =>
+      (arr ?? [])
+        .map((x) => ({
+          name: (x.name ?? '').trim(),
+          specification: (x.specification ?? '').trim(),
+        }))
+        .filter((x) => Boolean(x.name));
+
+    return {
+      ok: true,
+      purchase: normalize(data.purchase),
+      recently: normalize(data.recently),
+      listUuid: targetListUuid,
+      auth: req.auth,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      purchase: [],
+      recently: [],
+      error: err instanceof Error ? err.message : 'Bring! Abruf fehlgeschlagen.',
+    };
   }
 }
 
 export async function sendItemsToBring(
   cfg: BringSettings,
   items: Array<{ name: string; quantity?: string }>
-): Promise<{ ok: boolean; sentCount: number; listUuid?: string; error?: string }> {
+): Promise<{
+  ok: boolean;
+  sentCount: number;
+  listUuid?: string;
+  auth?: BringAuthResponse;
+  error?: string;
+}> {
   if (!items.length) {
-    return { ok: false, sentCount: 0, error: 'Select at least one item to send to Bring!.' };
-  }
-  if (!cfg.email?.trim() || !cfg.password?.trim()) {
-    return { ok: false, sentCount: 0, error: 'Bring! account credentials are not configured yet (Admin Settings -> Bring!).' };
+    return { ok: false, sentCount: 0, error: 'Bitte mindestens einen Artikel für Bring! auswählen.' };
   }
 
-  const login = await authenticateBring(cfg.email, cfg.password);
+  const login = await resolveBringAuth(cfg);
   if (!login.ok || !login.auth) {
     logEvent('warn', 'bring', 'Auth failed during sync', login.error);
     return { ok: false, sentCount: 0, error: login.error };
   }
 
-  const targetListUuid = cfg.listUuid?.trim() || login.auth.bringListUUID;
+  let targetListUuid = cfg.listUuid?.trim() || login.auth.bringListUUID;
   if (!targetListUuid) {
-    return { ok: false, sentCount: 0, error: 'No Bring! shopping list UUID found.' };
+    const listsRes = await listBringLists(cfg);
+    targetListUuid = listsRes.lists[0]?.listUuid;
+  }
+  if (!targetListUuid) {
+    return { ok: false, sentCount: 0, error: 'Keine Bring!-Einkaufsliste ausgewählt.' };
   }
 
   let sentCount = 0;
+  let latestAuth = login.auth;
   try {
     for (const item of items) {
       const name = item.name.trim();
@@ -365,30 +606,44 @@ export async function sendItemsToBring(
         purchase: name,
         specification: (item.quantity ?? '').trim(),
       });
-      const res = await fetch(`${BRING_API_BASE}/bringlists/${encodeURIComponent(targetListUuid)}`, {
-        method: 'PUT',
-        headers: {
-          ...BRING_HEADERS,
-          Authorization: `Bearer ${login.auth.access_token}`,
-          'X-BRING-USER-UUID': login.auth.uuid,
-          'Content-Type': 'application/x-www-form-urlencoded',
+      const req = await bringFetchWithAutoRefresh(
+        {
+          ...cfg,
+          accessToken: latestAuth.access_token,
+          refreshToken: latestAuth.refresh_token ?? cfg.refreshToken,
+          userUuid: latestAuth.uuid,
         },
-        body: body.toString(),
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!res.ok) {
+        (auth) => ({
+          url: `${BRING_API_BASE}/bringlists/${encodeURIComponent(targetListUuid!)}`,
+          init: {
+            method: 'PUT',
+            headers: {
+              ...BRING_HEADERS,
+              Authorization: `Bearer ${auth.access_token}`,
+              'X-BRING-USER-UUID': auth.uuid,
+              'Content-Type': 'application/x-www-form-urlencoded',
+            },
+            body: body.toString(),
+          },
+        })
+      );
+      if (!req.ok || !req.res) {
+        return { ok: false, sentCount, listUuid: targetListUuid, error: req.error || 'Bring! sync failed' };
+      }
+      if (req.auth) latestAuth = req.auth;
+      if (!req.res.ok) {
         return {
           ok: false,
           sentCount,
           listUuid: targetListUuid,
-          error: `Bring! rejected "${name}" (HTTP ${res.status}).`,
+          error: `Bring! hat „${name}“ abgelehnt (HTTP ${req.res.status}).`,
         };
       }
       sentCount += 1;
     }
 
     logEvent('info', 'bring', `Synced ${sentCount} item(s) to Bring! list`);
-    return { ok: true, sentCount, listUuid: targetListUuid };
+    return { ok: true, sentCount, listUuid: targetListUuid, auth: latestAuth };
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Bring! sync failed';
     logEvent('error', 'bring', 'Sync error', msg);

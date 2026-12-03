@@ -1995,6 +1995,9 @@ export default function App() {
                     bring={settings?.bring}
                     activeProfile={activeProfile}
                     onSaveHub={handleSaveHub}
+                    onBringSettingsChanged={(nextBring) =>
+                      setSettings((prev) => (prev ? { ...prev, bring: nextBring } : prev))
+                    }
                   />
                 )}
                 {tab === 'admin' && (

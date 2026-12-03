@@ -723,19 +723,36 @@ export interface ChefkochRecipe {
   instructions?: string;
 }
 
+export type BringAuthProvider = 'email' | 'apple' | 'google' | 'facebook' | 'token';
+
 export interface BringSettings {
   enabled: boolean;
   email: string;
   password?: string;
+  authProvider?: BringAuthProvider;
+  accessToken?: string;
+  refreshToken?: string;
+  userUuid?: string;
   listUuid?: string;
   listName?: string;
 }
+
+export type ShoppingCategory =
+  | 'Produce'
+  | 'Dairy'
+  | 'Bakery'
+  | 'Meat'
+  | 'Pantry'
+  | 'Frozen'
+  | 'Drinks'
+  | 'Household'
+  | 'Other';
 
 export interface ShoppingItem {
   id: string;
   name: string;
   quantity?: string;
-  category: 'Produce' | 'Dairy' | 'Pantry' | 'Household' | 'Other';
+  category: ShoppingCategory;
   checked: boolean;
   addedAt: string;
 }

@@ -51,6 +51,7 @@ import {
   syncTransitSocialFeeds,
 } from './transitSocial.js';
 import {
+  fetchBringListItems,
   importChefkochRecipe,
   listBringLists,
   searchChefkochRecipes,
@@ -1488,12 +1489,115 @@ app.post('/api/recipes/chefkoch/import', async (req, res) => {
 });
 
 app.post('/api/bring/lists', async (req, res) => {
-  const { email, password } = (req.body ?? {}) as { email?: string; password?: string };
-  const result = await listBringLists(
-    email ?? currentSettings.bring.email,
-    password ?? currentSettings.bring.password ?? ''
-  );
-  res.json(result);
+  const { email, password, accessToken, refreshToken, userUuid } = (req.body ?? {}) as {
+    email?: string;
+    password?: string;
+    accessToken?: string;
+    refreshToken?: string;
+    userUuid?: string;
+  };
+  const result = await listBringLists({
+    email: email ?? currentSettings.bring.email,
+    password: password ?? currentSettings.bring.password,
+    accessToken: accessToken ?? currentSettings.bring.accessToken,
+    refreshToken: refreshToken ?? currentSettings.bring.refreshToken,
+    userUuid: userUuid ?? currentSettings.bring.userUuid,
+  });
+  res.json({ ok: result.ok, lists: result.lists, error: result.error });
+});
+
+app.post('/api/bring/connect', async (req, res) => {
+  const body = (req.body ?? {}) as {
+    authProvider?: 'email' | 'apple' | 'google' | 'facebook' | 'token';
+    email?: string;
+    password?: string;
+    accessToken?: string;
+    refreshToken?: string;
+    userUuid?: string;
+    listUuid?: string;
+    listName?: string;
+  };
+  const creds = {
+    email: body.email?.trim() || currentSettings.bring.email,
+    password: body.password ?? (body.accessToken ? '' : currentSettings.bring.password),
+    accessToken: body.accessToken?.trim() || (body.password ? '' : currentSettings.bring.accessToken),
+    refreshToken: body.refreshToken?.trim() || (body.password ? '' : currentSettings.bring.refreshToken),
+    userUuid: body.userUuid?.trim() || (body.password ? '' : currentSettings.bring.userUuid),
+  };
+
+  const result = await listBringLists(creds);
+  if (!result.ok || !result.auth) {
+    res.json({ ok: false, lists: [], error: result.error || 'Bring! Anmeldung fehlgeschlagen.' });
+    return;
+  }
+
+  const pickedList =
+    result.lists.find((l) => l.listUuid === body.listUuid) ??
+    result.lists.find((l) => l.listUuid === currentSettings.bring.listUuid) ??
+    result.lists[0];
+
+  const nextBring = {
+    ...currentSettings.bring,
+    enabled: true,
+    authProvider: body.authProvider ?? currentSettings.bring.authProvider ?? 'email',
+    email: body.email?.trim() || result.auth.email || currentSettings.bring.email || '',
+    password: body.password !== undefined ? body.password : creds.password || '',
+    accessToken: result.auth.access_token,
+    refreshToken: result.auth.refresh_token || creds.refreshToken || '',
+    userUuid: result.auth.uuid,
+    listUuid: pickedList?.listUuid ?? body.listUuid ?? result.auth.bringListUUID ?? '',
+    listName: pickedList?.name ?? body.listName ?? '',
+  };
+
+  currentSettings = await saveSettings({ ...currentSettings, bring: nextBring });
+  logEvent('info', 'bring', `Connected Bring! (${nextBring.authProvider}) -> list "${nextBring.listName || nextBring.listUuid}"`);
+  res.json({ ok: true, lists: result.lists, bring: currentSettings.bring });
+});
+
+app.post('/api/bring/disconnect', async (_req, res) => {
+  currentSettings = await saveSettings({
+    ...currentSettings,
+    bring: {
+      enabled: false,
+      email: '',
+      password: '',
+      authProvider: undefined,
+      accessToken: '',
+      refreshToken: '',
+      userUuid: '',
+      listUuid: '',
+      listName: '',
+    },
+  });
+  logEvent('info', 'bring', 'Disconnected Bring! account');
+  res.json({ ok: true, bring: currentSettings.bring });
+});
+
+app.post('/api/bring/pull', async (req, res) => {
+  const { listUuid } = (req.body ?? {}) as { listUuid?: string };
+  const cfg = {
+    ...currentSettings.bring,
+    listUuid: listUuid || currentSettings.bring.listUuid,
+  };
+  const result = await fetchBringListItems(cfg);
+  if (result.ok && result.auth && result.auth.access_token !== currentSettings.bring.accessToken) {
+    currentSettings = await saveSettings({
+      ...currentSettings,
+      bring: {
+        ...currentSettings.bring,
+        accessToken: result.auth.access_token,
+        refreshToken: result.auth.refresh_token || currentSettings.bring.refreshToken,
+        userUuid: result.auth.uuid,
+      },
+    });
+  }
+  res.json({
+    ok: result.ok,
+    purchase: result.purchase,
+    recently: result.recently,
+    listUuid: result.listUuid,
+    error: result.error,
+  });
 });
 
 app.post('/api/bring/sync', async (req, res) => {
@@ -1506,7 +1610,23 @@ app.post('/api/bring/sync', async (req, res) => {
     listUuid: listUuid || currentSettings.bring.listUuid,
   };
   const result = await sendItemsToBring(cfg, Array.isArray(items) ? items : []);
-  res.json(result);
+  if (result.ok && result.auth && result.auth.access_token !== currentSettings.bring.accessToken) {
+    currentSettings = await saveSettings({
+      ...currentSettings,
+      bring: {
+        ...currentSettings.bring,
+        accessToken: result.auth.access_token,
+        refreshToken: result.auth.refresh_token || currentSettings.bring.refreshToken,
+        userUuid: result.auth.uuid,
+      },
+    });
+  }
+  res.json({
+    ok: result.ok,
+    sentCount: result.sentCount,
+    listUuid: result.listUuid,
+    error: result.error,
+  });
 });
 
 function hashAdminPassword(password: string): string {
