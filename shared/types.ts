@@ -314,10 +314,12 @@ export interface WebUntisAbsenceItem {
   reason?: string;
   text?: string;
   excuseStatus?: string;
+  excuseText?: string;
   isExcused?: boolean;
   /** True when entry represents a tardiness / Verspätung */
   isLate: boolean;
   studentName?: string;
+  createdBy?: string;
 }
 
 export interface WebUntisClassbookEntry {
@@ -326,11 +328,14 @@ export interface WebUntisClassbookEntry {
   sourceName: string;
   /** YYYY-MM-DD */
   date: string;
+  /** HH:MM */
+  time?: string;
   category?: string;
   reason?: string;
   text: string;
   subject?: string;
   teacher?: string;
+  studentName?: string;
 }
 
 export interface WebUntisSourceExtras {

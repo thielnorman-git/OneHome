@@ -23,7 +23,7 @@ import type {
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const CACHE_FILE = path.join(DATA_DIR, 'webuntis-cache.json');
-const MAX_HISTORY_DAYS = 112; // 16 weeks retention in local cache
+const MAX_HISTORY_DAYS = 365; // Full school-year retention in local cache
 const DEFAULT_WEEKS_BACK = 6;
 const DEFAULT_WEEKS_AHEAD = 3;
 
@@ -681,11 +681,14 @@ async function fetchAbsences(
     const endTime = untisNumToTimeStr(ab.endTime);
     const reason = (typeof ab.reason === 'string' && ab.reason.trim()) || undefined;
     const text = stripHtml(String(ab.text ?? '')).trim() || undefined;
+    const excuseObj =
+      ab.excuse && typeof ab.excuse === 'object' ? (ab.excuse as Record<string, unknown>) : undefined;
     const excuseStatus =
       (typeof ab.excuseStatus === 'string' && ab.excuseStatus.trim()) ||
-      (ab.excuse && typeof ab.excuse === 'object' && typeof (ab.excuse as Record<string, unknown>).excuseStatus === 'string'
-        ? String((ab.excuse as Record<string, unknown>).excuseStatus).trim()
-        : undefined);
+      (typeof excuseObj?.excuseStatus === 'string' && excuseObj.excuseStatus.trim()) ||
+      undefined;
+    const excuseText =
+      (typeof excuseObj?.text === 'string' && stripHtml(excuseObj.text).trim()) || undefined;
     const isExcused =
       typeof ab.isExcused === 'boolean'
         ? ab.isExcused
@@ -694,8 +697,12 @@ async function fetchAbsences(
           : undefined;
     const studentName =
       (typeof ab.studentName === 'string' && ab.studentName.trim()) || undefined;
+    const createdBy =
+      (typeof ab.createdUser === 'string' && ab.createdUser.trim()) ||
+      (typeof ab.updatedUser === 'string' && ab.updatedUser.trim()) ||
+      undefined;
 
-    // Detect tardiness (Verspätung) by keyword or very short same-day duration (<= 25 min)
+    // Detect tardiness (Verspätung) by keyword or very short same-day duration (<= 25 min, unless explicitly excused/leave)
     let shortDuration = false;
     if (startDate === endDate && startTime && endTime) {
       const [sh, sm] = startTime.split(':').map(Number);
@@ -703,9 +710,11 @@ async function fetchAbsences(
       const diff = eh * 60 + em - (sh * 60 + sm);
       if (diff > 0 && diff <= 25) shortDuration = true;
     }
+    const reasonAndText = `${reason ?? ''} ${text ?? ''}`;
+    const explicitNonLate = /beurlaub|krank|arzt|befreit|exkursion|projekt/i.test(reasonAndText);
     const isLate =
-      /verspät|zu spät|late|tardy|unpünkt/i.test(`${reason ?? ''} ${text ?? ''}`) ||
-      shortDuration;
+      /verspät|zu spät|late|tardy|unpünkt/i.test(reasonAndText) ||
+      (shortDuration && !explicitNonLate);
 
     const abId = ab.id !== undefined ? String(ab.id) : `${startDate}-${startTime ?? 'all'}-${reason ?? ''}`;
     items.push({
@@ -719,9 +728,11 @@ async function fetchAbsences(
       reason,
       text,
       excuseStatus,
+      excuseText,
       isExcused,
       isLate,
       studentName,
+      createdBy,
     });
   }
 
@@ -734,14 +745,19 @@ async function fetchClassbookEntries(
   bearerToken: string | undefined,
   startNum: number,
   endNum: number,
+  studentId: number,
   targetId: number,
   targetType: number,
   source: CalendarSource
 ): Promise<{ items: WebUntisClassbookEntry[]; status: WebUntisEndpointStatus }> {
+  // Primary WebUntis endpoint verified against live WebUntis 2027:
+  // GET /WebUntis/api/classreg/classregevents?startDate=YYYYMMDD&endDate=YYYYMMDD&studentId=<id> -> { data: { rows: [...] } }
   const endpoints = [
+    ...(studentId > 0
+      ? [`${base}/WebUntis/api/classreg/classregevents?startDate=${startNum}&endDate=${endNum}&studentId=${studentId}`]
+      : []),
+    `${base}/WebUntis/api/classreg/classregevents?startDate=${startNum}&endDate=${endNum}&studentId=-1`,
     `${base}/WebUntis/api/classreg/events?startDate=${startNum}&endDate=${endNum}&elementId=${targetId}&elementType=${targetType}`,
-    `${base}/WebUntis/api/classreg/events?startDate=${startNum}&endDate=${endNum}`,
-    `${base}/WebUntis/api/rest/view/v1/classreg/events?startDate=${startNum}&endDate=${endNum}`,
   ];
 
   let lastStatus = 0;
@@ -754,7 +770,9 @@ async function fetchClassbookEntries(
     const payload = res.json as Record<string, unknown>;
     const dataObj = (payload.data as Record<string, unknown> | undefined) ?? payload;
     const list =
+      (Array.isArray(dataObj?.rows) && dataObj!.rows) ||
       (Array.isArray(dataObj?.events) && dataObj!.events) ||
+      (Array.isArray(payload.rows) && payload.rows) ||
       (Array.isArray(payload.events) && payload.events) ||
       (Array.isArray(dataObj) && dataObj) ||
       null;
@@ -773,34 +791,49 @@ async function fetchClassbookEntries(
 
   const items: WebUntisClassbookEntry[] = [];
   for (const ev of rawEvents) {
-    const date = untisNumToDateStr(ev.date ?? ev.startDate);
+    const date = untisNumToDateStr(ev.createDate ?? ev.date ?? ev.startDate);
     if (!date) continue;
+    const time = untisNumToTimeStr(ev.createTime ?? ev.time ?? ev.startTime);
     const category =
+      (typeof ev.categoryName === 'string' && ev.categoryName.trim()) ||
       (typeof ev.category === 'string' && ev.category.trim()) ||
       (ev.category && typeof ev.category === 'object' && typeof (ev.category as Record<string, unknown>).name === 'string'
         ? String((ev.category as Record<string, unknown>).name).trim()
         : undefined);
     const reason =
+      (typeof ev.eventReasonName === 'string' && ev.eventReasonName.trim()) ||
       (typeof ev.reason === 'string' && ev.reason.trim()) ||
       (ev.reason && typeof ev.reason === 'object' && typeof (ev.reason as Record<string, unknown>).name === 'string'
         ? String((ev.reason as Record<string, unknown>).name).trim()
         : undefined);
     const text = stripHtml(String(ev.text ?? ev.remark ?? reason ?? category ?? '')).trim();
     if (!text) continue;
-    const subject = (typeof ev.subject === 'string' && ev.subject.trim()) || undefined;
-    const teacher = (typeof ev.teacher === 'string' && ev.teacher.trim()) || undefined;
-    const evId = ev.id !== undefined ? String(ev.id) : `${date}-${text.slice(0, 24)}`;
+    const subject =
+      (typeof ev.subjectName === 'string' && ev.subjectName.trim()) ||
+      (typeof ev.subject === 'string' && ev.subject.trim()) ||
+      undefined;
+    const teacher =
+      (typeof ev.creatorName === 'string' && ev.creatorName.trim()) ||
+      (typeof ev.teacher === 'string' && ev.teacher.trim()) ||
+      undefined;
+    const studentName =
+      (typeof ev.elementName === 'string' && ev.elementName.trim()) ||
+      (typeof ev.studentName === 'string' && ev.studentName.trim()) ||
+      undefined;
+    const evId = ev.id !== undefined ? String(ev.id) : `${date}-${time ?? ''}-${text.slice(0, 24)}`;
 
     items.push({
       id: `${source.id}-cb-${evId}`,
       sourceId: source.id,
       sourceName: source.name,
       date,
+      time,
       category,
       reason,
       text,
       subject,
       teacher,
+      studentName,
     });
   }
 
@@ -1063,6 +1096,9 @@ export async function fetchWebUntisSource(source: CalendarSource): Promise<{
     const rangeEndDate = addDaysLocal(thisMonday, weeksAhead * 7 + 6);
     const startNum = formatUntisDateNum(rangeStartDate);
     const endNum = formatUntisDateNum(rangeEndDate);
+    // Wider semester/school-year window for classbook & absences so full term history is visible
+    const classregStartDate = addDaysLocal(thisMonday, -Math.max(weeksBack, 24) * 7);
+    const classregStartNum = formatUntisDateNum(classregStartDate);
 
     // 1) Timetable via JSON-RPC
     const tt = await untisRpc<UntisPeriod[]>(
@@ -1091,8 +1127,8 @@ export async function fetchWebUntisSource(source: CalendarSource): Promise<{
       fetchHomeworks(base, jar, bearerToken, startNum, endNum, source),
       fetchExams(base, jar, bearerToken, startNum, endNum, source),
       fetchMessages(base, jar, bearerToken, source),
-      fetchAbsences(base, jar, bearerToken, startNum, endNum, resolvedStudentId, source),
-      fetchClassbookEntries(base, jar, bearerToken, startNum, endNum, targetId, targetType, source),
+      fetchAbsences(base, jar, bearerToken, classregStartNum, endNum, resolvedStudentId, source),
+      fetchClassbookEntries(base, jar, bearerToken, classregStartNum, endNum, resolvedStudentId, targetId, targetType, source),
     ]);
 
     await untisRpc(endpoint, 'logout', {}, jar).catch(() => {});
@@ -1348,7 +1384,7 @@ export async function fetchWebUntisSource(source: CalendarSource): Promise<{
         todayKey,
         cutoffKey,
         cbRes.status !== 'ok'
-      ).sort((a, b) => b.date.localeCompare(a.date)),
+      ).sort((a, b) => `${b.date} ${b.time ?? ''}`.localeCompare(`${a.date} ${a.time ?? ''}`)),
       capabilities: {
         homeworks: hwRes.status,
         exams: examRes.status,

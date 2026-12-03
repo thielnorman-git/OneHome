@@ -156,7 +156,10 @@ export function TimetablesView({
     [filteredExtras]
   );
   const allClassbook = useMemo<WebUntisClassbookEntry[]>(
-    () => filteredExtras.flatMap((x) => x.classbookEntries).sort((a, b) => b.date.localeCompare(a.date)),
+    () =>
+      filteredExtras
+        .flatMap((x) => x.classbookEntries)
+        .sort((a, b) => `${b.date} ${b.time ?? ''}`.localeCompare(`${a.date} ${a.time ?? ''}`)),
     [filteredExtras]
   );
 
@@ -273,9 +276,10 @@ export function TimetablesView({
       if ((allDayByDay.get(dk)?.length ?? 0) > 0) return true;
       if (weekHomeworks.some((h) => h.dueDate === dk)) return true;
       if (weekAbsences.some((a) => a.startDate <= dk && a.endDate >= dk)) return true;
+      if (weekClassbook.some((c) => c.date === dk)) return true;
     }
     return false;
-  }, [schoolDays, allDayByDay, weekHomeworks, weekAbsences]);
+  }, [schoolDays, allDayByDay, weekHomeworks, weekAbsences, weekClassbook]);
 
   // Capability summaries for transparent notices
   const capabilities = useMemo(() => {
@@ -769,6 +773,7 @@ export function TimetablesView({
                           const dayAllDay = allDayByDay.get(dk) ?? [];
                           const dayHw = weekHomeworks.filter((h) => h.dueDate === dk);
                           const dayAbs = weekAbsences.filter((a) => a.startDate <= dk && a.endDate >= dk);
+                          const dayCb = weekClassbook.filter((c) => c.date === dk);
                           return (
                             <td
                               key={`allday-${dk}`}
@@ -823,6 +828,20 @@ export function TimetablesView({
                                   >
                                     {ab.isLate ? 'Verspätung' : 'Fehlzeit'}
                                     {ab.startTime ? ` (${ab.startTime})` : ''}
+                                  </button>
+                                ))}
+                                {dayCb.map((cb) => (
+                                  <button
+                                    key={cb.id}
+                                    type="button"
+                                    onClick={() => setSubTab('classbook')}
+                                    className="w-full rounded-lg border border-indigo-500/45 bg-indigo-500/15 px-2 py-1 text-left text-[10px] text-indigo-200 transition hover:brightness-110"
+                                    title={cb.text}
+                                  >
+                                    <span className="font-bold">
+                                      KB{cb.subject ? ` ${cb.subject}` : ''}:
+                                    </span>{' '}
+                                    <span className="line-clamp-1">{cb.text}</span>
                                   </button>
                                 ))}
                               </div>
@@ -1151,7 +1170,7 @@ export function TimetablesView({
                         </div>
                       ))}
 
-                      {weekClassbook.slice(0, 3).map((cb) => (
+                      {weekClassbook.slice(0, 4).map((cb) => (
                         <div
                           key={cb.id}
                           className="rounded-xl border border-indigo-500/35 bg-indigo-500/10 p-2.5 text-xs"
@@ -1160,9 +1179,11 @@ export function TimetablesView({
                             <span className="font-bold text-indigo-200">
                               {cb.category || cb.reason || 'Klassenbuch'}
                               {cb.subject ? ` · ${cb.subject}` : ''}
+                              {cb.teacher ? ` (${cb.teacher})` : ''}
                             </span>
                             <span className="font-mono text-[10px] text-slate-400">
                               {formatShortDeDate(cb.date, locale)}
+                              {cb.time ? ` ${cb.time}` : ''}
                             </span>
                           </div>
                           <p className="mt-0.5 text-[11px] text-slate-300">{cb.text}</p>
@@ -1575,9 +1596,13 @@ export function TimetablesView({
                             </div>
                           )}
                           {ab.text && <p className="mt-1 text-xs text-slate-300">{ab.text}</p>}
-                          {showSourceBadgeOnCell && (
-                            <div className="mt-1.5 text-[10px] text-slate-400">{ab.sourceName}</div>
+                          {ab.excuseText && (
+                            <p className="mt-1 text-[11px] text-emerald-300/90">Entschuldigung: {ab.excuseText}</p>
                           )}
+                          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[10px] text-slate-400">
+                            {ab.createdBy && <span>Erfasst von: {ab.createdBy}</span>}
+                            {showSourceBadgeOnCell && <span>· {ab.sourceName}</span>}
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -1596,6 +1621,9 @@ export function TimetablesView({
                       </h3>
                       <p className="text-[11px] text-slate-400">
                         {visibleClassbook.length} {lang === 'de' ? 'Einträge' : 'entries'}
+                        {scopeFilter === 'week' && allClassbook.length > visibleClassbook.length && (
+                          <span> ({allClassbook.length} {lang === 'de' ? 'gesamt' : 'total'})</span>
+                        )}
                       </p>
                     </div>
                   </div>
@@ -1613,7 +1641,11 @@ export function TimetablesView({
 
                   {visibleClassbook.length === 0 ? (
                     <div className="rounded-2xl border border-slate-800 bg-slate-950/40 p-8 text-center text-xs text-slate-500">
-                      {lang === 'de' ? 'Keine Klassenbucheinträge vorhanden.' : 'No classbook entries found.'}
+                      {lang === 'de'
+                        ? allClassbook.length > 0
+                          ? `Keine Klassenbucheinträge in KW ${kwNumber} (${allClassbook.length} im gesamten Schuljahr — wechsle oben rechts auf „Alle gespeicherten“).`
+                          : 'Keine Klassenbucheinträge vorhanden.'
+                        : 'No classbook entries found.'}
                     </div>
                   ) : (
                     <div className="space-y-2.5">
@@ -1627,15 +1659,21 @@ export function TimetablesView({
                               <span className="rounded-md bg-indigo-500/25 px-2 py-0.5 text-[10px] font-bold text-indigo-200 uppercase">
                                 {cb.category || cb.reason || 'Klassenbuch'}
                               </span>
-                              {cb.subject && <span className="text-xs font-semibold text-white">{cb.subject}</span>}
+                              {cb.subject && (
+                                <span className="rounded-md bg-slate-800 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-white">
+                                  {cb.subject}
+                                </span>
+                              )}
                             </div>
                             <span className="font-mono text-xs text-slate-400">
                               {formatFullDeDate(cb.date, locale)}
+                              {cb.time ? ` · ${cb.time}` : ''}
                             </span>
                           </div>
                           <p className="mt-1.5 whitespace-pre-wrap text-xs text-slate-200">{cb.text}</p>
-                          <div className="mt-1.5 flex items-center gap-2 text-[10px] text-slate-400">
-                            {cb.teacher && <span>Lehrkraft: {cb.teacher}</span>}
+                          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[10px] text-slate-400">
+                            {cb.teacher && <span>Lehrkraft: <strong className="text-slate-300">{cb.teacher}</strong></span>}
+                            {cb.studentName && showSourceBadgeOnCell && <span>· {cb.studentName}</span>}
                             {showSourceBadgeOnCell && <span>· {cb.sourceName}</span>}
                           </div>
                         </div>
