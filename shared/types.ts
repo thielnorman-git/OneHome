@@ -469,6 +469,65 @@ export interface WeatherSettings {
   units: 'C' | 'F';
 }
 
+export type WeatherIconKind = 'sun' | 'partly_cloudy' | 'cloud' | 'fog' | 'rain' | 'snow' | 'storm';
+
+export interface WeatherHourlyPoint {
+  time: string;
+  temp: number;
+  feelsLike?: number;
+  precipProb: number;
+  precipMm: number;
+  windKmh: number;
+  uvIndex?: number;
+  isDay?: boolean;
+  condition: string;
+  conditionDe?: string;
+  icon: WeatherIconKind;
+}
+
+export interface WeatherDailyPoint {
+  date: string;
+  minTemp: number;
+  maxTemp: number;
+  precipProb: number;
+  precipSumMm?: number;
+  condition: string;
+  conditionDe?: string;
+  icon: WeatherIconKind;
+  sunrise?: string;
+  sunset?: string;
+  daylightHours?: number;
+  sunshineHours?: number;
+  uvIndexMax?: number;
+  windMaxKmh?: number;
+  windGustsMaxKmh?: number;
+  windDirectionLabel?: string;
+}
+
+export interface WeatherAirQuality {
+  europeanAqi?: number;
+  aqiCategory?: 'good' | 'fair' | 'moderate' | 'poor' | 'very_poor';
+  pm25?: number;
+  pm10?: number;
+  no2?: number;
+  ozone?: number;
+  pollen?: {
+    alder?: number;
+    birch?: number;
+    grass?: number;
+    mugwort?: number;
+    olive?: number;
+    ragweed?: number;
+  };
+}
+
+export interface WeatherAdvisory {
+  level: 'info' | 'warn';
+  kind: 'rain' | 'wind' | 'frost' | 'heat' | 'uv' | 'air' | 'pollen' | 'fog';
+  textDe: string;
+  textEn: string;
+}
+
 export interface WeatherForecastData {
   locationName: string;
   units: 'C' | 'F';
@@ -479,16 +538,32 @@ export interface WeatherForecastData {
     humidity: number;
     windKmh: number;
     condition: string;
-    icon: 'sun' | 'partly_cloudy' | 'cloud' | 'fog' | 'rain' | 'snow' | 'storm';
+    conditionDe?: string;
+    icon: WeatherIconKind;
+    weatherCode?: number;
+    isDay?: boolean;
+    dewPoint?: number;
+    pressureHpa?: number;
+    cloudCoverPct?: number;
+    windDirectionDeg?: number;
+    windDirectionLabel?: string;
+    windGustsKmh?: number;
+    precipitationMm?: number;
+    visibilityKm?: number;
+    uvIndex?: number;
   };
-  daily: Array<{
-    date: string;
-    minTemp: number;
-    maxTemp: number;
-    precipProb: number;
-    condition: string;
-    icon: 'sun' | 'partly_cloudy' | 'cloud' | 'fog' | 'rain' | 'snow' | 'storm';
-  }>;
+  sun?: {
+    sunrise: string;
+    sunset: string;
+    daylightMinutes: number;
+    sunshineHours?: number;
+    progressPct: number;
+    isDaylight: boolean;
+  };
+  hourly?: WeatherHourlyPoint[];
+  daily: WeatherDailyPoint[];
+  airQuality?: WeatherAirQuality;
+  advisories?: WeatherAdvisory[];
 }
 
 export type AppLanguage = 'de' | 'en';
