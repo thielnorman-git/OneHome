@@ -27,27 +27,27 @@ export function ProfileAvatar({
 }) {
   const dims =
     size === 'xs'
-      ? 'h-6 w-6 text-[11px] rounded-lg'
+      ? 'h-5 w-5 text-[10px] rounded-[2px]'
       : size === 'sm'
-        ? 'h-8 w-8 text-xs rounded-xl'
+        ? 'h-7 w-7 text-[11px] rounded-[2px]'
         : size === 'lg'
-          ? 'h-12 w-12 text-lg rounded-2xl'
-          : 'h-10 w-10 text-sm rounded-xl';
+          ? 'h-12 w-12 text-lg rounded-[2px]'
+          : 'h-9 w-9 text-xs rounded-[2px]';
   const hasEmoji = Boolean(profile.avatar && profile.avatar.trim());
   const initials = getProfileInitials(profile);
 
   return (
     <div
-      className={`oh-avatar-badge relative flex shrink-0 items-center justify-center font-bold text-white shadow-inner ${dims}`}
+      className={`oh-avatar-badge relative flex shrink-0 items-center justify-center font-mono font-semibold text-white ${dims}`}
       style={{
-        backgroundColor: hasEmoji ? `${profile.color}28` : `${profile.color}dd`,
-        border: `1.5px solid ${profile.color}`,
+        backgroundColor: hasEmoji ? `${profile.color}24` : `${profile.color}dd`,
+        border: `1px solid ${profile.color}`,
       }}
     >
       <span>{hasEmoji ? profile.avatar : initials}</span>
       {profile.hasPin && size !== 'xs' && (
-        <span className="absolute -right-1 -bottom-1 flex h-4 w-4 items-center justify-center rounded-full border border-slate-900 bg-amber-500 text-slate-950">
-          <Lock className="h-2.5 w-2.5" />
+        <span className="absolute -right-1 -bottom-1 flex h-3.5 w-3.5 items-center justify-center rounded-[2px] border border-zinc-900 bg-amber-500 text-zinc-950">
+          <Lock className="h-2 w-2" />
         </span>
       )}
     </div>
@@ -108,52 +108,56 @@ export function PinPadModal({ profile, reason, onSuccess, onCancel }: PinPadModa
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
       onClick={onCancel}
     >
       <div
-        className="w-full max-w-xs rounded-3xl border border-slate-700 bg-slate-900 p-6 shadow-2xl"
+        className="w-full max-w-xs rounded-[2px] border border-zinc-700 bg-zinc-900 p-6 shadow-none"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-2">
+        <div className="flex items-start justify-between gap-2 border-b border-zinc-800 pb-4">
           <div className="flex items-center gap-3">
             <ProfileAvatar profile={profile} size="md" />
             <div>
-              <h3 className="text-sm font-bold text-white">{profile.displayName || profile.name}</h3>
-              <p className="text-[11px] text-slate-400">
+              <h3 className="text-sm font-semibold text-zinc-100">{profile.displayName || profile.name}</h3>
+              <p className="text-[11px] text-zinc-400">
                 {reason || (lang === 'de' ? '4-stelligen PIN eingeben' : 'Enter 4-digit PIN')}
               </p>
             </div>
           </div>
-          <button type="button" onClick={onCancel} className="rounded-lg p-1 text-slate-400 hover:text-white">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="rounded-[2px] border border-zinc-800 bg-zinc-950 p-1 text-zinc-400 hover:border-zinc-600 hover:text-zinc-100"
+          >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        {/* 4 PIN Dots */}
+        {/* 4 PIN Indicators */}
         <div className="my-5 flex items-center justify-center gap-3">
           {[0, 1, 2, 3].map((i) => (
             <div
               key={i}
-              className={`h-3.5 w-3.5 rounded-full border-2 transition ${
+              className={`h-3 w-3 rounded-[2px] border transition-colors ${
                 pin.length > i
-                  ? 'scale-110 border-cyan-400 bg-cyan-400'
-                  : 'border-slate-600 bg-slate-950'
+                  ? 'border-amber-400 bg-amber-400'
+                  : 'border-zinc-700 bg-zinc-950'
               }`}
             />
           ))}
         </div>
 
-        {error && <p className="mb-3 text-center text-xs font-medium text-rose-400">{error}</p>}
+        {error && <p className="mb-3 text-center font-mono text-xs text-rose-400">{error}</p>}
 
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-3 gap-px border border-zinc-800 bg-zinc-800">
           {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
             <button
               key={d}
               type="button"
               disabled={checking}
               onClick={() => pushDigit(d)}
-              className="rounded-2xl border border-slate-800 bg-slate-950 py-3 text-base font-bold text-white transition hover:border-cyan-500/40 hover:bg-slate-800 active:scale-95"
+              className="bg-zinc-950 py-3 font-mono text-base font-semibold text-zinc-100 transition-colors hover:bg-zinc-900 hover:text-amber-400"
             >
               {d}
             </button>
@@ -161,7 +165,7 @@ export function PinPadModal({ profile, reason, onSuccess, onCancel }: PinPadModa
           <button
             type="button"
             onClick={onCancel}
-            className="rounded-2xl border border-slate-800 bg-slate-950 py-3 text-xs font-medium text-slate-400 hover:text-white"
+            className="bg-zinc-950 py-3 text-xs font-medium text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
           >
             {lang === 'de' ? 'Abbruch' : 'Cancel'}
           </button>
@@ -169,7 +173,7 @@ export function PinPadModal({ profile, reason, onSuccess, onCancel }: PinPadModa
             type="button"
             disabled={checking}
             onClick={() => pushDigit('0')}
-            className="rounded-2xl border border-slate-800 bg-slate-950 py-3 text-base font-bold text-white transition hover:border-cyan-500/40 hover:bg-slate-800 active:scale-95"
+            className="bg-zinc-950 py-3 font-mono text-base font-semibold text-zinc-100 transition-colors hover:bg-zinc-900 hover:text-amber-400"
           >
             0
           </button>
@@ -177,7 +181,7 @@ export function PinPadModal({ profile, reason, onSuccess, onCancel }: PinPadModa
             type="button"
             disabled={checking || pin.length === 0}
             onClick={() => setPin((p) => p.slice(0, -1))}
-            className="flex items-center justify-center rounded-2xl border border-slate-800 bg-slate-950 py-3 text-slate-300 hover:bg-slate-800 disabled:opacity-40"
+            className="flex items-center justify-center bg-zinc-950 py-3 text-zinc-300 hover:bg-zinc-900 disabled:opacity-40"
           >
             <Delete className="h-4 w-4" />
           </button>
@@ -265,11 +269,7 @@ export function ProfileSwitcher({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className={`inline-flex items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition ${
-          variant === 'kiosk'
-            ? 'border-slate-700 bg-slate-900/90 text-slate-100 hover:border-cyan-500/50'
-            : 'border-slate-700 bg-slate-900 text-slate-200 hover:border-slate-600 hover:bg-slate-800'
-        }`}
+        className="inline-flex items-center gap-2 rounded-[2px] border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-zinc-600 hover:text-zinc-100"
         style={activeProfile ? { borderColor: `${activeProfile.color}99` } : undefined}
       >
         {activeProfile ? (
@@ -279,20 +279,20 @@ export function ProfileSwitcher({
           </>
         ) : (
           <>
-            <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-cyan-500/15 text-cyan-300">
-              <Users className="h-3.5 w-3.5" />
+            <span className="flex h-5 w-5 items-center justify-center rounded-[2px] border border-amber-500/40 bg-zinc-950 text-amber-400">
+              <Users className="h-3 w-3" />
             </span>
             <span>{lang === 'de' ? 'Alle / Familie' : 'All / Family'}</span>
           </>
         )}
-        <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+        <ChevronDown className="h-3.5 w-3.5 text-zinc-500" />
       </button>
 
       {open && (
         <>
           <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
-          <div className="absolute right-0 z-40 mt-2 w-64 overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 p-1.5 shadow-2xl">
-            <div className="px-2.5 py-1.5 text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
+          <div className="absolute right-0 z-40 mt-1.5 w-64 overflow-hidden rounded-[2px] border border-zinc-700 bg-zinc-900 shadow-none">
+            <div className="border-b border-zinc-800 px-3 py-2 text-[10px] font-medium tracking-wider text-zinc-500 uppercase">
               {lang === 'de' ? 'Profil wechseln' : 'Switch Profile'}
             </div>
 
@@ -302,26 +302,26 @@ export function ProfileSwitcher({
                 setOpen(false);
                 onRequestSelectProfile('');
               }}
-              className={`flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs transition ${
-                !activeProfile ? 'bg-cyan-500/15 text-cyan-200' : 'text-slate-300 hover:bg-slate-800'
+              className={`flex w-full items-center justify-between border-b border-zinc-800 px-3 py-2.5 text-left text-xs transition-colors ${
+                !activeProfile
+                  ? 'border-l-2 border-l-amber-400 bg-zinc-950 text-amber-400'
+                  : 'text-zinc-300 hover:bg-zinc-950'
               }`}
             >
               <span className="flex items-center gap-2.5">
-                <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-cyan-500/15 text-cyan-300">
+                <span className="flex h-7 w-7 items-center justify-center rounded-[2px] border border-zinc-800 bg-zinc-950 text-amber-400">
                   <Users className="h-3.5 w-3.5" />
                 </span>
                 <span>
                   <div className="font-semibold">{lang === 'de' ? 'Alle / Familie' : 'All / Family'}</div>
-                  <div className="text-[10px] text-slate-400">
+                  <div className="text-[10px] text-zinc-500">
                     {lang === 'de' ? 'Gesamtansicht ohne Filter' : 'Unified view'}
                   </div>
                 </span>
               </span>
             </button>
 
-            <div className="my-1 border-t border-slate-800" />
-
-            <div className="max-h-64 space-y-0.5 overflow-y-auto">
+            <div className="max-h-64 divide-y divide-zinc-800/70 overflow-y-auto">
               {profiles.map((p) => {
                 const selected = activeProfile?.id === p.id;
                 return (
@@ -332,20 +332,22 @@ export function ProfileSwitcher({
                       setOpen(false);
                       onRequestSelectProfile(p.id);
                     }}
-                    className={`flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs transition ${
-                      selected ? 'bg-slate-800 text-white' : 'text-slate-300 hover:bg-slate-800/70'
+                    className={`flex w-full items-center justify-between px-3 py-2 text-left text-xs transition-colors ${
+                      selected
+                        ? 'border-l-2 border-l-amber-400 bg-zinc-950 text-zinc-100'
+                        : 'text-zinc-300 hover:bg-zinc-950/70'
                     }`}
                   >
                     <span className="flex min-w-0 items-center gap-2.5">
                       <ProfileAvatar profile={p} size="sm" />
                       <span className="min-w-0">
                         <div className="truncate font-semibold">{p.displayName || p.name}</div>
-                        <div className="text-[10px] text-slate-400">{getRoleLabel(p.role, lang)}</div>
+                        <div className="text-[10px] text-zinc-500">{getRoleLabel(p.role, lang)}</div>
                       </span>
                     </span>
                     <span className="flex items-center gap-1">
                       {p.role === 'admin' && <Shield className="h-3 w-3 text-amber-400" />}
-                      {p.hasPin && <Lock className="h-3 w-3 text-slate-400" />}
+                      {p.hasPin && <Lock className="h-3 w-3 text-zinc-500" />}
                     </span>
                   </button>
                 );
@@ -353,8 +355,7 @@ export function ProfileSwitcher({
             </div>
 
             {(onOpenMyProfile || onOpenManage) && (
-              <>
-                <div className="my-1 border-t border-slate-800" />
+              <div className="divide-y divide-zinc-800 border-t border-zinc-800 bg-zinc-950">
                 {onOpenMyProfile && (
                   <button
                     type="button"
@@ -362,7 +363,7 @@ export function ProfileSwitcher({
                       setOpen(false);
                       onOpenMyProfile();
                     }}
-                    className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-cyan-500/10 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/20"
+                    className="flex w-full items-center justify-center gap-1.5 py-2.5 text-xs font-medium text-amber-400 transition-colors hover:bg-zinc-900"
                   >
                     <User className="h-3.5 w-3.5" />
                     <span>
@@ -383,13 +384,13 @@ export function ProfileSwitcher({
                       setOpen(false);
                       onOpenManage();
                     }}
-                    className="mt-0.5 flex w-full items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-medium text-slate-400 hover:bg-slate-800 hover:text-amber-200"
+                    className="flex w-full items-center justify-center gap-1.5 py-2 text-xs font-medium text-zinc-400 transition-colors hover:bg-zinc-900 hover:text-zinc-100"
                   >
                     <Users className="h-3.5 w-3.5" />
                     <span>{lang === 'de' ? 'Profile verwalten (Admin)' : 'Manage Profiles (Admin)'}</span>
                   </button>
                 )}
-              </>
+              </div>
             )}
           </div>
         </>

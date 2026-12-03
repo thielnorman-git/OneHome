@@ -22,7 +22,6 @@ import {
   Radio,
   RefreshCw,
   ShieldAlert,
-  Sparkles,
   User,
   UserCheck,
   XCircle,
@@ -49,6 +48,7 @@ import {
 } from './calendar/calendarUtils';
 import { EventDetailModal } from './calendar/EventDetailModal';
 import { SchoolRankingCard } from './webuntis/SchoolRankingCard';
+import { SwissBadge, SwissMetricCell, SwissSection } from './ui/SwissLayout';
 import { useI18n } from '../i18n';
 
 interface TimetablesViewProps {
@@ -63,34 +63,19 @@ type SchoolSubTab = 'timetable' | 'exams_hw' | 'messages' | 'classbook';
 
 const DEFAULT_UNTIS_WEB_URL = 'http://192.168.1.145/untis';
 
-/** Consistent, subtle subject accent colors for regular lessons */
-function getSubjectAccent(subject?: string): { bar: string; bg: string; border: string } {
+/** Subtle 2px left rail color for subject differentiation in Swiss Grid dark mode */
+function getSubjectRailColor(subject?: string): string {
   const s = (subject ?? '').toLowerCase();
-  if (/^ma|mathe/.test(s)) return { bar: '#38bdf8', bg: 'bg-sky-500/8', border: 'border-sky-500/25' };
-  if (/^de|deutsch/.test(s)) return { bar: '#818cf8', bg: 'bg-indigo-500/8', border: 'border-indigo-500/25' };
-  if (/^en|engl/.test(s)) return { bar: '#60a5fa', bg: 'bg-blue-500/8', border: 'border-blue-500/25' };
-  if (/^bio|^ch|^ph|^nawi|^natur|chemie|physik/.test(s))
-    return { bar: '#34d399', bg: 'bg-emerald-500/8', border: 'border-emerald-500/25' };
-  if (/^sp|sport|schwimm/.test(s)) return { bar: '#a3e635', bg: 'bg-lime-500/8', border: 'border-lime-500/25' };
-  if (/^ku|^mu|kunst|musik|darst/.test(s))
-    return { bar: '#f472b6', bg: 'bg-pink-500/8', border: 'border-pink-500/25' };
-  if (/^ge|^ek|^geo|^pw|^pol|^eth|^rel|gesch|erdk|ethik/.test(s))
-    return { bar: '#2dd4bf', bg: 'bg-teal-500/8', border: 'border-teal-500/25' };
-  if (/^inf|^it|^wat|technik|werk/.test(s))
-    return { bar: '#a78bfa', bg: 'bg-violet-500/8', border: 'border-violet-500/25' };
-  if (/^fr|^es|^la|franz|span|latein/.test(s))
-    return { bar: '#fb923c', bg: 'bg-orange-500/8', border: 'border-orange-500/25' };
-
-  // Deterministic fallback palette
-  const palette = [
-    { bar: '#22d3ee', bg: 'bg-cyan-500/8', border: 'border-cyan-500/25' },
-    { bar: '#38bdf8', bg: 'bg-sky-500/8', border: 'border-sky-500/25' },
-    { bar: '#34d399', bg: 'bg-emerald-500/8', border: 'border-emerald-500/25' },
-    { bar: '#818cf8', bg: 'bg-indigo-500/8', border: 'border-indigo-500/25' },
-  ];
-  let hash = 0;
-  for (let i = 0; i < s.length; i += 1) hash = (hash * 31 + s.charCodeAt(i)) | 0;
-  return palette[Math.abs(hash) % palette.length];
+  if (/^ma|mathe/.test(s)) return '#38bdf8';
+  if (/^de|deutsch/.test(s)) return '#818cf8';
+  if (/^en|engl/.test(s)) return '#60a5fa';
+  if (/^bio|^ch|^ph|^nawi|^natur|chemie|physik/.test(s)) return '#34d399';
+  if (/^sp|sport|schwimm/.test(s)) return '#a3e635';
+  if (/^ku|^mu|kunst|musik|darst/.test(s)) return '#f472b6';
+  if (/^ge|^ek|^geo|^pw|^pol|^eth|^rel|gesch|erdk|ethik/.test(s)) return '#2dd4bf';
+  if (/^inf|^it|^wat|technik|werk/.test(s)) return '#a78bfa';
+  if (/^fr|^es|^la|franz|span|latein/.test(s)) return '#fb923c';
+  return '#52525b';
 }
 
 function formatShortDeDate(dateStr: string, locale: string): string {
@@ -126,7 +111,6 @@ export function TimetablesView({
   const [hwStatusFilter, setHwStatusFilter] = useState<'all' | 'open'>('all');
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  // Refresh live "currently running lesson" indicator once a minute
   useEffect(() => {
     const t = setInterval(() => setNowMs(Date.now()), 60000);
     return () => clearInterval(t);
@@ -146,7 +130,6 @@ export function TimetablesView({
     } else if (untisSources.length === 1) {
       setSelectedSourceId(untisSources[0].id);
     } else if (untisSources.length > 1 && selectedSourceId === 'ALL') {
-      // Default to first child so the weekly timetable grid isn't doubled-up by default
       setSelectedSourceId(untisSources[0].id);
     } else {
       setSelectedSourceId('ALL');
@@ -169,7 +152,6 @@ export function TimetablesView({
     [webUntisData, activeSourceIds]
   );
 
-  // Monday – Friday columns (classic school timetable) + full Mon-Sun range for extras matching
   const weekStart = useMemo(() => startOfIsoWeek(anchorDate), [anchorDate]);
   const fullWeekDays = useMemo(() => getWeekDays(weekStart), [weekStart]);
   const schoolDays = useMemo(() => fullWeekDays.slice(0, 5), [fullWeekDays]);
@@ -180,7 +162,6 @@ export function TimetablesView({
 
   const isInActiveWeek = (dateStr: string) => dateStr >= weekStartKey && dateStr <= weekEndKey;
 
-  // Aggregated structured school data for selected source(s)
   const allHomeworks = useMemo<WebUntisHomeworkItem[]>(
     () => filteredExtras.flatMap((x) => x.homeworks).sort((a, b) => a.dueDate.localeCompare(b.dueDate)),
     [filteredExtras]
@@ -208,7 +189,6 @@ export function TimetablesView({
     [filteredExtras]
   );
 
-  // Week-filtered slices
   const weekHomeworks = useMemo(
     () => allHomeworks.filter((h) => isInActiveWeek(h.dueDate)),
     [allHomeworks, weekStartKey, weekEndKey]
@@ -233,7 +213,6 @@ export function TimetablesView({
     [allClassbook, weekStartKey, weekEndKey]
   );
 
-  // Build dynamic period time rows + automatic break detection + per-day badge counts
   const { timeSlots, eventsByDaySlot, allDayByDay, daySummaryByKey, weekStats } = useMemo(() => {
     const dayKeys = new Set(schoolDays.map((d) => toLocalDateKey(d)));
     const weekEvs = untisEvents.filter((ev) => dayKeys.has(toLocalDateKey(new Date(ev.start))));
@@ -420,22 +399,20 @@ export function TimetablesView({
   const showSourceBadgeOnCell = activeSourceIds.size > 1;
 
   return (
-    <div className="space-y-4">
-      {/* ═══ TOP COMMAND BAR ═══ */}
-      <div className="np-card rounded-3xl p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-500/25 to-cyan-500/20 text-amber-300 shadow-inner">
+    <div className="space-y-6">
+      {/* ═══ TOP COMMAND HEADER ═══ */}
+      <div className="rounded-[2px] border border-zinc-800 bg-zinc-900">
+        <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+          <div className="flex items-center gap-3.5">
+            <div className="flex h-10 w-10 items-center justify-center rounded-[2px] border border-amber-500/50 bg-zinc-950 text-amber-400">
               <GraduationCap className="h-5 w-5" />
             </div>
             <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-base font-bold tracking-tight text-white">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h1 className="text-xl font-semibold tracking-tight text-zinc-100">
                   {lang === 'de' ? 'WebUntis Schul-Hub' : 'WebUntis School Hub'}
-                </h2>
-                <span className="rounded-lg bg-amber-500/15 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-300">
-                  KW {kwNumber}
-                </span>
+                </h1>
+                <SwissBadge tone="gold">KW {kwNumber}</SwissBadge>
                 {historyRangeLabel && (
                   <span
                     title={
@@ -443,27 +420,28 @@ export function TimetablesView({
                         ? 'Vergangene Tage werden lokal im Verlauf gespeichert und nicht gelöscht'
                         : 'Past days are persisted locally'
                     }
-                    className="hidden items-center gap-1 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300 xl:inline-flex"
+                    className="hidden items-center gap-1 font-mono text-[10px] text-zinc-500 xl:inline-flex"
                   >
-                    <History className="h-3 w-3" />
+                    <History className="h-3 w-3 text-emerald-400" />
                     {historyRangeLabel}
                   </span>
                 )}
               </div>
-              <p className="text-xs text-slate-400">
-                {schoolDays[0].toLocaleDateString(locale, { day: '2-digit', month: 'long' })} –{' '}
-                {schoolDays[4].toLocaleDateString(locale, { day: '2-digit', month: 'long', year: 'numeric' })}
+              <p className="mt-0.5 font-mono text-[11px] text-zinc-400 tabular-nums">
+                {schoolDays[0].toLocaleDateString(locale, { day: '2-digit', month: '2-digit', year: 'numeric' })}
+                {' — '}
+                {schoolDays[4].toLocaleDateString(locale, { day: '2-digit', month: '2-digit', year: 'numeric' })}
               </p>
             </div>
           </div>
 
-          {/* Navigation + Export + Sync */}
+          {/* Week Nav + Export + Sync */}
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center rounded-xl border border-slate-800 bg-slate-950 p-0.5">
+            <div className="flex items-center rounded-[2px] border border-zinc-800 bg-zinc-950">
               <button
                 type="button"
                 onClick={() => setAnchorDate((d) => addDays(d, -7))}
-                className="rounded-lg p-1.5 text-slate-300 transition hover:bg-slate-800 hover:text-white"
+                className="p-2 text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
                 title={lang === 'de' ? 'Vorherige Woche' : 'Previous week'}
               >
                 <ChevronLeft className="h-4 w-4" />
@@ -471,14 +449,14 @@ export function TimetablesView({
               <button
                 type="button"
                 onClick={() => setAnchorDate(atLocalNoon(new Date()))}
-                className="rounded-lg px-3 py-1 text-xs font-semibold text-slate-200 transition hover:bg-slate-800 hover:text-white"
+                className="border-x border-zinc-800 px-3 py-1.5 font-mono text-[11px] font-medium tracking-wider text-zinc-200 uppercase transition-colors hover:bg-zinc-800 hover:text-amber-400"
               >
                 {lang === 'de' ? 'Heute' : 'Today'}
               </button>
               <button
                 type="button"
                 onClick={() => setAnchorDate((d) => addDays(d, 7))}
-                className="rounded-lg p-1.5 text-slate-300 transition hover:bg-slate-800 hover:text-white"
+                className="p-2 text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
                 title={lang === 'de' ? 'Nächste Woche' : 'Next week'}
               >
                 <ChevronRight className="h-4 w-4" />
@@ -486,40 +464,32 @@ export function TimetablesView({
             </div>
 
             {untisSources.length > 0 && (
-              <div className="flex items-center rounded-xl border border-slate-800 bg-slate-950 p-0.5">
+              <div className="flex items-center rounded-[2px] border border-zinc-800 bg-zinc-950 font-mono text-[11px]">
                 <a
                   href={icsRelativeUrl}
                   download
-                  className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
                   title={
                     lang === 'de'
                       ? 'Stundenplan, Prüfungen, HA & Mitteilungen als .ics herunterladen'
                       : 'Download combined .ics calendar'
                   }
                 >
-                  <Download className="h-3.5 w-3.5 text-cyan-400" />
-                  <span>.ics</span>
+                  <Download className="h-3.5 w-3.5 text-amber-400" />
+                  <span>.ICS</span>
                 </a>
                 <button
                   type="button"
                   onClick={() => void handleCopyIcsUrl()}
-                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-slate-400 hover:bg-slate-800 hover:text-white"
-                  title={
-                    lang === 'de'
-                      ? 'Kalender-Abo-URL kopieren (z. B. für Apple/Google Kalender)'
-                      : 'Copy .ics subscription URL'
-                  }
+                  className="inline-flex items-center gap-1 border-l border-zinc-800 px-2 py-1.5 text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
+                  title={lang === 'de' ? 'Kalender-Abo-URL kopieren' : 'Copy .ics subscription URL'}
                 >
                   {copiedIcs ? (
                     <Check className="h-3.5 w-3.5 text-emerald-400" />
                   ) : (
                     <Copy className="h-3.5 w-3.5" />
                   )}
-                  {copiedIcs && (
-                    <span className="text-[11px] text-emerald-300">
-                      {lang === 'de' ? 'Kopiert' : 'Copied'}
-                    </span>
-                  )}
+                  {copiedIcs && <span className="text-[10px] text-emerald-400">OK</span>}
                 </button>
               </div>
             )}
@@ -527,21 +497,21 @@ export function TimetablesView({
             <button
               type="button"
               onClick={() => setShowLiveFrame((v) => !v)}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+              className={`inline-flex items-center gap-1.5 rounded-[2px] border px-3 py-1.5 text-xs font-medium transition-colors ${
                 showLiveFrame
-                  ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
-                  : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                  ? 'border-amber-500 bg-amber-500/10 text-amber-400'
+                  : 'border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-zinc-600 hover:text-zinc-100'
               }`}
             >
               <Globe className="h-3.5 w-3.5" />
-              <span>{showLiveFrame ? (lang === 'de' ? 'Hub-Ansicht' : 'Hub View') : 'Untis Live'}</span>
+              <span>{showLiveFrame ? (lang === 'de' ? 'Hub' : 'Hub') : 'Untis Web'}</span>
             </button>
 
             <button
               type="button"
               onClick={() => void handleSync()}
               disabled={syncing}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-[2px] border border-amber-500 bg-amber-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 transition-colors hover:bg-amber-400 disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
               <span>Sync</span>
@@ -549,25 +519,20 @@ export function TimetablesView({
           </div>
         </div>
 
-        {/* Integrated Child Selector + Quick Week Pulse Strip */}
+        {/* Child Selector + Weekly Telemetry Strip */}
         {untisSources.length > 0 && (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/70 pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800 bg-zinc-950/60 px-5 py-2.5">
             <div className="flex flex-wrap items-center gap-1.5">
               {activeProfile && assignedIds.length > 1 && (
                 <button
                   type="button"
                   onClick={() => setSelectedSourceId('PROFILE')}
-                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                  className={`inline-flex items-center gap-1.5 rounded-[2px] border px-3 py-1 text-xs font-medium transition-colors ${
                     selectedSourceId === 'PROFILE'
-                      ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
-                      : 'border-slate-800 bg-slate-950 text-slate-300 hover:text-white'
+                      ? 'border-amber-400 bg-amber-500/10 text-amber-400'
+                      : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-600 hover:text-zinc-100'
                   }`}
                 >
-                  <span>
-                    {activeProfile.avatar ||
-                      activeProfile.initials ||
-                      (activeProfile.displayName || activeProfile.name).slice(0, 2).toUpperCase()}
-                  </span>
                   <span>{activeProfile.displayName || activeProfile.name}</span>
                 </button>
               )}
@@ -578,19 +543,16 @@ export function TimetablesView({
                     key={src.id}
                     type="button"
                     onClick={() => setSelectedSourceId(src.id)}
-                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                    className={`inline-flex items-center gap-2 rounded-[2px] border px-3 py-1 text-xs font-medium transition-colors ${
                       selectedSourceId === src.id
-                        ? 'border-amber-400/55 bg-amber-500/15 text-amber-100 shadow-sm'
-                        : 'border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-700 hover:text-white'
+                        ? 'border-amber-400 bg-amber-500/10 text-amber-400'
+                        : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-600 hover:text-zinc-100'
                     }`}
                   >
-                    <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: src.color }} />
+                    <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: src.color }} />
                     <span>{label}</span>
                     {src.error && (
-                      <span
-                        className="ml-0.5 rounded bg-rose-500/25 px-1 text-[10px] text-rose-300"
-                        title={src.error}
-                      >
+                      <span className="font-mono text-[10px] text-rose-400" title={src.error}>
                         !
                       </span>
                     )}
@@ -601,47 +563,47 @@ export function TimetablesView({
                 <button
                   type="button"
                   onClick={() => setSelectedSourceId('ALL')}
-                  className={`rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                  className={`rounded-[2px] border px-3 py-1 text-xs font-medium transition-colors ${
                     selectedSourceId === 'ALL'
-                      ? 'border-amber-400/55 bg-amber-500/15 text-amber-100'
-                      : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
+                      ? 'border-amber-400 bg-amber-500/10 text-amber-400'
+                      : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-600 hover:text-zinc-100'
                   }`}
                 >
-                  {lang === 'de' ? 'Alle zusammen' : 'All combined'}
+                  {lang === 'de' ? 'Alle' : 'All'}
                 </button>
               )}
             </div>
 
-            {/* Compact Week KPI Pills */}
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-              <span className="inline-flex items-center gap-1 rounded-lg bg-slate-950/80 px-2 py-1 text-slate-300">
-                <BookOpen className="h-3 w-3 text-cyan-400" />
-                <strong className="text-white tabular-nums">{weekStats.total}</strong> Std
+            {/* Monospace Week Telemetry */}
+            <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] tabular-nums">
+              <span className="inline-flex items-center gap-1 text-zinc-400">
+                <BookOpen className="h-3 w-3 text-zinc-500" />
+                <strong className="text-zinc-100">{weekStats.total}</strong> STD
               </span>
               {weekStats.cancelled > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-lg bg-rose-500/15 px-2 py-1 font-semibold text-rose-300">
-                  <XCircle className="h-3 w-3" /> {weekStats.cancelled} Entfall
+                <span className="inline-flex items-center gap-1 text-rose-400">
+                  <XCircle className="h-3 w-3" /> {weekStats.cancelled} ENTF
                 </span>
               )}
               {weekStats.subst > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 px-2 py-1 font-semibold text-amber-200">
-                  <AlertTriangle className="h-3 w-3" /> {weekStats.subst} Vertr.
+                <span className="inline-flex items-center gap-1 text-amber-400">
+                  <AlertTriangle className="h-3 w-3" /> {weekStats.subst} VERTR
                 </span>
               )}
               {weekStats.exams > 0 && (
                 <button
                   type="button"
                   onClick={() => setSubTab('exams_hw')}
-                  className="inline-flex items-center gap-1 rounded-lg bg-fuchsia-500/20 px-2 py-1 font-semibold text-fuchsia-200 hover:brightness-110"
+                  className="inline-flex items-center gap-1 text-fuchsia-300 hover:underline"
                 >
-                  <Award className="h-3 w-3" /> {weekStats.exams} Prüf.
+                  <Award className="h-3 w-3" /> {weekStats.exams} PRÜF
                 </button>
               )}
               {openWeekHwCount > 0 && (
                 <button
                   type="button"
                   onClick={() => setSubTab('exams_hw')}
-                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 px-2 py-1 font-semibold text-emerald-300 hover:brightness-110"
+                  className="inline-flex items-center gap-1 text-emerald-400 hover:underline"
                 >
                   <ClipboardList className="h-3 w-3" /> {openWeekHwCount} HA
                 </button>
@@ -650,9 +612,9 @@ export function TimetablesView({
                 <button
                   type="button"
                   onClick={() => setSubTab('messages')}
-                  className="inline-flex items-center gap-1 rounded-lg bg-sky-500/20 px-2 py-1 font-semibold text-sky-200 hover:brightness-110"
+                  className="inline-flex items-center gap-1 text-cyan-400 hover:underline"
                 >
-                  <Mail className="h-3 w-3" /> {unreadMessagesCount} neu
+                  <Mail className="h-3 w-3" /> {unreadMessagesCount} NEU
                 </button>
               )}
             </div>
@@ -660,14 +622,9 @@ export function TimetablesView({
         )}
       </div>
 
-      {/* Embedded Live Untis Frame OR Redesigned School-Hub */}
       {showLiveFrame ? (
-        <div className="np-card overflow-hidden rounded-3xl">
-          <iframe
-            title="Untis Timetable"
-            src={liveFrameUrl}
-            className="h-[75vh] w-full border-0 bg-slate-950"
-          />
+        <div className="overflow-hidden rounded-[2px] border border-zinc-800 bg-zinc-950">
+          <iframe title="Untis Timetable" src={liveFrameUrl} className="h-[75vh] w-full border-0" />
         </div>
       ) : (
         <>
@@ -688,9 +645,9 @@ export function TimetablesView({
             }}
           />
 
-          {/* ═══ SUB-NAVIGATION BAR ═══ */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex flex-wrap items-center gap-1 rounded-2xl border border-slate-800 bg-slate-950/90 p-1">
+          {/* ═══ SWISS UNDERLINED SUB-NAVIGATION BAR ═══ */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800">
+            <div className="flex flex-wrap items-center">
               {(
                 [
                   {
@@ -732,17 +689,19 @@ export function TimetablesView({
                     key={item.id}
                     type="button"
                     onClick={() => setSubTab(item.id)}
-                    className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
+                    className={`-mb-px inline-flex items-center gap-2 border-b-2 px-4 py-2.5 text-xs font-medium tracking-wider uppercase transition-colors ${
                       active
-                        ? 'bg-gradient-to-r from-amber-500/25 to-amber-500/10 text-amber-100 ring-1 ring-amber-500/35'
-                        : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
+                        ? 'border-amber-400 text-amber-400'
+                        : 'border-transparent text-zinc-400 hover:text-zinc-100'
                     }`}
                   >
                     <Icon className="h-3.5 w-3.5" />
                     <span>{item.label}</span>
                     <span
-                      className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] ${
-                        active ? 'bg-amber-500/25 text-amber-100' : 'bg-slate-800 text-slate-400'
+                      className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums ${
+                        active
+                          ? 'border-amber-500/50 bg-amber-500/10 text-amber-400'
+                          : 'border-zinc-800 bg-zinc-900 text-zinc-500'
                       }`}
                     >
                       {item.badge}
@@ -766,30 +725,30 @@ export function TimetablesView({
                     ? allMessages.length
                     : allAbsences.length + allClassbook.length;
               return (
-                <div className="inline-flex items-center rounded-xl border border-slate-800 bg-slate-950 p-0.5 text-xs">
+                <div className="mb-1.5 inline-flex rounded-[2px] border border-zinc-800 bg-zinc-900 font-mono text-[10px] font-medium">
                   <button
                     type="button"
                     onClick={() => setScopeFilter('week')}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium transition ${
-                      scopeFilter === 'week' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 tracking-wider uppercase transition-colors ${
+                      scopeFilter === 'week'
+                        ? 'bg-amber-500 font-semibold text-zinc-950'
+                        : 'text-zinc-400 hover:text-zinc-100'
                     }`}
                   >
                     <span>{lang === 'de' ? `KW ${kwNumber}` : `W${kwNumber}`}</span>
-                    <span className="rounded bg-slate-900/90 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
-                      {activeWeekCount}
-                    </span>
+                    <span className="opacity-75">[{activeWeekCount}]</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setScopeFilter('all')}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium transition ${
-                      scopeFilter === 'all' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'
+                    className={`inline-flex items-center gap-1.5 border-l border-zinc-800 px-2.5 py-1 tracking-wider uppercase transition-colors ${
+                      scopeFilter === 'all'
+                        ? 'bg-amber-500 font-semibold text-zinc-950'
+                        : 'text-zinc-400 hover:text-zinc-100'
                     }`}
                   >
-                    <span>{lang === 'de' ? 'Gesamtes Schuljahr' : 'Full school year'}</span>
-                    <span className="rounded bg-slate-900/90 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
-                      {activeAllCount}
-                    </span>
+                    <span>{lang === 'de' ? 'Schuljahr' : 'School year'}</span>
+                    <span className="opacity-75">[{activeAllCount}]</span>
                   </button>
                 </div>
               );
@@ -797,21 +756,21 @@ export function TimetablesView({
           </div>
 
           {/* ═══════════════════════════════════════════════════════════════════ */}
-          {/* TAB 1: REDESIGNED MODERN WOCHENPLAN                                */}
+          {/* TAB 1: SWISS GRID WOCHENPLAN MATRIX                                */}
           {/* ═══════════════════════════════════════════════════════════════════ */}
           {subTab === 'timetable' && (
-            <div className="space-y-4">
-              <div className="np-card overflow-hidden rounded-3xl border border-slate-800/90">
-                <div className="overflow-x-auto p-3.5 sm:p-4">
-                  <div className="min-w-[820px]">
-                    {/* Day Column Header Row */}
-                    <div className="grid grid-cols-[74px_repeat(5,minmax(0,1fr))] gap-2 pb-2.5">
-                      <div className="flex flex-col items-center justify-center rounded-2xl border border-slate-800/80 bg-slate-950/70 px-2 py-2 text-center">
-                        <span className="font-mono text-[10px] font-bold tracking-wider text-slate-500 uppercase">
+            <div className="space-y-6">
+              <div className="overflow-hidden rounded-[2px] border border-zinc-800 bg-zinc-900">
+                <div className="overflow-x-auto">
+                  <div className="min-w-[840px]">
+                    {/* Column Header Row */}
+                    <div className="grid grid-cols-[76px_repeat(5,minmax(0,1fr))] gap-px border-b border-zinc-800 bg-zinc-800">
+                      <div className="flex flex-col items-center justify-center bg-zinc-950 px-2 py-3 text-center font-mono">
+                        <span className="text-[10px] font-semibold tracking-wider text-amber-400 uppercase">
                           KW {kwNumber}
                         </span>
-                        <span className="text-[10px] text-slate-500">
-                          {lang === 'de' ? 'Stunde' : 'Period'}
+                        <span className="mt-0.5 text-[9px] text-zinc-500 uppercase">
+                          {lang === 'de' ? 'Zeit' : 'Time'}
                         </span>
                       </div>
 
@@ -826,73 +785,63 @@ export function TimetablesView({
                         return (
                           <div
                             key={dk}
-                            className={`relative overflow-hidden rounded-2xl border px-3.5 py-2.5 transition ${
+                            className={`px-3.5 py-3 ${
                               isToday
-                                ? 'border-amber-400/50 bg-gradient-to-br from-amber-500/20 via-amber-500/10 to-slate-900 shadow-md shadow-amber-950/30'
-                                : isPast
-                                  ? 'border-slate-800/60 bg-slate-900/45'
-                                  : 'border-slate-800/90 bg-slate-900/80'
+                                ? 'border-t-2 border-t-amber-400 bg-zinc-950'
+                                : 'bg-zinc-900'
                             }`}
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <div>
-                                <div
-                                  className={`text-[11px] font-bold tracking-wide uppercase ${
-                                    isToday ? 'text-amber-300' : isPast ? 'text-slate-400' : 'text-slate-300'
+                              <div className="flex items-baseline gap-2">
+                                <span
+                                  className={`font-mono text-lg font-semibold leading-none tabular-nums ${
+                                    isToday ? 'text-amber-400' : isPast ? 'text-zinc-500' : 'text-zinc-100'
                                   }`}
                                 >
-                                  {day.toLocaleDateString(locale, { weekday: 'long' })}
-                                </div>
-                                <div className="mt-0.5 flex items-baseline gap-1.5">
-                                  <span
-                                    className={`font-mono text-lg font-black leading-none ${
-                                      isToday ? 'text-white' : isPast ? 'text-slate-400' : 'text-slate-100'
-                                    }`}
-                                  >
-                                    {String(day.getDate()).padStart(2, '0')}
-                                  </span>
-                                  <span className="text-[11px] text-slate-500">
-                                    {day.toLocaleDateString(locale, { month: 'short' })}
-                                  </span>
-                                </div>
-                              </div>
-
-                              {isToday && (
-                                <span className="rounded-full bg-amber-400/25 px-2 py-0.5 text-[10px] font-extrabold tracking-wide text-amber-200 uppercase ring-1 ring-amber-400/40">
-                                  {lang === 'de' ? 'Heute' : 'Today'}
+                                  {String(day.getDate()).padStart(2, '0')}
                                 </span>
-                              )}
+                                <span
+                                  className={`text-xs font-medium tracking-wider uppercase ${
+                                    isToday ? 'text-zinc-100' : isPast ? 'text-zinc-500' : 'text-zinc-400'
+                                  }`}
+                                >
+                                  {day.toLocaleDateString(locale, { weekday: 'short' })}
+                                </span>
+                                <span className="font-mono text-[10px] text-zinc-600">
+                                  {day.toLocaleDateString(locale, { month: '2-digit' })}
+                                </span>
+                              </div>
+                              {isToday && <SwissBadge tone="gold">{lang === 'de' ? 'Heute' : 'Today'}</SwissBadge>}
                             </div>
 
-                            {/* Day Micro-Indicators */}
                             {(summary.exams > 0 ||
                               summary.cancelled > 0 ||
                               summary.subst > 0 ||
                               dayHwCount > 0 ||
                               dayCbCount > 0) && (
-                              <div className="mt-2 flex flex-wrap items-center gap-1">
+                              <div className="mt-2 flex flex-wrap items-center gap-1 font-mono text-[9px] font-medium uppercase">
                                 {summary.exams > 0 && (
-                                  <span className="rounded-md bg-fuchsia-500/25 px-1.5 py-0.5 text-[9px] font-bold text-fuchsia-200">
-                                    {summary.exams} Prüf.
+                                  <span className="border border-fuchsia-400/50 bg-fuchsia-400/10 px-1 text-fuchsia-300">
+                                    {summary.exams} PRÜF
                                   </span>
                                 )}
                                 {summary.cancelled > 0 && (
-                                  <span className="rounded-md bg-rose-500/20 px-1.5 py-0.5 text-[9px] font-bold text-rose-300">
-                                    {summary.cancelled} Entf.
+                                  <span className="border border-rose-500/50 bg-rose-500/10 px-1 text-rose-400">
+                                    {summary.cancelled} ENTF
                                   </span>
                                 )}
                                 {summary.subst > 0 && (
-                                  <span className="rounded-md bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-200">
-                                    {summary.subst} Vertr.
+                                  <span className="border border-amber-500/50 bg-amber-500/10 px-1 text-amber-400">
+                                    {summary.subst} VERT
                                   </span>
                                 )}
                                 {dayHwCount > 0 && (
-                                  <span className="rounded-md bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-bold text-emerald-300">
+                                  <span className="border border-emerald-400/40 bg-emerald-400/10 px-1 text-emerald-400">
                                     {dayHwCount} HA
                                   </span>
                                 )}
                                 {dayCbCount > 0 && (
-                                  <span className="rounded-md bg-indigo-500/25 px-1.5 py-0.5 text-[9px] font-bold text-indigo-200">
+                                  <span className="border border-cyan-400/40 bg-cyan-400/10 px-1 text-cyan-400">
                                     {dayCbCount} KB
                                   </span>
                                 )}
@@ -903,14 +852,11 @@ export function TimetablesView({
                       })}
                     </div>
 
-                    {/* All-Day / Due Homework / Absence / Classbook Banner Strip */}
+                    {/* All-Day / Homework / Absence / Classbook Strip */}
                     {hasBannerRow && (
-                      <div className="mb-2 grid grid-cols-[74px_repeat(5,minmax(0,1fr))] gap-2">
-                        <div className="flex flex-col items-center justify-center rounded-xl border border-fuchsia-500/25 bg-fuchsia-500/8 px-1.5 py-2 text-center">
-                          <Sparkles className="h-3.5 w-3.5 text-fuchsia-300" />
-                          <span className="mt-0.5 text-[9px] font-bold tracking-wide text-fuchsia-200 uppercase">
-                            {lang === 'de' ? 'Tagesinfo' : 'All-Day'}
-                          </span>
+                      <div className="grid grid-cols-[76px_repeat(5,minmax(0,1fr))] gap-px border-b border-zinc-800 bg-zinc-800">
+                        <div className="flex items-center justify-center bg-zinc-950 px-2 py-2 text-center font-mono text-[9px] font-medium tracking-wider text-zinc-400 uppercase">
+                          {lang === 'de' ? 'Tagesinfo' : 'All-Day'}
                         </div>
                         {schoolDays.map((day) => {
                           const dk = toLocalDateKey(day);
@@ -919,10 +865,7 @@ export function TimetablesView({
                           const dayAbs = weekAbsences.filter((a) => a.startDate <= dk && a.endDate >= dk);
                           const dayCb = weekClassbook.filter((c) => c.date === dk);
                           return (
-                            <div
-                              key={`banner-${dk}`}
-                              className="space-y-1 rounded-xl border border-slate-800/60 bg-slate-950/50 p-1.5"
-                            >
+                            <div key={`banner-${dk}`} className="space-y-1 bg-zinc-950/80 p-1.5">
                               {dayAllDay.map((ev) => {
                                 const isExam = ev.meta?.entryType === 'exam';
                                 const isCancelled = ev.meta?.code === 'cancelled';
@@ -931,12 +874,12 @@ export function TimetablesView({
                                     key={ev.id}
                                     type="button"
                                     onClick={() => setInspectedEvent(ev)}
-                                    className={`w-full rounded-lg border px-2 py-1 text-left text-[11px] font-semibold transition hover:brightness-110 ${
+                                    className={`w-full rounded-[2px] border px-2 py-1 text-left text-[11px] font-medium transition-colors hover:bg-zinc-900 ${
                                       isCancelled
-                                        ? 'border-rose-500/45 bg-rose-500/15 text-rose-300 line-through'
+                                        ? 'border-rose-500/40 text-rose-400 line-through'
                                         : isExam
-                                          ? 'border-fuchsia-500/55 bg-fuchsia-500/20 text-fuchsia-200'
-                                          : 'border-indigo-500/40 bg-indigo-500/15 text-indigo-200'
+                                          ? 'border-fuchsia-400/50 text-fuchsia-300'
+                                          : 'border-zinc-700 text-zinc-200'
                                     }`}
                                   >
                                     <div className="truncate">{ev.title}</div>
@@ -948,13 +891,13 @@ export function TimetablesView({
                                   key={hw.id}
                                   type="button"
                                   onClick={() => setSubTab('exams_hw')}
-                                  className={`w-full rounded-lg border px-2 py-1 text-left text-[10px] transition hover:brightness-110 ${
+                                  className={`w-full rounded-[2px] border-l-2 bg-zinc-900 px-2 py-1 text-left text-[10px] transition-colors hover:bg-zinc-800 ${
                                     hw.completed
-                                      ? 'border-slate-800 bg-slate-900/60 text-slate-400 line-through'
-                                      : 'border-emerald-500/35 bg-emerald-500/12 text-emerald-200'
+                                      ? 'border-l-zinc-600 text-zinc-500 line-through'
+                                      : 'border-l-emerald-400 text-zinc-200'
                                   }`}
                                 >
-                                  <span className="font-bold">HA {hw.subject}:</span>{' '}
+                                  <span className="font-mono font-semibold text-emerald-400">HA {hw.subject}:</span>{' '}
                                   <span className="line-clamp-1">{hw.text}</span>
                                 </button>
                               ))}
@@ -963,14 +906,14 @@ export function TimetablesView({
                                   key={ab.id}
                                   type="button"
                                   onClick={() => setSubTab('classbook')}
-                                  className={`w-full rounded-lg border px-2 py-1 text-left text-[10px] font-semibold transition hover:brightness-110 ${
+                                  className={`w-full rounded-[2px] border-l-2 bg-zinc-900 px-2 py-1 text-left font-mono text-[10px] font-medium transition-colors hover:bg-zinc-800 ${
                                     ab.isLate
-                                      ? 'border-orange-500/45 bg-orange-500/15 text-orange-200'
-                                      : 'border-rose-500/45 bg-rose-500/15 text-rose-200'
+                                      ? 'border-l-orange-400 text-orange-400'
+                                      : 'border-l-rose-500 text-rose-400'
                                   }`}
                                 >
-                                  {ab.isLate ? '⏰ Verspätung' : 'Fehlzeit'}
-                                  {ab.startTime ? ` (${ab.startTime})` : ''}
+                                  {ab.isLate ? 'VERSPÄTUNG' : 'FEHLZEIT'}
+                                  {ab.startTime ? ` ${ab.startTime}` : ''}
                                 </button>
                               ))}
                               {dayCb.map((cb) => (
@@ -978,10 +921,10 @@ export function TimetablesView({
                                   key={cb.id}
                                   type="button"
                                   onClick={() => setSubTab('classbook')}
-                                  className="w-full rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-2 py-1 text-left text-[10px] text-indigo-200 transition hover:brightness-110"
+                                  className="w-full rounded-[2px] border-l-2 border-l-cyan-400 bg-zinc-900 px-2 py-1 text-left text-[10px] text-zinc-300 transition-colors hover:bg-zinc-800"
                                   title={cb.text}
                                 >
-                                  <span className="font-bold">
+                                  <span className="font-mono font-semibold text-cyan-400">
                                     KB{cb.subject ? ` ${cb.subject}` : ''}:
                                   </span>{' '}
                                   <span className="line-clamp-1">{cb.text}</span>
@@ -993,44 +936,38 @@ export function TimetablesView({
                       </div>
                     )}
 
-                    {/* Timed Period Rows with Automatic Break Dividers */}
-                    <div className="space-y-2">
+                    {/* Period Rows + Break Strips */}
+                    <div className="divide-y divide-zinc-800">
                       {timeSlots.map((slot, rowIdx) => {
                         const prevSlot = rowIdx > 0 ? timeSlots[rowIdx - 1] : null;
                         const gapMinutes = prevSlot ? slot.startMin - prevSlot.endMin : 0;
                         const showBreak = gapMinutes >= 15;
 
                         return (
-                          <div key={slot.key} className="space-y-2">
+                          <div key={slot.key}>
                             {showBreak && (
-                              <div className="flex items-center gap-2 px-1 py-0.5">
-                                <div className="h-px flex-1 bg-gradient-to-r from-transparent via-slate-800 to-slate-800" />
-                                <span className="inline-flex items-center gap-1 rounded-full border border-slate-800 bg-slate-950/90 px-2.5 py-0.5 font-mono text-[10px] text-slate-400">
-                                  <Coffee className="h-2.5 w-2.5 text-amber-400/80" />
-                                  {gapMinutes >= 35
-                                    ? lang === 'de'
-                                      ? `Mittagspause · ${gapMinutes} Min`
-                                      : `Lunch break · ${gapMinutes}m`
-                                    : lang === 'de'
-                                      ? `Pause · ${gapMinutes} Min`
-                                      : `Break · ${gapMinutes}m`}
-                                </span>
-                                <div className="h-px flex-1 bg-gradient-to-l from-transparent via-slate-800 to-slate-800" />
+                              <div className="flex items-center justify-center gap-2 border-b border-zinc-800 bg-zinc-950 py-1 font-mono text-[10px] tracking-wider text-zinc-500 uppercase">
+                                <Coffee className="h-3 w-3 text-amber-400/70" />
+                                {gapMinutes >= 35
+                                  ? lang === 'de'
+                                    ? `Mittagspause · ${gapMinutes} Min`
+                                    : `Lunch · ${gapMinutes}m`
+                                  : lang === 'de'
+                                    ? `Pause · ${gapMinutes} Min`
+                                    : `Break · ${gapMinutes}m`}
                               </div>
                             )}
 
-                            <div className="grid grid-cols-[74px_repeat(5,minmax(0,1fr))] gap-2">
-                              {/* Period Time Gutter */}
-                              <div className="flex flex-col items-center justify-center rounded-2xl border border-slate-800/70 bg-slate-950/75 px-1.5 py-2 text-center">
-                                <span className="rounded-md bg-slate-800/80 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-300">
-                                  {rowIdx + 1}.
+                            <div className="grid grid-cols-[76px_repeat(5,minmax(0,1fr))] gap-px bg-zinc-800">
+                              {/* Period Gutter */}
+                              <div className="flex flex-col items-center justify-center bg-zinc-950 px-2 py-2.5 text-center font-mono tabular-nums">
+                                <span className="text-[10px] font-semibold text-zinc-500">
+                                  {String(rowIdx + 1).padStart(2, '0')}
                                 </span>
-                                <span className="mt-1 font-mono text-xs font-bold text-slate-100 tabular-nums">
+                                <span className="mt-0.5 text-xs font-semibold text-zinc-200">
                                   {slot.startLabel}
                                 </span>
-                                <span className="font-mono text-[10px] text-slate-500 tabular-nums">
-                                  {slot.endLabel}
-                                </span>
+                                <span className="text-[10px] text-zinc-600">{slot.endLabel}</span>
                               </div>
 
                               {/* 5 Day Cells */}
@@ -1043,18 +980,16 @@ export function TimetablesView({
                                 return (
                                   <div
                                     key={cellKey}
-                                    className={`min-h-[76px] rounded-2xl border p-1.5 transition ${
-                                      isToday
-                                        ? 'border-amber-500/25 bg-amber-500/[0.03]'
-                                        : 'border-slate-800/50 bg-slate-950/35'
+                                    className={`min-h-[74px] p-1.5 ${
+                                      isToday ? 'bg-zinc-950/75' : 'bg-zinc-900'
                                     }`}
                                   >
                                     {cellEvents.length === 0 ? (
-                                      <div className="flex h-full min-h-[62px] items-center justify-center text-[10px] text-slate-800">
-                                        —
+                                      <div className="flex h-full min-h-[60px] items-center justify-center font-mono text-[10px] text-zinc-800">
+                                        ·
                                       </div>
                                     ) : (
-                                      <div className="space-y-1.5">
+                                      <div className="space-y-1">
                                         {cellEvents.map((ev) => {
                                           const isCancelled = ev.meta?.code === 'cancelled';
                                           const isExam = !isCancelled && ev.meta?.entryType === 'exam';
@@ -1074,56 +1009,53 @@ export function TimetablesView({
                                               )
                                             : 0;
 
-                                          const subjectAccent = getSubjectAccent(ev.meta?.subject || ev.title);
-                                          const leftBarColor = isCancelled
+                                          const railColor = isCancelled
                                             ? '#f43f5e'
                                             : isExam
                                               ? '#d946ef'
                                               : isIrregular
                                                 ? '#f59e0b'
-                                                : subjectAccent.bar;
+                                                : getSubjectRailColor(ev.meta?.subject || ev.title);
 
-                                          const cardClass = isCancelled
-                                            ? 'border-rose-500/45 bg-rose-950/30 opacity-85'
+                                          const cellSurface = isCancelled
+                                            ? 'border-rose-500/35 bg-rose-950/20'
                                             : isExam
-                                              ? 'border-fuchsia-500/65 bg-gradient-to-br from-fuchsia-500/20 to-purple-950/35 shadow-sm shadow-fuchsia-950/40'
+                                              ? 'border-fuchsia-400/50 bg-fuchsia-950/25'
                                               : isIrregular
-                                                ? 'border-amber-500/55 bg-gradient-to-br from-amber-500/16 to-amber-950/25'
-                                                : `${subjectAccent.border} ${subjectAccent.bg}`;
+                                                ? 'border-amber-500/45 bg-amber-950/20'
+                                                : 'border-zinc-800 bg-zinc-950/90 hover:border-zinc-600';
 
                                           return (
                                             <button
                                               key={ev.id}
                                               type="button"
                                               onClick={() => setInspectedEvent(ev)}
-                                              style={{ borderLeftColor: leftBarColor }}
-                                              className={`group relative w-full overflow-hidden rounded-xl border border-l-[3px] px-2.5 py-2 text-left transition duration-150 hover:-translate-y-0.5 hover:shadow-md hover:brightness-110 ${cardClass} ${
-                                                isLive ? 'ring-2 ring-emerald-400/70' : ''
+                                              style={{ borderLeftColor: railColor }}
+                                              className={`relative w-full overflow-hidden rounded-[2px] border border-l-2 px-2.5 py-2 text-left transition-colors ${cellSurface} ${
+                                                isLive ? 'ring-1 ring-emerald-400' : ''
                                               }`}
                                             >
                                               {/* Row 1: Subject + Room */}
                                               <div className="flex items-start justify-between gap-1.5">
                                                 <span
-                                                  className={`truncate text-xs font-bold leading-snug ${
+                                                  className={`truncate text-xs font-semibold leading-snug ${
                                                     isCancelled
-                                                      ? 'text-rose-300 line-through'
+                                                      ? 'text-rose-400 line-through'
                                                       : isExam
-                                                        ? 'text-fuchsia-100'
-                                                        : 'text-white'
+                                                        ? 'text-fuchsia-200'
+                                                        : 'text-zinc-100'
                                                   }`}
                                                 >
                                                   {ev.meta?.subject || ev.title}
                                                 </span>
                                                 {ev.meta?.room && (
                                                   <span
-                                                    className={`inline-flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                                                    className={`inline-flex shrink-0 items-center gap-0.5 rounded-[2px] border px-1 py-0.5 font-mono text-[10px] leading-none tabular-nums ${
                                                       ev.meta.originalRoom
-                                                        ? 'bg-amber-500/30 text-amber-100 ring-1 ring-amber-400/40'
-                                                        : isExam
-                                                          ? 'bg-fuchsia-950/90 text-fuchsia-200'
-                                                          : isCancelled
-                                                            ? 'bg-rose-950/80 text-rose-300 line-through'
-                                                            : 'bg-slate-950/80 text-slate-200'
+                                                        ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
+                                                        : isCancelled
+                                                          ? 'border-rose-500/30 text-rose-400 line-through'
+                                                          : 'border-zinc-800 bg-zinc-900 text-zinc-300'
                                                     }`}
                                                   >
                                                     <MapPin className="h-2.5 w-2.5 opacity-60" />
@@ -1132,68 +1064,64 @@ export function TimetablesView({
                                                 )}
                                               </div>
 
-                                              {/* Row 2: Teacher + Status Pill */}
+                                              {/* Row 2: Teacher + Status Tag */}
                                               <div className="mt-1 flex items-center justify-between gap-1 text-[10px]">
                                                 <span
                                                   className={`inline-flex min-w-0 items-center gap-1 truncate ${
-                                                    isCancelled
-                                                      ? 'text-rose-200/70 line-through'
-                                                      : 'text-slate-300'
+                                                    isCancelled ? 'text-rose-400/70 line-through' : 'text-zinc-400'
                                                   }`}
                                                 >
-                                                  <User className="h-2.5 w-2.5 shrink-0 opacity-60" />
+                                                  <User className="h-2.5 w-2.5 shrink-0 text-zinc-600" />
                                                   <span className="truncate">
                                                     {ev.meta?.teacher || ev.meta?.className || ev.sourceName}
                                                   </span>
                                                   {ev.meta?.originalTeacher && (
-                                                    <span className="text-amber-300/80 line-through">
+                                                    <span className="font-mono text-amber-400/80 line-through">
                                                       {ev.meta.originalTeacher}
                                                     </span>
                                                   )}
                                                 </span>
 
                                                 {isLive && (
-                                                  <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-emerald-500/25 px-1.5 py-0.5 text-[9px] font-extrabold text-emerald-300 uppercase">
-                                                    <Radio className="h-2.5 w-2.5 animate-pulse" />
-                                                    {lang === 'de' ? 'Läuft' : 'Live'}
+                                                  <span className="inline-flex shrink-0 items-center gap-0.5 font-mono text-[9px] font-semibold text-emerald-400 uppercase">
+                                                    <Radio className="h-2.5 w-2.5 animate-pulse" /> LIVE
                                                   </span>
                                                 )}
                                                 {!isLive && isCancelled && (
-                                                  <span className="shrink-0 rounded-md bg-rose-500/25 px-1.5 py-0.5 text-[9px] font-extrabold text-rose-200 uppercase">
-                                                    {lang === 'de' ? 'Entfall' : 'Cancelled'}
+                                                  <span className="shrink-0 font-mono text-[9px] font-semibold text-rose-400 uppercase">
+                                                    {lang === 'de' ? 'ENTFALL' : 'CANCEL'}
                                                   </span>
                                                 )}
                                                 {!isLive && isExam && (
-                                                  <span className="shrink-0 rounded-md bg-fuchsia-500/35 px-1.5 py-0.5 text-[9px] font-extrabold text-fuchsia-100 uppercase">
-                                                    {ev.meta?.examType || (lang === 'de' ? 'Prüfung' : 'Exam')}
+                                                  <span className="shrink-0 font-mono text-[9px] font-semibold text-fuchsia-300 uppercase">
+                                                    {ev.meta?.examType || 'PRÜF'}
                                                     {ev.meta?.grade ? ` · ${ev.meta.grade}` : ''}
                                                   </span>
                                                 )}
                                                 {!isLive && isIrregular && (
-                                                  <span className="shrink-0 rounded-md bg-amber-500/30 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-100 uppercase">
-                                                    {lang === 'de' ? 'Vertr.' : 'Sub'}
+                                                  <span className="shrink-0 font-mono text-[9px] font-semibold text-amber-400 uppercase">
+                                                    {lang === 'de' ? 'VERTR' : 'SUB'}
                                                   </span>
                                                 )}
                                               </div>
 
-                                              {/* Row 3: Substitution / Info note pill */}
+                                              {/* Row 3: Note */}
                                               {(ev.meta?.substText || ev.meta?.info) && (
                                                 <div
-                                                  className={`mt-1.5 line-clamp-2 rounded-md px-1.5 py-0.5 text-[10px] leading-snug ${
+                                                  className={`mt-1 line-clamp-2 border-t pt-1 text-[10px] leading-snug ${
                                                     isExam
-                                                      ? 'bg-fuchsia-950/60 text-fuchsia-200'
+                                                      ? 'border-fuchsia-500/25 text-fuchsia-200/90'
                                                       : isCancelled
-                                                        ? 'bg-rose-950/60 text-rose-200/85'
-                                                        : 'bg-amber-950/50 text-amber-200'
+                                                        ? 'border-rose-500/25 text-rose-300/80'
+                                                        : 'border-amber-500/25 text-amber-300/90'
                                                   }`}
                                                 >
                                                   {ev.meta.substText || ev.meta.info}
                                                 </div>
                                               )}
 
-                                              {/* Multi-child badge when viewing ALL */}
                                               {showSourceBadgeOnCell && (
-                                                <div className="mt-1 flex items-center gap-1 text-[9px] text-slate-400">
+                                                <div className="mt-1 flex items-center gap-1 font-mono text-[9px] text-zinc-500">
                                                   <span
                                                     className="h-1.5 w-1.5 rounded-full"
                                                     style={{ backgroundColor: ev.color }}
@@ -1204,11 +1132,10 @@ export function TimetablesView({
                                                 </div>
                                               )}
 
-                                              {/* Live lesson progress bar */}
                                               {isLive && (
-                                                <div className="absolute right-0 bottom-0 left-0 h-0.5 bg-slate-900">
+                                                <div className="absolute right-0 bottom-0 left-0 h-[2px] bg-zinc-800">
                                                   <div
-                                                    className="h-full bg-emerald-400 transition-all"
+                                                    className="h-full bg-emerald-400"
                                                     style={{ width: `${progressPct}%` }}
                                                   />
                                                 </div>
@@ -1229,267 +1156,203 @@ export function TimetablesView({
                   </div>
                 </div>
 
-                {/* Sleek Legend Footer */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 bg-slate-950/50 px-4 py-2.5 text-[11px] text-slate-400">
-                  <div className="flex flex-wrap items-center gap-3.5">
+                {/* Legend Strip */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800 bg-zinc-950 px-5 py-2.5 font-mono text-[10px] tracking-wider text-zinc-400 uppercase">
+                  <div className="flex flex-wrap items-center gap-4">
                     <span className="inline-flex items-center gap-1.5">
-                      <span className="h-2.5 w-1 rounded-full bg-sky-400" />
-                      {lang === 'de' ? 'Fachfarben' : 'Subjects'}
+                      <span className="h-2.5 w-0.5 bg-sky-400" />
+                      {lang === 'de' ? 'Fach' : 'Subject'}
                     </span>
-                    <span className="inline-flex items-center gap-1.5 text-amber-200">
-                      <span className="h-2.5 w-2.5 rounded border border-amber-500/60 bg-amber-500/30" />
-                      {lang === 'de' ? 'Vertretung / Raum' : 'Substitution'}
+                    <span className="inline-flex items-center gap-1.5 text-amber-400">
+                      <span className="h-2.5 w-0.5 bg-amber-400" />
+                      {lang === 'de' ? 'Vertretung' : 'Sub'}
                     </span>
-                    <span className="inline-flex items-center gap-1.5 text-rose-300">
-                      <span className="h-2.5 w-2.5 rounded border border-rose-500/60 bg-rose-500/30" />
+                    <span className="inline-flex items-center gap-1.5 text-rose-400">
+                      <span className="h-2.5 w-0.5 bg-rose-500" />
                       <span className="line-through">{lang === 'de' ? 'Ausfall' : 'Cancelled'}</span>
                     </span>
                     <span className="inline-flex items-center gap-1.5 text-fuchsia-300">
-                      <span className="h-2.5 w-2.5 rounded border border-fuchsia-500/60 bg-fuchsia-500/35" />
-                      {lang === 'de' ? 'Prüfung / Klassenarbeit' : 'Exam'}
+                      <span className="h-2.5 w-0.5 bg-fuchsia-400" />
+                      {lang === 'de' ? 'Prüfung' : 'Exam'}
                     </span>
-                    <span className="inline-flex items-center gap-1.5 text-emerald-300">
-                      <span className="h-2 w-2 rounded-full bg-emerald-400" />
-                      {lang === 'de' ? 'Läuft gerade' : 'Live now'}
+                    <span className="inline-flex items-center gap-1.5 text-emerald-400">
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                      LIVE
                     </span>
                   </div>
-                  <span className="text-[10px] text-slate-500">
-                    {lang === 'de'
-                      ? 'Tipp: Stunde anklicken für Raum, Lehrkraft & Details'
-                      : 'Click any lesson for full details'}
+                  <span className="text-zinc-600">
+                    {lang === 'de' ? 'Klick = Details' : 'Click = Details'}
                   </span>
                 </div>
               </div>
 
-              {/* Compact Weekly School Panels Below the Grid */}
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-                {/* Exams & Homeworks (this week) */}
-                <div className="np-card rounded-3xl p-4">
-                  <div className="mb-3 flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <Award className="h-4 w-4 text-fuchsia-400" />
-                      <h3 className="text-sm font-bold text-white">
-                        {lang === 'de'
-                          ? `Prüfungen & Hausaufgaben (KW ${kwNumber})`
-                          : `Exams & Homework (W${kwNumber})`}
-                      </h3>
-                    </div>
+              {/* Compact Weekly Digest Below the Grid */}
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                <SwissSection
+                  title={
+                    lang === 'de'
+                      ? `Prüfungen & Hausaufgaben · KW ${kwNumber}`
+                      : `Exams & Homework · W${kwNumber}`
+                  }
+                  icon={<Award className="h-4 w-4 text-fuchsia-400" />}
+                  noPadding
+                  action={
                     <button
                       type="button"
                       onClick={() => setSubTab('exams_hw')}
-                      className="text-xs font-medium text-cyan-400 hover:underline"
+                      className="font-mono text-[11px] font-medium text-amber-400 hover:text-amber-300"
                     >
-                      {lang === 'de' ? 'Alle anzeigen' : 'View all'}
+                      {lang === 'de' ? 'Alle →' : 'All →'}
                     </button>
-                  </div>
-
+                  }
+                >
                   {weekExams.length === 0 && weekHomeworks.length === 0 ? (
-                    <p className="rounded-xl border border-slate-800/80 bg-slate-950/40 px-3 py-4 text-center text-xs text-slate-500">
+                    <p className="p-6 text-center text-xs text-zinc-500">
                       {lang === 'de'
                         ? 'Keine Prüfungen oder Hausaufgaben in dieser Woche.'
                         : 'No exams or homework scheduled for this week.'}
                     </p>
                   ) : (
-                    <div className="space-y-2">
+                    <div className="divide-y divide-zinc-800">
                       {weekExams.map((ex) => (
-                        <div
-                          key={ex.id}
-                          className="rounded-xl border border-fuchsia-500/40 bg-fuchsia-500/10 p-2.5 text-xs"
-                        >
+                        <div key={ex.id} className="border-l-2 border-l-fuchsia-400 bg-zinc-900 px-4 py-3 text-xs">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="font-bold text-fuchsia-200">
+                            <span className="font-semibold text-fuchsia-300">
                               {ex.examType || 'Prüfung'}: {ex.subject}
                             </span>
-                            <span className="font-mono text-[11px] text-fuchsia-300">
+                            <span className="font-mono text-[11px] text-zinc-400 tabular-nums">
                               {formatShortDeDate(ex.examDate, locale)}
                               {ex.startTime ? ` · ${ex.startTime}` : ''}
                             </span>
                           </div>
                           {(ex.name || ex.text) && (
-                            <p className="mt-0.5 text-[11px] text-slate-300">{ex.name || ex.text}</p>
+                            <p className="mt-1 text-[11px] text-zinc-300">{ex.name || ex.text}</p>
                           )}
-                          <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px] text-slate-400">
-                            {ex.rooms.length > 0 && <span>Raum {ex.rooms.join(', ')}</span>}
-                            {ex.teachers.length > 0 && <span>{ex.teachers.join(', ')}</span>}
-                            {ex.grade && (
-                              <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 font-bold text-emerald-300">
-                                Note: {ex.grade}
-                              </span>
-                            )}
-                          </div>
                         </div>
                       ))}
-
                       {weekHomeworks.slice(0, 5).map((hw) => (
-                        <div
-                          key={hw.id}
-                          className={`rounded-xl border p-2.5 text-xs ${
-                            hw.completed
-                              ? 'border-slate-800 bg-slate-950/40 opacity-65'
-                              : 'border-emerald-500/30 bg-emerald-500/8'
-                          }`}
-                        >
+                        <div key={hw.id} className="border-l-2 border-l-emerald-400 px-4 py-3 text-xs">
                           <div className="flex items-center justify-between gap-2">
                             <span
-                              className={`font-bold ${
-                                hw.completed ? 'text-slate-400 line-through' : 'text-emerald-200'
+                              className={`font-semibold ${
+                                hw.completed ? 'text-zinc-500 line-through' : 'text-zinc-100'
                               }`}
                             >
                               HA · {hw.subject}
                             </span>
-                            <span className="font-mono text-[10px] text-slate-400">
-                              {lang === 'de' ? 'Fällig' : 'Due'} {formatShortDeDate(hw.dueDate, locale)}
+                            <span className="font-mono text-[10px] text-zinc-400 tabular-nums">
+                              {formatShortDeDate(hw.dueDate, locale)}
                             </span>
                           </div>
-                          <p className="mt-0.5 line-clamp-2 text-[11px] text-slate-300">{hw.text}</p>
+                          <p className="mt-1 line-clamp-2 text-[11px] text-zinc-400">{hw.text}</p>
                         </div>
                       ))}
                     </div>
                   )}
-                </div>
+                </SwissSection>
 
-                {/* Messages & Classbook (this week) */}
-                <div className="np-card rounded-3xl p-4">
-                  <div className="mb-3 flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <Mail className="h-4 w-4 text-sky-400" />
-                      <h3 className="text-sm font-bold text-white">
-                        {lang === 'de'
-                          ? `Mitteilungen & Klassenbuch (KW ${kwNumber})`
-                          : `Messages & Classbook (W${kwNumber})`}
-                      </h3>
-                    </div>
+                <SwissSection
+                  title={
+                    lang === 'de'
+                      ? `Mitteilungen & Klassenbuch · KW ${kwNumber}`
+                      : `Messages & Classbook · W${kwNumber}`
+                  }
+                  icon={<Mail className="h-4 w-4 text-cyan-400" />}
+                  noPadding
+                  action={
                     <button
                       type="button"
                       onClick={() => setSubTab('messages')}
-                      className="text-xs font-medium text-cyan-400 hover:underline"
+                      className="font-mono text-[11px] font-medium text-amber-400 hover:text-amber-300"
                     >
-                      {lang === 'de' ? 'Alle anzeigen' : 'View all'}
+                      {lang === 'de' ? 'Alle →' : 'All →'}
                     </button>
-                  </div>
-
+                  }
+                >
                   {weekMessages.length === 0 && weekAbsences.length === 0 && weekClassbook.length === 0 ? (
-                    <p className="rounded-xl border border-slate-800/80 bg-slate-950/40 px-3 py-4 text-center text-xs text-slate-500">
+                    <p className="p-6 text-center text-xs text-zinc-500">
                       {lang === 'de'
                         ? 'Keine Mitteilungen, Fehlzeiten oder Klassenbucheinträge in dieser Woche.'
                         : 'No messages, absences, or classbook entries in this week.'}
                     </p>
                   ) : (
-                    <div className="space-y-2">
+                    <div className="divide-y divide-zinc-800">
                       {weekMessages.slice(0, 4).map((m) => (
-                        <div
-                          key={m.id}
-                          className="rounded-xl border border-sky-500/30 bg-sky-500/8 p-2.5 text-xs"
-                        >
+                        <div key={m.id} className="border-l-2 border-l-cyan-400 px-4 py-3 text-xs">
                           <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-1.5 truncate font-bold text-sky-200">
-                              {m.unread && <span className="h-2 w-2 shrink-0 rounded-full bg-sky-400" />}
+                            <span className="flex items-center gap-1.5 truncate font-semibold text-zinc-100">
+                              {m.unread && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-cyan-400" />}
                               <span className="truncate">{m.subject}</span>
-                            </div>
-                            <span className="shrink-0 font-mono text-[10px] text-slate-400">
+                            </span>
+                            <span className="shrink-0 font-mono text-[10px] text-zinc-400 tabular-nums">
                               {formatShortDeDate(m.date, locale)}
                             </span>
                           </div>
-                          {m.sender && <div className="text-[10px] text-slate-400">{m.sender}</div>}
-                          {m.body && <p className="mt-1 line-clamp-2 text-[11px] text-slate-300">{m.body}</p>}
-                          {m.targetDates.length > 0 && (
-                            <div className="mt-1 flex flex-wrap gap-1">
-                              {m.targetDates.map((td) => (
-                                <span
-                                  key={td}
-                                  className="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] text-amber-200"
-                                >
-                                  Bezug: {formatShortDeDate(td, locale)}
-                                </span>
-                              ))}
-                            </div>
-                          )}
+                          {m.body && <p className="mt-1 line-clamp-2 text-[11px] text-zinc-400">{m.body}</p>}
                         </div>
                       ))}
-
                       {weekAbsences.slice(0, 3).map((ab) => (
                         <div
                           key={ab.id}
-                          className={`rounded-xl border p-2.5 text-xs ${
-                            ab.isLate
-                              ? 'border-orange-500/40 bg-orange-500/10'
-                              : 'border-rose-500/35 bg-rose-500/10'
+                          className={`border-l-2 px-4 py-3 text-xs ${
+                            ab.isLate ? 'border-l-orange-400' : 'border-l-rose-500'
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <span className={`font-bold ${ab.isLate ? 'text-orange-200' : 'text-rose-200'}`}>
+                            <span className={`font-semibold ${ab.isLate ? 'text-orange-400' : 'text-rose-400'}`}>
                               {ab.isLate ? 'Verspätung' : 'Fehlzeit'}
                               {ab.reason ? ` · ${ab.reason}` : ''}
                             </span>
-                            <span className="font-mono text-[10px] text-slate-400">
+                            <span className="font-mono text-[10px] text-zinc-400 tabular-nums">
                               {formatShortDeDate(ab.startDate, locale)}
                               {ab.startTime ? ` ${ab.startTime}` : ''}
                             </span>
                           </div>
-                          {ab.text && <p className="mt-0.5 text-[11px] text-slate-300">{ab.text}</p>}
                         </div>
                       ))}
-
                       {weekClassbook.slice(0, 4).map((cb) => (
-                        <div
-                          key={cb.id}
-                          className="rounded-xl border border-indigo-500/35 bg-indigo-500/10 p-2.5 text-xs"
-                        >
+                        <div key={cb.id} className="border-l-2 border-l-amber-400 px-4 py-3 text-xs">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="font-bold text-indigo-200">
-                              {cb.category || cb.reason || 'Klassenbuch'}
-                              {cb.subject ? ` · ${cb.subject}` : ''}
+                            <span className="font-semibold text-zinc-200">
+                              KB{cb.subject ? ` · ${cb.subject}` : ''}
                               {cb.teacher ? ` (${cb.teacher})` : ''}
                             </span>
-                            <span className="font-mono text-[10px] text-slate-400">
+                            <span className="font-mono text-[10px] text-zinc-400 tabular-nums">
                               {formatShortDeDate(cb.date, locale)}
                               {cb.time ? ` ${cb.time}` : ''}
                             </span>
                           </div>
-                          <p className="mt-0.5 text-[11px] text-slate-300">{cb.text}</p>
+                          <p className="mt-1 text-[11px] text-zinc-400">{cb.text}</p>
                         </div>
                       ))}
                     </div>
                   )}
-                </div>
+                </SwissSection>
               </div>
             </div>
           )}
 
           {/* ═══ TAB 2: PRÜFUNGEN & HAUSAUFGABEN ═══ */}
           {subTab === 'exams_hw' && (
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-              {/* Exams Panel */}
-              <div className="np-card rounded-3xl p-5">
-                <div className="mb-4 flex items-center justify-between">
-                  <div className="flex items-center gap-2.5">
-                    <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-fuchsia-500/15 text-fuchsia-300">
-                      <Award className="h-4 w-4" />
-                    </div>
-                    <div>
-                      <h3 className="text-sm font-bold text-white">
-                        {lang === 'de' ? 'Prüfungen & Klassenarbeiten' : 'Exams & Tests'}
-                      </h3>
-                      <p className="text-[11px] text-slate-400">
-                        {visibleExams.length} {lang === 'de' ? 'Einträge' : 'entries'}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+              <SwissSection
+                title={`${lang === 'de' ? 'Prüfungen & Klassenarbeiten' : 'Exams & Tests'} (${visibleExams.length})`}
+                icon={<Award className="h-4 w-4 text-fuchsia-400" />}
+                noPadding
+              >
                 {capabilities.exams === 'forbidden' && (
-                  <div className="mb-3 flex items-start gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs text-amber-200">
-                    <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                  <div className="flex items-start gap-2 border-b border-zinc-800 bg-zinc-950 p-4 text-xs text-amber-400">
+                    <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
                     <span>
                       {lang === 'de'
-                        ? 'Die Schule hat den WebUntis-Prüfungs-Endpunkt für dieses Konto nicht freigegeben.'
-                        : 'The school restricted the WebUntis exams endpoint for this account.'}
+                        ? 'Die Schule hat den Prüfungs-Endpunkt für dieses Konto nicht freigegeben.'
+                        : 'Exams endpoint restricted by school.'}
                     </span>
                   </div>
                 )}
 
                 {visibleExams.length === 0 ? (
-                  <div className="rounded-2xl border border-slate-800 bg-slate-950/40 p-8 text-center text-xs text-slate-500">
+                  <div className="p-8 text-center text-xs text-zinc-500">
                     <div>
                       {lang === 'de'
                         ? scopeFilter === 'week'
@@ -1501,95 +1364,64 @@ export function TimetablesView({
                       <button
                         type="button"
                         onClick={() => setScopeFilter('all')}
-                        className="mt-2.5 rounded-lg bg-fuchsia-500/20 px-3 py-1.5 text-xs font-semibold text-fuchsia-200 hover:bg-fuchsia-500/30"
+                        className="mt-3 rounded-[2px] border border-amber-500/50 bg-amber-500/10 px-3 py-1.5 font-mono text-[11px] font-medium text-amber-400 hover:bg-amber-500/20"
                       >
                         {lang === 'de'
                           ? `Alle ${allExams.length} im Schuljahr anzeigen`
-                          : `Show all ${allExams.length} in school year`}
+                          : `Show all ${allExams.length}`}
                       </button>
                     )}
                   </div>
                 ) : (
-                  <div className="space-y-2.5">
-                    {visibleExams.map((ex) => {
-                      const isPast = ex.examDate < todayKey;
-                      return (
-                        <div
-                          key={ex.id}
-                          className={`rounded-2xl border p-3.5 transition ${
-                            isPast
-                              ? 'border-fuchsia-500/25 bg-fuchsia-950/15'
-                              : 'border-fuchsia-500/50 bg-fuchsia-500/12'
-                          }`}
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
-                              <span className="rounded-md bg-fuchsia-500/25 px-2 py-0.5 text-[10px] font-bold text-fuchsia-200 uppercase">
-                                {ex.examType || 'Prüfung'}
-                              </span>
-                              <span className="text-sm font-bold text-white">{ex.subject}</span>
-                            </div>
-                            <div className="flex items-center gap-2">
-                              {ex.grade && (
-                                <span className="rounded-lg bg-emerald-500/25 px-2 py-0.5 text-xs font-bold text-emerald-300">
-                                  Note: {ex.grade}
-                                </span>
-                              )}
-                              <span className="font-mono text-xs text-fuchsia-200">
-                                {formatFullDeDate(ex.examDate, locale)}
-                              </span>
-                            </div>
+                  <div className="divide-y divide-zinc-800">
+                    {visibleExams.map((ex) => (
+                      <div key={ex.id} className="border-l-2 border-l-fuchsia-400 p-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <SwissBadge tone="exam">{ex.examType || 'Prüfung'}</SwissBadge>
+                            <span className="text-sm font-semibold text-zinc-100">{ex.subject}</span>
                           </div>
-
-                          {(ex.name || ex.text) && (
-                            <p className="mt-1.5 text-xs text-slate-200">
-                              {ex.name}
-                              {ex.name && ex.text ? ' — ' : ''}
-                              {ex.text}
-                            </p>
-                          )}
-
-                          <div className="mt-2 flex flex-wrap items-center gap-3 text-[11px] text-slate-400">
-                            {ex.startTime && (
-                              <span className="inline-flex items-center gap-1 font-mono">
-                                <Clock className="h-3 w-3 text-fuchsia-400" />
-                                {ex.startTime}
-                                {ex.endTime ? ` – ${ex.endTime}` : ''}
-                              </span>
-                            )}
-                            {ex.rooms.length > 0 && <span>Raum {ex.rooms.join(', ')}</span>}
-                            {ex.teachers.length > 0 && <span>Lehrkraft: {ex.teachers.join(', ')}</span>}
-                            {showSourceBadgeOnCell && <span className="text-slate-500">· {ex.sourceName}</span>}
+                          <div className="flex items-center gap-2">
+                            {ex.grade && <SwissBadge tone="emerald">Note {ex.grade}</SwissBadge>}
+                            <span className="font-mono text-xs text-zinc-400 tabular-nums">
+                              {formatFullDeDate(ex.examDate, locale)}
+                            </span>
                           </div>
                         </div>
-                      );
-                    })}
+                        {(ex.name || ex.text) && (
+                          <p className="mt-2 text-xs text-zinc-300">
+                            {ex.name}
+                            {ex.name && ex.text ? ' — ' : ''}
+                            {ex.text}
+                          </p>
+                        )}
+                        <div className="mt-2 flex flex-wrap items-center gap-3 font-mono text-[11px] text-zinc-500 tabular-nums">
+                          {ex.startTime && (
+                            <span className="inline-flex items-center gap-1">
+                              <Clock className="h-3 w-3" /> {ex.startTime}
+                              {ex.endTime ? `–${ex.endTime}` : ''}
+                            </span>
+                          )}
+                          {ex.rooms.length > 0 && <span>R {ex.rooms.join(', ')}</span>}
+                          {ex.teachers.length > 0 && <span>{ex.teachers.join(', ')}</span>}
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 )}
-              </div>
+              </SwissSection>
 
-              {/* Homeworks Panel */}
-              <div className="np-card rounded-3xl p-5">
-                <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5">
-                    <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-300">
-                      <ClipboardList className="h-4 w-4" />
-                    </div>
-                    <div>
-                      <h3 className="text-sm font-bold text-white">
-                        {lang === 'de' ? 'Hausaufgaben' : 'Homeworks'}
-                      </h3>
-                      <p className="text-[11px] text-slate-400">
-                        {visibleHomeworks.length} {lang === 'de' ? 'Aufgaben' : 'items'}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="inline-flex rounded-xl border border-slate-800 bg-slate-950 p-0.5 text-[11px]">
+              <SwissSection
+                title={`${lang === 'de' ? 'Hausaufgaben' : 'Homeworks'} (${visibleHomeworks.length})`}
+                icon={<ClipboardList className="h-4 w-4 text-emerald-400" />}
+                noPadding
+                action={
+                  <div className="inline-flex rounded-[2px] border border-zinc-800 bg-zinc-950 font-mono text-[10px]">
                     <button
                       type="button"
                       onClick={() => setHwStatusFilter('all')}
-                      className={`rounded-lg px-2 py-1 font-medium ${
-                        hwStatusFilter === 'all' ? 'bg-slate-800 text-white' : 'text-slate-400'
+                      className={`px-2 py-1 uppercase ${
+                        hwStatusFilter === 'all' ? 'bg-amber-500 font-semibold text-zinc-950' : 'text-zinc-400'
                       }`}
                     >
                       {lang === 'de' ? 'Alle' : 'All'}
@@ -1597,28 +1429,17 @@ export function TimetablesView({
                     <button
                       type="button"
                       onClick={() => setHwStatusFilter('open')}
-                      className={`rounded-lg px-2 py-1 font-medium ${
-                        hwStatusFilter === 'open' ? 'bg-slate-800 text-white' : 'text-slate-400'
+                      className={`border-l border-zinc-800 px-2 py-1 uppercase ${
+                        hwStatusFilter === 'open' ? 'bg-amber-500 font-semibold text-zinc-950' : 'text-zinc-400'
                       }`}
                     >
                       {lang === 'de' ? 'Offen' : 'Open'}
                     </button>
                   </div>
-                </div>
-
-                {capabilities.homeworks === 'forbidden' && (
-                  <div className="mb-3 flex items-start gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs text-amber-200">
-                    <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-                    <span>
-                      {lang === 'de'
-                        ? 'Der Hausaufgaben-Endpunkt ist für dieses WebUntis-Konto von der Schule eingeschränkt.'
-                        : 'The homework endpoint is restricted by the school for this account.'}
-                    </span>
-                  </div>
-                )}
-
+                }
+              >
                 {visibleHomeworks.length === 0 ? (
-                  <div className="rounded-2xl border border-slate-800 bg-slate-950/40 p-8 text-center text-xs text-slate-500">
+                  <div className="p-8 text-center text-xs text-zinc-500">
                     <div>
                       {lang === 'de'
                         ? scopeFilter === 'week'
@@ -1630,122 +1451,73 @@ export function TimetablesView({
                       <button
                         type="button"
                         onClick={() => setScopeFilter('all')}
-                        className="mt-2.5 rounded-lg bg-emerald-500/20 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/30"
+                        className="mt-3 rounded-[2px] border border-amber-500/50 bg-amber-500/10 px-3 py-1.5 font-mono text-[11px] font-medium text-amber-400 hover:bg-amber-500/20"
                       >
                         {lang === 'de'
                           ? `Alle ${allHomeworks.length} im Schuljahr anzeigen`
-                          : `Show all ${allHomeworks.length} in school year`}
+                          : `Show all ${allHomeworks.length}`}
                       </button>
                     )}
                   </div>
                 ) : (
-                  <div className="space-y-2.5">
+                  <div className="divide-y divide-zinc-800">
                     {visibleHomeworks.map((hw) => {
-                      const isDueToday = hw.dueDate === todayKey;
                       const isOverdue = !hw.completed && hw.dueDate < todayKey;
+                      const isDueToday = hw.dueDate === todayKey;
                       return (
                         <div
                           key={hw.id}
-                          className={`rounded-2xl border p-3.5 ${
+                          className={`border-l-2 p-4 ${
                             hw.completed
-                              ? 'border-slate-800 bg-slate-950/40 opacity-70'
+                              ? 'border-l-zinc-700 opacity-60'
                               : isOverdue
-                                ? 'border-rose-500/40 bg-rose-500/8'
+                                ? 'border-l-rose-500'
                                 : isDueToday
-                                  ? 'border-amber-500/45 bg-amber-500/10'
-                                  : 'border-emerald-500/30 bg-emerald-500/8'
+                                  ? 'border-l-amber-400'
+                                  : 'border-l-emerald-400'
                           }`}
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex items-center gap-2">
-                              {hw.completed ? (
-                                <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                              ) : (
-                                <Sparkles className={`h-4 w-4 ${isOverdue ? 'text-rose-400' : 'text-emerald-300'}`} />
-                              )}
+                              {hw.completed && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />}
                               <span
-                                className={`text-sm font-bold ${
-                                  hw.completed ? 'text-slate-400 line-through' : 'text-white'
+                                className={`text-sm font-semibold ${
+                                  hw.completed ? 'text-zinc-500 line-through' : 'text-zinc-100'
                                 }`}
                               >
                                 {hw.subject}
                               </span>
                             </div>
-                            <span
-                              className={`rounded-md px-2 py-0.5 font-mono text-[11px] font-semibold ${
-                                hw.completed
-                                  ? 'bg-slate-800 text-slate-400'
-                                  : isOverdue
-                                    ? 'bg-rose-500/20 text-rose-300'
-                                    : isDueToday
-                                      ? 'bg-amber-500/25 text-amber-200'
-                                      : 'bg-emerald-500/20 text-emerald-200'
-                              }`}
+                            <SwissBadge
+                              tone={hw.completed ? 'neutral' : isOverdue ? 'danger' : isDueToday ? 'gold' : 'emerald'}
                             >
-                              {lang === 'de' ? 'Fällig:' : 'Due:'} {formatFullDeDate(hw.dueDate, locale)}
-                            </span>
+                              {formatFullDeDate(hw.dueDate, locale)}
+                            </SwissBadge>
                           </div>
-
-                          <p className="mt-1.5 whitespace-pre-wrap text-xs text-slate-200">{hw.text}</p>
-                          {hw.remark && (
-                            <p className="mt-1 text-[11px] text-amber-200/90">Hinweis: {hw.remark}</p>
-                          )}
-
-                          <div className="mt-2 flex flex-wrap items-center gap-3 text-[11px] text-slate-400">
-                            {hw.teachers.length > 0 && <span>Lehrkraft: {hw.teachers.join(', ')}</span>}
-                            {hw.date && <span>Aufgegeben: {formatShortDeDate(hw.date, locale)}</span>}
-                            {showSourceBadgeOnCell && <span>· {hw.sourceName}</span>}
+                          <p className="mt-2 whitespace-pre-wrap text-xs text-zinc-300">{hw.text}</p>
+                          {hw.remark && <p className="mt-1 text-[11px] text-amber-400">Hinweis: {hw.remark}</p>}
+                          <div className="mt-2 flex flex-wrap items-center gap-3 font-mono text-[10px] text-zinc-500">
+                            {hw.teachers.length > 0 && <span>{hw.teachers.join(', ')}</span>}
+                            {hw.date && <span>AUFGEGEBEN {formatShortDeDate(hw.date, locale)}</span>}
                           </div>
                         </div>
                       );
                     })}
                   </div>
                 )}
-              </div>
+              </SwissSection>
             </div>
           )}
 
-          {/* ═══ TAB 3: MITTEILUNGEN DER KLASSENLEHRER ═══ */}
+          {/* ═══ TAB 3: MITTEILUNGEN ═══ */}
           {subTab === 'messages' && (
-            <div className="np-card rounded-3xl p-5">
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-sky-500/15 text-sky-300">
-                    <Mail className="h-4 w-4" />
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-bold text-white">
-                      {lang === 'de' ? 'Mitteilungen der Klassenlehrer & Schule' : 'Teacher & School Messages'}
-                    </h3>
-                    <p className="text-[11px] text-slate-400">
-                      {visibleMessages.length} {lang === 'de' ? 'Nachrichten' : 'messages'}
-                      {scopeFilter === 'week' && (
-                        <span>
-                          {' '}
-                          ·{' '}
-                          {lang === 'de'
-                            ? 'inkl. Nachrichten mit Datumsbezug auf diese Woche'
-                            : 'incl. messages referencing this week'}
-                        </span>
-                      )}
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              {capabilities.messages === 'forbidden' && (
-                <div className="mb-3 flex items-start gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs text-amber-200">
-                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-                  <span>
-                    {lang === 'de'
-                      ? 'WebUntis-Mitteilungen wurden von der Schule für dieses Konto nicht freigegeben (HTTP 403).'
-                      : 'WebUntis messages are not enabled for this account by the school (HTTP 403).'}
-                  </span>
-                </div>
-              )}
-
+            <SwissSection
+              title={`${lang === 'de' ? 'Mitteilungen der Klassenlehrer & Schule' : 'Teacher & School Messages'} (${visibleMessages.length})`}
+              icon={<Mail className="h-4 w-4 text-cyan-400" />}
+              noPadding
+            >
               {visibleMessages.length === 0 ? (
-                <div className="rounded-2xl border border-slate-800 bg-slate-950/40 p-8 text-center text-xs text-slate-500">
+                <div className="p-8 text-center text-xs text-zinc-500">
                   <div>
                     {lang === 'de'
                       ? scopeFilter === 'week'
@@ -1757,56 +1529,40 @@ export function TimetablesView({
                     <button
                       type="button"
                       onClick={() => setScopeFilter('all')}
-                      className="mt-2.5 rounded-lg bg-sky-500/20 px-3 py-1.5 text-xs font-semibold text-sky-200 hover:bg-sky-500/30"
+                      className="mt-3 rounded-[2px] border border-amber-500/50 bg-amber-500/10 px-3 py-1.5 font-mono text-[11px] font-medium text-amber-400 hover:bg-amber-500/20"
                     >
                       {lang === 'de'
                         ? `Alle ${allMessages.length} im Schuljahr anzeigen`
-                        : `Show all ${allMessages.length} in school year`}
+                        : `Show all ${allMessages.length}`}
                     </button>
                   )}
                 </div>
               ) : (
-                <div className="space-y-3">
+                <div className="divide-y divide-zinc-800">
                   {visibleMessages.map((msg) => (
                     <div
                       key={msg.id}
-                      className={`rounded-2xl border p-4 ${
-                        msg.unread ? 'border-sky-500/50 bg-sky-500/10' : 'border-slate-800 bg-slate-950/50'
-                      }`}
+                      className={`p-5 ${msg.unread ? 'border-l-2 border-l-cyan-400 bg-zinc-950/60' : ''}`}
                     >
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div className="flex items-center gap-2">
-                          {msg.unread && (
-                            <span className="rounded-md bg-sky-500/25 px-1.5 py-0.5 text-[10px] font-bold text-sky-200 uppercase">
-                              Neu
-                            </span>
-                          )}
-                          <h4 className="text-sm font-bold text-white">{msg.subject}</h4>
+                          {msg.unread && <SwissBadge tone="neon">NEU</SwissBadge>}
+                          <h4 className="text-sm font-semibold text-zinc-100">{msg.subject}</h4>
                         </div>
-                        <span className="font-mono text-xs text-slate-400">
+                        <span className="font-mono text-xs text-zinc-400 tabular-nums">
                           {formatFullDeDate(msg.date, locale)}
                         </span>
                       </div>
-
-                      <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
-                        {msg.sender && (
-                          <span>
-                            Von: <strong className="text-slate-200">{msg.sender}</strong>
-                          </span>
-                        )}
-                        {showSourceBadgeOnCell && <span>· {msg.sourceName}</span>}
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2 font-mono text-[11px] text-zinc-400">
+                        {msg.sender && <span>VON: {msg.sender}</span>}
                         {msg.targetDates.map((td) => (
-                          <span
-                            key={td}
-                            className="rounded-md bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-200"
-                          >
-                            Terminbezug: {formatShortDeDate(td, locale)}
-                          </span>
+                          <SwissBadge key={td} tone="gold">
+                            BEZUG {formatShortDeDate(td, locale)}
+                          </SwissBadge>
                         ))}
                       </div>
-
                       {msg.body && (
-                        <div className="mt-2.5 whitespace-pre-wrap rounded-xl border border-slate-800/80 bg-slate-900/60 p-3 text-xs leading-relaxed text-slate-200">
+                        <div className="mt-3 whitespace-pre-wrap border-l border-zinc-800 pl-3 text-xs leading-relaxed text-zinc-300">
                           {msg.body}
                         </div>
                       )}
@@ -1814,67 +1570,48 @@ export function TimetablesView({
                   ))}
                 </div>
               )}
-            </div>
+            </SwissSection>
           )}
 
-          {/* ═══ TAB 4: KLASSENBUCH, FEHLZEITEN & VERSPÄTUNGEN ═══ */}
+          {/* ═══ TAB 4: KLASSENBUCH & FEHLZEITEN ═══ */}
           {subTab === 'classbook' && (
-            <div className="space-y-4">
-              {/* Mini KPI Row */}
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                <div className="np-card rounded-2xl p-3.5">
-                  <div className="text-[10px] font-semibold text-slate-400 uppercase">Fehlzeiten</div>
-                  <div className="mt-1 text-xl font-bold text-rose-300 tabular-nums">
-                    {visibleAbsences.filter((a) => !a.isLate).length}
-                  </div>
-                </div>
-                <div className="np-card rounded-2xl p-3.5">
-                  <div className="text-[10px] font-semibold text-slate-400 uppercase">Verspätungen</div>
-                  <div className="mt-1 text-xl font-bold text-orange-300 tabular-nums">{lateCount}</div>
-                </div>
-                <div className="np-card rounded-2xl p-3.5">
-                  <div className="text-[10px] font-semibold text-slate-400 uppercase">Unentschuldigt</div>
-                  <div className="mt-1 text-xl font-bold text-amber-300 tabular-nums">{unexcusedCount}</div>
-                </div>
-                <div className="np-card rounded-2xl p-3.5">
-                  <div className="text-[10px] font-semibold text-slate-400 uppercase">Klassenbucheinträge</div>
-                  <div className="mt-1 text-xl font-bold text-indigo-300 tabular-nums">
-                    {visibleClassbook.length}
-                  </div>
-                </div>
+            <div className="space-y-6">
+              {/* Swiss Hairline 4-Cell Summary Strip */}
+              <div className="grid grid-cols-2 gap-px rounded-[2px] border border-zinc-800 bg-zinc-800 sm:grid-cols-4">
+                <SwissMetricCell
+                  label="Fehlzeiten"
+                  value={visibleAbsences.filter((a) => !a.isLate).length}
+                  accent="danger"
+                />
+                <SwissMetricCell label="Verspätungen" value={lateCount} accent="gold" />
+                <SwissMetricCell
+                  label="Unentschuldigt"
+                  value={unexcusedCount}
+                  accent={unexcusedCount > 0 ? 'danger' : 'emerald'}
+                />
+                <SwissMetricCell label="Klassenbucheinträge" value={visibleClassbook.length} accent="neon" />
               </div>
 
-              <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-                {/* Absences & Tardiness */}
-                <div className="np-card rounded-3xl p-5">
-                  <div className="mb-3 flex items-center gap-2.5">
-                    <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-orange-500/15 text-orange-300">
-                      <Clock className="h-4 w-4" />
-                    </div>
-                    <div>
-                      <h3 className="text-sm font-bold text-white">
-                        {lang === 'de' ? 'Fehlzeiten & Verspätungen' : 'Absences & Tardiness'}
-                      </h3>
-                      <p className="text-[11px] text-slate-400">
-                        {visibleAbsences.length} {lang === 'de' ? 'Einträge' : 'entries'}
-                      </p>
-                    </div>
-                  </div>
-
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                <SwissSection
+                  title={`${lang === 'de' ? 'Fehlzeiten & Verspätungen' : 'Absences & Tardiness'} (${visibleAbsences.length})`}
+                  icon={<Clock className="h-4 w-4 text-amber-400" />}
+                  noPadding
+                >
                   {(capabilities.absences === 'forbidden' || capabilities.absences === 'unavailable') &&
                     visibleAbsences.length === 0 && (
-                      <div className="mb-3 flex items-start gap-2 rounded-xl border border-slate-700 bg-slate-900/70 p-3 text-xs text-slate-300">
+                      <div className="flex items-start gap-2 border-b border-zinc-800 bg-zinc-950 p-4 text-xs text-zinc-400">
                         <Info className="mt-0.5 h-4 w-4 shrink-0 text-cyan-400" />
                         <span>
                           {lang === 'de'
-                            ? 'Hinweis: Manche Schulen geben Fehlzeiten/Verspätungen per API nur für Schüler-/Eltern-Einzelkonten frei (bei reiner Klassen-ID ggf. nicht abrufbar).'
-                            : 'Note: Some schools restrict absences API access to direct student/parent accounts.'}
+                            ? 'Fehlzeiten/Verspätungen stehen je nach Schulfreigabe nur für Schüler-/Eltern-Einzelkonten bereit.'
+                            : 'Absences API availability depends on school permissions.'}
                         </span>
                       </div>
                     )}
 
                   {visibleAbsences.length === 0 ? (
-                    <div className="rounded-2xl border border-slate-800 bg-slate-950/40 p-8 text-center text-xs text-slate-500">
+                    <div className="p-8 text-center text-xs text-zinc-500">
                       <div>
                         {lang === 'de'
                           ? scopeFilter === 'week'
@@ -1886,110 +1623,66 @@ export function TimetablesView({
                         <button
                           type="button"
                           onClick={() => setScopeFilter('all')}
-                          className="mt-2.5 rounded-lg bg-orange-500/20 px-3 py-1.5 text-xs font-semibold text-orange-200 hover:bg-orange-500/30"
+                          className="mt-3 rounded-[2px] border border-amber-500/50 bg-amber-500/10 px-3 py-1.5 font-mono text-[11px] font-medium text-amber-400 hover:bg-amber-500/20"
                         >
                           {lang === 'de'
                             ? `Alle ${allAbsences.length} im Schuljahr anzeigen`
-                            : `Show all ${allAbsences.length} in school year`}
+                            : `Show all ${allAbsences.length}`}
                         </button>
                       )}
                     </div>
                   ) : (
-                    <div className="space-y-2.5">
+                    <div className="divide-y divide-zinc-800">
                       {visibleAbsences.map((ab) => (
                         <div
                           key={ab.id}
-                          className={`rounded-2xl border p-3.5 ${
-                            ab.isLate
-                              ? 'border-orange-500/45 bg-orange-500/10'
-                              : 'border-rose-500/40 bg-rose-500/10'
-                          }`}
+                          className={`border-l-2 p-4 ${ab.isLate ? 'border-l-amber-400' : 'border-l-rose-500'}`}
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
-                              <span
-                                className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase ${
-                                  ab.isLate
-                                    ? 'bg-orange-500/25 text-orange-200'
-                                    : 'bg-rose-500/25 text-rose-200'
-                                }`}
-                              >
+                            <div className="flex items-center gap-1.5">
+                              <SwissBadge tone={ab.isLate ? 'gold' : 'danger'}>
                                 {ab.isLate ? 'Verspätung' : 'Fehlzeit'}
-                              </span>
+                              </SwissBadge>
                               {ab.isExcused !== undefined && (
-                                <span
-                                  className={`rounded-md px-2 py-0.5 text-[10px] font-semibold ${
-                                    ab.isExcused
-                                      ? 'bg-emerald-500/20 text-emerald-300'
-                                      : 'bg-amber-500/20 text-amber-200'
-                                  }`}
-                                >
-                                  {ab.excuseStatus || (ab.isExcused ? 'Entschuldigt' : 'Offen / Unentschuldigt')}
-                                </span>
+                                <SwissBadge tone={ab.isExcused ? 'emerald' : 'neutral'}>
+                                  {ab.excuseStatus || (ab.isExcused ? 'Entschuldigt' : 'Unentschuldigt')}
+                                </SwissBadge>
                               )}
                             </div>
-                            <span className="font-mono text-xs text-slate-300">
+                            <span className="font-mono text-xs text-zinc-400 tabular-nums">
                               {formatFullDeDate(ab.startDate, locale)}
                               {ab.endDate !== ab.startDate ? ` – ${formatShortDeDate(ab.endDate, locale)}` : ''}
                             </span>
                           </div>
                           {(ab.startTime || ab.reason) && (
-                            <div className="mt-1.5 text-xs font-medium text-white">
-                              {ab.startTime ? `${ab.startTime}${ab.endTime ? ` – ${ab.endTime}` : ''}` : ''}
+                            <div className="mt-2 font-mono text-xs text-zinc-200 tabular-nums">
+                              {ab.startTime ? `${ab.startTime}${ab.endTime ? `–${ab.endTime}` : ''}` : ''}
                               {ab.startTime && ab.reason ? ' · ' : ''}
-                              {ab.reason}
+                              <span className="font-sans font-medium">{ab.reason}</span>
                             </div>
                           )}
-                          {ab.text && <p className="mt-1 text-xs text-slate-300">{ab.text}</p>}
+                          {ab.text && <p className="mt-1 text-xs text-zinc-400">{ab.text}</p>}
                           {ab.excuseText && (
-                            <p className="mt-1 text-[11px] text-emerald-300/90">Entschuldigung: {ab.excuseText}</p>
+                            <p className="mt-1 text-[11px] text-emerald-400">Entschuldigung: {ab.excuseText}</p>
                           )}
-                          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[10px] text-slate-400">
-                            {ab.createdBy && <span>Erfasst von: {ab.createdBy}</span>}
-                            {showSourceBadgeOnCell && <span>· {ab.sourceName}</span>}
-                          </div>
+                          {ab.createdBy && (
+                            <div className="mt-1.5 font-mono text-[10px] text-zinc-500">
+                              ERFASST: {ab.createdBy}
+                            </div>
+                          )}
                         </div>
                       ))}
                     </div>
                   )}
-                </div>
+                </SwissSection>
 
-                {/* Classbook Entries */}
-                <div className="np-card rounded-3xl p-5">
-                  <div className="mb-3 flex items-center gap-2.5">
-                    <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-500/15 text-indigo-300">
-                      <UserCheck className="h-4 w-4" />
-                    </div>
-                    <div>
-                      <h3 className="text-sm font-bold text-white">
-                        {lang === 'de' ? 'Klassenbucheinträge' : 'Classbook Entries'}
-                      </h3>
-                      <p className="text-[11px] text-slate-400">
-                        {visibleClassbook.length} {lang === 'de' ? 'Einträge' : 'entries'}
-                        {scopeFilter === 'week' && allClassbook.length > visibleClassbook.length && (
-                          <span>
-                            {' '}
-                            ({allClassbook.length} {lang === 'de' ? 'gesamt' : 'total'})
-                          </span>
-                        )}
-                      </p>
-                    </div>
-                  </div>
-
-                  {(capabilities.classbook === 'forbidden' || capabilities.classbook === 'unavailable') &&
-                    visibleClassbook.length === 0 && (
-                      <div className="mb-3 flex items-start gap-2 rounded-xl border border-slate-700 bg-slate-900/70 p-3 text-xs text-slate-300">
-                        <Info className="mt-0.5 h-4 w-4 shrink-0 text-cyan-400" />
-                        <span>
-                          {lang === 'de'
-                            ? 'Hinweis: Klassenbucheinträge erscheinen automatisch, sobald die Schule den Klassenbuch-Endpunkt für das WebUntis-Konto freigeschaltet hat.'
-                            : 'Note: Classbook entries appear automatically when enabled by your school.'}
-                        </span>
-                      </div>
-                    )}
-
+                <SwissSection
+                  title={`${lang === 'de' ? 'Klassenbucheinträge' : 'Classbook Entries'} (${visibleClassbook.length})`}
+                  icon={<UserCheck className="h-4 w-4 text-cyan-400" />}
+                  noPadding
+                >
                   {visibleClassbook.length === 0 ? (
-                    <div className="rounded-2xl border border-slate-800 bg-slate-950/40 p-8 text-center text-xs text-slate-500">
+                    <div className="p-8 text-center text-xs text-zinc-500">
                       <div>
                         {lang === 'de'
                           ? scopeFilter === 'week'
@@ -2001,52 +1694,38 @@ export function TimetablesView({
                         <button
                           type="button"
                           onClick={() => setScopeFilter('all')}
-                          className="mt-2.5 rounded-lg bg-indigo-500/20 px-3 py-1.5 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/30"
+                          className="mt-3 rounded-[2px] border border-amber-500/50 bg-amber-500/10 px-3 py-1.5 font-mono text-[11px] font-medium text-amber-400 hover:bg-amber-500/20"
                         >
                           {lang === 'de'
                             ? `Alle ${allClassbook.length} im Schuljahr anzeigen`
-                            : `Show all ${allClassbook.length} in school year`}
+                            : `Show all ${allClassbook.length}`}
                         </button>
                       )}
                     </div>
                   ) : (
-                    <div className="space-y-2.5">
+                    <div className="divide-y divide-zinc-800">
                       {visibleClassbook.map((cb) => (
-                        <div
-                          key={cb.id}
-                          className="rounded-2xl border border-indigo-500/35 bg-indigo-500/10 p-3.5"
-                        >
+                        <div key={cb.id} className="border-l-2 border-l-cyan-400/70 p-4">
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
-                              <span className="rounded-md bg-indigo-500/25 px-2 py-0.5 text-[10px] font-bold text-indigo-200 uppercase">
-                                {cb.category || cb.reason || 'Klassenbuch'}
-                              </span>
-                              {cb.subject && (
-                                <span className="rounded-md bg-slate-800 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-white">
-                                  {cb.subject}
-                                </span>
-                              )}
+                            <div className="flex items-center gap-1.5">
+                              <SwissBadge tone="neon">{cb.category || cb.reason || 'Klassenbuch'}</SwissBadge>
+                              {cb.subject && <SwissBadge tone="neutral">{cb.subject}</SwissBadge>}
                             </div>
-                            <span className="font-mono text-xs text-slate-400">
+                            <span className="font-mono text-xs text-zinc-400 tabular-nums">
                               {formatFullDeDate(cb.date, locale)}
                               {cb.time ? ` · ${cb.time}` : ''}
                             </span>
                           </div>
-                          <p className="mt-1.5 whitespace-pre-wrap text-xs text-slate-200">{cb.text}</p>
-                          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[10px] text-slate-400">
-                            {cb.teacher && (
-                              <span>
-                                Lehrkraft: <strong className="text-slate-300">{cb.teacher}</strong>
-                              </span>
-                            )}
-                            {cb.studentName && showSourceBadgeOnCell && <span>· {cb.studentName}</span>}
-                            {showSourceBadgeOnCell && <span>· {cb.sourceName}</span>}
+                          <p className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-zinc-200">{cb.text}</p>
+                          <div className="mt-2 flex flex-wrap items-center gap-2 font-mono text-[10px] text-zinc-500">
+                            {cb.teacher && <span>LEHRKRAFT: {cb.teacher}</span>}
+                            {cb.studentName && showSourceBadgeOnCell && <span>/ {cb.studentName}</span>}
                           </div>
                         </div>
                       ))}
                     </div>
                   )}
-                </div>
+                </SwissSection>
               </div>
             </div>
           )}

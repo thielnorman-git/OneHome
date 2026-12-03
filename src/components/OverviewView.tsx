@@ -34,6 +34,7 @@ import { WeatherWidget } from './WeatherWidget';
 import { TransitAlertsCompactWidget } from './TransitAlertsView';
 import { CamerasView } from './CamerasView';
 import { EventDetailModal } from './calendar/EventDetailModal';
+import { SwissBadge, SwissMetricCell, SwissSection } from './ui/SwissLayout';
 import type { SmartHomeDrillView } from './SmartHomeView';
 import { useI18n } from '../i18n';
 
@@ -150,7 +151,6 @@ export function OverviewView({
     if (nextHidden.has(id)) {
       nextHidden.delete(id);
     } else {
-      // Keep at least 1 widget visible
       if (orderedIds.length - nextHidden.size <= 1) return;
       nextHidden.add(id);
     }
@@ -184,7 +184,6 @@ export function OverviewView({
   const hiddenSvcSet = new Set(hiddenServiceIds);
   const visibleServices = services.filter((s) => !hiddenSvcSet.has(s.id));
 
-  // Separate non-WebUntis calendars on Overview
   const nonUntisSources = calendarSources.filter((s) => s.type !== 'webuntis');
   const activeCalSet = visibleCalendarIds.length > 0 ? new Set(visibleCalendarIds) : null;
   const upcomingEvents = calendarEvents
@@ -250,8 +249,8 @@ export function OverviewView({
 
   const renderReorderBar = (id: string, idx: number, title: string) =>
     customizeMode ? (
-      <div className="mb-2 flex items-center justify-between rounded-2xl border border-cyan-500/35 bg-cyan-500/10 px-3 py-1.5 text-xs text-cyan-200">
-        <span className="inline-flex items-center gap-1.5 font-semibold">
+      <div className="mb-2 flex items-center justify-between rounded-[2px] border border-amber-500/40 bg-zinc-900 px-3 py-1.5 text-xs text-amber-400">
+        <span className="inline-flex items-center gap-2 font-mono text-[11px] font-medium tracking-wider uppercase">
           <GripVertical className="h-3.5 w-3.5 cursor-grab" />
           {title}
         </span>
@@ -260,7 +259,7 @@ export function OverviewView({
             type="button"
             disabled={idx === 0}
             onClick={() => moveSection(id, -1)}
-            className="rounded-lg border border-cyan-500/30 bg-slate-900/80 p-1 hover:bg-slate-800 disabled:opacity-30"
+            className="rounded-[2px] border border-zinc-700 bg-zinc-950 p-1 text-zinc-300 hover:border-amber-400 hover:text-amber-400 disabled:opacity-30"
           >
             <ArrowUp className="h-3.5 w-3.5" />
           </button>
@@ -268,7 +267,7 @@ export function OverviewView({
             type="button"
             disabled={idx === visibleOrderedIds.length - 1}
             onClick={() => moveSection(id, 1)}
-            className="rounded-lg border border-cyan-500/30 bg-slate-900/80 p-1 hover:bg-slate-800 disabled:opacity-30"
+            className="rounded-[2px] border border-zinc-700 bg-zinc-950 p-1 text-zinc-300 hover:border-amber-400 hover:text-amber-400 disabled:opacity-30"
           >
             <ArrowDown className="h-3.5 w-3.5" />
           </button>
@@ -277,7 +276,7 @@ export function OverviewView({
             disabled={visibleOrderedIds.length <= 1}
             onClick={() => toggleSectionVisibility(id)}
             title={lang === 'de' ? 'Modul ausblenden' : 'Hide widget'}
-            className="rounded-lg border border-slate-700 bg-slate-900/80 p-1 text-slate-300 hover:border-rose-500/40 hover:text-rose-300 disabled:opacity-30"
+            className="rounded-[2px] border border-zinc-700 bg-zinc-950 p-1 text-zinc-400 hover:border-rose-500 hover:text-rose-400 disabled:opacity-30"
           >
             <EyeOff className="h-3.5 w-3.5" />
           </button>
@@ -313,7 +312,7 @@ export function OverviewView({
       return (
         <div key={id} {...wrapProps}>
           {renderReorderBar(id, idx, lang === 'de' ? 'Wetter & Schnellstatus' : 'Weather & Quick Stats')}
-          <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
             <div className="xl:col-span-8">
               <WeatherWidget
                 weather={weather}
@@ -322,74 +321,44 @@ export function OverviewView({
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3.5 xl:col-span-4">
-              <button
-                type="button"
+            {/* 2x2 Swiss Hairline Telemetry Matrix */}
+            <div className="grid grid-cols-2 gap-px rounded-[2px] border border-zinc-800 bg-zinc-800 xl:col-span-4">
+              <SwissMetricCell
+                label={t('hub.quickStats.lights')}
+                value={stats.activeLights}
+                meta={`${stats.smartHomeCount} ${t('sh.devicesCount')}`}
+                accent={stats.activeLights > 0 ? 'gold' : 'default'}
+                icon={<Lightbulb className="h-4 w-4 text-amber-400" />}
                 onClick={() => onNavigate('smarthome')}
-                className="np-card np-bento-tile flex flex-col justify-between rounded-3xl p-4 text-left"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-                    {t('hub.quickStats.lights')}
-                  </span>
-                  <Lightbulb className="h-4 w-4 text-amber-400" />
-                </div>
-                <div className="mt-3 text-3xl font-bold text-white tabular-nums">{stats.activeLights}</div>
-                <div className="text-[11px] text-slate-400">
-                  {stats.smartHomeCount} {t('sh.devicesCount')}
-                </div>
-              </button>
-
-              <button
-                type="button"
+              />
+              <SwissMetricCell
+                label={t('hub.quickStats.events')}
+                value={upcomingEvents.length}
+                meta={`${nonUntisSources.length} ${t('nav.calendars')}`}
+                accent="default"
+                icon={<Calendar className="h-4 w-4 text-zinc-400" />}
                 onClick={() => onNavigate('calendars')}
-                className="np-card np-bento-tile flex flex-col justify-between rounded-3xl p-4 text-left"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-                    {t('hub.quickStats.events')}
-                  </span>
-                  <Calendar className="h-4 w-4 text-cyan-400" />
-                </div>
-                <div className="mt-3 text-3xl font-bold text-white tabular-nums">{upcomingEvents.length}</div>
-                <div className="text-[11px] text-slate-400">
-                  {nonUntisSources.length} {t('nav.calendars')}
-                </div>
-              </button>
-
-              <button
-                type="button"
+              />
+              <SwissMetricCell
+                label={t('hub.quickStats.dashboards')}
+                value={visibleServices.length}
+                meta={`${visibleServices.filter((s) => s.status !== 'down').length} online`}
+                accent="default"
+                icon={<LayoutDashboard className="h-4 w-4 text-zinc-400" />}
                 onClick={() => onNavigate('services')}
-                className="np-card np-bento-tile flex flex-col justify-between rounded-3xl p-4 text-left"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-                    {t('hub.quickStats.dashboards')}
+              />
+              <SwissMetricCell
+                label={t('hub.quickStats.devices')}
+                value={stats.onlineDevices}
+                meta={
+                  <span className="inline-flex items-center gap-1 text-emerald-400">
+                    <Activity className="h-3 w-3" /> {stats.avgLatencyMs} ms
                   </span>
-                  <LayoutDashboard className="h-4 w-4 text-indigo-400" />
-                </div>
-                <div className="mt-3 text-3xl font-bold text-white tabular-nums">{visibleServices.length}</div>
-                <div className="text-[11px] text-slate-400">
-                  {visibleServices.filter((s) => s.status !== 'down').length} online
-                </div>
-              </button>
-
-              <button
-                type="button"
+                }
+                accent="emerald"
+                icon={<Wifi className="h-4 w-4 text-emerald-400" />}
                 onClick={() => (isAdmin ? onNavigate('devices') : onNavigate('todos'))}
-                className="np-card np-bento-tile flex flex-col justify-between rounded-3xl p-4 text-left"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-                    {t('hub.quickStats.devices')}
-                  </span>
-                  <Wifi className="h-4 w-4 text-emerald-400" />
-                </div>
-                <div className="mt-3 text-3xl font-bold text-white tabular-nums">{stats.onlineDevices}</div>
-                <div className="inline-flex items-center gap-1 text-[11px] text-slate-400 tabular-nums">
-                  <Activity className="h-3 w-3 text-emerald-400" /> {stats.avgLatencyMs} ms
-                </div>
-              </button>
+              />
             </div>
           </div>
         </div>
@@ -398,323 +367,302 @@ export function OverviewView({
 
     if (id === 'rooms') {
       return (
-        <section key={id} {...wrapProps} className="np-card space-y-5 rounded-3xl p-5">
+        <div key={id} {...wrapProps}>
           {renderReorderBar(id, idx, `${t('hub.rooms.title')} & ${t('hub.scenes.title')}`)}
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
-                <Home className="h-4 w-4" />
+          <SwissSection
+            title={t('hub.rooms.title')}
+            subtitle={t('hub.rooms.subtitle')}
+            icon={<Home className="h-4 w-4" />}
+            noPadding
+            action={
+              <button
+                type="button"
+                onClick={() => onOpenSmartHomeDrill({ kind: 'overview' })}
+                className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-amber-400 transition-colors hover:text-amber-300"
+              >
+                {t('nav.smarthome')} <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            }
+          >
+            {systemTiles.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 border-b border-zinc-800 bg-zinc-950/60 px-5 py-2.5">
+                {systemTiles.map((sys) => (
+                  <button
+                    key={sys.source}
+                    type="button"
+                    onClick={() => onOpenSmartHomeDrill({ kind: 'system', source: sys.source })}
+                    className="inline-flex items-center gap-2 rounded-[2px] border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs font-medium text-zinc-300 transition-colors hover:border-amber-400/60 hover:text-zinc-100"
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                    <span>{sys.label}</span>
+                    <span className="font-mono text-[10px] text-zinc-500 tabular-nums">{sys.count}</span>
+                  </button>
+                ))}
               </div>
-              <div>
-                <h2 className="text-sm font-semibold text-white">{t('hub.rooms.title')}</h2>
-                <p className="text-[11px] text-slate-400">{t('hub.rooms.subtitle')}</p>
+            )}
+
+            {roomTiles.length === 0 ? (
+              <p className="p-6 text-center text-xs text-zinc-500">{t('hub.rooms.empty')}</p>
+            ) : (
+              <div className="grid grid-cols-2 gap-px bg-zinc-800 sm:grid-cols-3 lg:grid-cols-4">
+                {roomTiles.slice(0, 8).map((rm) => (
+                  <button
+                    key={rm.room}
+                    type="button"
+                    onClick={() => onOpenSmartHomeDrill({ kind: 'room', room: rm.room })}
+                    className="flex flex-col justify-between bg-zinc-900 p-4 text-left transition-colors hover:bg-zinc-950"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-sm font-medium text-zinc-100">{rm.room}</span>
+                      <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-600" />
+                    </div>
+                    <div className="mt-3 flex items-center justify-between font-mono text-[11px] text-zinc-400 tabular-nums">
+                      <span>
+                        {rm.active > 0 ? (
+                          <strong className="text-amber-400">
+                            {rm.active} {t('sh.activeCount')}
+                          </strong>
+                        ) : (
+                          `${rm.total} ${t('sh.devicesCount')}`
+                        )}
+                      </span>
+                      {rm.temp && <span className="text-cyan-400">{rm.temp}</span>}
+                    </div>
+                  </button>
+                ))}
               </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => onOpenSmartHomeDrill({ kind: 'overview' })}
-              className="inline-flex items-center gap-1 text-xs font-medium text-cyan-400 hover:text-cyan-300"
-            >
-              {t('nav.smarthome')} <ChevronRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
+            )}
 
-          {systemTiles.length > 0 && (
-            <div className="flex flex-wrap gap-2">
-              {systemTiles.map((sys) => (
-                <button
-                  key={sys.source}
-                  type="button"
-                  onClick={() => onOpenSmartHomeDrill({ kind: 'system', source: sys.source })}
-                  className="inline-flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-cyan-500/40 hover:text-cyan-200"
-                >
-                  <span className="h-2 w-2 rounded-full bg-emerald-400" />
-                  <span>{sys.label}</span>
-                  <span className="font-mono text-[10px] text-slate-400">{sys.count}</span>
-                </button>
-              ))}
-            </div>
-          )}
-
-          {roomTiles.length === 0 ? (
-            <p className="rounded-2xl border border-dashed border-slate-800 p-5 text-center text-xs text-slate-400">
-              {t('hub.rooms.empty')}
-            </p>
-          ) : (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-              {roomTiles.slice(0, 8).map((rm) => (
-                <button
-                  key={rm.room}
-                  type="button"
-                  onClick={() => onOpenSmartHomeDrill({ kind: 'room', room: rm.room })}
-                  className="np-bento-tile flex flex-col justify-between rounded-2xl p-3.5 text-left"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-sm font-semibold text-white">{rm.room}</span>
-                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-                  </div>
-                  <div className="mt-2.5 flex items-center justify-between text-[11px] text-slate-400 tabular-nums">
-                    <span>
-                      {rm.active > 0 ? (
-                        <strong className="text-emerald-300">
-                          {rm.active} {t('sh.activeCount')}
-                        </strong>
-                      ) : (
-                        `${rm.total} ${t('sh.devicesCount')}`
-                      )}
-                    </span>
-                    {rm.temp && <span className="font-mono text-cyan-300">{rm.temp}</span>}
-                  </div>
-                </button>
-              ))}
-            </div>
-          )}
-
-          {hueScenes.length > 0 && (
-            <div className="space-y-2.5 border-t border-slate-800/80 pt-4">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-300">
-                <Sparkles className="h-3.5 w-3.5 text-violet-400" />
-                <span>{t('hub.scenes.title')}</span>
-              </div>
-              <div className="flex flex-wrap gap-2">
+            {hueScenes.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 border-t border-zinc-800 bg-zinc-950/60 px-5 py-3">
+                <span className="mr-1 inline-flex items-center gap-1.5 text-[10px] font-medium tracking-wider text-zinc-400 uppercase">
+                  <Sparkles className="h-3 w-3 text-amber-400" />
+                  {t('hub.scenes.title')}
+                </span>
                 {hueScenes.slice(0, 10).map((scene) => (
                   <button
                     key={scene.id}
                     type="button"
                     onClick={() => onActivateScene(scene.id, scene.groupId)}
-                    className="rounded-xl border border-violet-500/25 bg-violet-500/10 px-3 py-1.5 text-xs font-medium text-violet-200 transition hover:border-violet-400/50 hover:bg-violet-500/20"
+                    className="rounded-[2px] border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs font-medium text-zinc-200 transition-colors hover:border-amber-400 hover:text-amber-400"
                   >
                     {scene.name}
-                    {scene.room ? <span className="ml-1 text-[10px] text-violet-300/70">· {scene.room}</span> : null}
+                    {scene.room ? <span className="ml-1 text-[10px] text-zinc-500">· {scene.room}</span> : null}
                   </button>
                 ))}
               </div>
-            </div>
-          )}
-        </section>
+            )}
+          </SwissSection>
+        </div>
       );
     }
 
     if (id === 'calendars') {
       return (
-        <section key={id} {...wrapProps} className="np-card rounded-3xl p-5">
+        <div key={id} {...wrapProps}>
           {renderReorderBar(id, idx, t('hub.calendar.title'))}
-          <div className="mb-3 flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400">
-                <Calendar className="h-4 w-4" />
+          <SwissSection
+            title={t('hub.calendar.title')}
+            subtitle={t('hub.calendar.tapHint')}
+            icon={<Calendar className="h-4 w-4" />}
+            noPadding
+            action={
+              <button
+                type="button"
+                onClick={() => onNavigate('calendars')}
+                className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-amber-400 transition-colors hover:text-amber-300"
+              >
+                {t('nav.calendars')} <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            }
+          >
+            {nonUntisSources.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 border-b border-zinc-800 bg-zinc-950/60 px-5 py-2.5">
+                {nonUntisSources.map((src) => {
+                  const visible = !activeCalSet || activeCalSet.has(src.id);
+                  return (
+                    <button
+                      key={src.id}
+                      type="button"
+                      onClick={() => onToggleCalendarVisibility(src.id)}
+                      className={`inline-flex items-center gap-1.5 rounded-[2px] border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                        visible
+                          ? 'border-zinc-700 bg-zinc-900 text-zinc-200'
+                          : 'border-zinc-800 bg-zinc-950 text-zinc-600'
+                      }`}
+                    >
+                      <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: src.color }} />
+                      <span className="max-w-[130px] truncate">{src.name}</span>
+                    </button>
+                  );
+                })}
               </div>
-              <div>
-                <h2 className="text-sm font-semibold text-white">{t('hub.calendar.title')}</h2>
-                <p className="text-[11px] text-slate-400">{t('hub.calendar.tapHint')}</p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('calendars')}
-              className="inline-flex items-center gap-1 text-xs font-medium text-cyan-400 hover:text-cyan-300"
-            >
-              {t('nav.calendars')} <ChevronRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
+            )}
 
-          {nonUntisSources.length > 0 && (
-            <div className="mb-4 flex flex-wrap gap-1.5">
-              {nonUntisSources.map((src) => {
-                const visible = !activeCalSet || activeCalSet.has(src.id);
-                return (
-                  <button
-                    key={src.id}
-                    type="button"
-                    onClick={() => onToggleCalendarVisibility(src.id)}
-                    className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11px] font-medium transition ${
-                      visible
-                        ? 'border-slate-700 bg-slate-900 text-slate-200'
-                        : 'border-slate-800/60 bg-slate-950/40 text-slate-500 opacity-55'
-                    }`}
-                  >
-                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: src.color }} />
-                    <span className="max-w-[130px] truncate">{src.name}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {upcomingEvents.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-800 p-5 text-center text-xs text-slate-400">
-              {t('hub.calendar.empty')}
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-              {upcomingEvents.map((ev) => {
-                const startDate = new Date(ev.start);
-                const endDate = new Date(ev.end);
-                const dayLabel = startDate.toLocaleDateString(locale, {
-                  weekday: 'short',
-                  month: 'short',
-                  day: 'numeric',
-                });
-                const timeLabel = ev.allDay
-                  ? lang === 'de'
-                    ? 'Ganztägig'
-                    : 'All day'
-                  : `${startDate.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })} – ${endDate.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}`;
-                return (
-                  <button
-                    key={ev.id}
-                    type="button"
-                    onClick={() => setSelectedEvent(ev)}
-                    className="flex w-full gap-3 rounded-2xl border border-slate-800/90 bg-slate-950/60 p-3.5 text-left transition hover:border-cyan-500/40"
-                  >
-                    <div className="mt-0.5 w-1 shrink-0 rounded-full" style={{ backgroundColor: ev.color }} />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-sm font-medium text-slate-100">{ev.title}</span>
-                        <span className="shrink-0 rounded-md bg-slate-800 px-2 py-0.5 text-[10px] font-medium text-slate-300">
-                          {ev.sourceName}
-                        </span>
+            {upcomingEvents.length === 0 ? (
+              <div className="p-6 text-center text-xs text-zinc-500">{t('hub.calendar.empty')}</div>
+            ) : (
+              <div className="grid grid-cols-1 gap-px bg-zinc-800 md:grid-cols-2">
+                {upcomingEvents.map((ev) => {
+                  const startDate = new Date(ev.start);
+                  const endDate = new Date(ev.end);
+                  const dayLabel = startDate.toLocaleDateString(locale, {
+                    weekday: 'short',
+                    month: 'short',
+                    day: 'numeric',
+                  });
+                  const timeLabel = ev.allDay
+                    ? lang === 'de'
+                      ? 'Ganztägig'
+                      : 'All day'
+                    : `${startDate.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })} – ${endDate.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}`;
+                  return (
+                    <button
+                      key={ev.id}
+                      type="button"
+                      onClick={() => setSelectedEvent(ev)}
+                      className="flex w-full items-start gap-3 bg-zinc-900 p-4 text-left transition-colors hover:bg-zinc-950"
+                    >
+                      <div className="mt-1 h-8 w-0.5 shrink-0" style={{ backgroundColor: ev.color }} />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-sm font-medium text-zinc-100">{ev.title}</span>
+                          <SwissBadge tone="neutral">{ev.sourceName}</SwissBadge>
+                        </div>
+                        <p className="mt-1 font-mono text-[11px] text-zinc-400 tabular-nums">
+                          {dayLabel} · {timeLabel}
+                        </p>
                       </div>
-                      <p className="mt-1 text-xs text-slate-400 tabular-nums">
-                        {dayLabel} · {timeLabel}
-                      </p>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </section>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </SwissSection>
+        </div>
       );
     }
 
     if (id === 'dashboards') {
       return (
-        <section key={id} {...wrapProps} className="np-card rounded-3xl p-5">
+        <div key={id} {...wrapProps}>
           {renderReorderBar(id, idx, t('hub.dashboards.title'))}
-          <div className="mb-4 flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-500/15 text-indigo-400">
-                <Router className="h-4 w-4" />
-              </div>
-              <h2 className="text-sm font-semibold text-white">{t('hub.dashboards.title')}</h2>
-            </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('services')}
-              className="inline-flex items-center gap-1 text-xs font-medium text-cyan-400 hover:text-cyan-300"
-            >
-              {t('action.openAll')} ({visibleServices.length}) <ChevronRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
-
-          {visibleServices.length === 0 ? (
-            <p className="text-xs text-slate-400">{t('hub.dashboards.empty')}</p>
-          ) : (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {visibleServices.slice(0, 6).map((svc) => (
-                <div
-                  key={svc.id}
-                  className="np-bento-tile group flex items-center justify-between rounded-2xl p-3.5"
-                >
-                  <button
-                    type="button"
-                    onClick={() => onOpenInApp?.(svc.url, svc.name)}
-                    className="min-w-0 flex-1 text-left"
+          <SwissSection
+            title={t('hub.dashboards.title')}
+            icon={<Router className="h-4 w-4" />}
+            noPadding
+            action={
+              <button
+                type="button"
+                onClick={() => onNavigate('services')}
+                className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-amber-400 transition-colors hover:text-amber-300"
+              >
+                {t('action.openAll')} ({visibleServices.length}) <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            }
+          >
+            {visibleServices.length === 0 ? (
+              <p className="p-6 text-xs text-zinc-500">{t('hub.dashboards.empty')}</p>
+            ) : (
+              <div className="grid grid-cols-1 gap-px bg-zinc-800 sm:grid-cols-2 lg:grid-cols-3">
+                {visibleServices.slice(0, 6).map((svc) => (
+                  <div
+                    key={svc.id}
+                    className="group flex items-center justify-between bg-zinc-900 p-4 transition-colors hover:bg-zinc-950"
                   >
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`h-2 w-2 shrink-0 rounded-full ${
-                          svc.status === 'up'
-                            ? 'bg-emerald-400'
-                            : svc.status === 'auth_required'
-                              ? 'bg-amber-400'
-                              : 'bg-rose-500'
-                        }`}
-                      />
-                      <span className="truncate text-sm font-medium text-slate-100 group-hover:text-cyan-300">
-                        {svc.name}
-                      </span>
-                      {svc.protocol === 'https' && (
-                        <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-emerald-300 uppercase">
-                          HTTPS
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-1 truncate font-mono text-[11px] text-slate-500">{svc.url}</p>
-                  </button>
-                  <div className="ml-2 flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => copyUrl(svc.id, svc.url)}
-                      className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-800 hover:text-slate-200"
-                    >
-                      {copiedId === svc.id ? (
-                        <Check className="h-3.5 w-3.5 text-emerald-400" />
-                      ) : (
-                        <Copy className="h-3.5 w-3.5" />
-                      )}
-                    </button>
                     <button
                       type="button"
                       onClick={() => onOpenInApp?.(svc.url, svc.name)}
-                      className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-800 hover:text-cyan-400"
+                      className="min-w-0 flex-1 text-left"
                     >
-                      <ExternalLink className="h-3.5 w-3.5" />
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                            svc.status === 'up'
+                              ? 'bg-emerald-400'
+                              : svc.status === 'auth_required'
+                                ? 'bg-amber-400'
+                                : 'bg-rose-500'
+                          }`}
+                        />
+                        <span className="truncate text-sm font-medium text-zinc-100 group-hover:text-amber-400">
+                          {svc.name}
+                        </span>
+                        {svc.protocol === 'https' && <SwissBadge tone="emerald">TLS</SwissBadge>}
+                      </div>
+                      <p className="mt-1 truncate font-mono text-[11px] text-zinc-500">{svc.url}</p>
                     </button>
+                    <div className="ml-2 flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => copyUrl(svc.id, svc.url)}
+                        className="rounded-[2px] border border-transparent p-1.5 text-zinc-500 transition-colors hover:border-zinc-700 hover:text-zinc-200"
+                      >
+                        {copiedId === svc.id ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-400" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onOpenInApp?.(svc.url, svc.name)}
+                        className="rounded-[2px] border border-transparent p-1.5 text-zinc-500 transition-colors hover:border-zinc-700 hover:text-amber-400"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
+                ))}
+              </div>
+            )}
+          </SwissSection>
+        </div>
       );
     }
 
     if (id === 'todos') {
       return (
-        <section key={id} {...wrapProps} className="np-card rounded-3xl p-5">
+        <div key={id} {...wrapProps}>
           {renderReorderBar(id, idx, t('nav.todos'))}
-          <div className="mb-3 flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-cyan-500/15 text-cyan-400">
-                <CheckSquare className="h-4 w-4" />
+          <SwissSection
+            title={t('nav.todos')}
+            icon={<CheckSquare className="h-4 w-4" />}
+            noPadding
+            action={
+              <button
+                type="button"
+                onClick={() => onNavigate('todos')}
+                className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-amber-400 transition-colors hover:text-amber-300"
+              >
+                {t('action.openAll')} <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            }
+          >
+            {openTodos.length === 0 ? (
+              <p className="p-6 text-xs text-zinc-500">
+                {lang === 'de' ? 'Alle Aufgaben erledigt.' : 'All tasks completed.'}
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 gap-px bg-zinc-800 sm:grid-cols-2 lg:grid-cols-3">
+                {openTodos.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onNavigate('todos')}
+                    className="flex items-center justify-between gap-2 bg-zinc-900 px-4 py-3 text-left transition-colors hover:bg-zinc-950"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: item.listColor }} />
+                      <span className="truncate text-xs font-medium text-zinc-200">{item.title}</span>
+                    </div>
+                    <SwissBadge tone="neutral">{item.listName}</SwissBadge>
+                  </button>
+                ))}
               </div>
-              <h2 className="text-sm font-semibold text-white">{t('nav.todos')}</h2>
-            </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('todos')}
-              className="inline-flex items-center gap-1 text-xs font-medium text-cyan-400 hover:text-cyan-300"
-            >
-              {t('action.openAll')} <ChevronRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
-          {openTodos.length === 0 ? (
-            <p className="text-xs text-slate-400">
-              {lang === 'de' ? 'Alle Aufgaben erledigt.' : 'All tasks completed.'}
-            </p>
-          ) : (
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {openTodos.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onNavigate('todos')}
-                  className="flex items-center justify-between gap-2 rounded-2xl border border-slate-800/90 bg-slate-950/60 px-3.5 py-2.5 text-left transition hover:border-cyan-500/40"
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: item.listColor }} />
-                    <span className="truncate text-xs font-medium text-slate-100">{item.title}</span>
-                  </div>
-                  <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
-                    {item.listName}
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-        </section>
+            )}
+          </SwissSection>
+        </div>
       );
     }
 
@@ -728,56 +676,64 @@ export function OverviewView({
       : 'All / Family';
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-end gap-2">
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-3">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight text-zinc-100">
+            {lang === 'de' ? 'Übersicht' : 'Overview'}
+          </h1>
+          <p className="font-mono text-[11px] text-zinc-400">
+            {activeOwnerLabel}
+          </p>
+        </div>
         <button
           type="button"
           onClick={() => setCustomizeMode((v) => !v)}
-          className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+          className={`inline-flex items-center gap-1.5 rounded-[2px] border px-3 py-1.5 text-xs font-medium transition-colors ${
             customizeMode
-              ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
-              : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:border-slate-700 hover:text-white'
+              ? 'border-amber-500 bg-amber-500/10 text-amber-400'
+              : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-600 hover:text-zinc-100'
           }`}
         >
           <SlidersHorizontal className="h-3.5 w-3.5" />
           <span>
             {customizeMode
               ? lang === 'de'
-                ? 'Ansicht speichern & fertig'
-                : 'Done Customizing'
+                ? 'Ansicht speichern'
+                : 'Done'
               : lang === 'de'
-                ? 'Ansicht anpassen'
-                : 'Customize View'}
+                ? 'Layout anpassen'
+                : 'Customize Layout'}
           </span>
         </button>
       </div>
 
       {customizeMode && (
-        <div className="np-card space-y-3 rounded-2xl border border-cyan-500/35 p-4">
+        <div className="space-y-3 rounded-[2px] border border-amber-500/40 bg-zinc-900 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <div className="text-xs font-bold text-white">
+              <div className="text-xs font-medium tracking-wider text-amber-400 uppercase">
                 {lang === 'de'
-                  ? `Persönliche Übersicht für „${activeOwnerLabel}“`
-                  : `Personal Overview for "${activeOwnerLabel}"`}
+                  ? `Layout-Konfiguration · ${activeOwnerLabel}`
+                  : `Layout Configuration · ${activeOwnerLabel}`}
               </div>
-              <p className="text-[11px] text-slate-400">
+              <p className="mt-0.5 text-[11px] text-zinc-400">
                 {lang === 'de'
-                  ? 'Wähle Module aus oder blende sie aus und ziehe sie in die gewünschte Reihenfolge. Änderungen werden automatisch für dieses Profil gespeichert.'
-                  : 'Toggle widgets on/off and drag or reorder them below. Changes are saved automatically for this profile.'}
+                  ? 'Module ein-/ausblenden oder per Pfeil/Drag neu anordnen.'
+                  : 'Toggle or reorder dashboard modules below.'}
               </p>
             </div>
             <button
               type="button"
               onClick={() => saveLayout([...DEFAULT_OVERVIEW_ORDER], [])}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] font-medium text-slate-300 hover:text-white"
+              className="inline-flex items-center gap-1.5 rounded-[2px] border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-[11px] font-medium text-zinc-300 hover:border-zinc-500 hover:text-zinc-100"
             >
               <RotateCcw className="h-3 w-3" />
               <span>{lang === 'de' ? 'Standard' : 'Reset'}</span>
             </button>
           </div>
 
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-1.5">
             {DEFAULT_OVERVIEW_ORDER.map((id) => {
               const visible = !hiddenSet.has(id);
               const meta = SECTION_META[id];
@@ -786,10 +742,10 @@ export function OverviewView({
                   key={id}
                   type="button"
                   onClick={() => toggleSectionVisibility(id)}
-                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                  className={`inline-flex items-center gap-1.5 rounded-[2px] border px-2.5 py-1 text-xs font-medium transition-colors ${
                     visible
-                      ? 'border-cyan-500/45 bg-cyan-500/15 text-cyan-200'
-                      : 'border-slate-800 bg-slate-950/70 text-slate-500 hover:text-slate-300'
+                      ? 'border-amber-500/50 bg-amber-500/10 text-amber-400'
+                      : 'border-zinc-800 bg-zinc-950 text-zinc-500 hover:text-zinc-300'
                   }`}
                 >
                   {visible ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}

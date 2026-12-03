@@ -1,6 +1,5 @@
 import { useMemo, useState } from 'react';
 import {
-  Award,
   ChevronDown,
   ChevronUp,
   Clock,
@@ -30,7 +29,6 @@ interface MoodRating {
   labelDe: string;
   labelEn: string;
   badgeClass: string;
-  ringClass: string;
   barColor: string;
 }
 
@@ -43,15 +41,13 @@ interface KidRankingRow {
   absenceCount: number;
   unexcusedCount: number;
   classbookCount: number;
-  /** Penalty points (lower is better) */
   penaltyScore: number;
-  /** Consecutive days since last tardiness (or null if never late) */
   punctualStreakDays: number | null;
   mood: MoodRating;
 }
 
 function calcLateMinutes(startTime?: string, endTime?: string): number {
-  if (!startTime || !endTime) return 5; // sensible fallback if WebUntis omits endTime
+  if (!startTime || !endTime) return 5;
   const [sh, sm] = startTime.split(':').map(Number);
   const [eh, em] = endTime.split(':').map(Number);
   if (![sh, sm, eh, em].every(Number.isFinite)) return 5;
@@ -73,7 +69,6 @@ function rateKid(
   classbookCount: number,
   scope: 'week' | 'year'
 ): MoodRating {
-  // Weekly thresholds are tighter so every kid gets a fresh shot at 😄 each week!
   const score =
     scope === 'week'
       ? lateCount * 4 + unexcusedCount * 3 + classbookCount * 2
@@ -82,49 +77,44 @@ function rateKid(
   if (score === 0) {
     return {
       emoji: '😄',
-      labelDe: 'Vorbildlich!',
-      labelEn: 'Exemplary!',
-      badgeClass: 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300',
-      ringClass: 'border-emerald-500/40 bg-emerald-500/8',
-      barColor: '#10b981',
+      labelDe: 'VORBILDLICH',
+      labelEn: 'EXEMPLARY',
+      badgeClass: 'border-emerald-400/50 bg-emerald-400/10 text-emerald-400',
+      barColor: '#34d399',
     };
   }
   if ((scope === 'week' && score <= 4) || (scope === 'year' && score <= 12)) {
     return {
       emoji: '🙂',
-      labelDe: 'Gut dabei',
-      labelEn: 'Doing well',
-      badgeClass: 'border-cyan-500/45 bg-cyan-500/15 text-cyan-200',
-      ringClass: 'border-cyan-500/35 bg-cyan-500/8',
-      barColor: '#06b6d4',
+      labelDe: 'GUT DABEI',
+      labelEn: 'DOING WELL',
+      badgeClass: 'border-cyan-400/50 bg-cyan-400/10 text-cyan-400',
+      barColor: '#22d3ee',
     };
   }
   if ((scope === 'week' && score <= 9) || (scope === 'year' && score <= 30)) {
     return {
       emoji: '😐',
-      labelDe: 'Luft nach oben',
-      labelEn: 'Room to improve',
-      badgeClass: 'border-amber-500/50 bg-amber-500/15 text-amber-200',
-      ringClass: 'border-amber-500/35 bg-amber-500/8',
-      barColor: '#f59e0b',
+      labelDe: 'AUFPASSEN',
+      labelEn: 'WATCH OUT',
+      badgeClass: 'border-amber-400/50 bg-amber-400/10 text-amber-400',
+      barColor: '#fbbf24',
     };
   }
   if ((scope === 'week' && score <= 16) || (scope === 'year' && score <= 60)) {
     return {
       emoji: '😬',
-      labelDe: 'Oft zu spät',
-      labelEn: 'Needs attention',
-      badgeClass: 'border-orange-500/55 bg-orange-500/15 text-orange-200',
-      ringClass: 'border-orange-500/40 bg-orange-500/10',
-      barColor: '#f97316',
+      labelDe: 'OFT ZU SPÄT',
+      labelEn: 'OFTEN LATE',
+      badgeClass: 'border-orange-400/50 bg-orange-400/10 text-orange-400',
+      barColor: '#fb923c',
     };
   }
   return {
     emoji: '😡',
-    labelDe: 'Alarmstufe!',
-    labelEn: 'Red alert!',
-    badgeClass: 'border-rose-500/60 bg-rose-500/20 text-rose-200',
-    ringClass: 'border-rose-500/45 bg-rose-500/10',
+    labelDe: 'ALARMSTUFE',
+    labelEn: 'RED ALERT',
+    badgeClass: 'border-rose-500/60 bg-rose-500/10 text-rose-400',
     barColor: '#f43f5e',
   };
 }
@@ -176,7 +166,6 @@ export function SchoolRankingCard({
       const unexcusedCount = abs.filter((a) => a.isExcused === false).length;
       const classbookCount = cb.length;
 
-      // Streak: days since last late entry across full history
       const allLateDates = allAbs
         .filter((a) => a.isLate && a.startDate <= todayKey)
         .map((a) => a.startDate)
@@ -184,11 +173,8 @@ export function SchoolRankingCard({
       const lastLate = allLateDates[allLateDates.length - 1];
       const punctualStreakDays = lastLate ? daysBetween(lastLate, todayKey) : null;
 
-      // Primary sort: fewer lateCount, then fewer unexcused, then fewer classbook entries
       const penaltyScore = lateCount * 100 + unexcusedCount * 15 + classbookCount * 4;
       const mood = rateKid(lateCount, unexcusedCount, classbookCount, scope);
-
-      // Clean display name (strip leading "WebUntis " for crisp ranking display)
       const cleanName = src.name.replace(/^webuntis\s+/i, '').trim() || src.name;
 
       return {
@@ -219,39 +205,28 @@ export function SchoolRankingCard({
   const totalClassbook = rows.reduce((s, r) => s + r.classbookCount, 0);
 
   return (
-    <div className="np-card overflow-hidden rounded-3xl border border-slate-800/90">
+    <section className="rounded-[2px] border border-zinc-800 bg-zinc-900 shadow-none">
       {/* Header strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/70 bg-slate-900/60 px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 px-5 py-3">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-amber-500/25 to-emerald-500/20 text-amber-300">
-            <Crown className="h-4 w-4" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h3 className="text-sm font-bold text-white">
-                {lang === 'de' ? 'Pünktlichkeits- & Schul-Ranking' : 'Punctuality & School Ranking'}
-              </h3>
-              <span className="hidden rounded-lg bg-slate-800 px-2 py-0.5 font-mono text-[10px] text-slate-300 sm:inline-block">
-                {totalLate}× {lang === 'de' ? 'zu spät' : 'late'} · {totalClassbook} KB
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-400">
-              {lang === 'de'
-                ? 'Direktvergleich: Verspätungen, unentschuldigte Fehlzeiten & Klassenbuch'
-                : 'Comparison of tardiness, unexcused absences & classbook entries'}
-            </p>
-          </div>
+          <Crown className="h-4 w-4 text-amber-400" />
+          <h3 className="text-xs font-medium tracking-wider text-zinc-200 uppercase">
+            {lang === 'de' ? 'Pünktlichkeits- & Schul-Ranking' : 'Punctuality & School Ranking'}
+          </h3>
+          <span className="hidden font-mono text-[10px] text-zinc-500 tabular-nums sm:inline">
+            / {totalLate}× {lang === 'de' ? 'ZU SPÄT' : 'LATE'} · {totalClassbook} KB
+          </span>
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="inline-flex rounded-xl border border-slate-800 bg-slate-950 p-0.5 text-[11px]">
+          <div className="inline-flex rounded-[2px] border border-zinc-800 bg-zinc-950 font-mono text-[10px] font-medium">
             <button
               type="button"
               onClick={() => setScope('week')}
-              className={`rounded-lg px-2.5 py-1 font-semibold transition ${
+              className={`px-2.5 py-1 tracking-wider uppercase transition-colors ${
                 scope === 'week'
-                  ? 'bg-amber-500/20 text-amber-200'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-amber-500 text-zinc-950 font-semibold'
+                  : 'text-zinc-400 hover:text-zinc-100'
               }`}
             >
               {lang === 'de' ? `KW ${kwNumber}` : `W${kwNumber}`}
@@ -259,31 +234,31 @@ export function SchoolRankingCard({
             <button
               type="button"
               onClick={() => setScope('year')}
-              className={`rounded-lg px-2.5 py-1 font-semibold transition ${
+              className={`border-l border-zinc-800 px-2.5 py-1 tracking-wider uppercase transition-colors ${
                 scope === 'year'
-                  ? 'bg-amber-500/20 text-amber-200'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-amber-500 text-zinc-950 font-semibold'
+                  : 'text-zinc-400 hover:text-zinc-100'
               }`}
             >
-              {lang === 'de' ? 'Schuljahr' : 'School year'}
+              {lang === 'de' ? 'Schuljahr' : 'Year'}
             </button>
           </div>
 
           <button
             type="button"
             onClick={() => setCollapsed((v) => !v)}
-            className="rounded-xl border border-slate-800 bg-slate-950 p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
+            className="rounded-[2px] border border-zinc-800 bg-zinc-950 p-1 text-zinc-400 transition-colors hover:border-zinc-600 hover:text-zinc-100"
             aria-label={collapsed ? 'Expand ranking' : 'Collapse ranking'}
           >
-            {collapsed ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
+            {collapsed ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
           </button>
         </div>
       </div>
 
-      {/* Ranking Cards */}
+      {/* Hairline Ranking Matrix */}
       {!collapsed && (
         <div
-          className={`grid gap-3 p-4 ${
+          className={`grid gap-px bg-zinc-800 ${
             rows.length === 1
               ? 'grid-cols-1'
               : rows.length === 2
@@ -293,57 +268,53 @@ export function SchoolRankingCard({
         >
           {rows.map((row, idx) => {
             const rank = idx + 1;
-            const isLeader = rank === 1 && rows.length > 1;
             const isSelected = selectedSourceId === row.sourceId;
             const lateBarPct =
-              row.lateCount === 0 ? 4 : Math.max(12, Math.round((row.lateCount / maxLate) * 100));
+              row.lateCount === 0 ? 3 : Math.max(8, Math.round((row.lateCount / maxLate) * 100));
 
             return (
               <div
                 key={row.sourceId}
                 onClick={() => onSelectSource(row.sourceId)}
-                className={`group relative cursor-pointer overflow-hidden rounded-2xl border p-3.5 transition hover:-translate-y-0.5 hover:shadow-lg ${
+                className={`cursor-pointer p-4 transition-colors ${
                   isSelected
-                    ? 'border-amber-400/60 bg-slate-900/95 ring-1 ring-amber-400/30'
-                    : `${row.mood.ringClass} hover:border-slate-600`
+                    ? 'border-t-2 border-t-amber-400 bg-zinc-950'
+                    : 'bg-zinc-900 hover:bg-zinc-950/70'
                 }`}
               >
-                {/* Top row: Rank + Name + Big Smiley */}
+                {/* Row 1: Rank + Identity + Smiley */}
                 <div className="flex items-center justify-between gap-3">
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    {/* Rank medal */}
+                  <div className="flex min-w-0 items-center gap-3">
                     <div
-                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl font-mono text-sm font-black ${
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-[2px] border font-mono text-xs font-semibold tabular-nums ${
                         rank === 1
-                          ? 'bg-amber-400/20 text-amber-300 ring-1 ring-amber-400/40'
-                          : rank === 2
-                            ? 'bg-slate-400/15 text-slate-200 ring-1 ring-slate-500/30'
-                            : 'bg-orange-900/30 text-orange-300 ring-1 ring-orange-500/30'
+                          ? 'border-amber-500/60 bg-amber-500/10 text-amber-400'
+                          : 'border-zinc-700 bg-zinc-950 text-zinc-400'
                       }`}
                     >
-                      {isLeader ? '🏆' : `#${rank}`}
+                      #{String(rank).padStart(2, '0')}
                     </div>
 
                     <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-2">
                         <span
-                          className="h-2.5 w-2.5 shrink-0 rounded-full"
+                          className="h-2 w-2 shrink-0 rounded-full"
                           style={{ backgroundColor: row.color }}
                         />
-                        <span className="truncate text-sm font-bold text-white">{row.name}</span>
+                        <span className="truncate text-sm font-semibold text-zinc-100">{row.name}</span>
                         {row.punctualStreakDays === null ? (
-                          <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
-                            <Award className="h-2.5 w-2.5" /> 0× zu spät
+                          <span className="rounded-[2px] border border-emerald-400/40 bg-emerald-400/10 px-1.5 py-0.5 font-mono text-[9px] font-medium text-emerald-400 uppercase">
+                            0× LATE
                           </span>
                         ) : row.punctualStreakDays >= 3 ? (
-                          <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
-                            <Flame className="h-2.5 w-2.5" /> {row.punctualStreakDays}T Serie
+                          <span className="inline-flex items-center gap-0.5 rounded-[2px] border border-emerald-400/40 bg-emerald-400/10 px-1.5 py-0.5 font-mono text-[9px] font-medium text-emerald-400 uppercase tabular-nums">
+                            <Flame className="h-2.5 w-2.5" /> {row.punctualStreakDays}D
                           </span>
                         ) : null}
                       </div>
-                      <div className="mt-0.5 flex items-center gap-1.5">
+                      <div className="mt-1">
                         <span
-                          className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${row.mood.badgeClass}`}
+                          className={`inline-flex items-center rounded-[2px] border px-1.5 py-0.5 font-mono text-[9px] font-medium tracking-wider uppercase ${row.mood.badgeClass}`}
                         >
                           {lang === 'de' ? row.mood.labelDe : row.mood.labelEn}
                         </span>
@@ -351,34 +322,34 @@ export function SchoolRankingCard({
                     </div>
                   </div>
 
-                  {/* Big expressive Smiley */}
+                  {/* Expressive Smiley Gauge */}
                   <div
-                    className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-slate-950/70 text-3xl shadow-inner"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[2px] border border-zinc-800 bg-zinc-950 text-2xl"
                     title={lang === 'de' ? row.mood.labelDe : row.mood.labelEn}
                   >
                     {row.mood.emoji}
                   </div>
                 </div>
 
-                {/* Visual Tardiness Meter */}
-                <div className="mt-3">
-                  <div className="mb-1 flex items-center justify-between text-[11px]">
-                    <span className="inline-flex items-center gap-1 font-semibold text-slate-300">
-                      <Clock className="h-3 w-3 text-orange-400" />
+                {/* Row 2: Precision Tardiness Bar */}
+                <div className="mt-4">
+                  <div className="mb-1.5 flex items-center justify-between text-[11px]">
+                    <span className="inline-flex items-center gap-1.5 font-medium tracking-wider text-zinc-400 uppercase">
+                      <Clock className="h-3 w-3 text-zinc-500" />
                       {lang === 'de' ? 'Verspätungen' : 'Tardiness'}
                     </span>
-                    <span className="font-mono font-bold text-white tabular-nums">
+                    <span className="font-mono text-xs font-semibold text-zinc-100 tabular-nums">
                       {row.lateCount}×
                       {row.lateCount > 0 && (
-                        <span className="ml-1 font-normal text-slate-400">
-                          (~{row.lateMinutes} Min)
+                        <span className="ml-1.5 font-normal text-zinc-400">
+                          (~{row.lateMinutes} MIN)
                         </span>
                       )}
                     </span>
                   </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-slate-950/80">
+                  <div className="h-1.5 w-full bg-zinc-950">
                     <div
-                      className="h-full rounded-full transition-all duration-500"
+                      className="h-full transition-all duration-300"
                       style={{
                         width: `${lateBarPct}%`,
                         backgroundColor: row.mood.barColor,
@@ -387,28 +358,26 @@ export function SchoolRankingCard({
                   </div>
                 </div>
 
-                {/* Compact Metric Pills + Quick Jump */}
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="inline-flex items-center gap-1 rounded-lg bg-slate-950/70 px-2 py-0.5 text-slate-300">
-                      <UserCheck className="h-3 w-3 text-indigo-400" />
-                      <strong className="text-white tabular-nums">{row.classbookCount}</strong> KB
+                {/* Row 3: Tabular Counters + Drilldown */}
+                <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/80 pt-3 font-mono text-[11px] tabular-nums">
+                  <div className="flex flex-wrap items-center gap-3 text-zinc-400">
+                    <span className="inline-flex items-center gap-1">
+                      <UserCheck className="h-3 w-3 text-zinc-500" />
+                      <strong className="text-zinc-100">{row.classbookCount}</strong> KB
                     </span>
-                    <span className="inline-flex items-center gap-1 rounded-lg bg-slate-950/70 px-2 py-0.5 text-slate-300">
+                    <span className="inline-flex items-center gap-1">
                       <ShieldAlert
                         className={`h-3 w-3 ${row.unexcusedCount > 0 ? 'text-rose-400' : 'text-emerald-400'}`}
                       />
-                      <strong
-                        className={`tabular-nums ${row.unexcusedCount > 0 ? 'text-rose-300' : 'text-emerald-300'}`}
-                      >
+                      <strong className={row.unexcusedCount > 0 ? 'text-rose-400' : 'text-emerald-400'}>
                         {row.unexcusedCount}
                       </strong>{' '}
-                      {lang === 'de' ? 'unentsch.' : 'unexc.'}
+                      {lang === 'de' ? 'UNENTSCH.' : 'UNEXC.'}
                     </span>
                     {row.absenceCount > 0 && (
-                      <span className="inline-flex items-center gap-1 rounded-lg bg-slate-950/70 px-2 py-0.5 text-slate-400">
-                        <strong className="text-slate-200 tabular-nums">{row.absenceCount}</strong>{' '}
-                        {lang === 'de' ? 'Fehlz.' : 'abs.'}
+                      <span>
+                        <strong className="text-zinc-200">{row.absenceCount}</strong>{' '}
+                        {lang === 'de' ? 'FEHLZ.' : 'ABS.'}
                       </span>
                     )}
                   </div>
@@ -419,7 +388,7 @@ export function SchoolRankingCard({
                       e.stopPropagation();
                       onOpenClassbook(row.sourceId);
                     }}
-                    className="inline-flex items-center gap-1 rounded-lg bg-slate-800/80 px-2 py-0.5 text-[10px] font-semibold text-cyan-300 transition hover:bg-cyan-500/20"
+                    className="inline-flex items-center gap-1 rounded-[2px] border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-[10px] font-medium tracking-wider text-amber-400 uppercase transition-colors hover:border-amber-400"
                   >
                     <TrendingUp className="h-3 w-3" />
                     {lang === 'de' ? 'Details' : 'Details'}
@@ -430,6 +399,6 @@ export function SchoolRankingCard({
           })}
         </div>
       )}
-    </div>
+    </section>
   );
 }
