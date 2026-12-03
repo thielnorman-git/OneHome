@@ -14,10 +14,14 @@ import type {
   CalendarSource,
   WebUntisAbsenceItem,
   WebUntisClassbookEntry,
+  WebUntisClassServiceItem,
   WebUntisEndpointStatus,
   WebUntisExamItem,
+  WebUntisExemptionItem,
+  WebUntisHolidayItem,
   WebUntisHomeworkItem,
   WebUntisMessageItem,
+  WebUntisNewsItem,
   WebUntisSourceExtras,
 } from '../shared/types.js';
 
@@ -536,6 +540,71 @@ async function fetchExams(
   return { items, status: 'ok' };
 }
 
+function parseRawMessageList(
+  rawList: Array<Record<string, unknown>>,
+  source: CalendarSource,
+  todayStr: string,
+  direction: 'incoming' | 'sent',
+  isReadConfirmation = false
+): WebUntisMessageItem[] {
+  const nowYear = new Date().getFullYear();
+  const items: WebUntisMessageItem[] = [];
+  for (const m of rawList) {
+    const sentDateTime =
+      (typeof m.sentDateTime === 'string' && m.sentDateTime) ||
+      (typeof m.creationDateTime === 'string' && m.creationDateTime) ||
+      (typeof m.date === 'string' && m.date) ||
+      undefined;
+    const date = untisNumToDateStr(sentDateTime) ?? untisNumToDateStr(m.date) ?? todayStr;
+    const subject = stripHtml(String(m.subject ?? m.title ?? 'Mitteilung')).trim() || 'Mitteilung';
+    const body = stripHtml(String(m.content ?? m.body ?? m.text ?? m.contentPreview ?? '')).trim();
+
+    let sender: string | undefined;
+    if (typeof m.sender === 'string' && m.sender.trim()) {
+      sender = m.sender.trim();
+    } else if (m.sender && typeof m.sender === 'object') {
+      const sObj = m.sender as Record<string, unknown>;
+      sender =
+        (typeof sObj.displayName === 'string' && sObj.displayName.trim()) ||
+        (typeof sObj.name === 'string' && sObj.name.trim()) ||
+        undefined;
+    } else if (typeof m.senderName === 'string' && m.senderName.trim()) {
+      sender = m.senderName.trim();
+    }
+
+    const recipients = extractNames(m.recipients ?? m.recipientGroups);
+
+    const unread =
+      direction === 'incoming' &&
+      (m.isMessageRead === false || m.isRead === false || m.unread === true);
+
+    const refYear = Number(date.slice(0, 4)) || nowYear;
+    const targetDates = extractTargetDates(`${subject}\n${body}`, refYear);
+    const numId = Number(m.id);
+    const msgId =
+      Number.isFinite(numId) && numId > 0
+        ? String(numId)
+        : `${date}-${subject.slice(0, 24).replace(/[^a-z0-9]+/gi, '_')}`;
+
+    items.push({
+      id: `${source.id}-${direction === 'sent' ? 'sent' : isReadConfirmation ? 'rcmsg' : 'msg'}-${msgId}`,
+      sourceId: source.id,
+      sourceName: source.name,
+      date,
+      sentDateTime,
+      subject,
+      body,
+      sender,
+      recipients: recipients.length > 0 ? recipients : undefined,
+      unread,
+      isReadConfirmation: isReadConfirmation || undefined,
+      direction,
+      targetDates,
+    });
+  }
+  return items;
+}
+
 async function fetchMessages(
   base: string,
   jar: CookieJar,
@@ -554,12 +623,16 @@ async function fetchMessages(
 
   let lastStatus = 0;
   let rawMessages: Array<Record<string, unknown>> | null = null;
+  let rawReadConfirmations: Array<Record<string, unknown>> = [];
 
   for (const url of endpoints) {
     const res = await untisRestGet(url, jar, bearerToken);
     lastStatus = res.status;
     if (!res.ok || !res.json) continue;
     const payload = res.json as Record<string, unknown>;
+    if (Array.isArray(payload.readConfirmationMessages)) {
+      rawReadConfirmations = payload.readConfirmationMessages as Array<Record<string, unknown>>;
+    }
     const candidate =
       (Array.isArray(payload.incomingMessages) && payload.incomingMessages) ||
       (Array.isArray(payload.messages) && payload.messages) ||
@@ -587,58 +660,153 @@ async function fetchMessages(
     };
   }
 
-  const nowYear = new Date().getFullYear();
-  const items: WebUntisMessageItem[] = [];
-  for (const m of rawMessages) {
-    const sentDateTime =
-      (typeof m.sentDateTime === 'string' && m.sentDateTime) ||
-      (typeof m.creationDateTime === 'string' && m.creationDateTime) ||
-      (typeof m.date === 'string' && m.date) ||
-      undefined;
-    const date =
-      untisNumToDateStr(sentDateTime) ??
-      untisNumToDateStr(m.date) ??
-      todayStr;
-    const subject = stripHtml(String(m.subject ?? m.title ?? 'Mitteilung')).trim() || 'Mitteilung';
-    const body = stripHtml(String(m.contentPreview ?? m.text ?? m.body ?? m.content ?? '')).trim();
+  const incoming = parseRawMessageList(rawMessages, source, todayStr, 'incoming', false);
+  const rcItems = parseRawMessageList(rawReadConfirmations, source, todayStr, 'incoming', true);
+  return { items: [...rcItems, ...incoming], status: 'ok' };
+}
 
-    let sender: string | undefined;
-    if (typeof m.sender === 'string' && m.sender.trim()) {
-      sender = m.sender.trim();
-    } else if (m.sender && typeof m.sender === 'object') {
-      const sObj = m.sender as Record<string, unknown>;
-      sender =
-        (typeof sObj.displayName === 'string' && sObj.displayName.trim()) ||
-        (typeof sObj.name === 'string' && sObj.name.trim()) ||
-        undefined;
-    } else if (typeof m.senderName === 'string' && m.senderName.trim()) {
-      sender = m.senderName.trim();
-    }
+async function fetchSentMessages(
+  base: string,
+  jar: CookieJar,
+  bearerToken: string | undefined,
+  source: CalendarSource
+): Promise<WebUntisMessageItem[]> {
+  const res = await untisRestGet(`${base}/WebUntis/api/rest/view/v1/messages/sent`, jar, bearerToken);
+  if (!res.ok || !res.json || typeof res.json !== 'object') return [];
+  const payload = res.json as Record<string, unknown>;
+  const list = Array.isArray(payload.sentMessages)
+    ? (payload.sentMessages as Array<Record<string, unknown>>)
+    : Array.isArray(payload.messages)
+      ? (payload.messages as Array<Record<string, unknown>>)
+      : [];
+  return parseRawMessageList(list, source, toDateStr(new Date()), 'sent', false);
+}
 
-    const unread =
-      m.isMessageRead === false ||
-      m.isRead === false ||
-      m.unread === true;
+async function fetchClassServices(
+  base: string,
+  jar: CookieJar,
+  bearerToken: string | undefined,
+  startNum: number,
+  endNum: number,
+  studentId: number,
+  source: CalendarSource
+): Promise<WebUntisClassServiceItem[]> {
+  const res = await untisRestGet(
+    `${base}/WebUntis/api/classreg/classservices?startDate=${startNum}&endDate=${endNum}`,
+    jar,
+    bearerToken
+  );
+  if (!res.ok || !res.json || typeof res.json !== 'object') return [];
+  const dataObj = ((res.json as Record<string, unknown>).data as Record<string, unknown> | undefined) ?? (res.json as Record<string, unknown>);
+  const roles = Array.isArray(dataObj?.classRoles) ? (dataObj.classRoles as Array<Record<string, unknown>>) : [];
 
-    const refYear = Number(date.slice(0, 4)) || nowYear;
-    const targetDates = extractTargetDates(`${subject}\n${body}`, refYear);
-    const msgId = m.id !== undefined ? String(m.id) : `${date}-${subject.slice(0, 24)}`;
+  const items: WebUntisClassServiceItem[] = [];
+  for (const r of roles) {
+    const startDate = untisNumToDateStr(r.startDate);
+    if (!startDate) continue;
+    const endDate = untisNumToDateStr(r.endDate) ?? startDate;
+    const dutyObj = r.duty && typeof r.duty === 'object' ? (r.duty as Record<string, unknown>) : undefined;
+    const duty = (typeof dutyObj?.label === 'string' && dutyObj.label.trim()) || 'Klassendienst';
+    const klasseObj = r.klasse && typeof r.klasse === 'object' ? (r.klasse as Record<string, unknown>) : undefined;
+    const className = (typeof klasseObj?.name === 'string' && klasseObj.name.trim()) || undefined;
+    const fore = typeof r.foreName === 'string' ? r.foreName.trim() : '';
+    const last = typeof r.longName === 'string' ? r.longName.trim() : '';
+    const studentName = [fore, last].filter(Boolean).join(' ') || 'Schüler';
+    const personId = Number(r.personId);
+    const isOwnStudent = studentId > 0 && personId === studentId;
+    const text = stripHtml(String(r.text ?? '')).trim() || undefined;
+    const numId = Number(r.id);
+    const idKey = Number.isFinite(numId) && numId > 0 ? String(numId) : `${startDate}-${personId}-${duty}`;
 
     items.push({
-      id: `${source.id}-msg-${msgId}`,
+      id: `${source.id}-svc-${idKey}`,
       sourceId: source.id,
       sourceName: source.name,
-      date,
-      sentDateTime,
-      subject,
-      body,
-      sender,
-      unread,
-      targetDates,
+      duty,
+      studentName,
+      isOwnStudent,
+      className,
+      startDate,
+      endDate,
+      text,
     });
   }
+  return items.sort((a, b) => a.startDate.localeCompare(b.startDate));
+}
 
-  return { items, status: 'ok' };
+async function fetchExemptions(
+  base: string,
+  jar: CookieJar,
+  bearerToken: string | undefined,
+  startNum: number,
+  endNum: number,
+  studentId: number,
+  source: CalendarSource
+): Promise<WebUntisExemptionItem[]> {
+  if (studentId <= 0) return [];
+  const res = await untisRestGet(
+    `${base}/WebUntis/api/classreg/exemptions?startDate=${startNum}&endDate=${endNum}&studentId=${studentId}`,
+    jar,
+    bearerToken
+  );
+  if (!res.ok || !res.json || typeof res.json !== 'object') return [];
+  const dataObj = ((res.json as Record<string, unknown>).data as Record<string, unknown> | undefined) ?? (res.json as Record<string, unknown>);
+  const rows = Array.isArray(dataObj?.rows) ? (dataObj.rows as Array<Record<string, unknown>>) : [];
+
+  const items: WebUntisExemptionItem[] = [];
+  for (const row of rows) {
+    const startDate = untisNumToDateStr(row.startDate ?? row.date);
+    if (!startDate) continue;
+    const endDate = untisNumToDateStr(row.endDate) ?? startDate;
+    const numId = Number(row.id);
+    const idKey = Number.isFinite(numId) && numId > 0 ? String(numId) : `${startDate}-${String(row.subjectName ?? '')}`;
+    items.push({
+      id: `${source.id}-exm-${idKey}`,
+      sourceId: source.id,
+      sourceName: source.name,
+      startDate,
+      endDate,
+      startTime: untisNumToTimeStr(row.startTime),
+      endTime: untisNumToTimeStr(row.endTime),
+      subject: (typeof row.subjectName === 'string' && row.subjectName.trim()) || (typeof row.subject === 'string' && row.subject.trim()) || undefined,
+      reason: (typeof row.exemptionReasonName === 'string' && row.exemptionReasonName.trim()) || (typeof row.reason === 'string' && row.reason.trim()) || undefined,
+      text: stripHtml(String(row.text ?? '')).trim() || undefined,
+    });
+  }
+  return items;
+}
+
+async function fetchNewsOfDay(
+  base: string,
+  jar: CookieJar,
+  bearerToken: string | undefined,
+  todayNum: number
+): Promise<{ items: WebUntisNewsItem[]; systemMessage?: string }> {
+  const res = await untisRestGet(
+    `${base}/WebUntis/api/public/news/newsWidgetData?date=${todayNum}`,
+    jar,
+    bearerToken
+  );
+  if (!res.ok || !res.json || typeof res.json !== 'object') return { items: [] };
+  const dataObj = ((res.json as Record<string, unknown>).data as Record<string, unknown> | undefined) ?? (res.json as Record<string, unknown>);
+  const rawList = Array.isArray(dataObj?.messagesOfDay) ? (dataObj.messagesOfDay as Array<Record<string, unknown>>) : [];
+  const systemMessage =
+    typeof dataObj?.systemMessage === 'string' && dataObj.systemMessage.trim()
+      ? stripHtml(dataObj.systemMessage).trim()
+      : undefined;
+
+  const items: WebUntisNewsItem[] = [];
+  for (const m of rawList) {
+    const subject = stripHtml(String(m.subject ?? m.title ?? '')).trim();
+    const text = stripHtml(String(m.text ?? m.body ?? '')).trim();
+    if (!subject && !text) continue;
+    items.push({
+      id: String(m.id ?? `${subject.slice(0, 24)}`),
+      subject: subject || 'Nachricht zum Tag',
+      text,
+    });
+  }
+  return { items, systemMessage };
 }
 
 async function fetchAbsences(
@@ -1135,16 +1303,104 @@ export async function fetchWebUntisSource(source: CalendarSource): Promise<{
       jar
     );
 
-    // 2) Parallel fault-tolerant fetches for Homeworks, Exams, Messages, Absences, Classbook
-    const [hwRes, examRes, msgRes, absRes, cbRes] = await Promise.all([
+    const todayNum = formatUntisDateNum(today);
+    const schoolYearEndNum = formatUntisDateNum(addDaysLocal(today, 220));
+
+    // 2) Parallel fault-tolerant fetches for Homeworks, Exams, Messages, Sent, Absences, Classbook,
+    //    Class Services, Exemptions, News of Day, plus Master Data (Teachers, Klassen, Holidays, LatestImportTime)
+    const [
+      hwRes,
+      examRes,
+      msgRes,
+      sentMessages,
+      absRes,
+      cbRes,
+      classServices,
+      exemptions,
+      newsRes,
+      teachersRpc,
+      klassenRpc,
+      holidaysRpc,
+      latestImportRpc,
+    ] = await Promise.all([
       fetchHomeworks(base, jar, bearerToken, startNum, endNum, source),
       fetchExams(base, jar, bearerToken, classregStartNum, examEndNum, source),
       fetchMessages(base, jar, bearerToken, source),
+      fetchSentMessages(base, jar, bearerToken, source),
       fetchAbsences(base, jar, bearerToken, classregStartNum, endNum, resolvedStudentId, source),
       fetchClassbookEntries(base, jar, bearerToken, classregStartNum, endNum, resolvedStudentId, targetId, targetType, source),
+      fetchClassServices(base, jar, bearerToken, classregStartNum, schoolYearEndNum, resolvedStudentId, source),
+      fetchExemptions(base, jar, bearerToken, classregStartNum, schoolYearEndNum, resolvedStudentId, source),
+      fetchNewsOfDay(base, jar, bearerToken, todayNum),
+      untisRpc<Array<{ id: number; name: string; foreName?: string; longName?: string }>>(endpoint, 'getTeachers', {}, jar).catch(() => ({ result: undefined })),
+      untisRpc<Array<{ id: number; name: string; longName?: string; teacher1?: number; teacher2?: number }>>(endpoint, 'getKlassen', {}, jar).catch(() => ({ result: undefined })),
+      untisRpc<Array<{ id: number; name: string; longName?: string; startDate: number; endDate: number }>>(endpoint, 'getHolidays', {}, jar).catch(() => ({ result: undefined })),
+      untisRpc<number>(endpoint, 'getLatestImportTime', {}, jar).catch(() => ({ result: undefined })),
     ]);
 
     await untisRpc(endpoint, 'logout', {}, jar).catch(() => {});
+
+    // Build Teacher abbreviation & ID resolvers (e.g. "Keß" -> "Keßler" / "M. Keßler")
+    const teacherByShort = new Map<string, string>();
+    const teacherById = new Map<number, string>();
+    for (const t of teachersRpc.result ?? []) {
+      const full = [t.foreName?.trim(), t.longName?.trim()].filter(Boolean).join(' ') || t.longName?.trim() || t.name?.trim();
+      if (!full) continue;
+      teacherById.set(t.id, full);
+      if (t.name?.trim()) {
+        teacherByShort.set(t.name.trim().toLowerCase(), full);
+      }
+    }
+    const resolveTeacherName = (raw?: string): string | undefined => {
+      if (!raw) return undefined;
+      const trimmed = raw.trim();
+      const mapped = teacherByShort.get(trimmed.toLowerCase());
+      return mapped && mapped.toLowerCase() !== trimmed.toLowerCase() ? `${mapped} (${trimmed})` : trimmed;
+    };
+
+    // Resolve student's class & Klassenlehrer (teacher1 / teacher2)
+    const ownKlasseId = auth.result.klasseId ?? (targetType === 1 ? targetId : undefined);
+    const ownKlasse = (klassenRpc.result ?? []).find((k) => k.id === ownKlasseId);
+    const resolvedClassName = ownKlasse?.name || source.className || undefined;
+    const classTeachers = [
+      ownKlasse?.teacher1 ? teacherById.get(ownKlasse.teacher1) : undefined,
+      ownKlasse?.teacher2 ? teacherById.get(ownKlasse.teacher2) : undefined,
+    ].filter((v): v is string => Boolean(v));
+
+    // Resolve teacher abbreviations inside classbook, absences, exams & homeworks
+    for (const cb of cbRes.items) {
+      if (cb.teacher) cb.teacher = resolveTeacherName(cb.teacher);
+    }
+    for (const ab of absRes.items) {
+      if (ab.createdBy) ab.createdBy = resolveTeacherName(ab.createdBy);
+    }
+    for (const ex of examRes.items) {
+      ex.teachers = ex.teachers.map((t) => resolveTeacherName(t) ?? t);
+    }
+    for (const hw of hwRes.items) {
+      hw.teachers = hw.teachers.map((t) => resolveTeacherName(t) ?? t);
+    }
+
+    const holidays: WebUntisHolidayItem[] = (holidaysRpc.result ?? [])
+      .map((h): WebUntisHolidayItem | null => {
+        const sDate = untisNumToDateStr(h.startDate);
+        const eDate = untisNumToDateStr(h.endDate) ?? sDate;
+        if (!sDate || !eDate) return null;
+        return {
+          id: String(h.id),
+          name: h.name || h.longName || 'Ferien',
+          longName: h.longName && h.longName !== h.name ? h.longName : undefined,
+          startDate: sDate,
+          endDate: eDate,
+        };
+      })
+      .filter((x): x is WebUntisHolidayItem => x !== null)
+      .sort((a, b) => a.startDate.localeCompare(b.startDate));
+
+    const latestImportTime =
+      typeof latestImportRpc.result === 'number' && latestImportRpc.result > 1_000_000_000_000
+        ? new Date(latestImportRpc.result).toISOString()
+        : undefined;
 
     if (tt.error || !tt.result) {
       return {
@@ -1358,6 +1614,9 @@ export async function fetchWebUntisSource(source: CalendarSource): Promise<{
       syncedAt: new Date().toISOString(),
       rangeStart: toDateStr(rangeStartDate),
       rangeEnd: toDateStr(rangeEndDate),
+      className: resolvedClassName ?? prevExtras?.className,
+      classTeachers: classTeachers.length > 0 ? classTeachers : prevExtras?.classTeachers,
+      latestImportTime: latestImportTime ?? prevExtras?.latestImportTime,
       homeworks: mergeByDatePreservingHistory(
         prevExtras?.homeworks ?? [],
         hwRes.items,
@@ -1382,6 +1641,14 @@ export async function fetchWebUntisSource(source: CalendarSource): Promise<{
         cutoffKey,
         msgRes.status !== 'ok'
       ).sort((a, b) => (b.sentDateTime ?? b.date).localeCompare(a.sentDateTime ?? a.date)),
+      sentMessages: mergeByDatePreservingHistory(
+        prevExtras?.sentMessages ?? [],
+        sentMessages,
+        (m) => m.date,
+        todayKey,
+        cutoffKey,
+        sentMessages.length === 0
+      ).sort((a, b) => (b.sentDateTime ?? b.date).localeCompare(a.sentDateTime ?? a.date)),
       absences: mergeByDatePreservingHistory(
         prevExtras?.absences ?? [],
         absRes.items,
@@ -1398,6 +1665,11 @@ export async function fetchWebUntisSource(source: CalendarSource): Promise<{
         cutoffKey,
         cbRes.status !== 'ok'
       ).sort((a, b) => `${b.date} ${b.time ?? ''}`.localeCompare(`${a.date} ${a.time ?? ''}`)),
+      holidays: holidays.length > 0 ? holidays : prevExtras?.holidays,
+      classServices: classServices.length > 0 ? classServices : prevExtras?.classServices,
+      exemptions: exemptions.length > 0 ? exemptions : prevExtras?.exemptions,
+      newsOfDay: newsRes.items,
+      systemMessage: newsRes.systemMessage,
       capabilities: {
         homeworks: hwRes.status,
         exams: examRes.status,

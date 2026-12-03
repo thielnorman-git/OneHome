@@ -294,9 +294,58 @@ export interface WebUntisMessageItem {
   subject: string;
   body: string;
   sender?: string;
+  recipients?: string[];
   unread: boolean;
+  isReadConfirmation?: boolean;
+  direction?: 'incoming' | 'sent';
   /** Dates (YYYY-MM-DD) referenced inside the message subject/body */
   targetDates: string[];
+}
+
+export interface WebUntisHolidayItem {
+  id: string;
+  name: string;
+  longName?: string;
+  /** YYYY-MM-DD */
+  startDate: string;
+  /** YYYY-MM-DD */
+  endDate: string;
+}
+
+export interface WebUntisClassServiceItem {
+  id: string;
+  sourceId: string;
+  sourceName: string;
+  duty: string;
+  studentName: string;
+  isOwnStudent: boolean;
+  className?: string;
+  /** YYYY-MM-DD */
+  startDate: string;
+  /** YYYY-MM-DD */
+  endDate: string;
+  text?: string;
+}
+
+export interface WebUntisExemptionItem {
+  id: string;
+  sourceId: string;
+  sourceName: string;
+  /** YYYY-MM-DD */
+  startDate: string;
+  /** YYYY-MM-DD */
+  endDate: string;
+  startTime?: string;
+  endTime?: string;
+  subject?: string;
+  reason?: string;
+  text?: string;
+}
+
+export interface WebUntisNewsItem {
+  id: string;
+  subject: string;
+  text: string;
 }
 
 export interface WebUntisAbsenceItem {
@@ -344,11 +393,23 @@ export interface WebUntisSourceExtras {
   syncedAt: string;
   rangeStart: string;
   rangeEnd: string;
+  /** Student's class name (e.g. "9d") */
+  className?: string;
+  /** Full names of class teachers (Klassenlehrer) */
+  classTeachers?: string[];
+  /** ISO timestamp when school last updated/imported the timetable */
+  latestImportTime?: string;
   homeworks: WebUntisHomeworkItem[];
   exams: WebUntisExamItem[];
   messages: WebUntisMessageItem[];
+  sentMessages?: WebUntisMessageItem[];
   absences: WebUntisAbsenceItem[];
   classbookEntries: WebUntisClassbookEntry[];
+  holidays?: WebUntisHolidayItem[];
+  classServices?: WebUntisClassServiceItem[];
+  exemptions?: WebUntisExemptionItem[];
+  newsOfDay?: WebUntisNewsItem[];
+  systemMessage?: string;
   capabilities: {
     homeworks: WebUntisEndpointStatus;
     exams: WebUntisEndpointStatus;

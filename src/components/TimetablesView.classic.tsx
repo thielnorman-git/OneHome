@@ -19,8 +19,11 @@ import {
   Info,
   Mail,
   MapPin,
+  Megaphone,
+  Palmtree,
   Radio,
   RefreshCw,
+  Send,
   ShieldAlert,
   Sparkles,
   User,
@@ -49,6 +52,7 @@ import {
 } from './calendar/calendarUtils';
 import { EventDetailModal } from './calendar/EventDetailModal';
 import { SchoolRankingCardClassic as SchoolRankingCard } from './webuntis/SchoolRankingCard.classic';
+import { extractHolidayInfo, extractSchoolExtras, findHolidayForDay } from './webuntis/webUntisHelpers';
 import { useI18n } from '../i18n';
 
 interface TimetablesViewProps {
@@ -124,6 +128,7 @@ export function TimetablesViewClassic({
   const [copiedIcs, setCopiedIcs] = useState(false);
   const [scopeFilter, setScopeFilter] = useState<'week' | 'all'>('all');
   const [hwStatusFilter, setHwStatusFilter] = useState<'all' | 'open'>('all');
+  const [msgBox, setMsgBox] = useState<'incoming' | 'sent'>('incoming');
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   // Refresh live "currently running lesson" indicator once a minute
@@ -332,6 +337,51 @@ export function TimetablesViewClassic({
     };
   }, [schoolDays, untisEvents, weekExams.length]);
 
+  const { allHolidays, nextHoliday } = useMemo(
+    () => extractHolidayInfo(filteredExtras, todayKey),
+    [filteredExtras, todayKey]
+  );
+
+  const {
+    sentMessages: allSentMessages,
+    classServices: allClassServices,
+    exemptions: allExemptions,
+    newsOfDay,
+    systemMessage,
+    className: activeClassName,
+    classTeachers,
+    latestImportTime,
+  } = useMemo(() => extractSchoolExtras(filteredExtras), [filteredExtras]);
+
+  const weekSentMessages = useMemo(
+    () => allSentMessages.filter((m) => isInActiveWeek(m.date)),
+    [allSentMessages, weekStartKey, weekEndKey]
+  );
+
+  const weekOwnDuties = useMemo(
+    () =>
+      allClassServices.filter(
+        (s) => s.isOwnStudent && s.startDate <= weekEndKey && s.endDate >= weekStartKey
+      ),
+    [allClassServices, weekStartKey, weekEndKey]
+  );
+
+  const visibleClassServices = useMemo(
+    () =>
+      scopeFilter === 'week'
+        ? allClassServices.filter((s) => s.startDate <= weekEndKey && s.endDate >= weekStartKey)
+        : allClassServices,
+    [allClassServices, scopeFilter, weekStartKey, weekEndKey]
+  );
+
+  const visibleExemptions = useMemo(
+    () =>
+      scopeFilter === 'week'
+        ? allExemptions.filter((e) => e.startDate <= weekEndKey && e.endDate >= weekStartKey)
+        : allExemptions,
+    [allExemptions, scopeFilter, weekStartKey, weekEndKey]
+  );
+
   const hasBannerRow = useMemo(() => {
     for (const day of schoolDays) {
       const dk = toLocalDateKey(day);
@@ -339,9 +389,10 @@ export function TimetablesViewClassic({
       if (weekHomeworks.some((h) => h.dueDate === dk)) return true;
       if (weekAbsences.some((a) => a.startDate <= dk && a.endDate >= dk)) return true;
       if (weekClassbook.some((c) => c.date === dk)) return true;
+      if (weekOwnDuties.some((d) => d.startDate <= dk && d.endDate >= dk)) return true;
     }
     return false;
-  }, [schoolDays, allDayByDay, weekHomeworks, weekAbsences, weekClassbook]);
+  }, [schoolDays, allDayByDay, weekHomeworks, weekAbsences, weekClassbook, weekOwnDuties]);
 
   const capabilities = useMemo(() => {
     const check = (key: keyof WebUntisSourceExtras['capabilities']) => {
@@ -413,7 +464,14 @@ export function TimetablesViewClassic({
   const visibleHomeworks = (scopeFilter === 'week' ? weekHomeworks : allHomeworks).filter((h) =>
     hwStatusFilter === 'open' ? !h.completed : true
   );
-  const visibleMessages = scopeFilter === 'week' ? weekMessages : allMessages;
+  const visibleMessages =
+    msgBox === 'sent'
+      ? scopeFilter === 'week'
+        ? weekSentMessages
+        : allSentMessages
+      : scopeFilter === 'week'
+        ? weekMessages
+        : allMessages;
   const visibleAbsences = scopeFilter === 'week' ? weekAbsences : allAbsences;
   const visibleClassbook = scopeFilter === 'week' ? weekClassbook : allClassbook;
 
@@ -436,6 +494,19 @@ export function TimetablesViewClassic({
                 <span className="rounded-lg bg-amber-500/15 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-300">
                   KW {kwNumber}
                 </span>
+                {activeClassName && (
+                  <span className="rounded-lg bg-slate-800 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-200">
+                    {activeClassName}
+                  </span>
+                )}
+                {nextHoliday && (
+                  <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                    <Palmtree className="h-3 w-3" />
+                    {nextHoliday.isActiveNow
+                      ? nextHoliday.holiday.name
+                      : `${nextHoliday.holiday.name} in ${nextHoliday.daysUntil}T`}
+                  </span>
+                )}
                 {historyRangeLabel && (
                   <span
                     title={
@@ -450,9 +521,25 @@ export function TimetablesViewClassic({
                   </span>
                 )}
               </div>
-              <p className="text-xs text-slate-400">
-                {schoolDays[0].toLocaleDateString(locale, { day: '2-digit', month: 'long' })} –{' '}
-                {schoolDays[4].toLocaleDateString(locale, { day: '2-digit', month: 'long', year: 'numeric' })}
+              <p className="flex flex-wrap items-center gap-x-2 text-xs text-slate-400">
+                <span>
+                  {schoolDays[0].toLocaleDateString(locale, { day: '2-digit', month: 'long' })} –{' '}
+                  {schoolDays[4].toLocaleDateString(locale, { day: '2-digit', month: 'long', year: 'numeric' })}
+                </span>
+                {classTeachers.length > 0 && (
+                  <span className="text-[11px] text-slate-400">· KL: {classTeachers.join(', ')}</span>
+                )}
+                {latestImportTime && (
+                  <span className="font-mono text-[10px] text-slate-500">
+                    · Plan-Stand{' '}
+                    {new Date(latestImportTime).toLocaleString(locale, {
+                      day: '2-digit',
+                      month: '2-digit',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </span>
+                )}
               </p>
             </div>
           </div>
@@ -801,6 +888,21 @@ export function TimetablesViewClassic({
           {/* ═══════════════════════════════════════════════════════════════════ */}
           {subTab === 'timetable' && (
             <div className="space-y-4">
+              {(systemMessage || newsOfDay.length > 0) && (
+                <div className="np-card rounded-2xl border border-amber-500/35 bg-amber-500/10 p-3.5 text-xs">
+                  <div className="flex items-center gap-1.5 font-bold text-amber-300">
+                    <Megaphone className="h-3.5 w-3.5" />
+                    <span>{lang === 'de' ? 'Nachrichten zum Tag / Schwarzes Brett' : 'School Announcements'}</span>
+                  </div>
+                  {systemMessage && <p className="mt-1 text-slate-200">{systemMessage}</p>}
+                  {newsOfDay.map((n) => (
+                    <p key={n.id} className="mt-1 text-slate-200">
+                      <strong className="text-white">{n.subject}:</strong> {n.text}
+                    </p>
+                  ))}
+                </div>
+              )}
+
               <div className="np-card overflow-hidden rounded-3xl border border-slate-800/90">
                 <div className="overflow-x-auto p-3.5 sm:p-4">
                   <div className="min-w-[820px]">
@@ -822,6 +924,7 @@ export function TimetablesViewClassic({
                         const summary = daySummaryByKey.get(dk) ?? { cancelled: 0, subst: 0, exams: 0 };
                         const dayHwCount = weekHomeworks.filter((h) => h.dueDate === dk && !h.completed).length;
                         const dayCbCount = weekClassbook.filter((c) => c.date === dk).length;
+                        const dayHoliday = findHolidayForDay(allHolidays, dk);
 
                         return (
                           <div
@@ -829,9 +932,11 @@ export function TimetablesViewClassic({
                             className={`relative overflow-hidden rounded-2xl border px-3.5 py-2.5 transition ${
                               isToday
                                 ? 'border-amber-400/50 bg-gradient-to-br from-amber-500/20 via-amber-500/10 to-slate-900 shadow-md shadow-amber-950/30'
-                                : isPast
-                                  ? 'border-slate-800/60 bg-slate-900/45'
-                                  : 'border-slate-800/90 bg-slate-900/80'
+                                : dayHoliday
+                                  ? 'border-emerald-500/40 bg-emerald-500/10'
+                                  : isPast
+                                    ? 'border-slate-800/60 bg-slate-900/45'
+                                    : 'border-slate-800/90 bg-slate-900/80'
                             }`}
                           >
                             <div className="flex items-center justify-between gap-2">
@@ -860,6 +965,11 @@ export function TimetablesViewClassic({
                               {isToday && (
                                 <span className="rounded-full bg-amber-400/25 px-2 py-0.5 text-[10px] font-extrabold tracking-wide text-amber-200 uppercase ring-1 ring-amber-400/40">
                                   {lang === 'de' ? 'Heute' : 'Today'}
+                                </span>
+                              )}
+                              {!isToday && dayHoliday && (
+                                <span className="rounded-md bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-200">
+                                  {dayHoliday.name}
                                 </span>
                               )}
                             </div>
@@ -1711,25 +1821,42 @@ export function TimetablesViewClassic({
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
                   <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-sky-500/15 text-sky-300">
-                    <Mail className="h-4 w-4" />
+                    {msgBox === 'sent' ? <Send className="h-4 w-4 text-amber-300" /> : <Mail className="h-4 w-4" />}
                   </div>
                   <div>
                     <h3 className="text-sm font-bold text-white">
-                      {lang === 'de' ? 'Mitteilungen der Klassenlehrer & Schule' : 'Teacher & School Messages'}
+                      {msgBox === 'sent'
+                        ? lang === 'de'
+                          ? 'Gesendete Mitteilungen'
+                          : 'Sent Messages'
+                        : lang === 'de'
+                          ? 'Mitteilungen der Klassenlehrer & Schule'
+                          : 'Teacher & School Messages'}
                     </h3>
                     <p className="text-[11px] text-slate-400">
                       {visibleMessages.length} {lang === 'de' ? 'Nachrichten' : 'messages'}
-                      {scopeFilter === 'week' && (
-                        <span>
-                          {' '}
-                          ·{' '}
-                          {lang === 'de'
-                            ? 'inkl. Nachrichten mit Datumsbezug auf diese Woche'
-                            : 'incl. messages referencing this week'}
-                        </span>
-                      )}
                     </p>
                   </div>
+                </div>
+                <div className="inline-flex rounded-xl border border-slate-800 bg-slate-950 p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setMsgBox('incoming')}
+                    className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                      msgBox === 'incoming' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {lang === 'de' ? 'Posteingang' : 'Inbox'} ({scopeFilter === 'week' ? weekMessages.length : allMessages.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMsgBox('sent')}
+                    className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                      msgBox === 'sent' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {lang === 'de' ? 'Gesendet' : 'Sent'} ({scopeFilter === 'week' ? weekSentMessages.length : allSentMessages.length})
+                  </button>
                 </div>
               </div>
 
@@ -2048,6 +2175,82 @@ export function TimetablesViewClassic({
                   )}
                 </div>
               </div>
+
+              {(visibleClassServices.length > 0 || visibleExemptions.length > 0) && (
+                <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+                  {visibleClassServices.length > 0 && (
+                    <div className="np-card rounded-3xl p-5">
+                      <div className="mb-3 flex items-center gap-2.5">
+                        <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-500/15 text-amber-300">
+                          <ClipboardList className="h-4 w-4" />
+                        </div>
+                        <div>
+                          <h3 className="text-sm font-bold text-white">
+                            {lang === 'de' ? 'Klassendienste / Ordnungsdienst' : 'Class Duties'}
+                          </h3>
+                          <p className="text-[11px] text-slate-400">{visibleClassServices.length} Einträge</p>
+                        </div>
+                      </div>
+                      <div className="max-h-72 space-y-2 overflow-y-auto">
+                        {visibleClassServices.slice(0, 20).map((svc) => (
+                          <div
+                            key={svc.id}
+                            className={`flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 text-xs ${
+                              svc.isOwnStudent
+                                ? 'border-amber-500/45 bg-amber-500/10'
+                                : 'border-slate-800 bg-slate-950/50'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase ${
+                                  svc.isOwnStudent ? 'bg-amber-500/25 text-amber-200' : 'bg-slate-800 text-slate-300'
+                                }`}
+                              >
+                                {svc.duty}
+                              </span>
+                              <span className={svc.isOwnStudent ? 'font-bold text-amber-200' : 'text-slate-200'}>
+                                {svc.studentName}
+                              </span>
+                            </div>
+                            <span className="font-mono text-[11px] text-slate-400">
+                              {formatShortDeDate(svc.startDate, locale)} – {formatShortDeDate(svc.endDate, locale)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {visibleExemptions.length > 0 && (
+                    <div className="np-card rounded-3xl p-5">
+                      <div className="mb-3 flex items-center gap-2.5">
+                        <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-300">
+                          <ShieldAlert className="h-4 w-4" />
+                        </div>
+                        <h3 className="text-sm font-bold text-white">
+                          {lang === 'de' ? 'Befreiungen' : 'Exemptions'} ({visibleExemptions.length})
+                        </h3>
+                      </div>
+                      <div className="space-y-2">
+                        {visibleExemptions.map((exm) => (
+                          <div key={exm.id} className="rounded-2xl border border-emerald-500/35 bg-emerald-500/10 p-3 text-xs">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-emerald-200">
+                                {exm.subject || exm.reason || 'Befreiung'}
+                              </span>
+                              <span className="font-mono text-[11px] text-slate-300">
+                                {formatFullDeDate(exm.startDate, locale)}
+                              </span>
+                            </div>
+                            {exm.text && <p className="mt-1 text-slate-300">{exm.text}</p>}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </>

@@ -19,8 +19,11 @@ import {
   Info,
   Mail,
   MapPin,
+  Megaphone,
+  Palmtree,
   Radio,
   RefreshCw,
+  Send,
   ShieldAlert,
   User,
   UserCheck,
@@ -48,6 +51,7 @@ import {
 } from './calendar/calendarUtils';
 import { EventDetailModal } from './calendar/EventDetailModal';
 import { SchoolRankingCard } from './webuntis/SchoolRankingCard';
+import { extractHolidayInfo, extractSchoolExtras, findHolidayForDay } from './webuntis/webUntisHelpers';
 import { SwissBadge, SwissMetricCell, SwissSection } from './ui/SwissLayout';
 import { useI18n } from '../i18n';
 import { useUiStyle } from '../uiStyle';
@@ -111,6 +115,7 @@ function TimetablesViewSwiss({
   const [copiedIcs, setCopiedIcs] = useState(false);
   const [scopeFilter, setScopeFilter] = useState<'week' | 'all'>('all');
   const [hwStatusFilter, setHwStatusFilter] = useState<'all' | 'open'>('all');
+  const [msgBox, setMsgBox] = useState<'incoming' | 'sent'>('incoming');
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -313,6 +318,51 @@ function TimetablesViewSwiss({
     };
   }, [schoolDays, untisEvents, weekExams.length]);
 
+  const { allHolidays, nextHoliday } = useMemo(
+    () => extractHolidayInfo(filteredExtras, todayKey),
+    [filteredExtras, todayKey]
+  );
+
+  const {
+    sentMessages: allSentMessages,
+    classServices: allClassServices,
+    exemptions: allExemptions,
+    newsOfDay,
+    systemMessage,
+    className: activeClassName,
+    classTeachers,
+    latestImportTime,
+  } = useMemo(() => extractSchoolExtras(filteredExtras), [filteredExtras]);
+
+  const weekSentMessages = useMemo(
+    () => allSentMessages.filter((m) => isInActiveWeek(m.date)),
+    [allSentMessages, weekStartKey, weekEndKey]
+  );
+
+  const weekOwnDuties = useMemo(
+    () =>
+      allClassServices.filter(
+        (s) => s.isOwnStudent && s.startDate <= weekEndKey && s.endDate >= weekStartKey
+      ),
+    [allClassServices, weekStartKey, weekEndKey]
+  );
+
+  const visibleClassServices = useMemo(
+    () =>
+      scopeFilter === 'week'
+        ? allClassServices.filter((s) => s.startDate <= weekEndKey && s.endDate >= weekStartKey)
+        : allClassServices,
+    [allClassServices, scopeFilter, weekStartKey, weekEndKey]
+  );
+
+  const visibleExemptions = useMemo(
+    () =>
+      scopeFilter === 'week'
+        ? allExemptions.filter((e) => e.startDate <= weekEndKey && e.endDate >= weekStartKey)
+        : allExemptions,
+    [allExemptions, scopeFilter, weekStartKey, weekEndKey]
+  );
+
   const hasBannerRow = useMemo(() => {
     for (const day of schoolDays) {
       const dk = toLocalDateKey(day);
@@ -320,9 +370,10 @@ function TimetablesViewSwiss({
       if (weekHomeworks.some((h) => h.dueDate === dk)) return true;
       if (weekAbsences.some((a) => a.startDate <= dk && a.endDate >= dk)) return true;
       if (weekClassbook.some((c) => c.date === dk)) return true;
+      if (weekOwnDuties.some((d) => d.startDate <= dk && d.endDate >= dk)) return true;
     }
     return false;
-  }, [schoolDays, allDayByDay, weekHomeworks, weekAbsences, weekClassbook]);
+  }, [schoolDays, allDayByDay, weekHomeworks, weekAbsences, weekClassbook, weekOwnDuties]);
 
   const capabilities = useMemo(() => {
     const check = (key: keyof WebUntisSourceExtras['capabilities']) => {
@@ -394,7 +445,14 @@ function TimetablesViewSwiss({
   const visibleHomeworks = (scopeFilter === 'week' ? weekHomeworks : allHomeworks).filter((h) =>
     hwStatusFilter === 'open' ? !h.completed : true
   );
-  const visibleMessages = scopeFilter === 'week' ? weekMessages : allMessages;
+  const visibleMessages =
+    msgBox === 'sent'
+      ? scopeFilter === 'week'
+        ? weekSentMessages
+        : allSentMessages
+      : scopeFilter === 'week'
+        ? weekMessages
+        : allMessages;
   const visibleAbsences = scopeFilter === 'week' ? weekAbsences : allAbsences;
   const visibleClassbook = scopeFilter === 'week' ? weekClassbook : allClassbook;
 
@@ -415,6 +473,15 @@ function TimetablesViewSwiss({
                   {lang === 'de' ? 'WebUntis Schul-Hub' : 'WebUntis School Hub'}
                 </h1>
                 <SwissBadge tone="gold">KW {kwNumber}</SwissBadge>
+                {activeClassName && <SwissBadge tone="neutral">{activeClassName}</SwissBadge>}
+                {nextHoliday && (
+                  <SwissBadge tone={nextHoliday.isActiveNow ? 'emerald' : 'neon'}>
+                    <Palmtree className="h-3 w-3" />
+                    {nextHoliday.isActiveNow
+                      ? nextHoliday.holiday.name
+                      : `${nextHoliday.holiday.name} · ${nextHoliday.daysUntil}T`}
+                  </SwissBadge>
+                )}
                 {historyRangeLabel && (
                   <span
                     title={
@@ -429,10 +496,28 @@ function TimetablesViewSwiss({
                   </span>
                 )}
               </div>
-              <p className="mt-0.5 font-mono text-[11px] text-zinc-400 tabular-nums">
-                {schoolDays[0].toLocaleDateString(locale, { day: '2-digit', month: '2-digit', year: 'numeric' })}
-                {' — '}
-                {schoolDays[4].toLocaleDateString(locale, { day: '2-digit', month: '2-digit', year: 'numeric' })}
+              <p className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 font-mono text-[11px] text-zinc-400 tabular-nums">
+                <span>
+                  {schoolDays[0].toLocaleDateString(locale, { day: '2-digit', month: '2-digit', year: 'numeric' })}
+                  {' — '}
+                  {schoolDays[4].toLocaleDateString(locale, { day: '2-digit', month: '2-digit', year: 'numeric' })}
+                </span>
+                {classTeachers.length > 0 && (
+                  <span className="text-zinc-500">
+                    / KL: <span className="text-zinc-300">{classTeachers.join(', ')}</span>
+                  </span>
+                )}
+                {latestImportTime && (
+                  <span className="text-zinc-500">
+                    / PLAN{' '}
+                    {new Date(latestImportTime).toLocaleString(locale, {
+                      day: '2-digit',
+                      month: '2-digit',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </span>
+                )}
               </p>
             </div>
           </div>
@@ -762,6 +847,22 @@ function TimetablesViewSwiss({
           {/* ═══════════════════════════════════════════════════════════════════ */}
           {subTab === 'timetable' && (
             <div className="space-y-6">
+              {/* School News of Day / System Message (only rendered if non-empty) */}
+              {(systemMessage || newsOfDay.length > 0) && (
+                <div className="rounded-[2px] border border-zinc-800 border-l-2 border-l-amber-400 bg-zinc-900 px-4 py-3 text-xs">
+                  <div className="flex items-center gap-2 font-mono text-[10px] font-medium tracking-wider text-amber-400 uppercase">
+                    <Megaphone className="h-3.5 w-3.5" />
+                    <span>{lang === 'de' ? 'Nachrichten zum Tag / Schwarzes Brett' : 'School Announcements'}</span>
+                  </div>
+                  {systemMessage && <p className="mt-1.5 text-zinc-200">{systemMessage}</p>}
+                  {newsOfDay.map((n) => (
+                    <div key={n.id} className="mt-1.5 text-zinc-300">
+                      <strong className="text-zinc-100">{n.subject}:</strong> {n.text}
+                    </div>
+                  ))}
+                </div>
+              )}
+
               <div className="overflow-hidden rounded-[2px] border border-zinc-800 bg-zinc-900">
                 <div className="overflow-x-auto">
                   <div className="min-w-[840px]">
@@ -783,6 +884,7 @@ function TimetablesViewSwiss({
                         const summary = daySummaryByKey.get(dk) ?? { cancelled: 0, subst: 0, exams: 0 };
                         const dayHwCount = weekHomeworks.filter((h) => h.dueDate === dk && !h.completed).length;
                         const dayCbCount = weekClassbook.filter((c) => c.date === dk).length;
+                        const dayHoliday = findHolidayForDay(allHolidays, dk);
 
                         return (
                           <div
@@ -790,7 +892,9 @@ function TimetablesViewSwiss({
                             className={`px-3.5 py-3 ${
                               isToday
                                 ? 'border-t-2 border-t-amber-400 bg-zinc-950'
-                                : 'bg-zinc-900'
+                                : dayHoliday
+                                  ? 'border-t-2 border-t-emerald-400/70 bg-emerald-950/15'
+                                  : 'bg-zinc-900'
                             }`}
                           >
                             <div className="flex items-center justify-between gap-2">
@@ -814,6 +918,9 @@ function TimetablesViewSwiss({
                                 </span>
                               </div>
                               {isToday && <SwissBadge tone="gold">{lang === 'de' ? 'Heute' : 'Today'}</SwissBadge>}
+                              {!isToday && dayHoliday && (
+                                <SwissBadge tone="emerald">{dayHoliday.name}</SwissBadge>
+                              )}
                             </div>
 
                             {(summary.exams > 0 ||
@@ -866,8 +973,19 @@ function TimetablesViewSwiss({
                           const dayHw = weekHomeworks.filter((h) => h.dueDate === dk);
                           const dayAbs = weekAbsences.filter((a) => a.startDate <= dk && a.endDate >= dk);
                           const dayCb = weekClassbook.filter((c) => c.date === dk);
+                          const dayDuties = weekOwnDuties.filter((d) => d.startDate <= dk && d.endDate >= dk);
                           return (
                             <div key={`banner-${dk}`} className="space-y-1 bg-zinc-950/80 p-1.5">
+                              {dayDuties.map((d) => (
+                                <button
+                                  key={d.id}
+                                  type="button"
+                                  onClick={() => setSubTab('classbook')}
+                                  className="w-full rounded-[2px] border-l-2 border-l-amber-400 bg-zinc-900 px-2 py-1 text-left font-mono text-[10px] font-semibold text-amber-400 transition-colors hover:bg-zinc-800"
+                                >
+                                  DIENST: {d.duty}
+                                </button>
+                              ))}
                               {dayAllDay.map((ev) => {
                                 const isExam = ev.meta?.entryType === 'exam';
                                 const isCancelled = ev.meta?.code === 'cancelled';
@@ -1514,9 +1632,43 @@ function TimetablesViewSwiss({
           {/* ═══ TAB 3: MITTEILUNGEN ═══ */}
           {subTab === 'messages' && (
             <SwissSection
-              title={`${lang === 'de' ? 'Mitteilungen der Klassenlehrer & Schule' : 'Teacher & School Messages'} (${visibleMessages.length})`}
-              icon={<Mail className="h-4 w-4 text-cyan-400" />}
+              title={`${
+                msgBox === 'sent'
+                  ? lang === 'de'
+                    ? 'Gesendete Mitteilungen'
+                    : 'Sent Messages'
+                  : lang === 'de'
+                    ? 'Mitteilungen der Klassenlehrer & Schule'
+                    : 'Teacher & School Messages'
+              } (${visibleMessages.length})`}
+              icon={msgBox === 'sent' ? <Send className="h-4 w-4 text-amber-400" /> : <Mail className="h-4 w-4 text-cyan-400" />}
               noPadding
+              action={
+                <div className="inline-flex rounded-[2px] border border-zinc-800 bg-zinc-950 font-mono text-[10px]">
+                  <button
+                    type="button"
+                    onClick={() => setMsgBox('incoming')}
+                    className={`px-2.5 py-1 uppercase transition-colors ${
+                      msgBox === 'incoming'
+                        ? 'bg-amber-500 font-semibold text-zinc-950'
+                        : 'text-zinc-400 hover:text-zinc-100'
+                    }`}
+                  >
+                    {lang === 'de' ? 'Posteingang' : 'Inbox'} [{scopeFilter === 'week' ? weekMessages.length : allMessages.length}]
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMsgBox('sent')}
+                    className={`border-l border-zinc-800 px-2.5 py-1 uppercase transition-colors ${
+                      msgBox === 'sent'
+                        ? 'bg-amber-500 font-semibold text-zinc-950'
+                        : 'text-zinc-400 hover:text-zinc-100'
+                    }`}
+                  >
+                    {lang === 'de' ? 'Gesendet' : 'Sent'} [{scopeFilter === 'week' ? weekSentMessages.length : allSentMessages.length}]
+                  </button>
+                </div>
+              }
             >
               {visibleMessages.length === 0 ? (
                 <div className="p-8 text-center text-xs text-zinc-500">
@@ -1527,15 +1679,15 @@ function TimetablesViewSwiss({
                         : 'Keine Mitteilungen vorhanden.'
                       : 'No messages in this period.'}
                   </div>
-                  {scopeFilter === 'week' && allMessages.length > 0 && (
+                  {scopeFilter === 'week' && (msgBox === 'sent' ? allSentMessages.length : allMessages.length) > 0 && (
                     <button
                       type="button"
                       onClick={() => setScopeFilter('all')}
                       className="mt-3 rounded-[2px] border border-amber-500/50 bg-amber-500/10 px-3 py-1.5 font-mono text-[11px] font-medium text-amber-400 hover:bg-amber-500/20"
                     >
                       {lang === 'de'
-                        ? `Alle ${allMessages.length} im Schuljahr anzeigen`
-                        : `Show all ${allMessages.length}`}
+                        ? `Alle ${msgBox === 'sent' ? allSentMessages.length : allMessages.length} im Schuljahr anzeigen`
+                        : `Show all ${msgBox === 'sent' ? allSentMessages.length : allMessages.length}`}
                     </button>
                   )}
                 </div>
@@ -1544,11 +1696,19 @@ function TimetablesViewSwiss({
                   {visibleMessages.map((msg) => (
                     <div
                       key={msg.id}
-                      className={`p-5 ${msg.unread ? 'border-l-2 border-l-cyan-400 bg-zinc-950/60' : ''}`}
+                      className={`p-5 ${
+                        msg.isReadConfirmation
+                          ? 'border-l-2 border-l-amber-400 bg-zinc-950/60'
+                          : msg.unread
+                            ? 'border-l-2 border-l-cyan-400 bg-zinc-950/60'
+                            : ''
+                      }`}
                     >
                       <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {msg.isReadConfirmation && <SwissBadge tone="gold">LESEBESTÄTIGUNG</SwissBadge>}
                           {msg.unread && <SwissBadge tone="neon">NEU</SwissBadge>}
+                          {msg.direction === 'sent' && <SwissBadge tone="neutral">GESENDET</SwissBadge>}
                           <h4 className="text-sm font-semibold text-zinc-100">{msg.subject}</h4>
                         </div>
                         <span className="font-mono text-xs text-zinc-400 tabular-nums">
@@ -1556,7 +1716,10 @@ function TimetablesViewSwiss({
                         </span>
                       </div>
                       <div className="mt-1.5 flex flex-wrap items-center gap-2 font-mono text-[11px] text-zinc-400">
-                        {msg.sender && <span>VON: {msg.sender}</span>}
+                        {msg.sender && msg.direction !== 'sent' && <span>VON: {msg.sender}</span>}
+                        {msg.recipients && msg.recipients.length > 0 && (
+                          <span>AN: {msg.recipients.join(', ')}</span>
+                        )}
                         {msg.targetDates.map((td) => (
                           <SwissBadge key={td} tone="gold">
                             BEZUG {formatShortDeDate(td, locale)}
@@ -1729,6 +1892,68 @@ function TimetablesViewSwiss({
                   )}
                 </SwissSection>
               </div>
+
+              {/* Klassendienste (Ordnungsdienst) & Befreiungen */}
+              {(visibleClassServices.length > 0 || visibleExemptions.length > 0) && (
+                <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                  {visibleClassServices.length > 0 && (
+                    <SwissSection
+                      title={`${lang === 'de' ? 'Klassendienste / Ordnungsdienst' : 'Class Duties'} (${visibleClassServices.length})`}
+                      icon={<ClipboardList className="h-4 w-4 text-amber-400" />}
+                      noPadding
+                    >
+                      <div className="max-h-72 divide-y divide-zinc-800 overflow-y-auto">
+                        {visibleClassServices.slice(0, 20).map((svc) => (
+                          <div
+                            key={svc.id}
+                            className={`flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs ${
+                              svc.isOwnStudent ? 'border-l-2 border-l-amber-400 bg-zinc-950/70' : ''
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-center gap-2">
+                              <SwissBadge tone={svc.isOwnStudent ? 'gold' : 'neutral'}>{svc.duty}</SwissBadge>
+                              <span className={svc.isOwnStudent ? 'font-semibold text-amber-300' : 'text-zinc-200'}>
+                                {svc.studentName}
+                              </span>
+                              {svc.className && (
+                                <span className="font-mono text-[10px] text-zinc-500">{svc.className}</span>
+                              )}
+                            </div>
+                            <span className="font-mono text-[11px] text-zinc-400 tabular-nums">
+                              {formatShortDeDate(svc.startDate, locale)} – {formatShortDeDate(svc.endDate, locale)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </SwissSection>
+                  )}
+
+                  {visibleExemptions.length > 0 && (
+                    <SwissSection
+                      title={`${lang === 'de' ? 'Befreiungen' : 'Exemptions'} (${visibleExemptions.length})`}
+                      icon={<ShieldAlert className="h-4 w-4 text-emerald-400" />}
+                      noPadding
+                    >
+                      <div className="divide-y divide-zinc-800">
+                        {visibleExemptions.map((exm) => (
+                          <div key={exm.id} className="border-l-2 border-l-emerald-400 px-4 py-3 text-xs">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-zinc-100">
+                                {exm.subject || exm.reason || 'Befreiung'}
+                              </span>
+                              <span className="font-mono text-[11px] text-zinc-400 tabular-nums">
+                                {formatFullDeDate(exm.startDate, locale)}
+                                {exm.endDate !== exm.startDate ? ` – ${formatShortDeDate(exm.endDate, locale)}` : ''}
+                              </span>
+                            </div>
+                            {exm.text && <p className="mt-1 text-zinc-400">{exm.text}</p>}
+                          </div>
+                        ))}
+                      </div>
+                    </SwissSection>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </>
