@@ -10,6 +10,7 @@ import {
   ChevronRight,
   ClipboardList,
   Clock,
+  Coffee,
   Copy,
   Download,
   Globe,
@@ -17,9 +18,12 @@ import {
   History,
   Info,
   Mail,
+  MapPin,
+  Radio,
   RefreshCw,
   ShieldAlert,
   Sparkles,
+  User,
   UserCheck,
   XCircle,
 } from 'lucide-react';
@@ -44,6 +48,7 @@ import {
   toLocalDateKey,
 } from './calendar/calendarUtils';
 import { EventDetailModal } from './calendar/EventDetailModal';
+import { SchoolRankingCard } from './webuntis/SchoolRankingCard';
 import { useI18n } from '../i18n';
 
 interface TimetablesViewProps {
@@ -57,6 +62,36 @@ interface TimetablesViewProps {
 type SchoolSubTab = 'timetable' | 'exams_hw' | 'messages' | 'classbook';
 
 const DEFAULT_UNTIS_WEB_URL = 'http://192.168.1.145/untis';
+
+/** Consistent, subtle subject accent colors for regular lessons */
+function getSubjectAccent(subject?: string): { bar: string; bg: string; border: string } {
+  const s = (subject ?? '').toLowerCase();
+  if (/^ma|mathe/.test(s)) return { bar: '#38bdf8', bg: 'bg-sky-500/8', border: 'border-sky-500/25' };
+  if (/^de|deutsch/.test(s)) return { bar: '#818cf8', bg: 'bg-indigo-500/8', border: 'border-indigo-500/25' };
+  if (/^en|engl/.test(s)) return { bar: '#60a5fa', bg: 'bg-blue-500/8', border: 'border-blue-500/25' };
+  if (/^bio|^ch|^ph|^nawi|^natur|chemie|physik/.test(s))
+    return { bar: '#34d399', bg: 'bg-emerald-500/8', border: 'border-emerald-500/25' };
+  if (/^sp|sport|schwimm/.test(s)) return { bar: '#a3e635', bg: 'bg-lime-500/8', border: 'border-lime-500/25' };
+  if (/^ku|^mu|kunst|musik|darst/.test(s))
+    return { bar: '#f472b6', bg: 'bg-pink-500/8', border: 'border-pink-500/25' };
+  if (/^ge|^ek|^geo|^pw|^pol|^eth|^rel|gesch|erdk|ethik/.test(s))
+    return { bar: '#2dd4bf', bg: 'bg-teal-500/8', border: 'border-teal-500/25' };
+  if (/^inf|^it|^wat|technik|werk/.test(s))
+    return { bar: '#a78bfa', bg: 'bg-violet-500/8', border: 'border-violet-500/25' };
+  if (/^fr|^es|^la|franz|span|latein/.test(s))
+    return { bar: '#fb923c', bg: 'bg-orange-500/8', border: 'border-orange-500/25' };
+
+  // Deterministic fallback palette
+  const palette = [
+    { bar: '#22d3ee', bg: 'bg-cyan-500/8', border: 'border-cyan-500/25' },
+    { bar: '#38bdf8', bg: 'bg-sky-500/8', border: 'border-sky-500/25' },
+    { bar: '#34d399', bg: 'bg-emerald-500/8', border: 'border-emerald-500/25' },
+    { bar: '#818cf8', bg: 'bg-indigo-500/8', border: 'border-indigo-500/25' },
+  ];
+  let hash = 0;
+  for (let i = 0; i < s.length; i += 1) hash = (hash * 31 + s.charCodeAt(i)) | 0;
+  return palette[Math.abs(hash) % palette.length];
+}
 
 function formatShortDeDate(dateStr: string, locale: string): string {
   const parts = dateStr.split('-').map(Number);
@@ -89,6 +124,13 @@ export function TimetablesView({
   const [copiedIcs, setCopiedIcs] = useState(false);
   const [scopeFilter, setScopeFilter] = useState<'week' | 'all'>('week');
   const [hwStatusFilter, setHwStatusFilter] = useState<'all' | 'open'>('all');
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // Refresh live "currently running lesson" indicator once a minute
+  useEffect(() => {
+    const t = setInterval(() => setNowMs(Date.now()), 60000);
+    return () => clearInterval(t);
+  }, []);
 
   const untisSources = useMemo(() => sources.filter((s) => s.type === 'webuntis'), [sources]);
   const assignedIds = useMemo(
@@ -102,6 +144,9 @@ export function TimetablesView({
     } else if (assignedIds.length > 1) {
       setSelectedSourceId('PROFILE');
     } else if (untisSources.length === 1) {
+      setSelectedSourceId(untisSources[0].id);
+    } else if (untisSources.length > 1 && selectedSourceId === 'ALL') {
+      // Default to first child so the weekly timetable grid isn't doubled-up by default
       setSelectedSourceId(untisSources[0].id);
     } else {
       setSelectedSourceId('ALL');
@@ -188,13 +233,14 @@ export function TimetablesView({
     [allClassbook, weekStartKey, weekEndKey]
   );
 
-  // Build dynamic period time rows + all-day row from events in the current week
-  const { timeSlots, eventsByDaySlot, allDayByDay, weekStats } = useMemo(() => {
+  // Build dynamic period time rows + automatic break detection + per-day badge counts
+  const { timeSlots, eventsByDaySlot, allDayByDay, daySummaryByKey, weekStats } = useMemo(() => {
     const dayKeys = new Set(schoolDays.map((d) => toLocalDateKey(d)));
     const weekEvs = untisEvents.filter((ev) => dayKeys.has(toLocalDateKey(new Date(ev.start))));
 
     const timedEvs: CalendarEvent[] = [];
     const allDayMap = new Map<string, CalendarEvent[]>();
+    const daySummary = new Map<string, { cancelled: number; subst: number; exams: number }>();
 
     let regularCount = 0;
     let cancelledCount = 0;
@@ -202,13 +248,24 @@ export function TimetablesView({
     let examEventsCount = 0;
 
     for (const ev of weekEvs) {
-      if (ev.meta?.code === 'cancelled') cancelledCount += 1;
-      else if (ev.meta?.entryType === 'exam') examEventsCount += 1;
-      else if (ev.meta?.code === 'irregular') substCount += 1;
-      else regularCount += 1;
+      const dk = toLocalDateKey(new Date(ev.start));
+      const ds = daySummary.get(dk) ?? { cancelled: 0, subst: 0, exams: 0 };
+
+      if (ev.meta?.code === 'cancelled') {
+        cancelledCount += 1;
+        ds.cancelled += 1;
+      } else if (ev.meta?.entryType === 'exam') {
+        examEventsCount += 1;
+        ds.exams += 1;
+      } else if (ev.meta?.code === 'irregular') {
+        substCount += 1;
+        ds.subst += 1;
+      } else {
+        regularCount += 1;
+      }
+      daySummary.set(dk, ds);
 
       if (ev.allDay) {
-        const dk = toLocalDateKey(new Date(ev.start));
         const arr = allDayMap.get(dk) ?? [];
         arr.push(ev);
         allDayMap.set(dk, arr);
@@ -217,7 +274,10 @@ export function TimetablesView({
       }
     }
 
-    const slotSet = new Map<string, { key: string; startLabel: string; endLabel: string; sortMin: number }>();
+    const slotSet = new Map<
+      string,
+      { key: string; startLabel: string; endLabel: string; startMin: number; endMin: number }
+    >();
     for (const ev of timedEvs) {
       const s = new Date(ev.start);
       const e = new Date(ev.end);
@@ -229,21 +289,22 @@ export function TimetablesView({
           key,
           startLabel,
           endLabel,
-          sortMin: s.getHours() * 60 + s.getMinutes(),
+          startMin: s.getHours() * 60 + s.getMinutes(),
+          endMin: e.getHours() * 60 + e.getMinutes(),
         });
       }
     }
 
     const slots =
       slotSet.size > 0
-        ? Array.from(slotSet.values()).sort((a, b) => a.sortMin - b.sortMin)
+        ? Array.from(slotSet.values()).sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin)
         : [
-            { key: '08:00-08:45', startLabel: '08:00', endLabel: '08:45', sortMin: 480 },
-            { key: '08:50-09:35', startLabel: '08:50', endLabel: '09:35', sortMin: 530 },
-            { key: '09:55-10:40', startLabel: '09:55', endLabel: '10:40', sortMin: 595 },
-            { key: '10:45-11:30', startLabel: '10:45', endLabel: '11:30', sortMin: 645 },
-            { key: '11:50-12:35', startLabel: '11:50', endLabel: '12:35', sortMin: 710 },
-            { key: '12:40-13:25', startLabel: '12:40', endLabel: '13:25', sortMin: 760 },
+            { key: '08:00-08:45', startLabel: '08:00', endLabel: '08:45', startMin: 480, endMin: 525 },
+            { key: '08:50-09:35', startLabel: '08:50', endLabel: '09:35', startMin: 530, endMin: 575 },
+            { key: '09:55-10:40', startLabel: '09:55', endLabel: '10:40', startMin: 595, endMin: 640 },
+            { key: '10:45-11:30', startLabel: '10:45', endLabel: '11:30', startMin: 645, endMin: 690 },
+            { key: '11:50-12:35', startLabel: '11:50', endLabel: '12:35', startMin: 710, endMin: 755 },
+            { key: '12:40-13:25', startLabel: '12:40', endLabel: '13:25', startMin: 760, endMin: 805 },
           ];
 
     const grid = new Map<string, CalendarEvent[]>();
@@ -260,6 +321,7 @@ export function TimetablesView({
       timeSlots: slots,
       eventsByDaySlot: grid,
       allDayByDay: allDayMap,
+      daySummaryByKey: daySummary,
       weekStats: {
         total: weekEvs.length,
         regular: regularCount,
@@ -281,7 +343,6 @@ export function TimetablesView({
     return false;
   }, [schoolDays, allDayByDay, weekHomeworks, weekAbsences, weekClassbook]);
 
-  // Capability summaries for transparent notices
   const capabilities = useMemo(() => {
     const check = (key: keyof WebUntisSourceExtras['capabilities']) => {
       if (filteredExtras.length === 0) return 'unknown' as const;
@@ -313,7 +374,9 @@ export function TimetablesView({
   const liveFrameUrl = useMemo(() => {
     const single = untisSources.find((s) => s.id === selectedSourceId) ?? untisSources[0];
     if (single?.url) {
-      const base = /^https?:\/\//i.test(single.url) ? single.url.replace(/\/+$/, '') : `https://${single.url.replace(/\/+$/, '')}`;
+      const base = /^https?:\/\//i.test(single.url)
+        ? single.url.replace(/\/+$/, '')
+        : `https://${single.url.replace(/\/+$/, '')}`;
       return single.school ? `${base}/WebUntis/?school=${encodeURIComponent(single.school)}` : base;
     }
     return DEFAULT_UNTIS_WEB_URL;
@@ -335,7 +398,6 @@ export function TimetablesView({
       setCopiedIcs(true);
       setTimeout(() => setCopiedIcs(false), 2200);
     } catch {
-      // Fallback: open link
       window.open(fullUrl, '_blank');
     }
   };
@@ -343,7 +405,9 @@ export function TimetablesView({
   const unreadMessagesCount = allMessages.filter((m) => m.unread).length;
   const openWeekHwCount = weekHomeworks.filter((h) => !h.completed).length;
   const lateCount = (scopeFilter === 'week' ? weekAbsences : allAbsences).filter((a) => a.isLate).length;
-  const unexcusedCount = (scopeFilter === 'week' ? weekAbsences : allAbsences).filter((a) => a.isExcused === false).length;
+  const unexcusedCount = (scopeFilter === 'week' ? weekAbsences : allAbsences).filter(
+    (a) => a.isExcused === false
+  ).length;
 
   const visibleExams = scopeFilter === 'week' ? weekExams : allExams;
   const visibleHomeworks = (scopeFilter === 'week' ? weekHomeworks : allHomeworks).filter((h) =>
@@ -357,167 +421,246 @@ export function TimetablesView({
 
   return (
     <div className="space-y-4">
-      {/* Top School-Hub Header Bar */}
-      <div className="np-card flex flex-wrap items-center justify-between gap-3 rounded-3xl p-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-amber-500/15 text-amber-400">
-            <GraduationCap className="h-5 w-5" />
-          </div>
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-base font-bold text-white">
-                {lang === 'de' ? 'WebUntis Schul-Hub' : 'WebUntis School Hub'}
-              </h2>
-              <span className="rounded-lg bg-amber-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-amber-300">
-                KW {kwNumber}
-              </span>
-              {historyRangeLabel && (
-                <span
-                  title={lang === 'de' ? 'Vergangene Tage werden lokal gespeichert und nicht gelöscht' : 'Past days are persisted locally'}
-                  className="hidden items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300 sm:inline-flex"
-                >
-                  <History className="h-3 w-3" />
-                  {lang === 'de' ? 'Verlauf aktiv' : 'History active'} ({historyRangeLabel})
-                </span>
-              )}
+      {/* ═══ TOP COMMAND BAR ═══ */}
+      <div className="np-card rounded-3xl p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-500/25 to-cyan-500/20 text-amber-300 shadow-inner">
+              <GraduationCap className="h-5 w-5" />
             </div>
-            <p className="text-xs text-slate-400">
-              {schoolDays[0].toLocaleDateString(locale, { day: '2-digit', month: '2-digit' })} –{' '}
-              {schoolDays[4].toLocaleDateString(locale, { day: '2-digit', month: '2-digit', year: 'numeric' })}
-            </p>
-          </div>
-        </div>
-
-        {/* Week Navigation, ICS Export & Actions */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center rounded-xl border border-slate-800 bg-slate-950 p-0.5">
-            <button
-              type="button"
-              onClick={() => setAnchorDate((d) => addDays(d, -7))}
-              className="rounded-lg p-1.5 text-slate-300 hover:bg-slate-800"
-              title={lang === 'de' ? 'Vorherige Woche' : 'Previous week'}
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setAnchorDate(atLocalNoon(new Date()))}
-              className="rounded-lg px-3 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-800"
-            >
-              {lang === 'de' ? 'Heute' : 'Today'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setAnchorDate((d) => addDays(d, 7))}
-              className="rounded-lg p-1.5 text-slate-300 hover:bg-slate-800"
-              title={lang === 'de' ? 'Nächste Woche' : 'Next week'}
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-bold tracking-tight text-white">
+                  {lang === 'de' ? 'WebUntis Schul-Hub' : 'WebUntis School Hub'}
+                </h2>
+                <span className="rounded-lg bg-amber-500/15 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-300">
+                  KW {kwNumber}
+                </span>
+                {historyRangeLabel && (
+                  <span
+                    title={
+                      lang === 'de'
+                        ? 'Vergangene Tage werden lokal im Verlauf gespeichert und nicht gelöscht'
+                        : 'Past days are persisted locally'
+                    }
+                    className="hidden items-center gap-1 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300 xl:inline-flex"
+                  >
+                    <History className="h-3 w-3" />
+                    {historyRangeLabel}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-slate-400">
+                {schoolDays[0].toLocaleDateString(locale, { day: '2-digit', month: 'long' })} –{' '}
+                {schoolDays[4].toLocaleDateString(locale, { day: '2-digit', month: 'long', year: 'numeric' })}
+              </p>
+            </div>
           </div>
 
-          {untisSources.length > 0 && (
+          {/* Navigation + Export + Sync */}
+          <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center rounded-xl border border-slate-800 bg-slate-950 p-0.5">
-              <a
-                href={icsRelativeUrl}
-                download
-                className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white"
-                title={lang === 'de' ? 'Stundenplan, Prüfungen, HA & Mitteilungen als .ics herunterladen' : 'Download combined .ics calendar'}
-              >
-                <Download className="h-3.5 w-3.5 text-cyan-400" />
-                <span>.ics</span>
-              </a>
               <button
                 type="button"
-                onClick={() => void handleCopyIcsUrl()}
-                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-slate-400 hover:bg-slate-800 hover:text-white"
-                title={lang === 'de' ? 'Kalender-Abo-URL kopieren (z. B. für Apple/Google Kalender)' : 'Copy .ics subscription URL'}
+                onClick={() => setAnchorDate((d) => addDays(d, -7))}
+                className="rounded-lg p-1.5 text-slate-300 transition hover:bg-slate-800 hover:text-white"
+                title={lang === 'de' ? 'Vorherige Woche' : 'Previous week'}
               >
-                {copiedIcs ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-                {copiedIcs && <span className="text-[11px] text-emerald-300">{lang === 'de' ? 'Kopiert' : 'Copied'}</span>}
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setAnchorDate(atLocalNoon(new Date()))}
+                className="rounded-lg px-3 py-1 text-xs font-semibold text-slate-200 transition hover:bg-slate-800 hover:text-white"
+              >
+                {lang === 'de' ? 'Heute' : 'Today'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setAnchorDate((d) => addDays(d, 7))}
+                className="rounded-lg p-1.5 text-slate-300 transition hover:bg-slate-800 hover:text-white"
+                title={lang === 'de' ? 'Nächste Woche' : 'Next week'}
+              >
+                <ChevronRight className="h-4 w-4" />
               </button>
             </div>
-          )}
 
-          <button
-            type="button"
-            onClick={() => setShowLiveFrame((v) => !v)}
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
-              showLiveFrame
-                ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
-                : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
-            }`}
-          >
-            <Globe className="h-3.5 w-3.5" />
-            <span>{showLiveFrame ? (lang === 'de' ? 'Hub-Ansicht' : 'Hub View') : 'Untis Live'}</span>
-          </button>
+            {untisSources.length > 0 && (
+              <div className="flex items-center rounded-xl border border-slate-800 bg-slate-950 p-0.5">
+                <a
+                  href={icsRelativeUrl}
+                  download
+                  className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white"
+                  title={
+                    lang === 'de'
+                      ? 'Stundenplan, Prüfungen, HA & Mitteilungen als .ics herunterladen'
+                      : 'Download combined .ics calendar'
+                  }
+                >
+                  <Download className="h-3.5 w-3.5 text-cyan-400" />
+                  <span>.ics</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyIcsUrl()}
+                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-slate-400 hover:bg-slate-800 hover:text-white"
+                  title={
+                    lang === 'de'
+                      ? 'Kalender-Abo-URL kopieren (z. B. für Apple/Google Kalender)'
+                      : 'Copy .ics subscription URL'
+                  }
+                >
+                  {copiedIcs ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  {copiedIcs && (
+                    <span className="text-[11px] text-emerald-300">
+                      {lang === 'de' ? 'Kopiert' : 'Copied'}
+                    </span>
+                  )}
+                </button>
+              </div>
+            )}
 
-          <button
-            type="button"
-            onClick={() => void handleSync()}
-            disabled={syncing}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
-            <span>Sync</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Multi-Student / Class Filter Pills */}
-      {untisSources.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2">
-          {activeProfile && assignedIds.length > 1 && (
             <button
               type="button"
-              onClick={() => setSelectedSourceId('PROFILE')}
+              onClick={() => setShowLiveFrame((v) => !v)}
               className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
-                selectedSourceId === 'PROFILE'
+                showLiveFrame
                   ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
-                  : 'border-slate-800 bg-slate-950 text-slate-300 hover:text-white'
+                  : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
               }`}
             >
-              <span>{activeProfile.avatar || activeProfile.initials || (activeProfile.displayName || activeProfile.name).slice(0, 2).toUpperCase()}</span>
-              <span>{activeProfile.displayName || activeProfile.name}</span>
+              <Globe className="h-3.5 w-3.5" />
+              <span>{showLiveFrame ? (lang === 'de' ? 'Hub-Ansicht' : 'Hub View') : 'Untis Live'}</span>
             </button>
-          )}
-          {untisSources.length > 1 && (
+
             <button
               type="button"
-              onClick={() => setSelectedSourceId('ALL')}
-              className={`rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
-                selectedSourceId === 'ALL'
-                  ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
-                  : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
-              }`}
+              onClick={() => void handleSync()}
+              disabled={syncing}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800 disabled:opacity-50"
             >
-              {lang === 'de' ? 'Alle Kinder / Klassen' : 'All Timetables'}
+              <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
+              <span>Sync</span>
             </button>
-          )}
-          {untisSources.map((src) => (
-            <button
-              key={src.id}
-              type="button"
-              onClick={() => setSelectedSourceId(src.id)}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
-                selectedSourceId === src.id
-                  ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
-                  : 'border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-700'
-              }`}
-            >
-              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: src.color }} />
-              <span>{src.name}</span>
-              {src.error && (
-                <span className="ml-1 rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] text-rose-300" title={src.error}>
-                  !
+          </div>
+        </div>
+
+        {/* Integrated Child Selector + Quick Week Pulse Strip */}
+        {untisSources.length > 0 && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/70 pt-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {activeProfile && assignedIds.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedSourceId('PROFILE')}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                    selectedSourceId === 'PROFILE'
+                      ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                      : 'border-slate-800 bg-slate-950 text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <span>
+                    {activeProfile.avatar ||
+                      activeProfile.initials ||
+                      (activeProfile.displayName || activeProfile.name).slice(0, 2).toUpperCase()}
+                  </span>
+                  <span>{activeProfile.displayName || activeProfile.name}</span>
+                </button>
+              )}
+              {untisSources.map((src) => {
+                const label = src.name.replace(/^webuntis\s+/i, '').trim() || src.name;
+                return (
+                  <button
+                    key={src.id}
+                    type="button"
+                    onClick={() => setSelectedSourceId(src.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                      selectedSourceId === src.id
+                        ? 'border-amber-400/55 bg-amber-500/15 text-amber-100 shadow-sm'
+                        : 'border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-700 hover:text-white'
+                    }`}
+                  >
+                    <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: src.color }} />
+                    <span>{label}</span>
+                    {src.error && (
+                      <span
+                        className="ml-0.5 rounded bg-rose-500/25 px-1 text-[10px] text-rose-300"
+                        title={src.error}
+                      >
+                        !
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+              {untisSources.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedSourceId('ALL')}
+                  className={`rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                    selectedSourceId === 'ALL'
+                      ? 'border-amber-400/55 bg-amber-500/15 text-amber-100'
+                      : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {lang === 'de' ? 'Alle zusammen' : 'All combined'}
+                </button>
+              )}
+            </div>
+
+            {/* Compact Week KPI Pills */}
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="inline-flex items-center gap-1 rounded-lg bg-slate-950/80 px-2 py-1 text-slate-300">
+                <BookOpen className="h-3 w-3 text-cyan-400" />
+                <strong className="text-white tabular-nums">{weekStats.total}</strong> Std
+              </span>
+              {weekStats.cancelled > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-lg bg-rose-500/15 px-2 py-1 font-semibold text-rose-300">
+                  <XCircle className="h-3 w-3" /> {weekStats.cancelled} Entfall
                 </span>
               )}
-            </button>
-          ))}
-        </div>
-      )}
+              {weekStats.subst > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 px-2 py-1 font-semibold text-amber-200">
+                  <AlertTriangle className="h-3 w-3" /> {weekStats.subst} Vertr.
+                </span>
+              )}
+              {weekStats.exams > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSubTab('exams_hw')}
+                  className="inline-flex items-center gap-1 rounded-lg bg-fuchsia-500/20 px-2 py-1 font-semibold text-fuchsia-200 hover:brightness-110"
+                >
+                  <Award className="h-3 w-3" /> {weekStats.exams} Prüf.
+                </button>
+              )}
+              {openWeekHwCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSubTab('exams_hw')}
+                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 px-2 py-1 font-semibold text-emerald-300 hover:brightness-110"
+                >
+                  <ClipboardList className="h-3 w-3" /> {openWeekHwCount} HA
+                </button>
+              )}
+              {unreadMessagesCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSubTab('messages')}
+                  className="inline-flex items-center gap-1 rounded-lg bg-sky-500/20 px-2 py-1 font-semibold text-sky-200 hover:brightness-110"
+                >
+                  <Mail className="h-3 w-3" /> {unreadMessagesCount} neu
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
 
-      {/* Embedded Live Untis Frame OR Full School-Hub */}
+      {/* Embedded Live Untis Frame OR Redesigned School-Hub */}
       {showLiveFrame ? (
         <div className="np-card overflow-hidden rounded-3xl">
           <iframe
@@ -528,136 +671,52 @@ export function TimetablesView({
         </div>
       ) : (
         <>
-          {/* Weekly KPI Summary Strip */}
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-7">
-            <button
-              type="button"
-              onClick={() => setSubTab('timetable')}
-              className="np-card flex items-center justify-between rounded-2xl px-3.5 py-2.5 text-left transition hover:border-cyan-500/40"
-            >
-              <div>
-                <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-                  {lang === 'de' ? 'Stunden' : 'Lessons'}
-                </div>
-                <div className="mt-0.5 text-lg font-bold text-white tabular-nums">{weekStats.total}</div>
-              </div>
-              <BookOpen className="h-4 w-4 text-cyan-400" />
-            </button>
+          {/* ═══ SMILEY PUNCTUALITY & CLASSBOOK RANKING ═══ */}
+          <SchoolRankingCard
+            sources={sources}
+            webUntisData={webUntisData}
+            weekStartKey={weekStartKey}
+            weekEndKey={weekEndKey}
+            kwNumber={kwNumber}
+            todayKey={todayKey}
+            selectedSourceId={selectedSourceId}
+            onSelectSource={(id) => setSelectedSourceId(id)}
+            onOpenClassbook={(id) => {
+              setSelectedSourceId(id);
+              setScopeFilter('all');
+              setSubTab('classbook');
+            }}
+          />
 
-            <button
-              type="button"
-              onClick={() => setSubTab('timetable')}
-              className="np-card flex items-center justify-between rounded-2xl px-3.5 py-2.5 text-left transition hover:border-rose-500/40"
-            >
-              <div>
-                <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-                  {lang === 'de' ? 'Entfall' : 'Cancelled'}
-                </div>
-                <div className={`mt-0.5 text-lg font-bold tabular-nums ${weekStats.cancelled > 0 ? 'text-rose-400' : 'text-slate-300'}`}>
-                  {weekStats.cancelled}
-                </div>
-              </div>
-              <XCircle className="h-4 w-4 text-rose-400" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSubTab('timetable')}
-              className="np-card flex items-center justify-between rounded-2xl px-3.5 py-2.5 text-left transition hover:border-amber-500/40"
-            >
-              <div>
-                <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-                  {lang === 'de' ? 'Vertretung' : 'Subst.'}
-                </div>
-                <div className={`mt-0.5 text-lg font-bold tabular-nums ${weekStats.subst > 0 ? 'text-amber-300' : 'text-slate-300'}`}>
-                  {weekStats.subst}
-                </div>
-              </div>
-              <AlertTriangle className="h-4 w-4 text-amber-400" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSubTab('exams_hw')}
-              className="np-card flex items-center justify-between rounded-2xl px-3.5 py-2.5 text-left transition hover:border-fuchsia-500/40"
-            >
-              <div>
-                <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-                  {lang === 'de' ? 'Prüfungen' : 'Exams'}
-                </div>
-                <div className={`mt-0.5 text-lg font-bold tabular-nums ${weekStats.exams > 0 ? 'text-fuchsia-300' : 'text-slate-300'}`}>
-                  {weekStats.exams}
-                </div>
-              </div>
-              <Award className="h-4 w-4 text-fuchsia-400" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSubTab('exams_hw')}
-              className="np-card flex items-center justify-between rounded-2xl px-3.5 py-2.5 text-left transition hover:border-emerald-500/40"
-            >
-              <div>
-                <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-                  {lang === 'de' ? 'Hausaufgaben' : 'Homework'}
-                </div>
-                <div className="mt-0.5 flex items-baseline gap-1">
-                  <span className={`text-lg font-bold tabular-nums ${openWeekHwCount > 0 ? 'text-emerald-300' : 'text-slate-300'}`}>
-                    {openWeekHwCount}
-                  </span>
-                  <span className="text-[10px] text-slate-500">/ {weekHomeworks.length}</span>
-                </div>
-              </div>
-              <ClipboardList className="h-4 w-4 text-emerald-400" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSubTab('messages')}
-              className="np-card flex items-center justify-between rounded-2xl px-3.5 py-2.5 text-left transition hover:border-sky-500/40"
-            >
-              <div>
-                <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-                  {lang === 'de' ? 'Mitteilungen' : 'Messages'}
-                </div>
-                <div className="mt-0.5 flex items-center gap-1.5">
-                  <span className="text-lg font-bold text-white tabular-nums">{weekMessages.length}</span>
-                  {unreadMessagesCount > 0 && (
-                    <span className="rounded-full bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-bold text-sky-300">
-                      {unreadMessagesCount} {lang === 'de' ? 'neu' : 'new'}
-                    </span>
-                  )}
-                </div>
-              </div>
-              <Mail className="h-4 w-4 text-sky-400" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSubTab('classbook')}
-              className="np-card flex items-center justify-between rounded-2xl px-3.5 py-2.5 text-left transition hover:border-orange-500/40"
-            >
-              <div>
-                <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-                  {lang === 'de' ? 'Klassenbuch' : 'Classbook'}
-                </div>
-                <div className="mt-0.5 text-lg font-bold text-slate-200 tabular-nums">
-                  {weekAbsences.length + weekClassbook.length}
-                </div>
-              </div>
-              <UserCheck className="h-4 w-4 text-orange-400" />
-            </button>
-          </div>
-
-          {/* Sub-Navigation Bar */}
+          {/* ═══ SUB-NAVIGATION BAR ═══ */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="inline-flex flex-wrap items-center gap-1 rounded-2xl border border-slate-800 bg-slate-950/90 p-1">
               {(
                 [
-                  { id: 'timetable', label: lang === 'de' ? 'Wochenplan' : 'Timetable', icon: CalendarIcon, badge: weekStats.total },
-                  { id: 'exams_hw', label: lang === 'de' ? 'Prüfungen & HA' : 'Exams & HW', icon: Award, badge: allExams.length + allHomeworks.length },
-                  { id: 'messages', label: lang === 'de' ? 'Mitteilungen' : 'Messages', icon: Mail, badge: allMessages.length },
-                  { id: 'classbook', label: lang === 'de' ? 'Klassenbuch & Fehlzeiten' : 'Classbook & Absences', icon: UserCheck, badge: allAbsences.length + allClassbook.length },
+                  {
+                    id: 'timetable',
+                    label: lang === 'de' ? 'Wochenplan' : 'Timetable',
+                    icon: CalendarIcon,
+                    badge: weekStats.total,
+                  },
+                  {
+                    id: 'exams_hw',
+                    label: lang === 'de' ? 'Prüfungen & HA' : 'Exams & HW',
+                    icon: Award,
+                    badge: allExams.length + allHomeworks.length,
+                  },
+                  {
+                    id: 'messages',
+                    label: lang === 'de' ? 'Mitteilungen' : 'Messages',
+                    icon: Mail,
+                    badge: allMessages.length,
+                  },
+                  {
+                    id: 'classbook',
+                    label: lang === 'de' ? 'Klassenbuch & Fehlzeiten' : 'Classbook & Absences',
+                    icon: UserCheck,
+                    badge: allAbsences.length + allClassbook.length,
+                  },
                 ] as const
               ).map((item) => {
                 const Icon = item.icon;
@@ -667,9 +726,9 @@ export function TimetablesView({
                     key={item.id}
                     type="button"
                     onClick={() => setSubTab(item.id)}
-                    className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
                       active
-                        ? 'bg-amber-500/20 text-amber-200 shadow-sm'
+                        ? 'bg-gradient-to-r from-amber-500/25 to-amber-500/10 text-amber-100 ring-1 ring-amber-500/35'
                         : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
                     }`}
                   >
@@ -707,67 +766,128 @@ export function TimetablesView({
                     scopeFilter === 'all' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
-                  {lang === 'de' ? 'Alle gespeicherten' : 'All saved'}
+                  {lang === 'de' ? 'Gesamtes Schuljahr' : 'Full school year'}
                 </button>
               </div>
             )}
           </div>
 
-          {/* ═══ TAB 1: WOCHENPLAN ═══ */}
+          {/* ═══════════════════════════════════════════════════════════════════ */}
+          {/* TAB 1: REDESIGNED MODERN WOCHENPLAN                                */}
+          {/* ═══════════════════════════════════════════════════════════════════ */}
           {subTab === 'timetable' && (
             <div className="space-y-4">
-              <div className="np-card overflow-x-auto rounded-3xl p-4">
-                <table className="w-full min-w-[780px] border-separate border-spacing-1.5">
-                  <thead>
-                    <tr>
-                      <th className="w-24 rounded-xl bg-slate-900/90 px-2 py-2.5 text-left text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-                        {lang === 'de' ? 'Zeit' : 'Time'}
-                      </th>
+              <div className="np-card overflow-hidden rounded-3xl border border-slate-800/90">
+                <div className="overflow-x-auto p-3.5 sm:p-4">
+                  <div className="min-w-[820px]">
+                    {/* Day Column Header Row */}
+                    <div className="grid grid-cols-[74px_repeat(5,minmax(0,1fr))] gap-2 pb-2.5">
+                      <div className="flex flex-col items-center justify-center rounded-2xl border border-slate-800/80 bg-slate-950/70 px-2 py-2 text-center">
+                        <span className="font-mono text-[10px] font-bold tracking-wider text-slate-500 uppercase">
+                          KW {kwNumber}
+                        </span>
+                        <span className="text-[10px] text-slate-500">
+                          {lang === 'de' ? 'Stunde' : 'Period'}
+                        </span>
+                      </div>
+
                       {schoolDays.map((day) => {
-                        const key = toLocalDateKey(day);
-                        const isToday = key === todayKey;
-                        const isPast = key < todayKey;
+                        const dk = toLocalDateKey(day);
+                        const isToday = dk === todayKey;
+                        const isPast = dk < todayKey;
+                        const summary = daySummaryByKey.get(dk) ?? { cancelled: 0, subst: 0, exams: 0 };
+                        const dayHwCount = weekHomeworks.filter((h) => h.dueDate === dk && !h.completed).length;
+                        const dayCbCount = weekClassbook.filter((c) => c.date === dk).length;
+
                         return (
-                          <th
-                            key={key}
-                            className={`rounded-xl px-3 py-2.5 text-left ${
+                          <div
+                            key={dk}
+                            className={`relative overflow-hidden rounded-2xl border px-3.5 py-2.5 transition ${
                               isToday
-                                ? 'border border-amber-500/40 bg-amber-500/15 text-amber-200'
+                                ? 'border-amber-400/50 bg-gradient-to-br from-amber-500/20 via-amber-500/10 to-slate-900 shadow-md shadow-amber-950/30'
                                 : isPast
-                                  ? 'bg-slate-900/60 text-slate-300'
-                                  : 'bg-slate-900/90 text-slate-200'
+                                  ? 'border-slate-800/60 bg-slate-900/45'
+                                  : 'border-slate-800/90 bg-slate-900/80'
                             }`}
                           >
-                            <div className="flex items-center justify-between gap-1">
-                              <span className="text-xs font-bold uppercase">
-                                {day.toLocaleDateString(locale, { weekday: 'long' })}
-                              </span>
+                            <div className="flex items-center justify-between gap-2">
+                              <div>
+                                <div
+                                  className={`text-[11px] font-bold tracking-wide uppercase ${
+                                    isToday ? 'text-amber-300' : isPast ? 'text-slate-400' : 'text-slate-300'
+                                  }`}
+                                >
+                                  {day.toLocaleDateString(locale, { weekday: 'long' })}
+                                </div>
+                                <div className="mt-0.5 flex items-baseline gap-1.5">
+                                  <span
+                                    className={`font-mono text-lg font-black leading-none ${
+                                      isToday ? 'text-white' : isPast ? 'text-slate-400' : 'text-slate-100'
+                                    }`}
+                                  >
+                                    {String(day.getDate()).padStart(2, '0')}
+                                  </span>
+                                  <span className="text-[11px] text-slate-500">
+                                    {day.toLocaleDateString(locale, { month: 'short' })}
+                                  </span>
+                                </div>
+                              </div>
+
                               {isToday && (
-                                <span className="rounded bg-amber-500/25 px-1.5 py-0.5 text-[9px] font-bold text-amber-200 uppercase">
+                                <span className="rounded-full bg-amber-400/25 px-2 py-0.5 text-[10px] font-extrabold tracking-wide text-amber-200 uppercase ring-1 ring-amber-400/40">
                                   {lang === 'de' ? 'Heute' : 'Today'}
                                 </span>
                               )}
                             </div>
-                            <div className="font-mono text-[11px] font-normal text-slate-400">
-                              {day.toLocaleDateString(locale, { day: '2-digit', month: '2-digit' })}
-                            </div>
-                          </th>
+
+                            {/* Day Micro-Indicators */}
+                            {(summary.exams > 0 ||
+                              summary.cancelled > 0 ||
+                              summary.subst > 0 ||
+                              dayHwCount > 0 ||
+                              dayCbCount > 0) && (
+                              <div className="mt-2 flex flex-wrap items-center gap-1">
+                                {summary.exams > 0 && (
+                                  <span className="rounded-md bg-fuchsia-500/25 px-1.5 py-0.5 text-[9px] font-bold text-fuchsia-200">
+                                    {summary.exams} Prüf.
+                                  </span>
+                                )}
+                                {summary.cancelled > 0 && (
+                                  <span className="rounded-md bg-rose-500/20 px-1.5 py-0.5 text-[9px] font-bold text-rose-300">
+                                    {summary.cancelled} Entf.
+                                  </span>
+                                )}
+                                {summary.subst > 0 && (
+                                  <span className="rounded-md bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-200">
+                                    {summary.subst} Vertr.
+                                  </span>
+                                )}
+                                {dayHwCount > 0 && (
+                                  <span className="rounded-md bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-bold text-emerald-300">
+                                    {dayHwCount} HA
+                                  </span>
+                                )}
+                                {dayCbCount > 0 && (
+                                  <span className="rounded-md bg-indigo-500/25 px-1.5 py-0.5 text-[9px] font-bold text-indigo-200">
+                                    {dayCbCount} KB
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
                         );
                       })}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {/* Optional All-Day / Due Homework / Absence Banner Row */}
+                    </div>
+
+                    {/* All-Day / Due Homework / Absence / Classbook Banner Strip */}
                     {hasBannerRow && (
-                      <tr>
-                        <td className="rounded-xl border border-slate-800/80 bg-slate-950/70 px-2.5 py-2 align-top">
-                          <div className="text-[10px] font-bold text-fuchsia-300 uppercase">
-                            {lang === 'de' ? 'Tagesinfos' : 'All-Day'}
-                          </div>
-                          <div className="text-[10px] text-slate-500">
-                            {lang === 'de' ? 'Prüf. / HA' : 'Exams / HW'}
-                          </div>
-                        </td>
+                      <div className="mb-2 grid grid-cols-[74px_repeat(5,minmax(0,1fr))] gap-2">
+                        <div className="flex flex-col items-center justify-center rounded-xl border border-fuchsia-500/25 bg-fuchsia-500/8 px-1.5 py-2 text-center">
+                          <Sparkles className="h-3.5 w-3.5 text-fuchsia-300" />
+                          <span className="mt-0.5 text-[9px] font-bold tracking-wide text-fuchsia-200 uppercase">
+                            {lang === 'de' ? 'Tagesinfo' : 'All-Day'}
+                          </span>
+                        </div>
                         {schoolDays.map((day) => {
                           const dk = toLocalDateKey(day);
                           const dayAllDay = allDayByDay.get(dk) ?? [];
@@ -775,235 +895,343 @@ export function TimetablesView({
                           const dayAbs = weekAbsences.filter((a) => a.startDate <= dk && a.endDate >= dk);
                           const dayCb = weekClassbook.filter((c) => c.date === dk);
                           return (
-                            <td
-                              key={`allday-${dk}`}
-                              className="rounded-xl border border-slate-800/60 bg-slate-950/50 p-1.5 align-top"
+                            <div
+                              key={`banner-${dk}`}
+                              className="space-y-1 rounded-xl border border-slate-800/60 bg-slate-950/50 p-1.5"
                             >
-                              <div className="space-y-1">
-                                {dayAllDay.map((ev) => {
-                                  const isExam = ev.meta?.entryType === 'exam';
-                                  const isCancelled = ev.meta?.code === 'cancelled';
-                                  return (
-                                    <button
-                                      key={ev.id}
-                                      type="button"
-                                      onClick={() => setInspectedEvent(ev)}
-                                      className={`w-full rounded-lg border px-2 py-1 text-left text-[11px] font-semibold transition hover:brightness-110 ${
-                                        isCancelled
-                                          ? 'border-rose-500/45 bg-rose-500/15 text-rose-300 line-through'
-                                          : isExam
-                                            ? 'border-fuchsia-500/55 bg-fuchsia-500/20 text-fuchsia-200'
-                                            : 'border-indigo-500/40 bg-indigo-500/15 text-indigo-200'
-                                      }`}
-                                    >
-                                      <div className="truncate">{ev.title}</div>
-                                    </button>
-                                  );
-                                })}
-                                {dayHw.map((hw) => (
+                              {dayAllDay.map((ev) => {
+                                const isExam = ev.meta?.entryType === 'exam';
+                                const isCancelled = ev.meta?.code === 'cancelled';
+                                return (
                                   <button
-                                    key={hw.id}
+                                    key={ev.id}
                                     type="button"
-                                    onClick={() => setSubTab('exams_hw')}
-                                    className={`w-full rounded-lg border px-2 py-1 text-left text-[10px] transition hover:brightness-110 ${
-                                      hw.completed
-                                        ? 'border-slate-700 bg-slate-900/60 text-slate-400 line-through'
-                                        : 'border-emerald-500/40 bg-emerald-500/12 text-emerald-200'
+                                    onClick={() => setInspectedEvent(ev)}
+                                    className={`w-full rounded-lg border px-2 py-1 text-left text-[11px] font-semibold transition hover:brightness-110 ${
+                                      isCancelled
+                                        ? 'border-rose-500/45 bg-rose-500/15 text-rose-300 line-through'
+                                        : isExam
+                                          ? 'border-fuchsia-500/55 bg-fuchsia-500/20 text-fuchsia-200'
+                                          : 'border-indigo-500/40 bg-indigo-500/15 text-indigo-200'
                                     }`}
                                   >
-                                    <span className="font-bold">HA {hw.subject}:</span>{' '}
-                                    <span className="line-clamp-1">{hw.text}</span>
+                                    <div className="truncate">{ev.title}</div>
                                   </button>
-                                ))}
-                                {dayAbs.map((ab) => (
-                                  <button
-                                    key={ab.id}
-                                    type="button"
-                                    onClick={() => setSubTab('classbook')}
-                                    className={`w-full rounded-lg border px-2 py-1 text-left text-[10px] font-semibold transition hover:brightness-110 ${
-                                      ab.isLate
-                                        ? 'border-orange-500/45 bg-orange-500/15 text-orange-200'
-                                        : 'border-rose-500/45 bg-rose-500/15 text-rose-200'
-                                    }`}
-                                  >
-                                    {ab.isLate ? 'Verspätung' : 'Fehlzeit'}
-                                    {ab.startTime ? ` (${ab.startTime})` : ''}
-                                  </button>
-                                ))}
-                                {dayCb.map((cb) => (
-                                  <button
-                                    key={cb.id}
-                                    type="button"
-                                    onClick={() => setSubTab('classbook')}
-                                    className="w-full rounded-lg border border-indigo-500/45 bg-indigo-500/15 px-2 py-1 text-left text-[10px] text-indigo-200 transition hover:brightness-110"
-                                    title={cb.text}
-                                  >
-                                    <span className="font-bold">
-                                      KB{cb.subject ? ` ${cb.subject}` : ''}:
-                                    </span>{' '}
-                                    <span className="line-clamp-1">{cb.text}</span>
-                                  </button>
-                                ))}
-                              </div>
-                            </td>
+                                );
+                              })}
+                              {dayHw.map((hw) => (
+                                <button
+                                  key={hw.id}
+                                  type="button"
+                                  onClick={() => setSubTab('exams_hw')}
+                                  className={`w-full rounded-lg border px-2 py-1 text-left text-[10px] transition hover:brightness-110 ${
+                                    hw.completed
+                                      ? 'border-slate-800 bg-slate-900/60 text-slate-400 line-through'
+                                      : 'border-emerald-500/35 bg-emerald-500/12 text-emerald-200'
+                                  }`}
+                                >
+                                  <span className="font-bold">HA {hw.subject}:</span>{' '}
+                                  <span className="line-clamp-1">{hw.text}</span>
+                                </button>
+                              ))}
+                              {dayAbs.map((ab) => (
+                                <button
+                                  key={ab.id}
+                                  type="button"
+                                  onClick={() => setSubTab('classbook')}
+                                  className={`w-full rounded-lg border px-2 py-1 text-left text-[10px] font-semibold transition hover:brightness-110 ${
+                                    ab.isLate
+                                      ? 'border-orange-500/45 bg-orange-500/15 text-orange-200'
+                                      : 'border-rose-500/45 bg-rose-500/15 text-rose-200'
+                                  }`}
+                                >
+                                  {ab.isLate ? '⏰ Verspätung' : 'Fehlzeit'}
+                                  {ab.startTime ? ` (${ab.startTime})` : ''}
+                                </button>
+                              ))}
+                              {dayCb.map((cb) => (
+                                <button
+                                  key={cb.id}
+                                  type="button"
+                                  onClick={() => setSubTab('classbook')}
+                                  className="w-full rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-2 py-1 text-left text-[10px] text-indigo-200 transition hover:brightness-110"
+                                  title={cb.text}
+                                >
+                                  <span className="font-bold">
+                                    KB{cb.subject ? ` ${cb.subject}` : ''}:
+                                  </span>{' '}
+                                  <span className="line-clamp-1">{cb.text}</span>
+                                </button>
+                              ))}
+                            </div>
                           );
                         })}
-                      </tr>
+                      </div>
                     )}
 
-                    {/* Timed Period Slots */}
-                    {timeSlots.map((slot, rowIdx) => (
-                      <tr key={slot.key}>
-                        <td className="rounded-xl border border-slate-800/80 bg-slate-950/70 px-2.5 py-2 align-top">
-                          <div className="text-[10px] font-bold text-slate-500">{rowIdx + 1}. Std</div>
-                          <div className="font-mono text-xs font-semibold text-slate-200">{slot.startLabel}</div>
-                          <div className="font-mono text-[10px] text-slate-500">{slot.endLabel}</div>
-                        </td>
-                        {schoolDays.map((day) => {
-                          const cellKey = `${toLocalDateKey(day)}__${slot.key}`;
-                          const cellEvents = eventsByDaySlot.get(cellKey) ?? [];
-                          return (
-                            <td
-                              key={cellKey}
-                              className="rounded-xl border border-slate-800/60 bg-slate-950/40 p-1.5 align-top"
-                            >
-                              <div className="space-y-1.5">
-                                {cellEvents.map((ev) => {
-                                  const isCancelled = ev.meta?.code === 'cancelled';
-                                  const isExam = !isCancelled && ev.meta?.entryType === 'exam';
-                                  const isIrregular = !isCancelled && !isExam && ev.meta?.code === 'irregular';
-                                  return (
-                                    <button
-                                      key={ev.id}
-                                      type="button"
-                                      onClick={() => setInspectedEvent(ev)}
-                                      className={`w-full rounded-xl border p-2 text-left transition hover:brightness-110 ${
-                                        isCancelled
-                                          ? 'border-rose-500/55 bg-rose-500/12'
-                                          : isExam
-                                            ? 'border-fuchsia-500/60 bg-fuchsia-500/18 shadow-sm shadow-fuchsia-950/30'
-                                            : isIrregular
-                                              ? 'border-amber-500/55 bg-amber-500/15'
-                                              : 'border-cyan-500/30 bg-cyan-500/10'
-                                      }`}
-                                    >
-                                      {/* Subject + Room row */}
-                                      <div className="flex items-start justify-between gap-1">
-                                        <span
-                                          className={`truncate text-xs font-bold ${
-                                            isCancelled
-                                              ? 'text-rose-300 line-through'
-                                              : isExam
-                                                ? 'text-fuchsia-100'
-                                                : 'text-white'
-                                          }`}
-                                        >
-                                          {ev.meta?.subject || ev.title}
-                                        </span>
-                                        {ev.meta?.room && (
-                                          <span
-                                            className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] ${
-                                              ev.meta.originalRoom
-                                                ? 'bg-amber-500/25 font-bold text-amber-200'
-                                                : isExam
-                                                  ? 'bg-fuchsia-950/80 text-fuchsia-200'
-                                                  : 'bg-slate-900/80 text-cyan-300'
-                                            }`}
-                                          >
-                                            {ev.meta.room}
-                                          </span>
-                                        )}
-                                      </div>
+                    {/* Timed Period Rows with Automatic Break Dividers */}
+                    <div className="space-y-2">
+                      {timeSlots.map((slot, rowIdx) => {
+                        const prevSlot = rowIdx > 0 ? timeSlots[rowIdx - 1] : null;
+                        const gapMinutes = prevSlot ? slot.startMin - prevSlot.endMin : 0;
+                        const showBreak = gapMinutes >= 15;
 
-                                      {/* Teacher + Status badge row */}
-                                      <div className="mt-1 flex items-center justify-between gap-1 text-[10px]">
-                                        <span className={`truncate ${isCancelled ? 'text-rose-200/70 line-through' : 'text-slate-300'}`}>
-                                          {ev.meta?.teacher || ev.meta?.className || ev.sourceName}
-                                          {ev.meta?.originalTeacher && (
-                                            <span className="ml-1 text-amber-300/80 line-through">
-                                              {ev.meta.originalTeacher}
-                                            </span>
-                                          )}
-                                        </span>
-
-                                        {isCancelled && (
-                                          <span className="shrink-0 rounded bg-rose-500/25 px-1 py-0.5 text-[9px] font-bold text-rose-300 uppercase">
-                                            {lang === 'de' ? 'Entfall' : 'Cancelled'}
-                                          </span>
-                                        )}
-                                        {isExam && (
-                                          <span className="shrink-0 rounded bg-fuchsia-500/30 px-1.5 py-0.5 text-[9px] font-bold text-fuchsia-200 uppercase">
-                                            {ev.meta?.examType || (lang === 'de' ? 'Prüfung' : 'Exam')}
-                                            {ev.meta?.grade ? ` · ${ev.meta.grade}` : ''}
-                                          </span>
-                                        )}
-                                        {isIrregular && (
-                                          <span className="shrink-0 rounded bg-amber-500/25 px-1 py-0.5 text-[9px] font-bold text-amber-200 uppercase">
-                                            {lang === 'de' ? 'Vertretung' : 'Sub'}
-                                          </span>
-                                        )}
-                                      </div>
-
-                                      {/* Inline Substitution / Exam Topic / Info note */}
-                                      {(ev.meta?.substText || ev.meta?.info) && (
-                                        <div
-                                          className={`mt-1 line-clamp-2 text-[10px] leading-tight ${
-                                            isExam
-                                              ? 'text-fuchsia-200/90'
-                                              : isCancelled
-                                                ? 'text-rose-200/80'
-                                                : 'text-amber-200/90'
-                                          }`}
-                                        >
-                                          {ev.meta.substText || ev.meta.info}
-                                        </div>
-                                      )}
-
-                                      {/* Multi-child badge when viewing ALL */}
-                                      {showSourceBadgeOnCell && (
-                                        <div className="mt-1 flex items-center gap-1 text-[9px] text-slate-400">
-                                          <span
-                                            className="h-1.5 w-1.5 rounded-full"
-                                            style={{ backgroundColor: ev.color }}
-                                          />
-                                          <span className="truncate">{ev.sourceName}</span>
-                                        </div>
-                                      )}
-                                    </button>
-                                  );
-                                })}
+                        return (
+                          <div key={slot.key} className="space-y-2">
+                            {showBreak && (
+                              <div className="flex items-center gap-2 px-1 py-0.5">
+                                <div className="h-px flex-1 bg-gradient-to-r from-transparent via-slate-800 to-slate-800" />
+                                <span className="inline-flex items-center gap-1 rounded-full border border-slate-800 bg-slate-950/90 px-2.5 py-0.5 font-mono text-[10px] text-slate-400">
+                                  <Coffee className="h-2.5 w-2.5 text-amber-400/80" />
+                                  {gapMinutes >= 35
+                                    ? lang === 'de'
+                                      ? `Mittagspause · ${gapMinutes} Min`
+                                      : `Lunch break · ${gapMinutes}m`
+                                    : lang === 'de'
+                                      ? `Pause · ${gapMinutes} Min`
+                                      : `Break · ${gapMinutes}m`}
+                                </span>
+                                <div className="h-px flex-1 bg-gradient-to-l from-transparent via-slate-800 to-slate-800" />
                               </div>
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                            )}
 
-                {/* Color Legend */}
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-3 text-[11px] text-slate-400">
-                  <div className="flex flex-wrap items-center gap-3">
+                            <div className="grid grid-cols-[74px_repeat(5,minmax(0,1fr))] gap-2">
+                              {/* Period Time Gutter */}
+                              <div className="flex flex-col items-center justify-center rounded-2xl border border-slate-800/70 bg-slate-950/75 px-1.5 py-2 text-center">
+                                <span className="rounded-md bg-slate-800/80 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-300">
+                                  {rowIdx + 1}.
+                                </span>
+                                <span className="mt-1 font-mono text-xs font-bold text-slate-100 tabular-nums">
+                                  {slot.startLabel}
+                                </span>
+                                <span className="font-mono text-[10px] text-slate-500 tabular-nums">
+                                  {slot.endLabel}
+                                </span>
+                              </div>
+
+                              {/* 5 Day Cells */}
+                              {schoolDays.map((day) => {
+                                const dk = toLocalDateKey(day);
+                                const isToday = dk === todayKey;
+                                const cellKey = `${dk}__${slot.key}`;
+                                const cellEvents = eventsByDaySlot.get(cellKey) ?? [];
+
+                                return (
+                                  <div
+                                    key={cellKey}
+                                    className={`min-h-[76px] rounded-2xl border p-1.5 transition ${
+                                      isToday
+                                        ? 'border-amber-500/25 bg-amber-500/[0.03]'
+                                        : 'border-slate-800/50 bg-slate-950/35'
+                                    }`}
+                                  >
+                                    {cellEvents.length === 0 ? (
+                                      <div className="flex h-full min-h-[62px] items-center justify-center text-[10px] text-slate-800">
+                                        —
+                                      </div>
+                                    ) : (
+                                      <div className="space-y-1.5">
+                                        {cellEvents.map((ev) => {
+                                          const isCancelled = ev.meta?.code === 'cancelled';
+                                          const isExam = !isCancelled && ev.meta?.entryType === 'exam';
+                                          const isIrregular =
+                                            !isCancelled && !isExam && ev.meta?.code === 'irregular';
+                                          const startTs = new Date(ev.start).getTime();
+                                          const endTs = new Date(ev.end).getTime();
+                                          const isLive =
+                                            !isCancelled && nowMs >= startTs && nowMs <= endTs;
+                                          const progressPct = isLive
+                                            ? Math.min(
+                                                100,
+                                                Math.max(
+                                                  4,
+                                                  Math.round(((nowMs - startTs) / Math.max(1, endTs - startTs)) * 100)
+                                                )
+                                              )
+                                            : 0;
+
+                                          const subjectAccent = getSubjectAccent(ev.meta?.subject || ev.title);
+                                          const leftBarColor = isCancelled
+                                            ? '#f43f5e'
+                                            : isExam
+                                              ? '#d946ef'
+                                              : isIrregular
+                                                ? '#f59e0b'
+                                                : subjectAccent.bar;
+
+                                          const cardClass = isCancelled
+                                            ? 'border-rose-500/45 bg-rose-950/30 opacity-85'
+                                            : isExam
+                                              ? 'border-fuchsia-500/65 bg-gradient-to-br from-fuchsia-500/20 to-purple-950/35 shadow-sm shadow-fuchsia-950/40'
+                                              : isIrregular
+                                                ? 'border-amber-500/55 bg-gradient-to-br from-amber-500/16 to-amber-950/25'
+                                                : `${subjectAccent.border} ${subjectAccent.bg}`;
+
+                                          return (
+                                            <button
+                                              key={ev.id}
+                                              type="button"
+                                              onClick={() => setInspectedEvent(ev)}
+                                              style={{ borderLeftColor: leftBarColor }}
+                                              className={`group relative w-full overflow-hidden rounded-xl border border-l-[3px] px-2.5 py-2 text-left transition duration-150 hover:-translate-y-0.5 hover:shadow-md hover:brightness-110 ${cardClass} ${
+                                                isLive ? 'ring-2 ring-emerald-400/70' : ''
+                                              }`}
+                                            >
+                                              {/* Row 1: Subject + Room */}
+                                              <div className="flex items-start justify-between gap-1.5">
+                                                <span
+                                                  className={`truncate text-xs font-bold leading-snug ${
+                                                    isCancelled
+                                                      ? 'text-rose-300 line-through'
+                                                      : isExam
+                                                        ? 'text-fuchsia-100'
+                                                        : 'text-white'
+                                                  }`}
+                                                >
+                                                  {ev.meta?.subject || ev.title}
+                                                </span>
+                                                {ev.meta?.room && (
+                                                  <span
+                                                    className={`inline-flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                                                      ev.meta.originalRoom
+                                                        ? 'bg-amber-500/30 text-amber-100 ring-1 ring-amber-400/40'
+                                                        : isExam
+                                                          ? 'bg-fuchsia-950/90 text-fuchsia-200'
+                                                          : isCancelled
+                                                            ? 'bg-rose-950/80 text-rose-300 line-through'
+                                                            : 'bg-slate-950/80 text-slate-200'
+                                                    }`}
+                                                  >
+                                                    <MapPin className="h-2.5 w-2.5 opacity-60" />
+                                                    {ev.meta.room}
+                                                  </span>
+                                                )}
+                                              </div>
+
+                                              {/* Row 2: Teacher + Status Pill */}
+                                              <div className="mt-1 flex items-center justify-between gap-1 text-[10px]">
+                                                <span
+                                                  className={`inline-flex min-w-0 items-center gap-1 truncate ${
+                                                    isCancelled
+                                                      ? 'text-rose-200/70 line-through'
+                                                      : 'text-slate-300'
+                                                  }`}
+                                                >
+                                                  <User className="h-2.5 w-2.5 shrink-0 opacity-60" />
+                                                  <span className="truncate">
+                                                    {ev.meta?.teacher || ev.meta?.className || ev.sourceName}
+                                                  </span>
+                                                  {ev.meta?.originalTeacher && (
+                                                    <span className="text-amber-300/80 line-through">
+                                                      {ev.meta.originalTeacher}
+                                                    </span>
+                                                  )}
+                                                </span>
+
+                                                {isLive && (
+                                                  <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-emerald-500/25 px-1.5 py-0.5 text-[9px] font-extrabold text-emerald-300 uppercase">
+                                                    <Radio className="h-2.5 w-2.5 animate-pulse" />
+                                                    {lang === 'de' ? 'Läuft' : 'Live'}
+                                                  </span>
+                                                )}
+                                                {!isLive && isCancelled && (
+                                                  <span className="shrink-0 rounded-md bg-rose-500/25 px-1.5 py-0.5 text-[9px] font-extrabold text-rose-200 uppercase">
+                                                    {lang === 'de' ? 'Entfall' : 'Cancelled'}
+                                                  </span>
+                                                )}
+                                                {!isLive && isExam && (
+                                                  <span className="shrink-0 rounded-md bg-fuchsia-500/35 px-1.5 py-0.5 text-[9px] font-extrabold text-fuchsia-100 uppercase">
+                                                    {ev.meta?.examType || (lang === 'de' ? 'Prüfung' : 'Exam')}
+                                                    {ev.meta?.grade ? ` · ${ev.meta.grade}` : ''}
+                                                  </span>
+                                                )}
+                                                {!isLive && isIrregular && (
+                                                  <span className="shrink-0 rounded-md bg-amber-500/30 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-100 uppercase">
+                                                    {lang === 'de' ? 'Vertr.' : 'Sub'}
+                                                  </span>
+                                                )}
+                                              </div>
+
+                                              {/* Row 3: Substitution / Info note pill */}
+                                              {(ev.meta?.substText || ev.meta?.info) && (
+                                                <div
+                                                  className={`mt-1.5 line-clamp-2 rounded-md px-1.5 py-0.5 text-[10px] leading-snug ${
+                                                    isExam
+                                                      ? 'bg-fuchsia-950/60 text-fuchsia-200'
+                                                      : isCancelled
+                                                        ? 'bg-rose-950/60 text-rose-200/85'
+                                                        : 'bg-amber-950/50 text-amber-200'
+                                                  }`}
+                                                >
+                                                  {ev.meta.substText || ev.meta.info}
+                                                </div>
+                                              )}
+
+                                              {/* Multi-child badge when viewing ALL */}
+                                              {showSourceBadgeOnCell && (
+                                                <div className="mt-1 flex items-center gap-1 text-[9px] text-slate-400">
+                                                  <span
+                                                    className="h-1.5 w-1.5 rounded-full"
+                                                    style={{ backgroundColor: ev.color }}
+                                                  />
+                                                  <span className="truncate">
+                                                    {ev.sourceName.replace(/^webuntis\s+/i, '')}
+                                                  </span>
+                                                </div>
+                                              )}
+
+                                              {/* Live lesson progress bar */}
+                                              {isLive && (
+                                                <div className="absolute right-0 bottom-0 left-0 h-0.5 bg-slate-900">
+                                                  <div
+                                                    className="h-full bg-emerald-400 transition-all"
+                                                    style={{ width: `${progressPct}%` }}
+                                                  />
+                                                </div>
+                                              )}
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Sleek Legend Footer */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 bg-slate-950/50 px-4 py-2.5 text-[11px] text-slate-400">
+                  <div className="flex flex-wrap items-center gap-3.5">
                     <span className="inline-flex items-center gap-1.5">
-                      <span className="h-2.5 w-2.5 rounded border border-cyan-500/50 bg-cyan-500/25" />
-                      {lang === 'de' ? 'Regulär' : 'Regular'}
+                      <span className="h-2.5 w-1 rounded-full bg-sky-400" />
+                      {lang === 'de' ? 'Fachfarben' : 'Subjects'}
                     </span>
-                    <span className="inline-flex items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1.5 text-amber-200">
                       <span className="h-2.5 w-2.5 rounded border border-amber-500/60 bg-amber-500/30" />
-                      {lang === 'de' ? 'Vertretung / Raumänderung' : 'Substitution'}
+                      {lang === 'de' ? 'Vertretung / Raum' : 'Substitution'}
                     </span>
                     <span className="inline-flex items-center gap-1.5 text-rose-300">
                       <span className="h-2.5 w-2.5 rounded border border-rose-500/60 bg-rose-500/30" />
-                      <span className="line-through">{lang === 'de' ? 'Ausfall / Entfall' : 'Cancelled'}</span>
+                      <span className="line-through">{lang === 'de' ? 'Ausfall' : 'Cancelled'}</span>
                     </span>
                     <span className="inline-flex items-center gap-1.5 text-fuchsia-300">
                       <span className="h-2.5 w-2.5 rounded border border-fuchsia-500/60 bg-fuchsia-500/35" />
                       {lang === 'de' ? 'Prüfung / Klassenarbeit' : 'Exam'}
                     </span>
+                    <span className="inline-flex items-center gap-1.5 text-emerald-300">
+                      <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                      {lang === 'de' ? 'Läuft gerade' : 'Live now'}
+                    </span>
                   </div>
                   <span className="text-[10px] text-slate-500">
                     {lang === 'de'
-                      ? 'Klicke auf eine Stunde für vollständige Details'
+                      ? 'Tipp: Stunde anklicken für Raum, Lehrkraft & Details'
                       : 'Click any lesson for full details'}
                   </span>
                 </div>
@@ -1017,7 +1245,9 @@ export function TimetablesView({
                     <div className="flex items-center gap-2">
                       <Award className="h-4 w-4 text-fuchsia-400" />
                       <h3 className="text-sm font-bold text-white">
-                        {lang === 'de' ? `Prüfungen & Hausaufgaben (KW ${kwNumber})` : `Exams & Homework (W${kwNumber})`}
+                        {lang === 'de'
+                          ? `Prüfungen & Hausaufgaben (KW ${kwNumber})`
+                          : `Exams & Homework (W${kwNumber})`}
                       </h3>
                     </div>
                     <button
@@ -1076,7 +1306,11 @@ export function TimetablesView({
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <span className={`font-bold ${hw.completed ? 'text-slate-400 line-through' : 'text-emerald-200'}`}>
+                            <span
+                              className={`font-bold ${
+                                hw.completed ? 'text-slate-400 line-through' : 'text-emerald-200'
+                              }`}
+                            >
                               HA · {hw.subject}
                             </span>
                             <span className="font-mono text-[10px] text-slate-400">
@@ -1096,7 +1330,9 @@ export function TimetablesView({
                     <div className="flex items-center gap-2">
                       <Mail className="h-4 w-4 text-sky-400" />
                       <h3 className="text-sm font-bold text-white">
-                        {lang === 'de' ? `Mitteilungen & Klassenbuch (KW ${kwNumber})` : `Messages & Classbook (W${kwNumber})`}
+                        {lang === 'de'
+                          ? `Mitteilungen & Klassenbuch (KW ${kwNumber})`
+                          : `Messages & Classbook (W${kwNumber})`}
                       </h3>
                     </div>
                     <button
@@ -1311,14 +1547,18 @@ export function TimetablesView({
                     <button
                       type="button"
                       onClick={() => setHwStatusFilter('all')}
-                      className={`rounded-lg px-2 py-1 font-medium ${hwStatusFilter === 'all' ? 'bg-slate-800 text-white' : 'text-slate-400'}`}
+                      className={`rounded-lg px-2 py-1 font-medium ${
+                        hwStatusFilter === 'all' ? 'bg-slate-800 text-white' : 'text-slate-400'
+                      }`}
                     >
                       {lang === 'de' ? 'Alle' : 'All'}
                     </button>
                     <button
                       type="button"
                       onClick={() => setHwStatusFilter('open')}
-                      className={`rounded-lg px-2 py-1 font-medium ${hwStatusFilter === 'open' ? 'bg-slate-800 text-white' : 'text-slate-400'}`}
+                      className={`rounded-lg px-2 py-1 font-medium ${
+                        hwStatusFilter === 'open' ? 'bg-slate-800 text-white' : 'text-slate-400'
+                      }`}
                     >
                       {lang === 'de' ? 'Offen' : 'Open'}
                     </button>
@@ -1365,7 +1605,11 @@ export function TimetablesView({
                               ) : (
                                 <Sparkles className={`h-4 w-4 ${isOverdue ? 'text-rose-400' : 'text-emerald-300'}`} />
                               )}
-                              <span className={`text-sm font-bold ${hw.completed ? 'text-slate-400 line-through' : 'text-white'}`}>
+                              <span
+                                className={`text-sm font-bold ${
+                                  hw.completed ? 'text-slate-400 line-through' : 'text-white'
+                                }`}
+                              >
                                 {hw.subject}
                               </span>
                             </div>
@@ -1418,7 +1662,13 @@ export function TimetablesView({
                     <p className="text-[11px] text-slate-400">
                       {visibleMessages.length} {lang === 'de' ? 'Nachrichten' : 'messages'}
                       {scopeFilter === 'week' && (
-                        <span> · {lang === 'de' ? 'inkl. Nachrichten mit Datumsbezug auf diese Woche' : 'incl. messages referencing this week'}</span>
+                        <span>
+                          {' '}
+                          ·{' '}
+                          {lang === 'de'
+                            ? 'inkl. Nachrichten mit Datumsbezug auf diese Woche'
+                            : 'incl. messages referencing this week'}
+                        </span>
                       )}
                     </p>
                   </div>
@@ -1439,8 +1689,8 @@ export function TimetablesView({
               {visibleMessages.length === 0 ? (
                 <div className="rounded-2xl border border-slate-800 bg-slate-950/40 p-8 text-center text-xs text-slate-500">
                   {lang === 'de'
-                    ? 'Keine Mitteilungen im gewählten Zeitraum. Wechsle oben rechts auf „Alle gespeicherten“, um ältere Mitteilungen zu sehen.'
-                    : 'No messages in this period. Switch to "All saved" to see older messages.'}
+                    ? 'Keine Mitteilungen im gewählten Zeitraum. Wechsle oben rechts auf „Gesamtes Schuljahr“, um ältere Mitteilungen zu sehen.'
+                    : 'No messages in this period. Switch to "Full school year" to see older messages.'}
                 </div>
               ) : (
                 <div className="space-y-3">
@@ -1448,9 +1698,7 @@ export function TimetablesView({
                     <div
                       key={msg.id}
                       className={`rounded-2xl border p-4 ${
-                        msg.unread
-                          ? 'border-sky-500/50 bg-sky-500/10'
-                          : 'border-slate-800 bg-slate-950/50'
+                        msg.unread ? 'border-sky-500/50 bg-sky-500/10' : 'border-slate-800 bg-slate-950/50'
                       }`}
                     >
                       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -1468,7 +1716,11 @@ export function TimetablesView({
                       </div>
 
                       <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
-                        {msg.sender && <span>Von: <strong className="text-slate-200">{msg.sender}</strong></span>}
+                        {msg.sender && (
+                          <span>
+                            Von: <strong className="text-slate-200">{msg.sender}</strong>
+                          </span>
+                        )}
                         {showSourceBadgeOnCell && <span>· {msg.sourceName}</span>}
                         {msg.targetDates.map((td) => (
                           <span
@@ -1513,7 +1765,9 @@ export function TimetablesView({
                 </div>
                 <div className="np-card rounded-2xl p-3.5">
                   <div className="text-[10px] font-semibold text-slate-400 uppercase">Klassenbucheinträge</div>
-                  <div className="mt-1 text-xl font-bold text-indigo-300 tabular-nums">{visibleClassbook.length}</div>
+                  <div className="mt-1 text-xl font-bold text-indigo-300 tabular-nums">
+                    {visibleClassbook.length}
+                  </div>
                 </div>
               </div>
 
@@ -1534,20 +1788,25 @@ export function TimetablesView({
                     </div>
                   </div>
 
-                  {(capabilities.absences === 'forbidden' || capabilities.absences === 'unavailable') && visibleAbsences.length === 0 && (
-                    <div className="mb-3 flex items-start gap-2 rounded-xl border border-slate-700 bg-slate-900/70 p-3 text-xs text-slate-300">
-                      <Info className="mt-0.5 h-4 w-4 shrink-0 text-cyan-400" />
-                      <span>
-                        {lang === 'de'
-                          ? 'Hinweis: Manche Schulen geben Fehlzeiten/Verspätungen per API nur für Schüler-/Eltern-Einzelkonten frei (bei reiner Klassen-ID ggf. nicht abrufbar).'
-                          : 'Note: Some schools restrict absences API access to direct student/parent accounts.'}
-                      </span>
-                    </div>
-                  )}
+                  {(capabilities.absences === 'forbidden' || capabilities.absences === 'unavailable') &&
+                    visibleAbsences.length === 0 && (
+                      <div className="mb-3 flex items-start gap-2 rounded-xl border border-slate-700 bg-slate-900/70 p-3 text-xs text-slate-300">
+                        <Info className="mt-0.5 h-4 w-4 shrink-0 text-cyan-400" />
+                        <span>
+                          {lang === 'de'
+                            ? 'Hinweis: Manche Schulen geben Fehlzeiten/Verspätungen per API nur für Schüler-/Eltern-Einzelkonten frei (bei reiner Klassen-ID ggf. nicht abrufbar).'
+                            : 'Note: Some schools restrict absences API access to direct student/parent accounts.'}
+                        </span>
+                      </div>
+                    )}
 
                   {visibleAbsences.length === 0 ? (
                     <div className="rounded-2xl border border-slate-800 bg-slate-950/40 p-8 text-center text-xs text-slate-500">
-                      {lang === 'de' ? 'Keine Fehlzeiten oder Verspätungen erfasst.' : 'No absences or tardiness recorded.'}
+                      {lang === 'de'
+                        ? allAbsences.length > 0
+                          ? `Keine Fehlzeiten oder Verspätungen in KW ${kwNumber} (${allAbsences.length} im gesamten Schuljahr).`
+                          : 'Keine Fehlzeiten oder Verspätungen erfasst.'
+                        : 'No absences or tardiness recorded.'}
                     </div>
                   ) : (
                     <div className="space-y-2.5">
@@ -1622,28 +1881,32 @@ export function TimetablesView({
                       <p className="text-[11px] text-slate-400">
                         {visibleClassbook.length} {lang === 'de' ? 'Einträge' : 'entries'}
                         {scopeFilter === 'week' && allClassbook.length > visibleClassbook.length && (
-                          <span> ({allClassbook.length} {lang === 'de' ? 'gesamt' : 'total'})</span>
+                          <span>
+                            {' '}
+                            ({allClassbook.length} {lang === 'de' ? 'gesamt' : 'total'})
+                          </span>
                         )}
                       </p>
                     </div>
                   </div>
 
-                  {(capabilities.classbook === 'forbidden' || capabilities.classbook === 'unavailable') && visibleClassbook.length === 0 && (
-                    <div className="mb-3 flex items-start gap-2 rounded-xl border border-slate-700 bg-slate-900/70 p-3 text-xs text-slate-300">
-                      <Info className="mt-0.5 h-4 w-4 shrink-0 text-cyan-400" />
-                      <span>
-                        {lang === 'de'
-                          ? 'Hinweis: Klassenbucheinträge erscheinen automatisch, sobald die Schule den Klassenbuch-Endpunkt für das WebUntis-Konto freigeschaltet hat.'
-                          : 'Note: Classbook entries appear automatically when enabled by your school.'}
-                      </span>
-                    </div>
-                  )}
+                  {(capabilities.classbook === 'forbidden' || capabilities.classbook === 'unavailable') &&
+                    visibleClassbook.length === 0 && (
+                      <div className="mb-3 flex items-start gap-2 rounded-xl border border-slate-700 bg-slate-900/70 p-3 text-xs text-slate-300">
+                        <Info className="mt-0.5 h-4 w-4 shrink-0 text-cyan-400" />
+                        <span>
+                          {lang === 'de'
+                            ? 'Hinweis: Klassenbucheinträge erscheinen automatisch, sobald die Schule den Klassenbuch-Endpunkt für das WebUntis-Konto freigeschaltet hat.'
+                            : 'Note: Classbook entries appear automatically when enabled by your school.'}
+                        </span>
+                      </div>
+                    )}
 
                   {visibleClassbook.length === 0 ? (
                     <div className="rounded-2xl border border-slate-800 bg-slate-950/40 p-8 text-center text-xs text-slate-500">
                       {lang === 'de'
                         ? allClassbook.length > 0
-                          ? `Keine Klassenbucheinträge in KW ${kwNumber} (${allClassbook.length} im gesamten Schuljahr — wechsle oben rechts auf „Alle gespeicherten“).`
+                          ? `Keine Klassenbucheinträge in KW ${kwNumber} (${allClassbook.length} im gesamten Schuljahr — wechsle oben rechts auf „Gesamtes Schuljahr“).`
                           : 'Keine Klassenbucheinträge vorhanden.'
                         : 'No classbook entries found.'}
                     </div>
@@ -1672,7 +1935,11 @@ export function TimetablesView({
                           </div>
                           <p className="mt-1.5 whitespace-pre-wrap text-xs text-slate-200">{cb.text}</p>
                           <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[10px] text-slate-400">
-                            {cb.teacher && <span>Lehrkraft: <strong className="text-slate-300">{cb.teacher}</strong></span>}
+                            {cb.teacher && (
+                              <span>
+                                Lehrkraft: <strong className="text-slate-300">{cb.teacher}</strong>
+                              </span>
+                            )}
                             {cb.studentName && showSourceBadgeOnCell && <span>· {cb.studentName}</span>}
                             {showSourceBadgeOnCell && <span>· {cb.sourceName}</span>}
                           </div>
