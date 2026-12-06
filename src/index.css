@@ -682,4 +682,19 @@ body {
   .oh-bento-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
+
+  .oh-media-split {
+    display: grid;
+    grid-template-columns: minmax(0, 38%) minmax(0, 62%);
+    align-items: start;
+  }
+}
+
+/* Smooth horizontal favorites quick-start strip */
+.oh-fav-strip {
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+.oh-fav-strip::-webkit-scrollbar {
+  display: none;
 }

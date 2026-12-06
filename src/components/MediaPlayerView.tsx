@@ -4,6 +4,8 @@ import {
   AlertTriangle,
   Disc3,
   ExternalLink,
+  Eye,
+  EyeOff,
   Library,
   Link2,
   Loader2,
@@ -14,6 +16,7 @@ import {
   RefreshCw,
   Search,
   Sparkles,
+  Star,
   Trash2,
   Tv,
   User,
@@ -308,8 +311,8 @@ export function MediaPlayerView({
 }: MediaPlayerViewProps) {
   const { t, lang } = useI18n();
   const [activeTab, setActiveTab] = useState<'radio' | 'spotify' | 'youtube'>('spotify');
-  const [mediaSubTab, setMediaSubTab] = useState<'player' | 'library' | 'search'>('player');
   const [rightPanelTab, setRightPanelTab] = useState<'library' | 'presets'>('library');
+  const [youtubeShowVideo, setYoutubeShowVideo] = useState(true);
   const [libRefreshMessage, setLibRefreshMessage] = useState<string | null>(null);
   const [presetScope, setPresetScope] = useState<'all' | 'personal'>('all');
   const [saveAsPersonal, setSaveAsPersonal] = useState(true);
@@ -1130,6 +1133,20 @@ export function MediaPlayerView({
     await onSavePresets(presets.filter((p) => p.id !== id));
   };
 
+  const isUrlFavorited = useCallback(
+    (url: string) => presets.some((p) => p.url === url),
+    [presets]
+  );
+
+  const toggleFavorite = async (item: Pick<MediaPreset, 'kind' | 'title' | 'subtitle' | 'url'>) => {
+    const existing = presets.find((p) => p.url === item.url);
+    if (existing) {
+      await onSavePresets(presets.filter((p) => p.id !== existing.id));
+    } else {
+      await handleSaveSearchItem(item);
+    }
+  };
+
   const spotifyEmbed = currentMedia?.kind === 'spotify' ? toSpotifyEmbedUrl(currentMedia.url) : null;
   const spotifyUri = currentMedia?.kind === 'spotify' ? toSpotifyUri(currentMedia.url) : null;
 
@@ -1274,200 +1291,123 @@ export function MediaPlayerView({
       : activeTab === 'youtube'
         ? youtubeAccountLabel
         : '';
-  const activeLibraryItemCount =
-    activeLibrary?.sections?.reduce((sum, sec) => sum + sec.items.length, 0) ?? 0;
+
+  const quickFavoriteItems = useMemo(() => {
+    const items: MediaPreset[] = [];
+    const seen = new Set<string>();
+    const add = (p: MediaPreset) => {
+      if (seen.has(p.url)) return;
+      seen.add(p.url);
+      items.push(p);
+    };
+    if (activeProfile && personalSpotifyUrl) {
+      add({
+        id: `profile-sp-${activeProfile.id}`,
+        kind: 'spotify',
+        title: activeProfile.personalSettings?.spotifyLabel || 'Mein Spotify',
+        subtitle: activeProfileName,
+        url: personalSpotifyUrl,
+      });
+    }
+    if (activeProfile && personalYoutubeUrl) {
+      add({
+        id: `profile-yt-${activeProfile.id}`,
+        kind: 'youtube',
+        title: activeProfile.personalSettings?.youtubeLabel || 'Mein YouTube',
+        subtitle: activeProfileName,
+        url: personalYoutubeUrl,
+      });
+    }
+    for (const p of presets) add(p);
+    if (items.length === 0) {
+      for (const p of STARTER_PRESETS.spotify.slice(0, 3)) add(p);
+      for (const p of STARTER_PRESETS.youtube.slice(0, 2)) add(p);
+    }
+    return items;
+  }, [presets, activeProfile, personalSpotifyUrl, personalYoutubeUrl, activeProfileName]);
 
   return (
     <div className={isViewVisible ? 'space-y-4' : ''}>
-      {/* Compact Top Bar: Sub-Tabs (Player / Library / Search) + Source Switcher + Live Account Status */}
-      <div className={isViewVisible ? 'np-card space-y-3 rounded-3xl p-3 sm:p-4' : 'hidden'}>
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          {/* Primary Sub-Tabs */}
-          <div className="flex max-w-full items-center gap-1 overflow-x-auto rounded-2xl border border-slate-800 bg-slate-950 p-1">
-            {(
-              [
-                {
-                  id: 'player' as const,
-                  label: lang === 'de' ? 'Player' : 'Player',
-                  icon: Play,
-                  badge: null as string | null,
-                },
-                {
-                  id: 'library' as const,
-                  label: lang === 'de' ? 'Bibliothek' : 'Library',
-                  icon: Library,
-                  badge: activeLibraryItemCount > 0 ? String(activeLibraryItemCount) : null,
-                },
-                {
-                  id: 'search' as const,
-                  label: lang === 'de' ? 'Suche & Favoriten' : 'Search & Favorites',
-                  icon: Search,
-                  badge: searchResults.length > 0 ? String(searchResults.length) : null,
-                },
-              ] as const
-            ).map(({ id, label, icon: Icon, badge }) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setMediaSubTab(id)}
-                className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
-                  mediaSubTab === id
-                    ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-500/40'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                <span>{label}</span>
-                {badge && (
-                  <span className="rounded-md bg-cyan-500/20 px-1.5 py-0.5 text-[10px] font-bold text-cyan-200">
-                    {badge}
-                  </span>
-                )}
-              </button>
-            ))}
+      {/* ── 1. FAVORITEN-SCHNELLSTARTLEISTE (Ganz oben, horizontal scrollbar, 1-Tap-Start) ── */}
+      <div className={isViewVisible ? 'np-card space-y-2.5 rounded-3xl p-3 sm:p-4' : 'hidden'}>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Star className="h-4 w-4 fill-amber-400 text-amber-400" />
+            <h2 className="text-xs font-bold tracking-wider text-slate-200 uppercase">
+              {lang === 'de' ? 'Favoriten · Schnellstart' : 'Favorites · Quick Start'}
+            </h2>
+            <span className="rounded-full bg-slate-800 px-2 py-0.5 font-mono text-[10px] text-slate-400">
+              {quickFavoriteItems.length}
+            </span>
           </div>
-
-          {/* Source Switcher + Refresh */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <div className="flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-950 p-0.5">
-              {[
-                { id: 'spotify' as const, label: t('media.spotify'), icon: Disc3 },
-                { id: 'youtube' as const, label: t('media.youtube'), icon: Tv },
-                { id: 'radio' as const, label: t('media.radio'), icon: Radio },
-              ].map(({ id, label, icon: Icon }) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => {
-                    setActiveTab(id);
-                    setPlayerError(null);
-                    if (id === 'radio' && rightPanelTab === 'library') {
-                      setRightPanelTab('presets');
-                    }
-                  }}
-                  className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
-                    activeTab === id
-                      ? 'bg-cyan-500/20 text-cyan-200'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">{label}</span>
-                </button>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => void loadLibraries(true)}
-              disabled={loadingLib}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-cyan-500/50 hover:text-cyan-200 disabled:opacity-50"
-              title={t('action.refresh')}
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loadingLib ? 'animate-spin' : ''}`} />
-              <span className="hidden sm:inline">{t('action.refresh')}</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => void loadLibraries(true)}
+            disabled={loadingLib}
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950 px-2.5 py-1 text-[11px] font-semibold text-slate-300 transition hover:border-cyan-500/40 hover:text-cyan-200 disabled:opacity-50"
+            title={t('action.refresh')}
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loadingLib ? 'animate-spin' : ''}`} />
+            <span className="hidden sm:inline">{t('action.refresh')}</span>
+          </button>
         </div>
 
-        {/* Unified Live Account Status Strip */}
-        {activeTab !== 'radio' && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-800/80 bg-slate-950/60 px-3 py-2 text-[11px]">
-            <div className="flex min-w-0 items-center gap-2">
-              <span
-                className={`h-2 w-2 shrink-0 rounded-full ${
-                  activeConnected ? 'bg-emerald-400' : 'bg-amber-400'
+        <div className="oh-fav-strip flex flex-nowrap items-center gap-2 overflow-x-auto pb-1">
+          {quickFavoriteItems.map((fav) => {
+            const isCurrent = currentMedia?.url === fav.url;
+            const isPinned = presets.some((p) => p.id === fav.id);
+            const KindIcon =
+              fav.kind === 'spotify' ? Disc3 : fav.kind === 'youtube' ? Tv : Radio;
+            const kindColor =
+              fav.kind === 'spotify'
+                ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
+                : fav.kind === 'youtube'
+                  ? 'border-rose-500/35 bg-rose-500/15 text-rose-300'
+                  : 'border-cyan-500/35 bg-cyan-500/15 text-cyan-300';
+            return (
+              <div
+                key={fav.id}
+                className={`group flex min-h-[48px] shrink-0 items-center gap-2.5 rounded-2xl border px-3 py-2 transition ${
+                  isCurrent
+                    ? 'border-cyan-400/60 bg-cyan-500/15'
+                    : 'border-slate-800 bg-slate-950/75 hover:border-slate-700'
                 }`}
-              />
-              <span className="truncate font-semibold text-slate-200">
-                {activeTab === 'spotify' ? 'Spotify' : 'YouTube'}:{' '}
-                {activeConnected
-                  ? `${lang === 'de' ? 'Angemeldet' : 'Signed in'}${activeAccountLabel ? ` · ${activeAccountLabel}` : ''}`
-                  : lang === 'de'
-                    ? 'Nicht verbunden'
-                    : 'Not connected'}
-              </span>
-              {activeLibrary?.connected && activeLibraryItemCount > 0 && (
-                <span className="hidden rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 sm:inline">
-                  {activeLibraryItemCount} {lang === 'de' ? 'Einträge' : 'items'}
-                </span>
-              )}
-              {libRefreshMessage && (
-                <span className="text-[10px] text-cyan-300">· {libRefreshMessage}</span>
-              )}
-            </div>
-
-            <div className="flex items-center gap-2">
-              {activeConnected && mediaSubTab !== 'library' && (
+              >
                 <button
                   type="button"
-                  onClick={() => {
-                    setRightPanelTab('library');
-                    setMediaSubTab('library');
-                  }}
-                  className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-[10px] font-semibold text-cyan-200 hover:bg-cyan-500/20"
+                  onClick={() => playPreset(fav)}
+                  className="flex min-w-0 items-center gap-2.5 text-left"
                 >
-                  {lang === 'de' ? 'Bibliothek öffnen →' : 'Open Library →'}
+                  <span
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border ${kindColor}`}
+                  >
+                    <KindIcon className="h-4 w-4" />
+                  </span>
+                  <div className="max-w-[140px] min-w-0 sm:max-w-[170px]">
+                    <div className="truncate text-xs font-semibold text-white">{fav.title}</div>
+                    <div className="truncate text-[10px] text-slate-400">
+                      {fav.subtitle || fav.kind.toUpperCase()}
+                    </div>
+                  </div>
                 </button>
-              )}
-              {(activeLibrary?.connected || activeLibrary?.error) && (
-                <button
-                  type="button"
-                  onClick={() => void handleDisconnectActiveService()}
-                  className="rounded-lg border border-rose-500/35 bg-rose-500/10 px-2 py-1 text-[10px] font-semibold text-rose-200 hover:bg-rose-500/20"
-                  title={lang === 'de' ? 'OAuth-Verknüpfung trennen' : 'Disconnect OAuth link'}
-                >
-                  {lang === 'de' ? 'Trennen' : 'Disconnect'}
-                </button>
-              )}
-              {activeProfile && onOpenMyProfile && (
-                <button
-                  type="button"
-                  onClick={onOpenMyProfile}
-                  className={`shrink-0 rounded-lg border px-2 py-1 text-[10px] font-semibold transition ${
-                    !activeConnected
-                      ? 'border-cyan-500/40 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25'
-                      : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-600 hover:text-white'
-                  }`}
-                >
-                  {!activeConnected
-                    ? lang === 'de'
-                      ? 'Im Profil verbinden →'
-                      : 'Connect in Profile →'
-                    : lang === 'de'
-                      ? 'Profil-Konto'
-                      : 'Profile Account'}
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* Compact Now-Playing Bar when browsing Library or Search */}
-        {mediaSubTab !== 'player' && currentMedia && (
-          <div className="flex items-center justify-between gap-2 rounded-2xl border border-cyan-500/25 bg-cyan-500/10 px-3 py-2 text-xs">
-            <div className="flex min-w-0 items-center gap-2">
-              <Play className="h-3.5 w-3.5 shrink-0 text-cyan-300" />
-              <span className="truncate font-semibold text-white">{currentMedia.title}</span>
-              {currentMedia.subtitle && (
-                <span className="hidden truncate text-[11px] text-slate-300 sm:inline">
-                  · {currentMedia.subtitle}
-                </span>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={() => setMediaSubTab('player')}
-              className="shrink-0 rounded-lg bg-cyan-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 hover:bg-cyan-400"
-            >
-              {lang === 'de' ? 'Zum Player' : 'Show Player'}
-            </button>
-          </div>
-        )}
+                {isPinned && (
+                  <button
+                    type="button"
+                    onClick={() => void handleRemove(fav.id)}
+                    title={lang === 'de' ? 'Aus Favoriten entfernen' : 'Remove favorite'}
+                    className="ml-0.5 rounded-lg p-1 text-slate-500 opacity-70 transition hover:bg-slate-800 hover:text-rose-300 hover:opacity-100"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
       </div>
 
-      {/* Unified Live Search + Quick Direct URL Bar (shown in Search sub-tab) */}
-      <div className={isViewVisible && mediaSubTab === 'search' ? 'np-card space-y-3 rounded-3xl p-4' : 'hidden'}>
+      {/* Hidden legacy search slot kept collapsed — inline search lives inside Source Tabs */}
+      <div className="hidden">
         <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-12">
           <div className="flex flex-wrap items-center gap-2 lg:col-span-8">
             <div className="relative min-w-[200px] flex-1">
@@ -1639,64 +1579,6 @@ export function MediaPlayerView({
         )}
       </div>
 
-      {/* Personal Profile Quick Favorites (Spotify & YouTube) */}
-      {(personalSpotifyUrl || personalYoutubeUrl) && activeProfile && (
-        <div
-          className={
-            isViewVisible && mediaSubTab === 'search'
-              ? 'np-card flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-cyan-500/30 px-4 py-2.5'
-              : 'hidden'
-          }
-        >
-          <div className="flex items-center gap-2 text-xs font-semibold text-white">
-            <Sparkles className="h-3.5 w-3.5 text-cyan-400" />
-            <span>
-              {lang === 'de'
-                ? `Favoriten von ${activeProfile.displayName || activeProfile.name}`
-                : `${activeProfile.displayName || activeProfile.name}'s Favorites`}
-            </span>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {personalSpotifyUrl && (
-              <button
-                type="button"
-                onClick={() =>
-                  playPreset({
-                    id: `profile-sp-${activeProfile.id}`,
-                    kind: 'spotify',
-                    title: activeProfile.personalSettings?.spotifyLabel || 'Mein Spotify',
-                    subtitle: activeProfile.displayName || activeProfile.name,
-                    url: personalSpotifyUrl,
-                  })
-                }
-                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25"
-              >
-                <Disc3 className="h-3.5 w-3.5" />
-                <span>{activeProfile.personalSettings?.spotifyLabel || 'Spotify'}</span>
-              </button>
-            )}
-            {personalYoutubeUrl && (
-              <button
-                type="button"
-                onClick={() =>
-                  playPreset({
-                    id: `profile-yt-${activeProfile.id}`,
-                    kind: 'youtube',
-                    title: activeProfile.personalSettings?.youtubeLabel || 'Mein YouTube',
-                    subtitle: activeProfile.displayName || activeProfile.name,
-                    url: personalYoutubeUrl,
-                  })
-                }
-                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-200 hover:bg-rose-500/25"
-              >
-                <Tv className="h-3.5 w-3.5" />
-                <span>{activeProfile.personalSettings?.youtubeLabel || 'YouTube'}</span>
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
       {playerError && isViewVisible && (
         <div className="flex items-center gap-2 rounded-2xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
           <AlertCircle className="h-4 w-4 shrink-0" />
@@ -1704,12 +1586,12 @@ export function MediaPlayerView({
         </div>
       )}
 
-      {/* Main Content: Player (kept mounted for continuous playback) + Library/Presets Sub-Tab */}
-      <div className={isViewVisible ? 'grid grid-cols-1 gap-5' : ''}>
+      {/* ── 2. UNIFIED MEDIA HUB SPLIT: Left 38% Now Playing Stage | Right 62% Source Tabs ── */}
+      <div className={isViewVisible ? 'oh-media-split grid grid-cols-1 gap-4' : ''}>
         <div
           className={
-            isViewVisible && mediaSubTab === 'player'
-              ? 'np-card flex flex-col justify-between rounded-3xl p-4 sm:p-5'
+            isViewVisible
+              ? 'np-card flex flex-col justify-between space-y-4 rounded-3xl p-4 sm:p-5 xl:sticky xl:top-4'
               : 'hidden'
           }
         >
@@ -1982,27 +1864,33 @@ export function MediaPlayerView({
                   {currentMedia?.title ?? 'YouTube Player'}
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <span className="shrink-0 rounded-lg bg-slate-800 px-2 py-0.5 text-[10px] font-medium text-slate-300">
-                    {backgroundMode === 'stop_on_leave'
-                      ? lang === 'de'
-                        ? 'Stoppt beim Verlassen'
-                        : 'Stops on leave'
-                      : backgroundMode === 'background_only'
+                  <button
+                    type="button"
+                    onClick={() => setYoutubeShowVideo((v) => !v)}
+                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-slate-200 transition hover:border-cyan-500/40 hover:text-cyan-200"
+                  >
+                    {youtubeShowVideo ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                    <span>
+                      {youtubeShowVideo
                         ? lang === 'de'
-                          ? 'Hintergrund (ohne Mini-Player)'
-                          : 'Background (no mini-player)'
+                          ? 'Video ausblenden'
+                          : 'Hide Video'
                         : lang === 'de'
-                          ? 'Hintergrund + Mini-Player'
-                          : 'Background + Mini-Player'}
-                  </span>
-                  <span className="shrink-0 rounded-lg bg-rose-500/15 px-2 py-0.5 text-[10px] font-semibold text-rose-300">
-                    In-App Player
-                  </span>
+                          ? 'Video einblenden'
+                          : 'Show Video'}
+                    </span>
+                  </button>
                 </div>
               </div>
               {youtubeEmbed && !embedStopped && (
                 <>
-                  <div className="aspect-video w-full overflow-hidden rounded-2xl border border-slate-800 bg-black">
+                  <div
+                    className={
+                      youtubeShowVideo
+                        ? 'aspect-video w-full overflow-hidden rounded-2xl border border-slate-800 bg-black'
+                        : 'h-0 overflow-hidden opacity-0'
+                    }
+                  >
                     <iframe
                       ref={youtubeIframeRef}
                       key={youtubeEmbed}
@@ -2014,6 +1902,19 @@ export function MediaPlayerView({
                       allowFullScreen
                     />
                   </div>
+                  {!youtubeShowVideo && (
+                    <div className="flex items-center gap-3 rounded-2xl border border-rose-500/25 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+                      <Tv className="h-5 w-5 shrink-0 text-rose-400" />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-semibold text-white">
+                          {currentMedia?.title ?? 'YouTube Audio'}
+                        </div>
+                        <div className="text-[11px] text-slate-400">
+                          {lang === 'de' ? 'Nur-Audio-Modus aktiv' : 'Audio-only mode active'}
+                        </div>
+                      </div>
+                    </div>
+                  )}
                   <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-800 bg-slate-950/70 px-3.5 py-2.5">
                     <button
                       type="button"
@@ -2053,127 +1954,236 @@ export function MediaPlayerView({
           )}
         </div>
 
-        {/* Library & Saved Playlists Sub-Tab */}
+        {/* RIGHT PANEL (62% on Desktop / Below on Tablet & iPhone): Source Tabs (Radio | Spotify | YouTube) */}
         <div
           className={
-            isViewVisible && mediaSubTab === 'library'
+            isViewVisible
               ? 'np-card space-y-4 rounded-3xl p-4 sm:p-5'
               : 'hidden'
           }
         >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex rounded-xl border border-slate-800 bg-slate-950 p-0.5 text-xs">
-              {activeTab !== 'radio' && (
+          {/* Single-Line Source Tabs: Radio | Spotify | YouTube */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div role="tablist" className="oh-tab-strip rounded-2xl border border-slate-800 bg-slate-950 p-1">
+              {[
+                { id: 'radio' as const, label: t('media.radio'), icon: Radio },
+                { id: 'spotify' as const, label: t('media.spotify'), icon: Disc3 },
+                { id: 'youtube' as const, label: t('media.youtube'), icon: Tv },
+              ].map(({ id, label, icon: Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === id}
+                  onClick={() => {
+                    setActiveTab(id);
+                    setSearchScope(id);
+                    setPlayerError(null);
+                    setRightPanelTab(id === 'radio' ? 'presets' : 'library');
+                  }}
+                  className={`inline-flex min-h-[40px] shrink-0 items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                    activeTab === id
+                      ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-500/40'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <Icon className="h-4 w-4" />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </div>
+
+            {activeTab !== 'radio' && (
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => setRightPanelTab('library')}
-                  className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-3 py-1 font-semibold ${
-                    rightPanelTab === 'library' ? 'bg-cyan-500/20 text-cyan-200' : 'text-slate-400 hover:text-white'
+                  className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-2.5 py-1 text-xs font-semibold ${
+                    rightPanelTab === 'library' ? 'bg-slate-800 text-cyan-200' : 'text-slate-400 hover:text-white'
                   }`}
                 >
                   <Library className="h-3.5 w-3.5" />
                   <span>{lang === 'de' ? 'Bibliothek' : 'Library'}</span>
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setRightPanelTab('presets')}
-                className={`min-h-[34px] rounded-lg px-3 py-1 font-semibold ${
-                  rightPanelTab === 'presets' || activeTab === 'radio'
-                    ? 'bg-cyan-500/20 text-cyan-200'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                {t('media.presets')} ({savedForTab.length})
-              </button>
-            </div>
-
-            {activeTab !== 'radio' && rightPanelTab === 'library' && (
-              <button
-                type="button"
-                onClick={() => void loadLibraries(true)}
-                disabled={loadingLib}
-                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1 text-[11px] font-semibold text-slate-300 hover:text-cyan-300"
-                title={t('action.refresh')}
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${loadingLib ? 'animate-spin' : ''}`} />
-                <span>{t('action.refresh')}</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setRightPanelTab('presets')}
+                  className={`min-h-[36px] rounded-xl px-2.5 py-1 text-xs font-semibold ${
+                    rightPanelTab === 'presets' ? 'bg-slate-800 text-cyan-200' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {t('media.presets')} ({savedForTab.length})
+                </button>
+              </div>
             )}
           </div>
 
-          {/* Active Profile & Account Status Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-[11px]">
-            <div className="flex min-w-0 items-center gap-2">
-              {activeProfile ? (
-                <>
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-cyan-500/30 bg-cyan-500/15 text-xs">
-                    {activeProfile.avatar || <User className="h-3.5 w-3.5 text-cyan-300" />}
-                  </span>
-                  <div className="min-w-0">
-                    <div className="truncate font-semibold text-white">{activeProfileName}</div>
-                    {activeTab !== 'radio' && (
-                      <div className="truncate text-[10px] text-slate-400">
-                        {activeTab === 'spotify'
-                          ? spotifyAccountConnected
-                            ? `Spotify${spotifyAccountLabel ? ` · ${spotifyAccountLabel}` : spotifyProfileProvider ? ` · ${spotifyProfileProvider[0].toUpperCase()}${spotifyProfileProvider.slice(1)}` : ''} · ${lang === 'de' ? 'Angemeldet' : 'Signed in'}`
-                            : lang === 'de'
-                              ? 'Spotify nicht verbunden'
-                              : 'Spotify not connected'
-                          : youtubeAccountConnected
-                            ? `YouTube${youtubeAccountLabel ? ` · ${youtubeAccountLabel}` : ''} · ${lang === 'de' ? 'Angemeldet' : 'Signed in'}`
-                            : lang === 'de'
-                              ? 'YouTube nicht verbunden'
-                              : 'YouTube not connected'}
-                      </div>
-                    )}
-                  </div>
-                </>
-              ) : (
-                <>
-                  <User className="h-4 w-4 shrink-0 text-slate-400" />
-                  <div className="min-w-0">
-                    <div className="font-medium text-slate-300">
-                      {lang === 'de' ? 'Familien-Ansicht' : 'Family View'}
+          {/* Compact Inline Search & Direct Link Bar */}
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-500" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && void handleSearch()}
+                placeholder={t('media.searchPlaceholder')}
+                className="min-h-[40px] w-full rounded-xl border border-slate-800 bg-slate-950 py-2 pr-8 pl-9 text-xs text-slate-100 placeholder-slate-500 focus:border-cyan-500/60 focus:outline-none"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setSearchResults([]);
+                    setSearchWarnings([]);
+                  }}
+                  className="absolute top-1/2 right-2.5 -translate-y-1/2 text-slate-500 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleSearch()}
+              disabled={searching || !searchQuery.trim()}
+              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-cyan-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+            >
+              {searching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
+              <span>{searching ? t('media.searching') : t('media.search')}</span>
+            </button>
+          </div>
+
+          {/* Inline Search Results with 1-Tap Play + Star Pin/Unpin */}
+          {filteredSearchResults.length > 0 && (
+            <div className="space-y-2 rounded-2xl border border-slate-800/80 bg-slate-950/60 p-3">
+              <div className="flex items-center justify-between text-[11px] text-slate-400">
+                <span>
+                  {lang === 'de' ? 'Suchergebnisse' : 'Search Results'} ({filteredSearchResults.length})
+                </span>
+                <button type="button" onClick={() => setSearchResults([])} className="text-slate-400 hover:text-white">
+                  {t('action.close')}
+                </button>
+              </div>
+              <div className="grid max-h-60 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
+                {filteredSearchResults.map((res) => {
+                  const fav = isUrlFavorited(res.url);
+                  return (
+                    <div
+                      key={res.id}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/70 p-2"
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          playPreset({
+                            id: res.id,
+                            kind: res.kind,
+                            title: res.title,
+                            subtitle: res.subtitle,
+                            url: res.url,
+                          })
+                        }
+                        className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                      >
+                        {res.artwork ? (
+                          <img
+                            src={res.artwork}
+                            alt=""
+                            className="h-10 w-10 shrink-0 rounded-lg border border-slate-800 object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-800 bg-slate-950 text-cyan-400">
+                            {res.kind === 'spotify' ? (
+                              <Disc3 className="h-4 w-4" />
+                            ) : res.kind === 'youtube' ? (
+                              <Tv className="h-4 w-4" />
+                            ) : (
+                              <Radio className="h-4 w-4" />
+                            )}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <div className="truncate text-xs font-semibold text-white">{res.title}</div>
+                          <div className="truncate text-[10px] text-slate-400">
+                            {res.subtitle || res.kind.toUpperCase()}
+                          </div>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void toggleFavorite({
+                            kind: res.kind,
+                            title: res.title,
+                            subtitle: res.subtitle,
+                            url: res.url,
+                          })
+                        }
+                        title={fav ? (lang === 'de' ? 'Aus Favoriten entfernen' : 'Unpin') : (lang === 'de' ? 'Als Favorit anheften' : 'Pin favorite')}
+                        className={`rounded-lg p-2 transition ${
+                          fav ? 'text-amber-400 hover:bg-slate-800' : 'text-slate-500 hover:bg-slate-800 hover:text-amber-300'
+                        }`}
+                      >
+                        <Star className={`h-4 w-4 ${fav ? 'fill-amber-400' : ''}`} />
+                      </button>
                     </div>
-                    {activeTab !== 'radio' && (
-                      <div className="truncate text-[10px] text-slate-400">
-                        {activeConnected
-                          ? `${activeTab === 'spotify' ? 'Spotify' : 'YouTube'}${activeAccountLabel ? ` · ${activeAccountLabel}` : ''} · ${lang === 'de' ? 'Angemeldet' : 'Signed in'}`
-                          : activeTab === 'spotify'
-                            ? lang === 'de'
-                              ? 'Spotify nicht verbunden'
-                              : 'Spotify not connected'
-                            : lang === 'de'
-                              ? 'YouTube nicht verbunden'
-                              : 'YouTube not connected'}
-                      </div>
-                    )}
-                  </div>
-                </>
-              )}
+                  );
+                })}
+              </div>
             </div>
+          )}
 
-            {activeProfile && onOpenMyProfile && (
-              <button
-                type="button"
-                onClick={onOpenMyProfile}
-                className={`shrink-0 rounded-lg border px-2 py-1 text-[10px] font-semibold transition ${
-                  activeTab !== 'radio' && !activeConnected
-                    ? 'border-cyan-500/40 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25'
-                    : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-600 hover:text-white'
-                }`}
-              >
-                {activeTab !== 'radio' && !activeConnected
-                  ? lang === 'de'
-                    ? 'Im Profil verbinden →'
-                    : 'Connect in Profile →'
-                  : lang === 'de'
-                    ? 'Profil-Konto'
-                    : 'Profile Account'}
-              </button>
-            )}
-          </div>
+          {/* Compact Account / Auth Status Line (never a large warning banner) */}
+          {activeTab !== 'radio' && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-800/80 bg-slate-950/70 px-3 py-2 text-[11px]">
+              <div className="flex min-w-0 items-center gap-2">
+                <span
+                  className={`h-2 w-2 shrink-0 rounded-full ${
+                    activeConnected ? 'bg-emerald-400' : 'bg-amber-400'
+                  }`}
+                />
+                <span className="truncate font-semibold text-slate-200">
+                  {activeTab === 'spotify' ? 'Spotify' : 'YouTube'}:{' '}
+                  {activeConnected
+                    ? `${lang === 'de' ? 'Angemeldet' : 'Signed in'}${activeAccountLabel ? ` · ${activeAccountLabel}` : ''}`
+                    : lang === 'de'
+                      ? 'Nicht verbunden'
+                      : 'Not connected'}
+                </span>
+                {libRefreshMessage && (
+                  <span className="text-[10px] text-cyan-300">· {libRefreshMessage}</span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5">
+                {(activeLibrary?.connected || activeLibrary?.error) && (
+                  <button
+                    type="button"
+                    onClick={() => void handleDisconnectActiveService()}
+                    className="rounded-lg border border-rose-500/35 bg-rose-500/10 px-2 py-1 text-[10px] font-semibold text-rose-200 hover:bg-rose-500/20"
+                  >
+                    {lang === 'de' ? 'Trennen' : 'Disconnect'}
+                  </button>
+                )}
+                {activeProfile && onOpenMyProfile && (
+                  <button
+                    type="button"
+                    onClick={onOpenMyProfile}
+                    className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-semibold text-slate-300 hover:text-white"
+                  >
+                    {!activeConnected
+                      ? lang === 'de'
+                        ? 'Verbinden →'
+                        : 'Connect →'
+                      : lang === 'de'
+                        ? 'Profil'
+                        : 'Profile'}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
           {activeTab !== 'radio' && rightPanelTab === 'library' ? (
             <div className="max-h-[540px] space-y-3 overflow-y-auto pr-1">
@@ -2207,37 +2217,84 @@ export function MediaPlayerView({
                       <div className="text-[11px] font-semibold tracking-wider text-cyan-300 uppercase">
                         {section.title}
                       </div>
-                      <div className="space-y-1.5">
-                        {visibleItems.map((item) => (
-                          <div
-                            key={item.id}
-                            onClick={() =>
-                              playPreset({
-                                id: item.id,
-                                kind: item.kind,
-                                title: item.title,
-                                subtitle: item.subtitle,
-                                url: item.url,
-                              })
-                            }
-                            className={`flex cursor-pointer items-center justify-between gap-2 rounded-2xl border p-2.5 transition ${
-                              currentMedia?.url === item.url
-                                ? 'border-cyan-500/50 bg-cyan-500/10'
-                                : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
-                            }`}
-                          >
-                            <div className="flex min-w-0 items-center gap-2.5">
-                              {item.artwork && (
-                                <img src={item.artwork} alt={item.title} className="h-9 w-9 shrink-0 rounded-lg object-cover" loading="lazy" />
-                              )}
-                              <div className="min-w-0">
-                                <div className="truncate text-xs font-semibold text-white">{item.title}</div>
-                                {item.subtitle && <div className="truncate text-[10px] text-slate-400">{item.subtitle}</div>}
-                              </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {visibleItems.map((item) => {
+                          const fav = isUrlFavorited(item.url);
+                          return (
+                            <div
+                              key={item.id}
+                              className={`flex min-h-[56px] items-center justify-between gap-2 rounded-2xl border p-2.5 transition ${
+                                currentMedia?.url === item.url
+                                  ? 'border-cyan-500/50 bg-cyan-500/10'
+                                  : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  playPreset({
+                                    id: item.id,
+                                    kind: item.kind,
+                                    title: item.title,
+                                    subtitle: item.subtitle,
+                                    url: item.url,
+                                  })
+                                }
+                                className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                              >
+                                {item.artwork ? (
+                                  <img
+                                    src={item.artwork}
+                                    alt={item.title}
+                                    className="h-11 w-11 shrink-0 rounded-xl object-cover"
+                                    loading="lazy"
+                                  />
+                                ) : (
+                                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-cyan-400">
+                                    {item.kind === 'spotify' ? (
+                                      <Disc3 className="h-5 w-5" />
+                                    ) : (
+                                      <Tv className="h-5 w-5" />
+                                    )}
+                                  </div>
+                                )}
+                                <div className="min-w-0">
+                                  <div className="truncate text-xs font-semibold text-white">{item.title}</div>
+                                  {item.subtitle && (
+                                    <div className="truncate text-[10px] text-slate-400">{item.subtitle}</div>
+                                  )}
+                                </div>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void toggleFavorite({
+                                    kind: item.kind,
+                                    title: item.title,
+                                    subtitle: item.subtitle,
+                                    url: item.url,
+                                  })
+                                }
+                                title={
+                                  fav
+                                    ? lang === 'de'
+                                      ? 'Aus Favoriten entfernen'
+                                      : 'Unpin favorite'
+                                    : lang === 'de'
+                                      ? 'Als Favorit anheften'
+                                      : 'Pin favorite'
+                                }
+                                className={`shrink-0 rounded-lg p-2 transition ${
+                                  fav
+                                    ? 'text-amber-400 hover:bg-slate-800'
+                                    : 'text-slate-500 hover:bg-slate-800 hover:text-amber-300'
+                                }`}
+                              >
+                                <Star className={`h-4 w-4 ${fav ? 'fill-amber-400' : ''}`} />
+                              </button>
                             </div>
-                            <Play className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   );
