@@ -698,3 +698,31 @@ body {
 .oh-fav-strip::-webkit-scrollbar {
   display: none;
 }
+
+/* ── Mobile & Tablet Hamburger Navigation (< 1200px) vs Direct Desktop Navigation (>= 1200px) ── */
+.oh-header {
+  padding-top: env(safe-area-inset-top);
+}
+
+.oh-mobile-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+@media (max-width: 1199px) {
+  .oh-desktop-nav {
+    display: none !important;
+  }
+}
+
+@media (min-width: 1200px) {
+  .oh-mobile-trigger {
+    display: none !important;
+  }
+  .oh-mobile-drawer-root {
+    display: none !important;
+  }
+}

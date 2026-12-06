@@ -13,6 +13,7 @@ import {
   Lock,
   LogOut,
   Maximize2,
+  Menu,
   Monitor,
   Moon,
   Music,
@@ -29,6 +30,7 @@ import {
   UtensilsCrossed,
   Video,
   Palette,
+  X,
 } from 'lucide-react';
 import type {
   AppLanguage,
@@ -183,6 +185,17 @@ export default function App() {
     }
   });
   const [adminSection, setAdminSection] = useState<AdminSection>('dashboard');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const drawerTouchStartXRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileNavOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mobileNavOpen]);
   const [adminPwdConfigured, setAdminPwdConfigured] = useState<boolean>(true);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [pendingAdminSection, setPendingAdminSection] = useState<AdminSection | null>(null);
@@ -1291,19 +1304,31 @@ export default function App() {
         {classicUi ? (
 <header className="oh-header sticky top-0 z-20 border-b border-slate-800/80 backdrop-blur-md">
           {/* Row 1: Brand & Global Controls (always outside changing tab content) */}
-          <div className="mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
-            <div className="flex min-w-0 items-center gap-3">
+          <div className="mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-6 sm:py-2.5">
+            <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+              <button
+                type="button"
+                onClick={() => setMobileNavOpen(true)}
+                aria-label={lang === 'de' ? 'Menü öffnen' : 'Open navigation menu'}
+                aria-expanded={mobileNavOpen}
+                className="oh-mobile-trigger shrink-0 rounded-xl border border-slate-700 bg-slate-900 text-slate-100 transition hover:border-cyan-500/50 hover:text-cyan-300"
+              >
+                <Menu className="h-5 w-5" />
+              </button>
               <button
                 type="button"
                 onClick={() => selectTab('overview')}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-cyan-400 to-indigo-500 text-slate-950 shadow-lg shadow-cyan-500/20"
+                className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-cyan-400 to-indigo-500 text-slate-950 shadow-lg shadow-cyan-500/20 xl:flex"
               >
                 <Activity className="h-5 w-5" />
               </button>
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <span className="text-base font-bold tracking-tight text-white">OneHome</span>
-                  <span className="hidden text-[11px] text-slate-400 sm:inline">
+                  <span className="truncate text-sm font-bold tracking-tight text-white sm:text-base xl:hidden">
+                    {activeTitle}
+                  </span>
+                  <span className="hidden text-base font-bold tracking-tight text-white xl:inline">OneHome</span>
+                  <span className="hidden text-[11px] text-slate-400 xl:inline">
                     ... just another Family Hub
                   </span>
                 </div>
@@ -1455,8 +1480,8 @@ export default function App() {
             </div>
           </div>
 
-          {/* Row 2: Persistent Top Tab Bar (scrollable family tabs + pinned right Admin tab so it never overflows) */}
-          <div className={`oh-tabbar border-t border-slate-800/70 ${navLayout === 'left' ? 'lg:hidden' : ''}`}>
+          {/* Row 2: Persistent Top Tab Bar (Desktop >= 1200px only) */}
+          <div className={`oh-tabbar oh-desktop-nav border-t border-slate-800/70 ${navLayout === 'left' ? 'xl:hidden' : ''}`}>
             <div className="mx-auto flex max-w-[1680px] items-center justify-between gap-2 px-4 sm:px-6">
               <nav
                 role="tablist"
@@ -1489,22 +1514,34 @@ export default function App() {
         ) : (
 <header className="oh-header sticky top-0 z-20 border-b border-zinc-800">
           {/* Row 1: Brand & System Telemetry Bar */}
-          <div className="mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
-            <div className="flex min-w-0 items-center gap-3">
+          <div className="mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-6 sm:py-2.5">
+            <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+              <button
+                type="button"
+                onClick={() => setMobileNavOpen(true)}
+                aria-label={lang === 'de' ? 'Menü öffnen' : 'Open navigation menu'}
+                aria-expanded={mobileNavOpen}
+                className="oh-mobile-trigger shrink-0 rounded-[2px] border border-zinc-700 bg-zinc-900 text-zinc-100 transition-colors hover:border-amber-500/60 hover:text-amber-400"
+              >
+                <Menu className="h-5 w-5" />
+              </button>
               <button
                 type="button"
                 onClick={() => selectTab('overview')}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border border-amber-500/60 bg-zinc-900 text-amber-400 transition-colors hover:bg-amber-500 hover:text-zinc-950"
+                className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border border-amber-500/60 bg-zinc-900 text-amber-400 transition-colors hover:bg-amber-500 hover:text-zinc-950 xl:flex"
               >
                 <Activity className="h-4 w-4" />
               </button>
               <div className="min-w-0">
                 <div className="flex items-center gap-2.5">
-                  <span className="text-sm font-semibold tracking-wider text-zinc-100 uppercase">
+                  <span className="truncate text-sm font-semibold tracking-wide text-zinc-100 xl:hidden">
+                    {activeTitle}
+                  </span>
+                  <span className="hidden text-sm font-semibold tracking-wider text-zinc-100 uppercase xl:inline">
                     OneHome
                   </span>
-                  <span className="hidden h-3 w-px bg-zinc-800 sm:inline-block" />
-                  <span className="hidden text-[11px] font-medium tracking-wide text-zinc-400 sm:inline">
+                  <span className="hidden h-3 w-px bg-zinc-800 xl:inline-block" />
+                  <span className="hidden text-[11px] font-medium tracking-wide text-zinc-400 xl:inline">
                     {activeTitle}
                   </span>
                 </div>
@@ -1668,8 +1705,8 @@ export default function App() {
             </div>
           </div>
 
-          {/* Row 2: Persistent Top Tab Bar */}
-          <div className={`oh-tabbar border-t border-zinc-800 ${navLayout === 'left' ? 'lg:hidden' : ''}`}>
+          {/* Row 2: Persistent Top Tab Bar (Desktop >= 1200px only) */}
+          <div className={`oh-tabbar oh-desktop-nav border-t border-zinc-800 ${navLayout === 'left' ? 'xl:hidden' : ''}`}>
             <div className="mx-auto flex max-w-[1680px] items-center justify-between gap-2 px-4 sm:px-6">
               <nav
                 role="tablist"
@@ -1702,7 +1739,7 @@ export default function App() {
           {navLayout === 'left' && (
             classicUi ? (
 <aside
-              className={`oh-tabbar hidden shrink-0 border-r border-slate-800/80 p-3 lg:block ${
+              className={`oh-tabbar oh-desktop-nav hidden shrink-0 border-r border-slate-800/80 p-3 xl:block ${
                 tabStyle === 'compact' ? 'w-52' : 'w-60'
               }`}
             >
@@ -1764,7 +1801,7 @@ export default function App() {
             </aside>
             ) : (
 <aside
-              className={`oh-tabbar hidden shrink-0 border-r border-zinc-800 p-3 lg:block ${
+              className={`oh-tabbar oh-desktop-nav hidden shrink-0 border-r border-zinc-800 p-3 xl:block ${
                 tabStyle === 'compact' ? 'w-52' : 'w-60'
               }`}
             >
@@ -2307,6 +2344,187 @@ export default function App() {
           }}
         />
       )}
+
+      {/* Mobile & Tablet Slide-Over Hamburger Navigation Drawer (< 1200px) */}
+      <div
+        className={`oh-mobile-drawer-root fixed inset-0 z-50 transition-opacity duration-200 ${
+          mobileNavOpen ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'
+        }`}
+        aria-hidden={!mobileNavOpen}
+      >
+        {/* Darkened Backdrop */}
+        <div
+          onClick={() => setMobileNavOpen(false)}
+          className="absolute inset-0 bg-black/65 backdrop-blur-[2px]"
+        />
+
+        {/* Slide-Over Panel from Left */}
+        <aside
+          role="dialog"
+          aria-modal="true"
+          aria-label={lang === 'de' ? 'Hauptnavigation' : 'Main Navigation'}
+          onTouchStart={(e) => {
+            drawerTouchStartXRef.current = e.touches[0]?.clientX ?? null;
+          }}
+          onTouchEnd={(e) => {
+            const startX = drawerTouchStartXRef.current;
+            const endX = e.changedTouches[0]?.clientX ?? null;
+            drawerTouchStartXRef.current = null;
+            if (startX !== null && endX !== null && endX - startX < -55) {
+              setMobileNavOpen(false);
+            }
+          }}
+          className={`absolute top-0 bottom-0 left-0 flex w-[290px] max-w-[85vw] flex-col border-r shadow-2xl transition-transform duration-200 ease-out ${
+            classicUi
+              ? 'border-slate-800 bg-slate-950 text-slate-100'
+              : 'border-zinc-800 bg-zinc-950 text-zinc-100'
+          } ${mobileNavOpen ? 'translate-x-0' : '-translate-x-full'}`}
+          style={{
+            paddingTop: 'env(safe-area-inset-top)',
+            paddingBottom: 'env(safe-area-inset-bottom)',
+          }}
+        >
+          {/* Drawer Header */}
+          <div
+            className={`flex items-center justify-between border-b px-4 py-3 ${
+              classicUi ? 'border-slate-800' : 'border-zinc-800'
+            }`}
+          >
+            <div className="flex items-center gap-2.5">
+              <span
+                className={`flex h-8 w-8 items-center justify-center ${
+                  classicUi
+                    ? 'rounded-xl bg-gradient-to-br from-cyan-400 to-indigo-500 text-slate-950'
+                    : 'rounded-[2px] border border-amber-500/60 bg-zinc-900 text-amber-400'
+                }`}
+              >
+                <Activity className="h-4 w-4" />
+              </span>
+              <div>
+                <div className="text-sm font-bold">OneHome</div>
+                <div className="text-[10px] text-slate-400">
+                  {activeProfile
+                    ? activeProfile.displayName || activeProfile.name
+                    : lang === 'de'
+                      ? 'Familien-Hub'
+                      : 'Family Hub'}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(false)}
+              aria-label={lang === 'de' ? 'Menü schließen' : 'Close menu'}
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-slate-400 transition hover:bg-slate-800 hover:text-white"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+
+          {/* Vertical Main Navigation List */}
+          <nav className="flex-1 space-y-1 overflow-y-auto p-3">
+            {PRIMARY_NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const active = tab === item.id;
+              const badge = getTabBadge(item.id);
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    selectTab(item.id);
+                    setMobileNavOpen(false);
+                  }}
+                  className={`flex min-h-[44px] w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${
+                    active
+                      ? classicUi
+                        ? 'bg-cyan-500/15 text-cyan-200 ring-1 ring-cyan-500/40'
+                        : 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/40'
+                      : 'text-slate-300 hover:bg-slate-900 hover:text-white'
+                  }`}
+                >
+                  <span className="flex min-w-0 items-center gap-3">
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span className="truncate">{t(item.labelKey)}</span>
+                  </span>
+                  {badge !== undefined && badge > 0 && (
+                    <span className="rounded-md bg-slate-800 px-2 py-0.5 font-mono text-[11px] text-slate-300">
+                      {badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+
+            <div className="my-2 border-t border-slate-800/80" />
+
+            {/* Settings & Admin Entry */}
+            <button
+              type="button"
+              onClick={() => {
+                openAdminArea('settings');
+                setMobileNavOpen(false);
+              }}
+              className={`flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${
+                tab === 'admin' && adminSection === 'settings'
+                  ? 'bg-amber-500/15 text-amber-200 ring-1 ring-amber-500/40'
+                  : 'text-slate-300 hover:bg-slate-900 hover:text-white'
+              }`}
+            >
+              <Settings className="h-4 w-4 shrink-0 text-amber-400" />
+              <span>{lang === 'de' ? 'Einstellungen' : 'Settings'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                openAdminArea('dashboard');
+                setMobileNavOpen(false);
+              }}
+              className={`flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${
+                tab === 'admin' && adminSection !== 'settings'
+                  ? 'bg-amber-500/15 text-amber-200 ring-1 ring-amber-500/40'
+                  : 'text-slate-300 hover:bg-slate-900 hover:text-white'
+              }`}
+            >
+              <Shield className="h-4 w-4 shrink-0 text-amber-400" />
+              <span>{lang === 'de' ? 'Admin-Zentrale' : 'Admin Center'}</span>
+            </button>
+          </nav>
+
+          {/* Drawer Footer: Quick Kiosk + Logout */}
+          <div
+            className={`space-y-1.5 border-t p-3 ${
+              classicUi ? 'border-slate-800' : 'border-zinc-800'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setMobileNavOpen(false);
+                setKioskMode(true);
+              }}
+              className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+            >
+              <Maximize2 className="h-4 w-4 text-cyan-400" />
+              <span>{lang === 'de' ? 'Kiosk-Modus' : 'Kiosk Mode'}</span>
+            </button>
+            {(activeProfile || isAdmin) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileNavOpen(false);
+                  handleLogout();
+                }}
+                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-200 hover:bg-rose-500/20"
+              >
+                <LogOut className="h-4 w-4" />
+                <span>{lang === 'de' ? 'Abmelden' : 'Logout'}</span>
+              </button>
+            )}
+          </div>
+        </aside>
+      </div>
 
       {/* 4-Digit Profile PIN Verification Modal (works across Main Shell & Kiosk Mode) */}
       {pendingPinPrompt && (
