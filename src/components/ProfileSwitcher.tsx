@@ -1,5 +1,5 @@
 import { useEffect, useState, type ComponentProps } from 'react';
-import { ChevronDown, Delete, Lock, Shield, User, Users, X } from 'lucide-react';
+import { ChevronDown, Delete, Lock, LogOut, Shield, User, Users, X } from 'lucide-react';
 import type { FamilyProfile, FamilyRole } from '@shared/types';
 import { verifyFamilyProfilePinApi } from '../api';
 import { useI18n } from '../i18n';
@@ -196,19 +196,23 @@ function PinPadModalSwiss({ profile, reason, onSuccess, onCancel }: PinPadModalP
 interface ProfileSwitcherProps {
   profiles: FamilyProfile[];
   activeProfile: FamilyProfile | null;
+  isAdmin?: boolean;
   variant?: 'header' | 'sidebar' | 'kiosk';
   onRequestSelectProfile: (profileId: string | '') => void;
   onOpenMyProfile?: () => void;
   onOpenManage?: () => void;
+  onLogout?: () => void;
 }
 
 function ProfileSwitcherSwiss({
   profiles,
   activeProfile,
+  isAdmin,
   variant = 'header',
   onRequestSelectProfile,
   onOpenMyProfile,
   onOpenManage,
+  onLogout,
 }: ProfileSwitcherProps) {
   const { lang } = useI18n();
   const [open, setOpen] = useState(false);
@@ -390,6 +394,19 @@ function ProfileSwitcherSwiss({
                   >
                     <Users className="h-3.5 w-3.5" />
                     <span>{lang === 'de' ? 'Profile verwalten (Admin)' : 'Manage Profiles (Admin)'}</span>
+                  </button>
+                )}
+                {onLogout && (activeProfile || isAdmin) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      onLogout();
+                    }}
+                    className="flex w-full items-center justify-center gap-1.5 py-2.5 text-xs font-semibold text-rose-400 transition-colors hover:bg-rose-500/10 hover:text-rose-300"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    <span>{lang === 'de' ? 'Abmelden' : 'Logout'}</span>
                   </button>
                 )}
               </div>

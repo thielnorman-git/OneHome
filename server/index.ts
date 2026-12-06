@@ -1824,6 +1824,7 @@ app.get('/api/spotify/oauth/callback', async (req, res) => {
 });
 
 app.get('/api/spotify/library', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const { response, refreshed } = await fetchSpotifyLibrary(currentSettings.spotify);
   if (refreshed) {
     currentSettings = await saveSettings({
@@ -1929,6 +1930,7 @@ app.get('/api/youtube/oauth/callback', async (req, res) => {
 });
 
 app.get('/api/youtube/library', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const { response, refreshed } = await fetchYouTubeLibrary(currentSettings.youtube);
   if (refreshed) {
     currentSettings = await saveSettings({

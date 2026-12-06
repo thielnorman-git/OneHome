@@ -686,13 +686,20 @@ export function KioskView({
                         {totalOn} {lang === 'de' ? 'an' : 'on'}
                       </span>
                     </div>
-                    {totalOn > 0 && (
+                    {displayRooms.length > 0 && (
                       <button
                         type="button"
                         onClick={() => void onRoomLights('ALL', 'off')}
-                        className="rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-slate-300 hover:border-rose-500/40 hover:text-rose-300"
+                        className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11px] font-semibold transition active:scale-95 ${
+                          totalOn > 0
+                            ? 'border-rose-500/45 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25'
+                            : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-rose-500/40 hover:text-rose-300'
+                        }`}
                       >
-                        {lang === 'de' ? 'Alle aus' : 'All off'}
+                        <Power className="h-3.5 w-3.5" />
+                        <span>
+                          {lang === 'de' ? 'Alle Lampen ausschalten' : 'Turn off all lights'}
+                        </span>
                       </button>
                     )}
                   </div>

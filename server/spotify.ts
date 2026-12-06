@@ -724,12 +724,62 @@ export async function fetchSpotifyLibrary(
   const headers = { Authorization: `Bearer ${token}` };
   const sections: MediaLibrarySection[] = [];
 
-  try {
-    const [plRes, tracksRes, albumsRes] = await Promise.all([
-      fetch(`${SPOTIFY_API}/me/playlists?limit=15`, { headers, signal: AbortSignal.timeout(6000) }).catch(() => null),
-      fetch(`${SPOTIFY_API}/me/tracks?limit=15`, { headers, signal: AbortSignal.timeout(6000) }).catch(() => null),
-      fetch(`${SPOTIFY_API}/me/albums?limit=12`, { headers, signal: AbortSignal.timeout(6000) }).catch(() => null),
+  const loadSpotifyEndpoints = async (authHeaders: { Authorization: string }) =>
+    Promise.all([
+      fetch(`${SPOTIFY_API}/me/playlists?limit=15`, { headers: authHeaders, signal: AbortSignal.timeout(6000) }).catch(() => null),
+      fetch(`${SPOTIFY_API}/me/tracks?limit=15`, { headers: authHeaders, signal: AbortSignal.timeout(6000) }).catch(() => null),
+      fetch(`${SPOTIFY_API}/me/albums?limit=12`, { headers: authHeaders, signal: AbortSignal.timeout(6000) }).catch(() => null),
     ]);
+
+  try {
+    let [plRes, tracksRes, albumsRes] = await loadSpotifyEndpoints(headers);
+
+    // Retry once with a forced refresh if Spotify rejects the access token with 401
+    const got401 = [plRes, tracksRes, albumsRes].some((r) => r?.status === 401);
+    if (got401 && cfg.refreshToken && cfg.clientId?.trim() && cfg.clientSecret?.trim()) {
+      try {
+        const basic = Buffer.from(`${cfg.clientId.trim()}:${cfg.clientSecret.trim()}`).toString('base64');
+        const refreshRes = await fetch('https://accounts.spotify.com/api/token', {
+          method: 'POST',
+          headers: {
+            Authorization: `Basic ${basic}`,
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          body: new URLSearchParams({
+            grant_type: 'refresh_token',
+            refresh_token: cfg.refreshToken,
+          }).toString(),
+          signal: AbortSignal.timeout(5000),
+        });
+        if (refreshRes.ok) {
+          const json = (await refreshRes.json()) as { access_token?: string; expires_in?: number };
+          if (json.access_token) {
+            token = json.access_token;
+            refreshed = {
+              accessToken: json.access_token,
+              tokenExpiry: json.expires_in ? Date.now() + json.expires_in * 1000 : undefined,
+            };
+            [plRes, tracksRes, albumsRes] = await loadSpotifyEndpoints({ Authorization: `Bearer ${token}` });
+          }
+        }
+      } catch {
+        // handled below if still 401
+      }
+    }
+
+    const stillUnauthorized = [plRes, tracksRes, albumsRes].every((r) => !r || r.status === 401) &&
+      [plRes, tracksRes, albumsRes].some((r) => r?.status === 401);
+    if (stillUnauthorized) {
+      return {
+        response: {
+          ok: false,
+          connected: false,
+          accountName: cfg.displayName,
+          sections: [],
+          error: 'Spotify-Sitzung abgelaufen (401). Bitte Konto erneut verbinden.',
+        },
+      };
+    }
 
     if (plRes?.ok) {
       const data = (await plRes.json()) as {

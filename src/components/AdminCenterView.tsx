@@ -8,6 +8,7 @@ import {
   Globe,
   LayoutGrid,
   Lock,
+  LogOut,
   RefreshCw,
   Server,
   Settings,
@@ -477,10 +478,10 @@ export function AdminCenterView({
             <button
               type="button"
               onClick={onLock}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25"
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/25"
             >
-              <Lock className="h-3.5 w-3.5" />
-              <span>{t('role.lockAdmin')}</span>
+              <LogOut className="h-3.5 w-3.5" />
+              <span>{lang === 'de' ? 'Admin abmelden' : 'Logout Admin'}</span>
             </button>
           </div>
         </div>

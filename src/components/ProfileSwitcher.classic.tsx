@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ChevronDown, Delete, Lock, Shield, User, Users, X } from 'lucide-react';
+import { ChevronDown, Delete, Lock, LogOut, Shield, User, Users, X } from 'lucide-react';
 import type { FamilyProfile, FamilyRole } from '@shared/types';
 import { verifyFamilyProfilePinApi } from '../api';
 import { useI18n } from '../i18n';
@@ -194,15 +194,19 @@ interface ProfileSwitcherProps {
   onRequestSelectProfile: (profileId: string | '') => void;
   onOpenMyProfile?: () => void;
   onOpenManage?: () => void;
+  isAdmin?: boolean;
+  onLogout?: () => void;
 }
 
 export function ProfileSwitcherClassic({
   profiles,
   activeProfile,
+  isAdmin,
   variant = 'header',
   onRequestSelectProfile,
   onOpenMyProfile,
   onOpenManage,
+  onLogout,
 }: ProfileSwitcherProps) {
   const { lang } = useI18n();
   const [open, setOpen] = useState(false);
@@ -387,6 +391,19 @@ export function ProfileSwitcherClassic({
                   >
                     <Users className="h-3.5 w-3.5" />
                     <span>{lang === 'de' ? 'Profile verwalten (Admin)' : 'Manage Profiles (Admin)'}</span>
+                  </button>
+                )}
+                {onLogout && (activeProfile || isAdmin) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      onLogout();
+                    }}
+                    className="mt-0.5 flex w-full items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold text-rose-300 hover:bg-rose-500/15 hover:text-rose-200"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    <span>{lang === 'de' ? 'Abmelden' : 'Logout'}</span>
                   </button>
                 )}
               </>

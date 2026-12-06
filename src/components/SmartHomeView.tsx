@@ -967,34 +967,41 @@ export function SmartHomeView({
             </button>
           </div>
 
-          {/* Compact Live Status Pills + Quick "All Lights Off" */}
+          {/* Compact Live Status Pills + Clear "Turn off all lights" Button */}
           <div className="flex flex-wrap items-center gap-2 text-xs">
             {summaryStats.totalLights > 0 && (
-              <div className="inline-flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-950/70 px-2.5 py-1.5">
-                <Lightbulb
-                  className={`h-3.5 w-3.5 ${summaryStats.lightsOn > 0 ? 'text-amber-400' : 'text-slate-500'}`}
-                />
-                <span className="font-mono text-[11px] text-slate-200 tabular-nums">
-                  {summaryStats.lightsOn}/{summaryStats.totalLights}
-                </span>
-                {summaryStats.lightsOn > 0 ? (
-                  <button
-                    type="button"
-                    onClick={() => onRoomLights('ALL', 'off')}
-                    className="rounded-lg bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-200 hover:bg-slate-700"
-                  >
-                    {lang === 'de' ? 'Alle aus' : 'All off'}
-                  </button>
-                ) : (
+              <>
+                <div className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950/70 px-2.5 py-1.5">
+                  <Lightbulb
+                    className={`h-3.5 w-3.5 ${summaryStats.lightsOn > 0 ? 'text-amber-400' : 'text-slate-500'}`}
+                  />
+                  <span className="font-mono text-[11px] text-slate-200 tabular-nums">
+                    {summaryStats.lightsOn}/{summaryStats.totalLights}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onRoomLights('ALL', 'off')}
+                  className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition active:scale-95 ${
+                    summaryStats.lightsOn > 0
+                      ? 'border-rose-500/45 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25'
+                      : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-rose-500/40 hover:text-rose-200'
+                  }`}
+                >
+                  <Power className="h-3.5 w-3.5" />
+                  <span>{lang === 'de' ? 'Alle Lampen ausschalten' : 'Turn off all lights'}</span>
+                </button>
+                {summaryStats.lightsOn === 0 && (
                   <button
                     type="button"
                     onClick={() => onRoomLights('ALL', 'on')}
-                    className="rounded-lg bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/25"
+                    className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/20"
                   >
-                    {lang === 'de' ? 'Alle an' : 'All on'}
+                    <Lightbulb className="h-3.5 w-3.5" />
+                    <span>{lang === 'de' ? 'Alle an' : 'All on'}</span>
                   </button>
                 )}
-              </div>
+              </>
             )}
 
             {summaryStats.avgTemp !== null && (
@@ -1449,6 +1456,16 @@ export function SmartHomeView({
                       </option>
                     ))}
                   </select>
+                )}
+                {summaryStats.totalLights > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onRoomLights('ALL', 'off')}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-rose-500/45 bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/25 active:scale-95"
+                  >
+                    <Power className="h-3.5 w-3.5" />
+                    <span>{lang === 'de' ? 'Alle Lampen ausschalten' : 'Turn off all lights'}</span>
+                  </button>
                 )}
               </div>
             </div>

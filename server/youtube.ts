@@ -84,9 +84,10 @@ export async function exchangeYouTubeCode(params: {
 }
 
 export async function getValidYouTubeAccessToken(
-  cfg: YouTubeSettings
+  cfg: YouTubeSettings,
+  forceRefresh = false
 ): Promise<{ token: string | null; refreshed?: { accessToken: string; tokenExpiry?: number } }> {
-  if (cfg.accessToken && (!cfg.tokenExpiry || cfg.tokenExpiry > Date.now() + 60_000)) {
+  if (!forceRefresh && cfg.accessToken && (!cfg.tokenExpiry || cfg.tokenExpiry > Date.now() + 60_000)) {
     return { token: cfg.accessToken };
   }
   if (!cfg.refreshToken || !cfg.clientId?.trim() || !cfg.clientSecret?.trim()) {
@@ -177,7 +178,7 @@ export async function searchYouTubeAuthenticated(
 export async function fetchYouTubeLibrary(
   cfg: YouTubeSettings
 ): Promise<{ response: MediaLibraryResponse; refreshed?: { accessToken: string; tokenExpiry?: number } }> {
-  const { token, refreshed } = await getValidYouTubeAccessToken(cfg);
+  let { token, refreshed } = await getValidYouTubeAccessToken(cfg);
   if (!token) {
     return {
       response: {
@@ -191,24 +192,49 @@ export async function fetchYouTubeLibrary(
     };
   }
 
-  const headers = { Authorization: `Bearer ${token}` };
   const sections: MediaLibrarySection[] = [];
-
-  try {
-    const [plRes, likedRes, subRes] = await Promise.all([
+  const loadYouTubeEndpoints = async (authHeaders: { Authorization: string }) =>
+    Promise.all([
       fetch(`${YOUTUBE_API}/playlists?part=snippet,contentDetails&mine=true&maxResults=12`, {
-        headers,
+        headers: authHeaders,
         signal: AbortSignal.timeout(6000),
       }).catch(() => null),
       fetch(`${YOUTUBE_API}/videos?part=snippet&myRating=like&maxResults=12`, {
-        headers,
+        headers: authHeaders,
         signal: AbortSignal.timeout(6000),
       }).catch(() => null),
       fetch(`${YOUTUBE_API}/subscriptions?part=snippet&mine=true&maxResults=12`, {
-        headers,
+        headers: authHeaders,
         signal: AbortSignal.timeout(6000),
       }).catch(() => null),
     ]);
+
+  try {
+    let [plRes, likedRes, subRes] = await loadYouTubeEndpoints({ Authorization: `Bearer ${token}` });
+
+    const got401 = [plRes, likedRes, subRes].some((r) => r?.status === 401);
+    if (got401 && cfg.refreshToken) {
+      const retry = await getValidYouTubeAccessToken(cfg, true);
+      if (retry.token) {
+        token = retry.token;
+        refreshed = retry.refreshed;
+        [plRes, likedRes, subRes] = await loadYouTubeEndpoints({ Authorization: `Bearer ${token}` });
+      }
+    }
+
+    const stillUnauthorized = [plRes, likedRes, subRes].every((r) => !r || r.status === 401) &&
+      [plRes, likedRes, subRes].some((r) => r?.status === 401);
+    if (stillUnauthorized) {
+      return {
+        response: {
+          ok: false,
+          connected: false,
+          accountName: cfg.channelTitle,
+          sections: [],
+          error: 'YouTube-Sitzung abgelaufen (401). Bitte Konto erneut verbinden.',
+        },
+      };
+    }
 
     if (plRes?.ok) {
       const data = (await plRes.json()) as {

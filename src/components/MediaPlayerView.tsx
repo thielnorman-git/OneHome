@@ -305,7 +305,9 @@ export function MediaPlayerView({
 }: MediaPlayerViewProps) {
   const { t, lang } = useI18n();
   const [activeTab, setActiveTab] = useState<'radio' | 'spotify' | 'youtube'>('spotify');
+  const [mediaSubTab, setMediaSubTab] = useState<'player' | 'library' | 'search'>('player');
   const [rightPanelTab, setRightPanelTab] = useState<'library' | 'presets'>('library');
+  const [libRefreshMessage, setLibRefreshMessage] = useState<string | null>(null);
   const [presetScope, setPresetScope] = useState<'all' | 'personal'>('all');
   const [saveAsPersonal, setSaveAsPersonal] = useState(true);
   const [activePreset, setActivePreset] = useState<MediaPreset | null>(
@@ -393,7 +395,7 @@ export function MediaPlayerView({
   const [newUrl, setNewUrl] = useState('');
   const [newSubtitle, setNewSubtitle] = useState('');
 
-  const loadLibraries = useCallback(async () => {
+  const loadLibraries = useCallback(async (forceEmbedReload = false) => {
     setLoadingLib(true);
     try {
       const [sp, yt] = await Promise.all([
@@ -402,14 +404,42 @@ export function MediaPlayerView({
       ]);
       if (sp) setSpotifyLib(sp);
       if (yt) setYoutubeLib(yt);
+      if (forceEmbedReload) {
+        setSpotifyPreviewOnly(false);
+        setSpotifyReloadNonce((n) => n + 1);
+        const nowStr = new Date().toLocaleTimeString(lang === 'de' ? 'de-DE' : 'en-US', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        });
+        setLibRefreshStatus(lang === 'de' ? `Aktualisiert (${nowStr})` : `Updated (${nowStr})`);
+      }
     } finally {
       setLoadingLib(false);
     }
-  }, []);
+  }, [lang]);
+
+  const setLibRefreshStatus = (msg: string) => {
+    setLibRefreshMessage(msg);
+    window.setTimeout(() => setLibRefreshMessage(null), 3500);
+  };
 
   useEffect(() => {
-    void loadLibraries();
-  }, [loadLibraries]);
+    void loadLibraries(false);
+  }, [loadLibraries, activeProfile?.id]);
+
+  useEffect(() => {
+    if (isViewVisible) {
+      void loadLibraries(false);
+    }
+  }, [isViewVisible, loadLibraries]);
+
+  const spotifyAccountConnected = Boolean(spotifyLib?.connected || spotifyProfileConnected);
+  const youtubeAccountConnected = Boolean(youtubeLib?.connected || youtubeProfileConnected);
+  const spotifyAccountLabel =
+    spotifyLib?.accountName || (spotifyProfileConnected ? activeProfileName : '');
+  const youtubeAccountLabel =
+    youtubeLib?.accountName || (youtubeProfileConnected ? activeProfileName : '');
 
   const personalPresetsForTab = useMemo(
     () =>
@@ -1069,10 +1099,202 @@ export function MediaPlayerView({
     };
   }, []);
 
+  const activeConnected =
+    activeTab === 'spotify'
+      ? spotifyAccountConnected
+      : activeTab === 'youtube'
+        ? youtubeAccountConnected
+        : true;
+  const activeAccountLabel =
+    activeTab === 'spotify'
+      ? spotifyAccountLabel
+      : activeTab === 'youtube'
+        ? youtubeAccountLabel
+        : '';
+  const activeLibraryItemCount =
+    activeLibrary?.sections?.reduce((sum, sec) => sum + sec.items.length, 0) ?? 0;
+
   return (
-    <div className={isViewVisible ? 'space-y-5' : ''}>
-      {/* Unified Live Search + Quick Direct URL Bar */}
-      <div className={isViewVisible ? 'np-card space-y-3 rounded-3xl p-4' : 'hidden'}>
+    <div className={isViewVisible ? 'space-y-4' : ''}>
+      {/* Compact Top Bar: Sub-Tabs (Player / Library / Search) + Source Switcher + Live Account Status */}
+      <div className={isViewVisible ? 'np-card space-y-3 rounded-3xl p-3 sm:p-4' : 'hidden'}>
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          {/* Primary Sub-Tabs */}
+          <div className="flex max-w-full items-center gap-1 overflow-x-auto rounded-2xl border border-slate-800 bg-slate-950 p-1">
+            {(
+              [
+                {
+                  id: 'player' as const,
+                  label: lang === 'de' ? 'Player' : 'Player',
+                  icon: Play,
+                  badge: null as string | null,
+                },
+                {
+                  id: 'library' as const,
+                  label: lang === 'de' ? 'Bibliothek' : 'Library',
+                  icon: Library,
+                  badge: activeLibraryItemCount > 0 ? String(activeLibraryItemCount) : null,
+                },
+                {
+                  id: 'search' as const,
+                  label: lang === 'de' ? 'Suche & Favoriten' : 'Search & Favorites',
+                  icon: Search,
+                  badge: searchResults.length > 0 ? String(searchResults.length) : null,
+                },
+              ] as const
+            ).map(({ id, label, icon: Icon, badge }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setMediaSubTab(id)}
+                className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                  mediaSubTab === id
+                    ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-500/40'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span>{label}</span>
+                {badge && (
+                  <span className="rounded-md bg-cyan-500/20 px-1.5 py-0.5 text-[10px] font-bold text-cyan-200">
+                    {badge}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+
+          {/* Source Switcher + Refresh */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-950 p-0.5">
+              {[
+                { id: 'spotify' as const, label: t('media.spotify'), icon: Disc3 },
+                { id: 'youtube' as const, label: t('media.youtube'), icon: Tv },
+                { id: 'radio' as const, label: t('media.radio'), icon: Radio },
+              ].map(({ id, label, icon: Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => {
+                    setActiveTab(id);
+                    setPlayerError(null);
+                    if (id === 'radio' && rightPanelTab === 'library') {
+                      setRightPanelTab('presets');
+                    }
+                  }}
+                  className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                    activeTab === id
+                      ? 'bg-cyan-500/20 text-cyan-200'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">{label}</span>
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void loadLibraries(true)}
+              disabled={loadingLib}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-cyan-500/50 hover:text-cyan-200 disabled:opacity-50"
+              title={t('action.refresh')}
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loadingLib ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">{t('action.refresh')}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Unified Live Account Status Strip */}
+        {activeTab !== 'radio' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-800/80 bg-slate-950/60 px-3 py-2 text-[11px]">
+            <div className="flex min-w-0 items-center gap-2">
+              <span
+                className={`h-2 w-2 shrink-0 rounded-full ${
+                  activeConnected ? 'bg-emerald-400' : 'bg-amber-400'
+                }`}
+              />
+              <span className="truncate font-semibold text-slate-200">
+                {activeTab === 'spotify' ? 'Spotify' : 'YouTube'}:{' '}
+                {activeConnected
+                  ? `${lang === 'de' ? 'Angemeldet' : 'Signed in'}${activeAccountLabel ? ` · ${activeAccountLabel}` : ''}`
+                  : lang === 'de'
+                    ? 'Nicht verbunden'
+                    : 'Not connected'}
+              </span>
+              {activeLibrary?.connected && activeLibraryItemCount > 0 && (
+                <span className="hidden rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 sm:inline">
+                  {activeLibraryItemCount} {lang === 'de' ? 'Einträge' : 'items'}
+                </span>
+              )}
+              {libRefreshMessage && (
+                <span className="text-[10px] text-cyan-300">· {libRefreshMessage}</span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              {activeConnected && mediaSubTab !== 'library' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRightPanelTab('library');
+                    setMediaSubTab('library');
+                  }}
+                  className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-[10px] font-semibold text-cyan-200 hover:bg-cyan-500/20"
+                >
+                  {lang === 'de' ? 'Bibliothek öffnen →' : 'Open Library →'}
+                </button>
+              )}
+              {activeProfile && onOpenMyProfile && (
+                <button
+                  type="button"
+                  onClick={onOpenMyProfile}
+                  className={`shrink-0 rounded-lg border px-2 py-1 text-[10px] font-semibold transition ${
+                    !activeConnected
+                      ? 'border-cyan-500/40 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25'
+                      : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-600 hover:text-white'
+                  }`}
+                >
+                  {!activeConnected
+                    ? lang === 'de'
+                      ? 'Im Profil verbinden →'
+                      : 'Connect in Profile →'
+                    : lang === 'de'
+                      ? 'Profil-Konto'
+                      : 'Profile Account'}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Compact Now-Playing Bar when browsing Library or Search */}
+        {mediaSubTab !== 'player' && currentMedia && (
+          <div className="flex items-center justify-between gap-2 rounded-2xl border border-cyan-500/25 bg-cyan-500/10 px-3 py-2 text-xs">
+            <div className="flex min-w-0 items-center gap-2">
+              <Play className="h-3.5 w-3.5 shrink-0 text-cyan-300" />
+              <span className="truncate font-semibold text-white">{currentMedia.title}</span>
+              {currentMedia.subtitle && (
+                <span className="hidden truncate text-[11px] text-slate-300 sm:inline">
+                  · {currentMedia.subtitle}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setMediaSubTab('player')}
+              className="shrink-0 rounded-lg bg-cyan-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 hover:bg-cyan-400"
+            >
+              {lang === 'de' ? 'Zum Player' : 'Show Player'}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Unified Live Search + Quick Direct URL Bar (shown in Search sub-tab) */}
+      <div className={isViewVisible && mediaSubTab === 'search' ? 'np-card space-y-3 rounded-3xl p-4' : 'hidden'}>
         <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-12">
           <div className="flex flex-wrap items-center gap-2 lg:col-span-8">
             <div className="relative min-w-[200px] flex-1">
@@ -1248,7 +1470,7 @@ export function MediaPlayerView({
       {(personalSpotifyUrl || personalYoutubeUrl) && activeProfile && (
         <div
           className={
-            isViewVisible
+            isViewVisible && mediaSubTab === 'search'
               ? 'np-card flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-cyan-500/30 px-4 py-2.5'
               : 'hidden'
           }
@@ -1302,47 +1524,22 @@ export function MediaPlayerView({
         </div>
       )}
 
-      {/* Source Tabs */}
-      <div className={isViewVisible ? 'np-card flex flex-wrap items-center justify-between gap-3 rounded-3xl p-3' : 'hidden'}>
-        <div className="flex gap-2">
-          {[
-            { id: 'spotify' as const, label: t('media.spotify'), icon: Disc3 },
-            { id: 'youtube' as const, label: t('media.youtube'), icon: Tv },
-            { id: 'radio' as const, label: t('media.radio'), icon: Radio },
-          ].map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => {
-                setActiveTab(id);
-                setPlayerError(null);
-              }}
-              className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
-                activeTab === id
-                  ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
-                  : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <Icon className="h-4 w-4" />
-              <span>{label}</span>
-            </button>
-          ))}
-        </div>
-        <span className="text-xs text-slate-400">
-          {savedForTab.length} {t('media.presets')}
-        </span>
-      </div>
-
-      {playerError && (
+      {playerError && isViewVisible && (
         <div className="flex items-center gap-2 rounded-2xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
           <AlertCircle className="h-4 w-4 shrink-0" />
           <span>{playerError}</span>
         </div>
       )}
 
-      {/* Main Split: Embedded In-App Player (Left) + Library / Favorites (Right) */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <div className="np-card flex flex-col justify-between rounded-3xl p-5 lg:col-span-7">
+      {/* Main Content: Player (kept mounted for continuous playback) + Library/Presets Sub-Tab */}
+      <div className={isViewVisible ? 'grid grid-cols-1 gap-5' : ''}>
+        <div
+          className={
+            isViewVisible && mediaSubTab === 'player'
+              ? 'np-card flex flex-col justify-between rounded-3xl p-4 sm:p-5'
+              : 'hidden'
+          }
+        >
           {activeTab === 'radio' && (
             <div className="space-y-5">
               <div className="flex items-center gap-4">
@@ -1682,15 +1879,21 @@ export function MediaPlayerView({
           )}
         </div>
 
-        {/* Right: Library & Saved Playlists */}
-        <div className={isViewVisible ? 'np-card space-y-4 rounded-3xl p-5 lg:col-span-5' : 'hidden'}>
+        {/* Library & Saved Playlists Sub-Tab */}
+        <div
+          className={
+            isViewVisible && mediaSubTab === 'library'
+              ? 'np-card space-y-4 rounded-3xl p-4 sm:p-5'
+              : 'hidden'
+          }
+        >
           <div className="flex items-center justify-between gap-2">
             <div className="flex rounded-xl border border-slate-800 bg-slate-950 p-0.5 text-xs">
               {activeTab !== 'radio' && (
                 <button
                   type="button"
                   onClick={() => setRightPanelTab('library')}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-semibold ${
+                  className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-3 py-1 font-semibold ${
                     rightPanelTab === 'library' ? 'bg-cyan-500/20 text-cyan-200' : 'text-slate-400 hover:text-white'
                   }`}
                 >
@@ -1701,25 +1904,26 @@ export function MediaPlayerView({
               <button
                 type="button"
                 onClick={() => setRightPanelTab('presets')}
-                className={`rounded-lg px-2.5 py-1 font-semibold ${
+                className={`min-h-[34px] rounded-lg px-3 py-1 font-semibold ${
                   rightPanelTab === 'presets' || activeTab === 'radio'
                     ? 'bg-cyan-500/20 text-cyan-200'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
-                {t('media.presets')}
+                {t('media.presets')} ({savedForTab.length})
               </button>
             </div>
 
             {activeTab !== 'radio' && rightPanelTab === 'library' && (
               <button
                 type="button"
-                onClick={() => void loadLibraries()}
+                onClick={() => void loadLibraries(true)}
                 disabled={loadingLib}
-                className="rounded-lg border border-slate-800 bg-slate-950 p-1.5 text-slate-400 hover:text-cyan-300"
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1 text-[11px] font-semibold text-slate-300 hover:text-cyan-300"
                 title={t('action.refresh')}
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${loadingLib ? 'animate-spin' : ''}`} />
+                <span>{t('action.refresh')}</span>
               </button>
             )}
           </div>
@@ -1737,13 +1941,13 @@ export function MediaPlayerView({
                     {activeTab !== 'radio' && (
                       <div className="truncate text-[10px] text-slate-400">
                         {activeTab === 'spotify'
-                          ? spotifyProfileConnected
-                            ? `Spotify${spotifyProfileProvider ? ` · ${spotifyProfileProvider[0].toUpperCase()}${spotifyProfileProvider.slice(1)}` : ''} · ${lang === 'de' ? 'Angemeldet' : 'Signed in'}`
+                          ? spotifyAccountConnected
+                            ? `Spotify${spotifyAccountLabel ? ` · ${spotifyAccountLabel}` : spotifyProfileProvider ? ` · ${spotifyProfileProvider[0].toUpperCase()}${spotifyProfileProvider.slice(1)}` : ''} · ${lang === 'de' ? 'Angemeldet' : 'Signed in'}`
                             : lang === 'de'
                               ? 'Spotify nicht verbunden'
                               : 'Spotify not connected'
-                          : youtubeProfileConnected
-                            ? `YouTube · ${lang === 'de' ? 'Angemeldet' : 'Signed in'}`
+                          : youtubeAccountConnected
+                            ? `YouTube${youtubeAccountLabel ? ` · ${youtubeAccountLabel}` : ''} · ${lang === 'de' ? 'Angemeldet' : 'Signed in'}`
                             : lang === 'de'
                               ? 'YouTube nicht verbunden'
                               : 'YouTube not connected'}
@@ -1754,9 +1958,24 @@ export function MediaPlayerView({
               ) : (
                 <>
                   <User className="h-4 w-4 shrink-0 text-slate-400" />
-                  <span className="font-medium text-slate-300">
-                    {lang === 'de' ? 'Familien-Ansicht (Geteilte Favoriten)' : 'Family View (Shared Favorites)'}
-                  </span>
+                  <div className="min-w-0">
+                    <div className="font-medium text-slate-300">
+                      {lang === 'de' ? 'Familien-Ansicht' : 'Family View'}
+                    </div>
+                    {activeTab !== 'radio' && (
+                      <div className="truncate text-[10px] text-slate-400">
+                        {activeConnected
+                          ? `${activeTab === 'spotify' ? 'Spotify' : 'YouTube'}${activeAccountLabel ? ` · ${activeAccountLabel}` : ''} · ${lang === 'de' ? 'Angemeldet' : 'Signed in'}`
+                          : activeTab === 'spotify'
+                            ? lang === 'de'
+                              ? 'Spotify nicht verbunden'
+                              : 'Spotify not connected'
+                            : lang === 'de'
+                              ? 'YouTube nicht verbunden'
+                              : 'YouTube not connected'}
+                      </div>
+                    )}
+                  </div>
                 </>
               )}
             </div>
@@ -1766,16 +1985,12 @@ export function MediaPlayerView({
                 type="button"
                 onClick={onOpenMyProfile}
                 className={`shrink-0 rounded-lg border px-2 py-1 text-[10px] font-semibold transition ${
-                  activeTab !== 'radio' &&
-                  ((activeTab === 'spotify' && !spotifyProfileConnected) ||
-                    (activeTab === 'youtube' && !youtubeProfileConnected))
+                  activeTab !== 'radio' && !activeConnected
                     ? 'border-cyan-500/40 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25'
                     : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-600 hover:text-white'
                 }`}
               >
-                {activeTab !== 'radio' &&
-                ((activeTab === 'spotify' && !spotifyProfileConnected) ||
-                  (activeTab === 'youtube' && !youtubeProfileConnected))
+                {activeTab !== 'radio' && !activeConnected
                   ? lang === 'de'
                     ? 'Im Profil verbinden →'
                     : 'Connect in Profile →'
@@ -1787,7 +2002,13 @@ export function MediaPlayerView({
           </div>
 
           {activeTab !== 'radio' && rightPanelTab === 'library' ? (
-            <div className="max-h-[430px] space-y-3 overflow-y-auto pr-1">
+            <div className="max-h-[540px] space-y-3 overflow-y-auto pr-1">
+              {activeLibrary?.error && (
+                <div className="flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                  <AlertCircle className="h-4 w-4 shrink-0 text-amber-400" />
+                  <span>{activeLibrary.error}</span>
+                </div>
+              )}
               {/* Live Library Filter Input */}
               <div className="relative">
                 <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />

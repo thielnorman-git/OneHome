@@ -306,7 +306,7 @@ export async function getSpotifyAuthUrlApi(payload: {
 }
 
 export async function fetchSpotifyLibraryApi(): Promise<MediaLibraryResponse> {
-  const res = await fetch('/api/spotify/library');
+  const res = await fetch(`/api/spotify/library?t=${Date.now()}`, { cache: 'no-store' });
   if (!res.ok) return { ok: false, connected: false, sections: [], error: `HTTP ${res.status}` };
   return (await res.json()) as MediaLibraryResponse;
 }
@@ -325,7 +325,7 @@ export async function getYouTubeAuthUrlApi(payload: {
 }
 
 export async function fetchYouTubeLibraryApi(): Promise<MediaLibraryResponse> {
-  const res = await fetch('/api/youtube/library');
+  const res = await fetch(`/api/youtube/library?t=${Date.now()}`, { cache: 'no-store' });
   if (!res.ok) return { ok: false, connected: false, sections: [], error: `HTTP ${res.status}` };
   return (await res.json()) as MediaLibraryResponse;
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle, ArrowDown, ArrowUp, CheckCircle2, Download, LayoutPanelLeft, LayoutPanelTop,
   Monitor, Moon, Network, Palette, Plus, Save, Search,
@@ -76,9 +76,17 @@ export function SettingsView({
   onUpdateAppearance,
 }: SettingsViewProps) {
   const { lang } = useI18n();
+  const [activeSettingsTab, setActiveSettingsTab] = useState<
+    'design' | 'smarthome' | 'calendars' | 'media' | 'transit' | 'services' | 'system'
+  >('design');
   const [form, setForm] = useState<IntegrationSettings | null>(null);
+  const [savedBaseline, setSavedBaseline] = useState<IntegrationSettings | null>(null);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
+  const hasUnsavedChanges = useMemo(() => {
+    if (!form || !savedBaseline) return false;
+    return JSON.stringify(form) !== JSON.stringify(savedBaseline);
+  }, [form, savedBaseline]);
   const [testResults, setTestResults] = useState<Record<string, { ok: boolean; message: string }>>({});
 
   // Dialog visibility state
@@ -133,7 +141,10 @@ export function SettingsView({
   } | null>(null);
 
   useEffect(() => {
-    void fetchSettings().then((s) => setForm(s));
+    void fetchSettings().then((s) => {
+      setForm(s);
+      setSavedBaseline(structuredClone(s));
+    });
     void searchTransitCatalogApi('', 'all').then(setTransitCatalog);
   }, []);
 
@@ -148,6 +159,7 @@ export function SettingsView({
     setSavedNotice(false);
     try {
       await onSaveSettings(form);
+      setSavedBaseline(structuredClone(form));
       setSavedNotice(true);
     } finally {
       setSaving(false);
@@ -329,8 +341,96 @@ export function SettingsView({
         />
       )}
 
-      {/* ── 1. Discovery Engine & Scheduler ──────────────────────────────────── */}
-      <section className="np-card space-y-4 rounded-2xl p-5">
+      {/* ── Sticky Settings Header: Central Save Button + Responsive Tab Bar ── */}
+      <div className="sticky top-2 z-20 rounded-2xl border border-slate-800/90 bg-slate-950/92 p-3 shadow-lg shadow-black/30 backdrop-blur-md sm:p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="min-w-0">
+            <h2 className="text-sm font-bold text-white sm:text-base">
+              {lang === 'de' ? 'Einstellungen' : 'Settings'}
+            </h2>
+            <p className="text-[11px] text-slate-400">
+              {hasUnsavedChanges
+                ? lang === 'de'
+                  ? 'Ungespeicherte Änderungen vorhanden'
+                  : 'You have unsaved changes'
+                : lang === 'de'
+                  ? 'Alle Änderungen sind gespeichert'
+                  : 'All changes saved'}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {savedNotice && (
+              <span className="inline-flex items-center gap-1 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-medium text-emerald-300">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                <span>{lang === 'de' ? 'Gespeichert!' : 'Saved!'}</span>
+              </span>
+            )}
+            {hasUnsavedChanges && savedBaseline && (
+              <button
+                type="button"
+                onClick={() => setForm(structuredClone(savedBaseline))}
+                className="min-h-[38px] rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-300 transition hover:bg-slate-800 hover:text-white"
+              >
+                {lang === 'de' ? 'Zurücksetzen' : 'Reset'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={saving}
+              className={`inline-flex min-h-[38px] items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition sm:text-sm ${
+                hasUnsavedChanges
+                  ? 'bg-cyan-500 text-slate-950 shadow-md shadow-cyan-500/25 hover:bg-cyan-400'
+                  : 'bg-cyan-500/85 text-slate-950 hover:bg-cyan-400'
+              } disabled:opacity-60`}
+            >
+              <Save className="h-4 w-4" />
+              <span>
+                {saving
+                  ? lang === 'de'
+                    ? 'Speichere…'
+                    : 'Saving…'
+                  : lang === 'de'
+                    ? 'Speichern'
+                    : 'Save'}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* Scrollable / Responsive Tab Bar */}
+        <div className="mt-3 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          {(
+            [
+              { id: 'design', label: lang === 'de' ? 'Design & Kiosk' : 'Design & Kiosk' },
+              { id: 'smarthome', label: 'Smart Home' },
+              { id: 'calendars', label: lang === 'de' ? 'Kalender & WebUntis' : 'Calendars & WebUntis' },
+              { id: 'media', label: lang === 'de' ? 'Medien & Einkauf' : 'Media & Shopping' },
+              { id: 'transit', label: lang === 'de' ? 'ÖPNV & Feeds' : 'Transit & Feeds' },
+              { id: 'services', label: lang === 'de' ? 'Dienste & Kameras' : 'Services & Cameras' },
+              { id: 'system', label: lang === 'de' ? 'System & Wetter' : 'System & Weather' },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveSettingsTab(tab.id)}
+              className={`min-h-[36px] shrink-0 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                activeSettingsTab === tab.id
+                  ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                  : 'border-slate-800 bg-slate-900/60 text-slate-400 hover:border-slate-700 hover:text-white'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* ── 1. Discovery Engine & Scheduler (System Tab) ────────────────────── */}
+      {activeSettingsTab === 'system' && (
+      <section className="np-card space-y-4 rounded-2xl p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-white">Discovery Engine & Scheduler</h2>
@@ -440,9 +540,11 @@ export function SettingsView({
           </div>
         </div>
       </section>
+      )}
 
-      {/* ── Weather & Forecast Configuration ─────────────────────────────────── */}
-      <section className="np-card space-y-4 rounded-2xl p-5">
+      {/* ── Weather & Forecast Configuration (System Tab) ────────────────────── */}
+      {activeSettingsTab === 'system' && (
+      <section className="np-card space-y-4 rounded-2xl p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-semibold text-white">Weather &amp; Forecast Module</h2>
@@ -560,9 +662,11 @@ export function SettingsView({
           </div>
         </div>
       </section>
+      )}
 
       {/* ── 2. Smart Home & Router Integrations ──────────────────────────────── */}
-      <section className="np-card space-y-5 rounded-2xl p-5">
+      {activeSettingsTab === 'smarthome' && (
+      <section className="np-card space-y-5 rounded-2xl p-4 sm:p-5">
         <div>
           <h2 className="text-base font-semibold text-white">Smart Home & Router Integrations</h2>
           <p className="text-xs text-slate-400">
@@ -726,9 +830,11 @@ export function SettingsView({
           </div>
         </div>
       </section>
+      )}
 
       {/* ── Spotify & Bring! Integrations ────────────────────────────────────── */}
-      <section className="np-card space-y-4 rounded-2xl p-5">
+      {activeSettingsTab === 'media' && (
+      <section className="np-card space-y-4 rounded-2xl p-4 sm:p-5">
         <div>
           <h2 className="text-base font-semibold text-white">Spotify &amp; Bring! Integrations</h2>
           <p className="text-xs text-slate-400">
@@ -883,9 +989,11 @@ export function SettingsView({
           )}
         </div>
       </section>
+      )}
 
       {/* ── 3. Calendars & WebUntis ───────────────────────────────────────────── */}
-      <section className="np-card space-y-4 rounded-2xl p-5">
+      {activeSettingsTab === 'calendars' && (
+      <section className="np-card space-y-4 rounded-2xl p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-semibold text-white">Calendars & WebUntis Schedules</h2>
@@ -1030,9 +1138,11 @@ export function SettingsView({
           </div>
         )}
       </section>
+      )}
 
       {/* ── 3a. Design, Layout & Navigation ─────────────────────────────────── */}
-      <section className="np-card space-y-5 rounded-2xl p-5">
+      {activeSettingsTab === 'design' && (
+      <section className="np-card space-y-5 rounded-2xl p-4 sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-cyan-500/15 text-cyan-400">
@@ -1412,9 +1522,10 @@ export function SettingsView({
           </div>
         </div>
       </section>
+      )}
 
       {/* ── 3a-kiosk. Kiosk Mode Widgets & Visible Rooms ────────────────────── */}
-      {(() => {
+      {activeSettingsTab === 'design' && (() => {
         const kLayout = normalizeKioskLayout(form.dashboardPrefs?.kioskLayout);
         const hiddenRooms = form.dashboardPrefs?.kioskHiddenRooms ?? [];
         const hiddenRoomSet = new Set(hiddenRooms);
@@ -1537,7 +1648,8 @@ export function SettingsView({
       })()}
 
       {/* ── 3b. Media Player & Background Playback ─────────────────────────── */}
-      <section className="np-card space-y-4 rounded-2xl p-5">
+      {activeSettingsTab === 'media' && (
+      <section className="np-card space-y-4 rounded-2xl p-4 sm:p-5">
         <div>
           <h2 className="text-base font-semibold text-white">
             {lang === 'de' ? 'Mediaplayer & Hintergrundwiedergabe' : 'Media Player & Background Playback'}
@@ -1613,9 +1725,10 @@ export function SettingsView({
           })}
         </div>
       </section>
+      )}
 
       {/* ── 3c. Transit & Traffic Social Channels (X / Instagram + ÖPNV Filter) */}
-      {(() => {
+      {activeSettingsTab === 'transit' && (() => {
         const ts = form.transitSocial ?? {
           enabled: true,
           channels: [],
@@ -2131,7 +2244,8 @@ export function SettingsView({
       })()}
 
       {/* ── 4. Pinned Web Services & Homelab Presets ─────────────────────────── */}
-      <section className="np-card space-y-4 rounded-2xl p-5">
+      {activeSettingsTab === 'services' && (
+      <section className="np-card space-y-4 rounded-2xl p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-semibold text-white">Pinned Web Services & Homelab Presets</h2>
@@ -2213,9 +2327,10 @@ export function SettingsView({
           <p className="text-xs text-slate-500">No pinned services yet. Click a preset above or add manually.</p>
         )}
       </section>
+      )}
 
       {/* ── 5b. RTSP Cameras & Access Control ──────────────────────────────── */}
-      {(() => {
+      {activeSettingsTab === 'services' && (() => {
         const camSettings = form.cameras ?? {
           enabled: true,
           ffmpegPath: '',
@@ -2645,24 +2760,6 @@ export function SettingsView({
           </section>
         );
       })()}
-
-      {/* ── Save bar ─────────────────────────────────────────────────────────── */}
-      <div className="flex items-center justify-end gap-3 pb-6">
-        {savedNotice && (
-          <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-400">
-            <CheckCircle2 className="h-3.5 w-3.5" /> Settings saved & scan triggered!
-          </span>
-        )}
-        <button
-          type="button"
-          onClick={handleSave}
-          disabled={saving}
-          className="inline-flex items-center gap-2 rounded-xl bg-cyan-500 px-5 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-60"
-        >
-          <Save className="h-4 w-4" />
-          <span>{saving ? 'Saving…' : 'Save & Rescan'}</span>
-        </button>
-      </div>
     </div>
   );
 }

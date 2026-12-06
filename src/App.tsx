@@ -11,6 +11,7 @@ import {
   Home,
   LayoutDashboard,
   Lock,
+  LogOut,
   Maximize2,
   Monitor,
   Moon,
@@ -434,6 +435,7 @@ export default function App() {
   const handleLockAdmin = useCallback(() => {
     setAdminUnlockedState(false);
     setAdminSection('dashboard');
+    setTab((cur) => (cur === 'admin' ? 'overview' : cur));
   }, [setAdminUnlockedState]);
 
   const openAdminArea = (targetSection?: AdminSection) => {
@@ -836,6 +838,14 @@ export default function App() {
       order: settings?.dashboardPrefs?.overviewOrder ?? [],
       hidden: [],
     };
+
+  const handleLogout = () => {
+    setAdminUnlockedState(false);
+    setAdminSection('dashboard');
+    setPendingPinPrompt(null);
+    void handleSelectActiveProfile('');
+    setTab((cur) => (cur === 'admin' || cur === 'profile' || cur === 'family' ? 'overview' : cur));
+  };
 
   const requestSelectProfile = (profileId: string | '') => {
     if (!profileId) {
@@ -1321,11 +1331,26 @@ export default function App() {
                 <ProfileSwitcher
                   profiles={familyProfiles}
                   activeProfile={activeProfile}
+                  isAdmin={isAdmin}
                   variant="header"
                   onRequestSelectProfile={requestSelectProfile}
                   onOpenMyProfile={() => selectTab('profile')}
                   onOpenManage={() => selectTab('family')}
+                  onLogout={handleLogout}
                 />
+              )}
+
+              {/* Unified Logout Button (Classic) */}
+              {(activeProfile || isAdmin) && (
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  title={lang === 'de' ? 'Abmelden (Profil & Admin zurücksetzen)' : 'Logout (Reset Profile & Admin)'}
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-xs font-semibold text-rose-200 transition hover:border-rose-400/60 hover:bg-rose-500/20"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span className="hidden lg:inline">{lang === 'de' ? 'Abmelden' : 'Logout'}</span>
+                </button>
               )}
 
               {/* Quick Color Mode Toggle (Dark / Light / System) */}
@@ -1519,11 +1544,26 @@ export default function App() {
                 <ProfileSwitcher
                   profiles={familyProfiles}
                   activeProfile={activeProfile}
+                  isAdmin={isAdmin}
                   variant="header"
                   onRequestSelectProfile={requestSelectProfile}
                   onOpenMyProfile={() => selectTab('profile')}
                   onOpenManage={() => selectTab('family')}
+                  onLogout={handleLogout}
                 />
+              )}
+
+              {/* Unified Logout Button (Swiss) */}
+              {(activeProfile || isAdmin) && (
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  title={lang === 'de' ? 'Abmelden (Profil & Admin zurücksetzen)' : 'Logout (Reset Profile & Admin)'}
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-[2px] border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-xs font-medium text-rose-300 transition-colors hover:border-rose-400/60 hover:bg-rose-500/20 hover:text-rose-100"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span className="hidden lg:inline">{lang === 'de' ? 'Abmelden' : 'Logout'}</span>
+                </button>
               )}
 
               {/* Quick Color Mode Toggle */}
