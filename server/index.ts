@@ -1509,6 +1509,22 @@ app.post('/api/bring/lists', async (req, res) => {
     refreshToken: refreshToken ?? currentSettings.bring.refreshToken,
     userUuid: userUuid ?? currentSettings.bring.userUuid,
   });
+  if (
+    result.ok &&
+    result.auth &&
+    (result.auth.access_token !== currentSettings.bring.accessToken ||
+      (result.auth.refresh_token && result.auth.refresh_token !== currentSettings.bring.refreshToken))
+  ) {
+    currentSettings = await saveSettings({
+      ...currentSettings,
+      bring: {
+        ...currentSettings.bring,
+        accessToken: result.auth.access_token,
+        refreshToken: result.auth.refresh_token || currentSettings.bring.refreshToken,
+        userUuid: result.auth.uuid || currentSettings.bring.userUuid,
+      },
+    });
+  }
   res.json({ ok: result.ok, lists: result.lists, error: result.error });
 });
 

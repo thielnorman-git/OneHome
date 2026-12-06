@@ -315,7 +315,7 @@ async function authenticateBringWithPassword(
         ok: false,
         error:
           res.status === 401
-            ? 'Bring! hat E-Mail oder Passwort abgelehnt (HTTP 401). Hinweis: Bei Apple ID / Google / Facebook bitte App-Passwort in der Bring!-App setzen oder Web-Session-Token importieren.'
+            ? 'Bring! hat E-Mail oder Passwort abgelehnt (HTTP 401). Hinweis: Bei Google / Apple / Facebook einmalig unter „Passwort vergessen / ändern“ ein eigenes Bring!-Passwort festlegen oder Web-Session-JSON importieren.'
             : `Bring! Login fehlgeschlagen (HTTP ${res.status}).`,
       };
     }
@@ -425,15 +425,17 @@ async function bringFetchWithAutoRefresh(
   let res = await fetch(req1.url, { ...req1.init, signal: AbortSignal.timeout(8000) });
 
   if (res.status === 401) {
-    // Try refresh token first, then password fallback
-    if (auth.refresh_token) {
-      const ref = await refreshBringAccessToken(auth.refresh_token, auth.uuid);
+    // Try refresh token first (including imported session refresh_token), then password fallback
+    const refreshTok = auth.refresh_token?.trim() || creds.refreshToken?.trim();
+    if (refreshTok) {
+      const ref = await refreshBringAccessToken(refreshTok, auth.uuid);
       if (ref.ok && ref.auth) {
         auth = ref.auth;
         const req2 = buildRequest(auth);
         res = await fetch(req2.url, { ...req2.init, signal: AbortSignal.timeout(8000) });
       }
-    } else if (creds.email?.trim() && creds.password?.trim()) {
+    }
+    if (res.status === 401 && creds.email?.trim() && creds.password?.trim()) {
       const relogin = await authenticateBringWithPassword(creds.email, creds.password);
       if (relogin.ok && relogin.auth) {
         auth = relogin.auth;

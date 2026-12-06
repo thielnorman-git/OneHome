@@ -152,8 +152,8 @@ export function ShoppingListView({
   const [importFeedback, setImportFeedback] = useState<string | null>(null);
 
   const [showBringModal, setShowBringModal] = useState(false);
-  const [authTab, setAuthTab] = useState<BringAuthProvider>(bring?.authProvider ?? 'apple');
-  const [socialMethod, setSocialMethod] = useState<'password' | 'session'>('password');
+  const [authTab, setAuthTab] = useState<BringAuthProvider>(bring?.authProvider ?? 'email');
+  const [showExpertSession, setShowExpertSession] = useState(false);
   const [loginEmail, setLoginEmail] = useState(bring?.email ?? '');
   const [loginPassword, setLoginPassword] = useState(bring?.password ?? '');
   const [sessionPaste, setSessionPaste] = useState('');
@@ -382,7 +382,7 @@ export function ShoppingListView({
     try {
       const useSession =
         authTab === 'token' ||
-        ((authTab === 'apple' || authTab === 'google' || authTab === 'facebook') && socialMethod === 'session');
+        ((authTab === 'apple' || authTab === 'google' || authTab === 'facebook') && showExpertSession);
 
       let payload: Parameters<typeof connectBringApi>[0];
       if (useSession) {
@@ -1296,160 +1296,130 @@ export function ShoppingListView({
               })}
             </div>
 
-            {/* Social Login Guidance + Dual Method Switch for Apple / Google / Facebook */}
+            {/* Social Login Guidance (Google / Apple / Facebook) + Collapsible Expert Web-Session Fallback */}
             {(authTab === 'apple' || authTab === 'google' || authTab === 'facebook') && (
-              <div className="mt-4 space-y-3 rounded-[2px] border border-zinc-800 bg-zinc-950 p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-zinc-200">
-                    {PROVIDER_LABELS[authTab]} {lang === 'de' ? 'Anmeldeweg wählen:' : 'Sign-in method:'}
-                  </span>
-                  <div className="flex border border-zinc-800 bg-zinc-900 text-[11px]">
+              <div className="mt-4 space-y-3 rounded-xl border border-zinc-800 bg-zinc-950 p-4">
+                <div className="space-y-2.5 text-xs leading-relaxed text-zinc-300">
+                  <p>
+                    {lang === 'de'
+                      ? 'Für Social-Logins (Google / Apple / Facebook) vergib einmalig in der Bring!-App oder auf web.getbring.com unter „Passwort vergessen / Passwort ändern“ ein eigenes Bring!-Passwort für deine E-Mail-Adresse und melde dich anschließend hier direkt im Tab „@ E-Mail“ an.'
+                      : 'For social logins (Google / Apple / Facebook), set a Bring! password once for your email address in the Bring! app or on web.getbring.com under "Forgot password / Change password", then sign in directly here in the "@ E-Mail" tab.'}
+                  </p>
+
+                  {authTab === 'apple' && (
+                    <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-300">
+                      {lang === 'de'
+                        ? 'Hinweis bei Apple ID: Nutze die im Bring!-Profil angezeigte E-Mail (bei „E-Mail verbergen“ ist das deine @privaterelay.appleid.com Adresse).'
+                        : 'Apple ID note: Use the email shown in your Bring! profile (may be a @privaterelay.appleid.com address).'}
+                    </p>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
                     <button
                       type="button"
-                      onClick={() => setSocialMethod('password')}
-                      className={`px-2.5 py-1 font-medium ${
-                        socialMethod === 'password' ? 'bg-amber-400/15 text-amber-300' : 'text-zinc-400'
-                      }`}
+                      onClick={() => {
+                        setAuthTab('email');
+                        setShowExpertSession(false);
+                        setBringModalMsg(null);
+                      }}
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-emerald-400 px-3.5 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-300"
                     >
-                      {lang === 'de' ? 'App-Passwort (Empfohlen)' : 'App Password (Recommended)'}
+                      <span>{lang === 'de' ? 'Zum Tab „@ E-Mail“ wechseln →' : 'Switch to "@ E-Mail" tab →'}</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setSocialMethod('session')}
-                      className={`px-2.5 py-1 font-medium ${
-                        socialMethod === 'session' ? 'bg-amber-400/15 text-amber-300' : 'text-zinc-400'
-                      }`}
+                    <a
+                      href="https://web.getbring.com"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-200 transition hover:border-zinc-500 hover:text-white"
                     >
-                      {lang === 'de' ? 'Web-Session Import' : 'Web Session Import'}
-                    </button>
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      <span>web.getbring.com</span>
+                    </a>
                   </div>
                 </div>
 
-                {socialMethod === 'password' ? (
-                  <div className="space-y-2 text-[11px] leading-relaxed text-zinc-400">
-                    <p>
+                {/* Collapsible Expert Fallback: Web-Session Import */}
+                <div className="border-t border-zinc-800/80 pt-3">
+                  <button
+                    type="button"
+                    onClick={() => setShowExpertSession((v) => !v)}
+                    className="flex w-full items-center justify-between text-left text-[11px] font-semibold text-zinc-400 transition hover:text-zinc-200"
+                  >
+                    <span>
                       {lang === 'de'
-                        ? `Bring! erlaubt externen Smart-Home-Apps keinen direkten ${PROVIDER_LABELS[authTab]}-OAuth-Login. Du kannst dein ${PROVIDER_LABELS[authTab]}-Konto aber dauerhaft verbinden, indem du in Bring! einmalig ein Passwort festlegst:`
-                        : `Bring! does not expose public ${PROVIDER_LABELS[authTab]} OAuth for third-party apps. Link your ${PROVIDER_LABELS[authTab]} account permanently by setting a Bring! password once:`}
-                    </p>
-                    <ol className="list-inside list-decimal space-y-1 text-zinc-300">
-                      <li>
-                        {lang === 'de' ? (
-                          <>
-                            Öffne die Bring!-App (oder{' '}
-                            <a
-                              href="https://web.getbring.com"
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-cyan-400 underline"
-                            >
-                              web.getbring.com
-                            </a>
-                            ) und melde dich mit <strong>{PROVIDER_LABELS[authTab]}</strong> an.
-                          </>
-                        ) : (
-                          <>
-                            Open the Bring! app (or{' '}
-                            <a
-                              href="https://web.getbring.com"
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-cyan-400 underline"
-                            >
-                              web.getbring.com
-                            </a>
-                            ) and sign in with <strong>{PROVIDER_LABELS[authTab]}</strong>.
-                          </>
-                        )}
-                      </li>
-                      <li>
+                        ? 'Experten-Fallback: Web-Session Import (JSON / Bearer-Token)'
+                        : 'Expert fallback: Web Session Import (JSON / Bearer token)'}
+                    </span>
+                    <span className="font-mono text-xs">{showExpertSession ? '−' : '+'}</span>
+                  </button>
+
+                  {showExpertSession && (
+                    <div className="mt-3 space-y-2.5 text-[11px] leading-relaxed text-zinc-400">
+                      <p>
                         {lang === 'de'
-                          ? 'Gehe zu Profil → Einstellungen → Weitere Einstellungen → Passwort ändern / festlegen.'
-                          : 'Go to Profile → Settings → More Settings → Change / Set Password.'}
-                      </li>
-                      {authTab === 'apple' && (
-                        <li className="text-amber-300">
-                          {lang === 'de'
-                            ? 'Wichtig bei Apple ID: Nutze die im Bring!-Profil angezeigte E-Mail (bei „E-Mail verbergen“ ist das deine @privaterelay.appleid.com Adresse).'
-                            : 'Apple ID note: Use the email shown in your Bring! profile (may be a @privaterelay.appleid.com address).'}
-                        </li>
-                      )}
-                    </ol>
-                  </div>
-                ) : (
-                  <div className="space-y-2.5 text-[11px] leading-relaxed text-zinc-400">
-                    <p>
-                      {lang === 'de'
-                        ? `Direkt mit ${PROVIDER_LABELS[authTab]} in der offiziellen Bring!-Web-App anmelden und Session-Token übernehmen (ohne Passwort zu setzen):`
-                        : `Sign in directly with ${PROVIDER_LABELS[authTab]} on Bring! Web and import your session token:`}
-                    </p>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <a
-                        href="https://web.getbring.com"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 rounded-[2px] border border-emerald-400/50 bg-emerald-400/15 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-400/25"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" />
-                        <span>
-                          {lang === 'de'
-                            ? `web.getbring.com mit ${PROVIDER_LABELS[authTab]} öffnen`
-                            : `Open web.getbring.com with ${PROVIDER_LABELS[authTab]}`}
-                        </span>
-                      </a>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void navigator.clipboard?.writeText(WEB_SESSION_SNIPPET);
-                          setCopiedSnippet(true);
-                          setTimeout(() => setCopiedSnippet(false), 2000);
-                        }}
-                        className="inline-flex items-center gap-1 rounded-[2px] border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] text-zinc-300 hover:text-white"
-                      >
-                        <ClipboardCopy className="h-3 w-3" />
-                        <span>
-                          {copiedSnippet
-                            ? lang === 'de'
-                              ? 'Konsole-Befehl kopiert!'
-                              : 'Snippet copied!'
-                            : lang === 'de'
-                              ? 'DevTools-Snippet kopieren'
-                              : 'Copy DevTools snippet'}
-                        </span>
-                      </button>
+                          ? `Direkt mit ${PROVIDER_LABELS[authTab]} auf web.getbring.com anmelden und das Session-JSON (inkl. refresh_token für automatische Erneuerung) einfügen:`
+                          : `Sign in directly with ${PROVIDER_LABELS[authTab]} on web.getbring.com and paste the session JSON (incl. refresh_token for auto-refresh):`}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <a
+                          href="https://web.getbring.com"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-emerald-400/50 bg-emerald-400/15 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-400/25"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                          <span>
+                            {lang === 'de'
+                              ? `web.getbring.com mit ${PROVIDER_LABELS[authTab]} öffnen`
+                              : `Open web.getbring.com with ${PROVIDER_LABELS[authTab]}`}
+                          </span>
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(WEB_SESSION_SNIPPET);
+                            setCopiedSnippet(true);
+                            setTimeout(() => setCopiedSnippet(false), 2000);
+                          }}
+                          className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] text-zinc-300 hover:text-white"
+                        >
+                          <ClipboardCopy className="h-3 w-3" />
+                          <span>
+                            {copiedSnippet
+                              ? lang === 'de'
+                                ? 'Konsole-Befehl kopiert!'
+                                : 'Snippet copied!'
+                              : lang === 'de'
+                                ? 'DevTools-Snippet kopieren'
+                                : 'Copy DevTools snippet'}
+                          </span>
+                        </button>
+                      </div>
+                      <p className="text-[10px] text-zinc-500">
+                        {lang === 'de'
+                          ? 'Nach dem Login auf web.getbring.com: F12 → Konsole → Befehl einfügen & Enter → das kopierte JSON unten einfügen.'
+                          : 'After signing in on web.getbring.com: F12 → Console → paste snippet & Enter → paste copied JSON below.'}
+                      </p>
                     </div>
-                    <p className="text-[10px] text-zinc-500">
-                      {lang === 'de'
-                        ? 'Nach dem Login auf web.getbring.com: F12 → Konsole → Befehl einfügen & Enter → das kopierte JSON unten einfügen.'
-                        : 'After signing in on web.getbring.com: F12 → Console → paste snippet & Enter → paste copied JSON below.'}
-                    </p>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
             )}
 
             {/* Credentials Form OR Session Paste Form */}
             <div className="mt-4 space-y-3">
-              {(authTab === 'email' || socialMethod === 'password') && authTab !== 'token' ? (
+              {authTab === 'email' ? (
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   <div>
                     <label className="mb-1 block text-[10px] font-medium tracking-wider text-zinc-400 uppercase">
-                      {authTab === 'apple'
-                        ? 'Apple / Bring! E-Mail'
-                        : authTab === 'google'
-                          ? 'Google / Bring! E-Mail'
-                          : authTab === 'facebook'
-                            ? 'Facebook / Bring! E-Mail'
-                            : 'Bring! E-Mail'}
+                      Bring! E-Mail
                     </label>
                     <input
                       type="email"
                       value={loginEmail}
                       onChange={(e) => setLoginEmail(e.target.value)}
-                      placeholder={
-                        authTab === 'apple' ? 'name@privaterelay.appleid.com' : 'name@example.com'
-                      }
-                      className="w-full rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
+                      placeholder="name@example.com"
+                      className="min-h-[42px] w-full rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
                     />
                   </div>
                   <div>
@@ -1462,11 +1432,11 @@ export function ShoppingListView({
                       onChange={(e) => setLoginPassword(e.target.value)}
                       onKeyDown={(e) => e.key === 'Enter' && void handleConnectBring()}
                       placeholder="••••••••••••"
-                      className="w-full rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
+                      className="min-h-[42px] w-full rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
                     />
                   </div>
                 </div>
-              ) : (
+              ) : (authTab === 'token' || showExpertSession) ? (
                 <div className="space-y-2">
                   <label className="block text-[10px] font-medium tracking-wider text-zinc-400 uppercase">
                     {lang === 'de' ? 'Bring! Session JSON oder Bearer-Token' : 'Bring! Session JSON or Bearer Token'}
@@ -1486,7 +1456,7 @@ export function ShoppingListView({
                     className="w-full rounded-[2px] border border-zinc-800 bg-zinc-950 px-3 py-1.5 font-mono text-[11px] text-zinc-300"
                   />
                 </div>
-              )}
+              ) : null}
 
               {/* Bring! List Picker when lists are loaded */}
               {bringLists.length > 0 && (
