@@ -805,3 +805,56 @@ export async function purgeCleanupItemsApi(payload: {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return (await res.json()) as import('@shared/types').CleanupPurgeResult;
 }
+
+
+export async function fetchSpotifyTokenApi(): Promise<{
+  ok: boolean;
+  connected: boolean;
+  accessToken?: string;
+  accountName?: string;
+}> {
+  const res = await fetch(`/api/spotify/token?t=${Date.now()}`, { cache: 'no-store' });
+  if (!res.ok) return { ok: false, connected: false };
+  return (await res.json()) as {
+    ok: boolean;
+    connected: boolean;
+    accessToken?: string;
+    accountName?: string;
+  };
+}
+
+export async function disconnectSpotifyApi(): Promise<{ ok: boolean }> {
+  const res = await fetch('/api/spotify/disconnect', { method: 'POST' });
+  return { ok: res.ok };
+}
+
+export async function disconnectYouTubeApi(): Promise<{ ok: boolean }> {
+  const res = await fetch('/api/youtube/disconnect', { method: 'POST' });
+  return { ok: res.ok };
+}
+
+
+export async function addManualDeviceApi(payload: {
+  name: string;
+  ip: string;
+  mac?: string;
+  category?: import('@shared/types').DeviceCategory;
+}): Promise<{ ok: boolean; error?: string }> {
+  const res = await fetch('/api/devices/manual', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return (await res.json()) as { ok: boolean; error?: string };
+}
+
+export async function deleteDeviceApi(id: string): Promise<{ ok: boolean }> {
+  const res = await fetch(`/api/devices/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  return { ok: res.ok };
+}
+
+export async function cleanupOfflineDevicesApi(): Promise<{ ok: boolean; removedCount: number }> {
+  const res = await fetch('/api/devices/cleanup', { method: 'POST' });
+  if (!res.ok) return { ok: false, removedCount: 0 };
+  return (await res.json()) as { ok: boolean; removedCount: number };
+}

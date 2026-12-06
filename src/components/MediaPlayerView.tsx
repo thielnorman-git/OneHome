@@ -32,7 +32,10 @@ import type {
   YouTubeSettings,
 } from '@shared/types';
 import {
+  disconnectSpotifyApi,
+  disconnectYouTubeApi,
   fetchSpotifyLibraryApi,
+  fetchSpotifyTokenApi,
   fetchYouTubeLibraryApi,
   resolveMediaUrlApi,
   searchMediaApi,
@@ -388,6 +391,39 @@ export function MediaPlayerView({
   const [youtubeLib, setYoutubeLib] = useState<MediaLibraryResponse | null>(null);
   const [loadingLib, setLoadingLib] = useState(false);
 
+  // Spotify Web Playback SDK (Full-Track playback when OAuth token + HTTPS/localhost is active)
+  const [spotifySdkReady, setSpotifySdkReady] = useState(false);
+  const [spotifySdkDeviceId, setSpotifySdkDeviceId] = useState<string | null>(null);
+  const [spotifySdkPaused, setSpotifySdkPaused] = useState(true);
+  const [spotifySdkTrack, setSpotifySdkTrack] = useState<{
+    name: string;
+    artists: string;
+    artwork?: string;
+  } | null>(null);
+  const spotifySdkPlayerRef = useRef<{
+    connect: () => Promise<boolean>;
+    disconnect: () => void;
+    togglePlay: () => Promise<void>;
+    setVolume: (v: number) => Promise<void>;
+  } | null>(null);
+  const spotifySdkTokenRef = useRef<string | null>(null);
+
+  const handleDisconnectActiveService = async () => {
+    if (activeTab === 'spotify') {
+      await disconnectSpotifyApi();
+      spotifySdkPlayerRef.current?.disconnect();
+      spotifySdkPlayerRef.current = null;
+      spotifySdkTokenRef.current = null;
+      setSpotifySdkReady(false);
+      setSpotifySdkDeviceId(null);
+      setSpotifyLib({ ok: true, connected: false, sections: [] });
+    } else if (activeTab === 'youtube') {
+      await disconnectYouTubeApi();
+      setYoutubeLib({ ok: true, connected: false, sections: [] });
+    }
+    setLibRefreshStatus(lang === 'de' ? 'Verknüpfung getrennt' : 'Account disconnected');
+  };
+
   // Quick Direct URL Play & Preset form
   const [quickUrl, setQuickUrl] = useState('');
   const [resolvingUrl, setResolvingUrl] = useState(false);
@@ -398,12 +434,18 @@ export function MediaPlayerView({
   const loadLibraries = useCallback(async (forceEmbedReload = false) => {
     setLoadingLib(true);
     try {
-      const [sp, yt] = await Promise.all([
+      const [sp, yt, tok] = await Promise.all([
         fetchSpotifyLibraryApi().catch(() => null),
         fetchYouTubeLibraryApi().catch(() => null),
+        fetchSpotifyTokenApi().catch(() => null),
       ]);
       if (sp) setSpotifyLib(sp);
       if (yt) setYoutubeLib(yt);
+      if (tok?.connected && tok.accessToken) {
+        spotifySdkTokenRef.current = tok.accessToken;
+      } else {
+        spotifySdkTokenRef.current = null;
+      }
       if (forceEmbedReload) {
         setSpotifyPreviewOnly(false);
         setSpotifyReloadNonce((n) => n + 1);
@@ -418,6 +460,106 @@ export function MediaPlayerView({
       setLoadingLib(false);
     }
   }, [lang]);
+
+  // Initialize Spotify Web Playback SDK when OAuth token & secure context are available
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.isSecureContext) return;
+    if (!spotifyLib?.connected && !spotifySdkTokenRef.current) return;
+    if (spotifySdkPlayerRef.current) return;
+
+    let cancelled = false;
+    const initPlayer = () => {
+      if (cancelled || spotifySdkPlayerRef.current) return;
+      const SpotifyGlobal = (window as unknown as {
+        Spotify?: {
+          Player: new (opts: {
+            name: string;
+            getOAuthToken: (cb: (token: string) => void) => void;
+            volume?: number;
+          }) => {
+            connect: () => Promise<boolean>;
+            disconnect: () => void;
+            togglePlay: () => Promise<void>;
+            setVolume: (v: number) => Promise<void>;
+            addListener: (ev: string, cb: (data: unknown) => void) => void;
+          };
+        };
+      }).Spotify;
+      if (!SpotifyGlobal?.Player) return;
+
+      const player = new SpotifyGlobal.Player({
+        name: 'OneHome Hub',
+        getOAuthToken: (cb) => {
+          void fetchSpotifyTokenApi().then((r) => {
+            if (r.connected && r.accessToken) {
+              spotifySdkTokenRef.current = r.accessToken;
+              cb(r.accessToken);
+            } else if (spotifySdkTokenRef.current) {
+              cb(spotifySdkTokenRef.current);
+            }
+          });
+        },
+        volume: 0.75,
+      });
+
+      player.addListener('ready', (data) => {
+        const devId = (data as { device_id?: string })?.device_id;
+        if (devId && !cancelled) {
+          setSpotifySdkDeviceId(devId);
+          setSpotifySdkReady(true);
+          setSpotifyPreviewOnly(false);
+        }
+      });
+      player.addListener('not_ready', () => {
+        if (!cancelled) setSpotifySdkReady(false);
+      });
+      player.addListener('player_state_changed', (state) => {
+        if (cancelled || !state) return;
+        const st = state as {
+          paused?: boolean;
+          track_window?: {
+            current_track?: {
+              name?: string;
+              artists?: Array<{ name?: string }>;
+              album?: { images?: Array<{ url?: string }> };
+            };
+          };
+        };
+        setSpotifySdkPaused(Boolean(st.paused));
+        setPlayingSpotify(!st.paused);
+        const tr = st.track_window?.current_track;
+        if (tr?.name) {
+          setSpotifySdkTrack({
+            name: tr.name,
+            artists: (tr.artists ?? []).map((a) => a.name).filter(Boolean).join(', '),
+            artwork: tr.album?.images?.[0]?.url,
+          });
+        }
+      });
+
+      spotifySdkPlayerRef.current = player;
+      void player.connect();
+    };
+
+    const existing = document.getElementById('oh-spotify-web-sdk');
+    if ((window as unknown as { Spotify?: unknown }).Spotify) {
+      initPlayer();
+    } else {
+      (window as unknown as { onSpotifyWebPlaybackSDKReady?: () => void }).onSpotifyWebPlaybackSDKReady =
+        initPlayer;
+      if (!existing) {
+        const script = document.createElement('script');
+        script.id = 'oh-spotify-web-sdk';
+        script.src = 'https://sdk.scdn.co/spotify-player.js';
+        script.async = true;
+        document.body.appendChild(script);
+      }
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [spotifyLib?.connected]);
 
   const setLibRefreshStatus = (msg: string) => {
     setLibRefreshMessage(msg);
@@ -990,6 +1132,27 @@ export function MediaPlayerView({
 
   const spotifyEmbed = currentMedia?.kind === 'spotify' ? toSpotifyEmbedUrl(currentMedia.url) : null;
   const spotifyUri = currentMedia?.kind === 'spotify' ? toSpotifyUri(currentMedia.url) : null;
+
+  // Play selected Spotify URI directly via Web Playback SDK when ready
+  useEffect(() => {
+    if (activeTab !== 'spotify' || !spotifySdkReady || !spotifySdkDeviceId || !spotifyUri || embedStopped) {
+      return;
+    }
+    const token = spotifySdkTokenRef.current;
+    if (!token) return;
+    const isTrack = spotifyUri.startsWith('spotify:track:') || spotifyUri.startsWith('spotify:episode:');
+    const body = isTrack ? { uris: [spotifyUri] } : { context_uri: spotifyUri };
+    void fetch(`https://api.spotify.com/v1/me/player/play?device_id=${encodeURIComponent(spotifySdkDeviceId)}`, {
+      method: 'PUT',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    }).catch(() => {
+      // fallback remains available if user does not have Spotify Premium
+    });
+  }, [activeTab, spotifySdkReady, spotifySdkDeviceId, spotifyUri, embedStopped]);
   const youtubeEmbed = currentMedia?.kind === 'youtube' ? toYouTubeEmbedUrl(currentMedia.url) : null;
   const activeLibrary = activeTab === 'spotify' ? spotifyLib : activeTab === 'youtube' ? youtubeLib : null;
 
@@ -1245,6 +1408,16 @@ export function MediaPlayerView({
                   className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-[10px] font-semibold text-cyan-200 hover:bg-cyan-500/20"
                 >
                   {lang === 'de' ? 'Bibliothek öffnen →' : 'Open Library →'}
+                </button>
+              )}
+              {(activeLibrary?.connected || activeLibrary?.error) && (
+                <button
+                  type="button"
+                  onClick={() => void handleDisconnectActiveService()}
+                  className="rounded-lg border border-rose-500/35 bg-rose-500/10 px-2 py-1 text-[10px] font-semibold text-rose-200 hover:bg-rose-500/20"
+                  title={lang === 'de' ? 'OAuth-Verknüpfung trennen' : 'Disconnect OAuth link'}
+                >
+                  {lang === 'de' ? 'Trennen' : 'Disconnect'}
                 </button>
               )}
               {activeProfile && onOpenMyProfile && (
@@ -1680,8 +1853,64 @@ export function MediaPlayerView({
                   </span>
                 </div>
               </div>
-              {spotifyEmbed && !embedStopped && (
-                spotifyUri && !spotifyApiFallback ? (
+              {spotifySdkReady && spotifySdkDeviceId && !embedStopped ? (
+                <div className="space-y-4 rounded-2xl border border-emerald-500/30 bg-slate-950/80 p-4 sm:p-5">
+                  <div className="flex items-center gap-4">
+                    {spotifySdkTrack?.artwork ? (
+                      <img
+                        src={spotifySdkTrack.artwork}
+                        alt=""
+                        className="h-16 w-16 shrink-0 rounded-xl border border-slate-800 object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/15 text-emerald-300">
+                        <Disc3 className={`h-8 w-8 ${!spotifySdkPaused ? 'animate-spin' : ''}`} />
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[10px] font-semibold tracking-wider text-emerald-400 uppercase">
+                        Spotify Web Playback SDK · {lang === 'de' ? 'Volltrack aktiv' : 'Full Track Active'}
+                      </div>
+                      <div className="truncate text-base font-bold text-white">
+                        {spotifySdkTrack?.name || currentMedia?.title || 'Spotify'}
+                      </div>
+                      <div className="truncate text-xs text-slate-400">
+                        {spotifySdkTrack?.artists || currentMedia?.subtitle || ''}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={() => void spotifySdkPlayerRef.current?.togglePlay()}
+                      className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+                    >
+                      {spotifySdkPaused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
+                      <span>{spotifySdkPaused ? 'Play' : 'Pause'}</span>
+                    </button>
+                    <div className="flex flex-1 items-center justify-end gap-2">
+                      <Volume2 className="h-4 w-4 text-slate-400" />
+                      <input
+                        type="range"
+                        aria-label="Spotify Volume"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        value={volume}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          setVolume(v);
+                          void spotifySdkPlayerRef.current?.setVolume(v);
+                        }}
+                        className="w-full max-w-[160px] accent-emerald-400"
+                      />
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                spotifyEmbed &&
+                !embedStopped &&
+                (spotifyUri && !spotifyApiFallback ? (
                   <div
                     ref={spotifyHostRef}
                     className="min-h-[430px] w-full overflow-hidden rounded-2xl border border-slate-800 bg-slate-950"
@@ -1698,97 +1927,42 @@ export function MediaPlayerView({
                     loading="eager"
                     className="rounded-2xl border border-slate-800 bg-slate-950"
                   />
-                )
+                ))
               )}
-              {spotifyEmbed && !embedStopped && (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-950/70 px-3.5 py-2.5 text-xs">
-                  {spotifyControlReady && (
-                    <button
-                      type="button"
-                      onClick={togglePlayActive}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
-                    >
-                      {playingSpotify ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                      <span>{playingSpotify ? 'Pause' : 'Play'}</span>
-                    </button>
-                  )}
-                  <div className="flex items-center gap-2 text-[11px] text-slate-400">
-                    <Volume2 className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-                    <span>
-                      {lang === 'de'
-                        ? 'Lautstärke bei Spotify-Embed über Gerät/Browser regeln (Spotify gibt im Embed keine Lautstärke-API frei).'
-                        : 'Adjust Spotify Embed volume via your device/browser (Spotify does not expose volume control in embeds).'}
+
+              {/* Compact 1-Line Info Badge only when SDK is NOT active and HTTPS/DRM preview applies */}
+              {!spotifySdkReady && spotifyEmbed && !embedStopped && (insecureContext || spotifyPreviewOnly) && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                    <span className="truncate">
+                      {insecureContext
+                        ? lang === 'de'
+                          ? 'Embed-Vorschau (für Volltracks/SDK per HTTPS oder localhost öffnen)'
+                          : 'Embed preview (open via HTTPS or localhost for full-track SDK)'
+                        : lang === 'de'
+                          ? '30s-Vorschau aktiv — in Spotify anmelden oder neu laden'
+                          : '30s preview — sign in to Spotify or reload'}
                     </span>
                   </div>
-                </div>
-              )}
-              {spotifyEmbed && !embedStopped && (insecureContext || spotifyPreviewOnly) && (
-                <div className="space-y-3 rounded-[2px] border border-zinc-800 border-l-2 border-l-amber-400 bg-zinc-950 p-4 text-xs text-zinc-300">
-                  <div className="flex items-start gap-2.5">
-                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-                    <div className="space-y-1.5">
-                      <div className="text-[11px] font-medium tracking-wider text-amber-400 uppercase">
-                        {spotifyPreviewOnly
-                          ? lang === 'de'
-                            ? 'Nur 30-Sekunden-Vorschau aktiv'
-                            : '30-second preview only'
-                          : lang === 'de'
-                            ? 'Vollständige Wiedergabe evtl. blockiert'
-                            : 'Full playback may be blocked'}
-                      </div>
-                      <p className="leading-relaxed text-zinc-400">
-                        {lang === 'de'
-                          ? 'Das Spotify-Embed spielt nur dann ganze Songs, wenn dieser Browser bei Spotify angemeldet ist. Ohne Anmeldung liefert Spotify ausschließlich 30-Sekunden-Vorschauen – das ist eine Vorgabe von Spotify und lässt sich in der App nicht umgehen.'
-                          : 'The Spotify embed only plays full songs when this browser is signed in to Spotify. Otherwise Spotify serves 30-second previews only – this is a Spotify platform rule that cannot be bypassed in the app.'}
-                      </p>
-                      <ul className="list-disc space-y-1 pl-4 text-zinc-400">
-                        <li>
-                          {lang === 'de'
-                            ? 'Bei open.spotify.com in diesem Browser anmelden, danach „Player neu laden“.'
-                            : 'Sign in at open.spotify.com in this browser, then click “Reload player”.'}
-                        </li>
-                        <li>
-                          {lang === 'de'
-                            ? 'Drittanbieter-Cookies für open.spotify.com erlauben (sonst erkennt das Embed die Anmeldung nicht).'
-                            : 'Allow third-party cookies for open.spotify.com (otherwise the embed cannot see your login).'}
-                        </li>
-                        {insecureContext && (
-                          <li className="text-amber-400">
-                            {lang === 'de'
-                              ? 'OneHome läuft hier über unverschlüsseltes HTTP (Netzwerk-IP). Spotify benötigt für Volltracks (DRM) einen sicheren Kontext: OneHome per HTTPS oder über http://localhost öffnen.'
-                              : 'OneHome is served over plain HTTP (LAN IP). Spotify needs a secure context for full tracks (DRM): open OneHome via HTTPS or http://localhost.'}
-                          </li>
-                        )}
-                      </ul>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <a
-                      href="https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1.5 rounded-[2px] border border-amber-500 bg-amber-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 transition-colors hover:bg-amber-400"
-                    >
-                      <ExternalLink className="h-3.5 w-3.5" />
-                      {lang === 'de' ? 'Bei Spotify anmelden' : 'Sign in to Spotify'}
-                    </a>
+                  <div className="flex shrink-0 items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => setSpotifyReloadNonce((n) => n + 1)}
-                      className="inline-flex items-center gap-1.5 rounded-[2px] border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-zinc-500"
+                      onClick={() => void loadLibraries(true)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-slate-950/70 px-2.5 py-1 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/20"
                     >
-                      <RefreshCw className="h-3.5 w-3.5" />
-                      {lang === 'de' ? 'Player neu laden' : 'Reload player'}
+                      <RefreshCw className="h-3 w-3" />
+                      <span>{lang === 'de' ? 'Neu laden' : 'Reload'}</span>
                     </button>
                     {spotifyUri && (
                       <a
                         href={`https://open.spotify.com/${spotifyUri.split(':')[1]}/${spotifyUri.split(':')[2]}`}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex items-center gap-1.5 rounded-[2px] border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-zinc-500"
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950/70 px-2.5 py-1 text-[10px] font-semibold text-emerald-300 hover:border-emerald-500/40"
                       >
-                        <ExternalLink className="h-3.5 w-3.5 text-emerald-400" />
-                        {lang === 'de' ? 'In Spotify öffnen (Volltrack)' : 'Open in Spotify (full track)'}
+                        <ExternalLink className="h-3 w-3" />
+                        <span>Spotify</span>
                       </a>
                     )}
                   </div>

@@ -7,6 +7,7 @@ import {
   EyeOff,
   HardDrive,
   Laptop,
+  Plus,
   Power,
   Printer,
   RotateCcw,
@@ -16,10 +17,13 @@ import {
   ShieldAlert,
   ShieldCheck,
   Smartphone,
+  Trash2,
   Tv,
   Wifi,
+  X,
 } from 'lucide-react';
 import type { DeviceCategory, NetworkDevice } from '@shared/types';
+import { addManualDeviceApi, cleanupOfflineDevicesApi, deleteDeviceApi } from '../api';
 import { useI18n } from '../i18n';
 
 interface NetworkDevicesViewProps {
@@ -118,6 +122,61 @@ export function NetworkDevicesView({
   const [nameDraft, setNameDraft] = useState('');
   const [catDraft, setCatDraft] = useState<DeviceCategory>('unknown');
   const [savingId, setSavingId] = useState<string | null>(null);
+
+  // Manual device add & offline cleanup state
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [manualName, setManualName] = useState('');
+  const [manualIp, setManualIp] = useState('');
+  const [manualMac, setManualMac] = useState('');
+  const [manualCategory, setManualCategory] = useState<DeviceCategory>('unknown');
+  const [manualError, setManualError] = useState<string | null>(null);
+  const [submittingManual, setSubmittingManual] = useState(false);
+  const [confirmCleanup, setConfirmCleanup] = useState(false);
+  const [busyCleanup, setBusyCleanup] = useState(false);
+
+  const offlineCount = useMemo(
+    () => devices.filter((d) => d.status === 'offline').length,
+    [devices]
+  );
+
+  const handleAddManualDevice = async () => {
+    setManualError(null);
+    setSubmittingManual(true);
+    try {
+      const res = await addManualDeviceApi({
+        name: manualName,
+        ip: manualIp,
+        mac: manualMac || undefined,
+        category: manualCategory,
+      });
+      if (!res.ok) {
+        setManualError(res.error || (lang === 'de' ? 'Ungültige Eingabe' : 'Invalid input'));
+        return;
+      }
+      setManualName('');
+      setManualIp('');
+      setManualMac('');
+      setManualCategory('unknown');
+      setShowAddForm(false);
+    } finally {
+      setSubmittingManual(false);
+    }
+  };
+
+  const handleDeleteDevice = async (id: string) => {
+    await deleteDeviceApi(id);
+    if (selectedId === id) setSelectedId(null);
+  };
+
+  const handleCleanupOffline = async () => {
+    setBusyCleanup(true);
+    try {
+      await cleanupOfflineDevicesApi();
+      setConfirmCleanup(false);
+    } finally {
+      setBusyCleanup(false);
+    }
+  };
 
   const selectedDevice = useMemo(
     () => devices.find((d) => d.id === selectedId) ?? null,
@@ -251,8 +310,124 @@ export function NetworkDevicesView({
                 </option>
               ))}
             </select>
+
+            <button
+              type="button"
+              onClick={() => setShowAddForm((v) => !v)}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-cyan-500 px-3 py-2 text-xs font-semibold text-slate-950 transition hover:bg-cyan-400"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>{lang === 'de' ? 'Gerät hinzufügen' : 'Add Device'}</span>
+            </button>
+
+            {offlineCount > 0 && !confirmCleanup && (
+              <button
+                type="button"
+                onClick={() => setConfirmCleanup(true)}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/25"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>
+                  {lang === 'de'
+                    ? `Inaktive bereinigen (${offlineCount})`
+                    : `Clean up inactive (${offlineCount})`}
+                </span>
+              </button>
+            )}
           </div>
         </div>
+
+        {/* Inline Bulk Cleanup Confirmation */}
+        {confirmCleanup && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200">
+            <span>
+              {lang === 'de'
+                ? `${offlineCount} inaktive/offline Netzwerkgeräte dauerhaft entfernen?`
+                : `Permanently remove ${offlineCount} offline/inactive devices?`}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmCleanup(false)}
+                className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1 text-xs text-slate-300 hover:text-white"
+              >
+                {lang === 'de' ? 'Abbrechen' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleCleanupOffline()}
+                disabled={busyCleanup}
+                className="rounded-lg bg-rose-500 px-3 py-1 text-xs font-semibold text-white hover:bg-rose-400 disabled:opacity-50"
+              >
+                {lang === 'de' ? 'Ja, bereinigen' : 'Yes, clean up'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Manual Device Add Form */}
+        {showAddForm && (
+          <div className="space-y-3 rounded-xl border border-cyan-500/30 bg-slate-950/80 p-3.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-cyan-200">
+                {lang === 'de' ? 'Netzwerkgerät manuell hinzufügen' : 'Add Network Device Manually'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowAddForm(false)}
+                className="text-slate-400 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              <input
+                type="text"
+                value={manualName}
+                onChange={(e) => setManualName(e.target.value)}
+                placeholder={lang === 'de' ? 'Name (z. B. Drucker Büro)' : 'Name (e.g. Office Printer)'}
+                className="rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs text-white placeholder-slate-500"
+              />
+              <input
+                type="text"
+                value={manualIp}
+                onChange={(e) => setManualIp(e.target.value)}
+                placeholder="IP (z. B. 192.168.178.50)"
+                className="rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 font-mono text-xs text-white placeholder-slate-500"
+              />
+              <input
+                type="text"
+                value={manualMac}
+                onChange={(e) => setManualMac(e.target.value)}
+                placeholder="MAC (optional, AA:BB:CC:…)"
+                className="rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 font-mono text-xs text-white placeholder-slate-500"
+              />
+              <select
+                value={manualCategory}
+                onChange={(e) => setManualCategory(e.target.value as DeviceCategory)}
+                className="rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs text-slate-200"
+              >
+                {ALL_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {getCategoryMeta(cat, lang).label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {manualError && <div className="text-xs text-rose-300">{manualError}</div>}
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => void handleAddManualDevice()}
+                disabled={submittingManual || !manualName.trim() || !manualIp.trim()}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-cyan-500 px-4 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+              >
+                <Check className="h-3.5 w-3.5" />
+                <span>{lang === 'de' ? 'Speichern' : 'Save'}</span>
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Category Visibility Pills */}
         {showHiddenBar && (
@@ -414,19 +589,32 @@ export function NetworkDevicesView({
                           </div>
                         </td>
                         <td className="px-4 py-3 text-right">
-                          {dev.mac && (
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            {dev.mac && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onWakeOnLan(dev.id);
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-medium text-cyan-300 hover:border-cyan-500/50 hover:bg-slate-700"
+                                title="Send Wake-on-LAN Magic Packet"
+                              >
+                                <Power className="h-3 w-3" /> WoL
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                onWakeOnLan(dev.id);
+                                void handleDeleteDevice(dev.id);
                               }}
-                              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-medium text-cyan-300 hover:border-cyan-500/50 hover:bg-slate-700"
-                              title="Send Wake-on-LAN Magic Packet"
+                              className="inline-flex items-center justify-center rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20"
+                              title={lang === 'de' ? 'Gerät löschen' : 'Delete device'}
                             >
-                              <Power className="h-3 w-3" /> WoL
+                              <Trash2 className="h-3.5 w-3.5" />
                             </button>
-                          )}
+                          </div>
                         </td>
                       </tr>
                     );

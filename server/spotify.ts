@@ -880,6 +880,53 @@ export async function fetchSpotifyLibrary(
   }
 }
 
+export async function getSpotifyPlaybackToken(
+  cfg: SpotifySettings
+): Promise<{
+  connected: boolean;
+  accessToken?: string;
+  accountName?: string;
+  refreshed?: { accessToken: string; tokenExpiry?: number };
+}> {
+  let token = cfg.accessToken;
+  let refreshed: { accessToken: string; tokenExpiry?: number } | undefined;
+
+  if ((!token || (cfg.tokenExpiry && cfg.tokenExpiry < Date.now() + 60_000)) && cfg.refreshToken && cfg.clientId?.trim() && cfg.clientSecret?.trim()) {
+    try {
+      const basic = Buffer.from(`${cfg.clientId.trim()}:${cfg.clientSecret.trim()}`).toString('base64');
+      const res = await fetch('https://accounts.spotify.com/api/token', {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${basic}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({
+          grant_type: 'refresh_token',
+          refresh_token: cfg.refreshToken,
+        }).toString(),
+        signal: AbortSignal.timeout(5000),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as { access_token?: string; expires_in?: number };
+        if (json.access_token) {
+          token = json.access_token;
+          refreshed = {
+            accessToken: json.access_token,
+            tokenExpiry: json.expires_in ? Date.now() + json.expires_in * 1000 : undefined,
+          };
+        }
+      }
+    } catch {
+      // ignore refresh error
+    }
+  }
+
+  if (!token) {
+    return { connected: false, accountName: cfg.displayName };
+  }
+  return { connected: true, accessToken: token, accountName: cfg.displayName, refreshed };
+}
+
 export async function searchAllMedia(params: {
   query: string;
   source: 'all' | 'radio' | 'spotify' | 'youtube';

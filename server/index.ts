@@ -34,6 +34,7 @@ import {
   buildSpotifyAuthUrl,
   exchangeSpotifyCode,
   fetchSpotifyLibrary,
+  getSpotifyPlaybackToken,
   resolveMediaUrlMetadata,
   searchAllMedia,
 } from './spotify.js';
@@ -676,7 +677,7 @@ async function performFullRefresh(force = false): Promise<void> {
     }
 
     const services = mergeServices(lan.services, cfgServices);
-    const devices = applyTrustedFlags(lan.devices);
+    const devices = await mergeAndTrackDevices(applyTrustedFlags(lan.devices));
 
     scanProgress = {
       running: false,
@@ -1836,6 +1837,51 @@ app.get('/api/spotify/library', async (_req, res) => {
   res.json(response);
 });
 
+app.get('/api/spotify/token', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const result = await getSpotifyPlaybackToken(currentSettings.spotify);
+  if (result.refreshed) {
+    currentSettings = await saveSettings({
+      ...currentSettings,
+      spotify: { ...currentSettings.spotify, ...result.refreshed },
+    });
+  }
+  res.json({
+    ok: true,
+    connected: result.connected,
+    accessToken: result.accessToken,
+    accountName: result.accountName,
+  });
+});
+
+app.post('/api/spotify/disconnect', async (_req, res) => {
+  currentSettings = await saveSettings({
+    ...currentSettings,
+    spotify: {
+      ...currentSettings.spotify,
+      accessToken: undefined,
+      refreshToken: undefined,
+      tokenExpiry: undefined,
+      displayName: undefined,
+    },
+  });
+  res.json({ ok: true });
+});
+
+app.post('/api/youtube/disconnect', async (_req, res) => {
+  currentSettings = await saveSettings({
+    ...currentSettings,
+    youtube: {
+      ...currentSettings.youtube,
+      accessToken: undefined,
+      refreshToken: undefined,
+      tokenExpiry: undefined,
+      channelTitle: undefined,
+    },
+  });
+  res.json({ ok: true });
+});
+
 // ── YouTube OAuth & Personal Library ─────────────────────────────────────────
 const pendingYouTubeOAuth = new Map<
   string,
@@ -2553,6 +2599,177 @@ app.use((req, res, next) => {
 });
 
 const distDir = path.resolve(process.cwd(), 'dist');
+const OFFLINE_PRUNE_THRESHOLD_MS = 14 * 24 * 60 * 60 * 1000;
+
+async function mergeAndTrackDevices(discovered: NetworkDevice[]): Promise<NetworkDevice[]> {
+  const nowIso = new Date().toISOString();
+  const known = { ...(currentHubData.knownDevices ?? {}) };
+  const manualList = currentHubData.manualDevices ?? [];
+  const deletedSet = new Set(currentHubData.deletedDeviceIds ?? []);
+  const byIp = new Map<string, NetworkDevice>();
+  let hubDirty = false;
+
+  for (const dev of discovered) {
+    if (deletedSet.has(dev.id) || deletedSet.has(dev.ip)) continue;
+    byIp.set(dev.ip, dev);
+    const prev = known[dev.ip];
+    if (!prev || prev.lastSeen !== dev.lastSeen || prev.hostname !== dev.hostname) {
+      known[dev.ip] = {
+        id: dev.id,
+        ip: dev.ip,
+        mac: dev.mac,
+        hostname: dev.hostname,
+        vendor: dev.vendor,
+        category: dev.category,
+        lastSeen: dev.lastSeen || nowIso,
+      };
+      hubDirty = true;
+    }
+  }
+
+  // Merge manual devices (enrich online ones or include offline ones)
+  for (const m of manualList) {
+    const existing = byIp.get(m.ip);
+    if (existing) {
+      existing.hostname = existing.hostname || m.name;
+      existing.category = m.category || existing.category;
+      if (!existing.mac && m.mac) existing.mac = m.mac;
+    } else {
+      byIp.set(m.ip, {
+        id: m.id,
+        ip: m.ip,
+        mac: m.mac,
+        hostname: m.name,
+        category: m.category,
+        status: 'offline',
+        openPorts: [],
+        discoveryMethods: ['arp'],
+        mdnsServices: [],
+        lastSeen: m.addedAt,
+      });
+    }
+  }
+
+  // Include previously seen devices as offline until offline threshold expires or user cleans them up
+  for (const [ip, rec] of Object.entries(known)) {
+    if (byIp.has(ip) || deletedSet.has(rec.id) || deletedSet.has(ip)) continue;
+    const ageMs = Date.now() - new Date(rec.lastSeen).getTime();
+    if (Number.isFinite(ageMs) && ageMs > OFFLINE_PRUNE_THRESHOLD_MS) {
+      delete known[ip];
+      hubDirty = true;
+      continue;
+    }
+    byIp.set(ip, {
+      id: rec.id,
+      ip: rec.ip,
+      mac: rec.mac,
+      hostname: rec.hostname,
+      vendor: rec.vendor,
+      category: rec.category,
+      status: 'offline',
+      openPorts: [],
+      discoveryMethods: ['arp'],
+      mdnsServices: [],
+      lastSeen: rec.lastSeen,
+    });
+  }
+
+  if (hubDirty) {
+    currentHubData = await saveHubData({
+      ...currentHubData,
+      knownDevices: known,
+    });
+  }
+
+  return Array.from(byIp.values()).sort((a, b) => {
+    if (a.status !== b.status) return a.status === 'online' ? -1 : 1;
+    return a.ip.localeCompare(b.ip, undefined, { numeric: true });
+  });
+}
+
+app.post('/api/devices/manual', async (req, res) => {
+  const body = (req.body ?? {}) as {
+    name?: string;
+    ip?: string;
+    mac?: string;
+    category?: NetworkDevice['category'];
+  };
+  const name = body.name?.trim();
+  const ip = body.ip?.trim();
+  if (!name || !ip || !/^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip)) {
+    res.status(400).json({ ok: false, error: 'Name und gültige IPv4-Adresse erforderlich.' });
+    return;
+  }
+  const id = `manual-${ip}`;
+  const mac = body.mac?.trim() ? body.mac.trim().toUpperCase() : undefined;
+  const category = body.category || 'unknown';
+  const entry = { id, name, ip, mac, category, addedAt: new Date().toISOString() };
+
+  const nextManual = [
+    ...(currentHubData.manualDevices ?? []).filter((d) => d.ip !== ip && d.id !== id),
+    entry,
+  ];
+  const nextDeleted = (currentHubData.deletedDeviceIds ?? []).filter((x) => x !== id && x !== ip && x !== `dev-${ip}`);
+  currentHubData = await saveHubData({
+    ...currentHubData,
+    manualDevices: nextManual,
+    deletedDeviceIds: nextDeleted,
+  });
+
+  const merged = await mergeAndTrackDevices(snapshot.devices.filter((d) => d.status === 'online'));
+  snapshot = { ...snapshot, devices: merged, stats: computeStats({ ...snapshot, devices: merged }) };
+  broadcastSnapshot();
+  res.json({ ok: true, device: entry, devices: merged });
+});
+
+app.delete('/api/devices/:id', async (req, res) => {
+  const targetId = decodeURIComponent(req.params.id);
+  const existing = snapshot.devices.find((d) => d.id === targetId || d.ip === targetId);
+  const ipKey = existing?.ip || targetId.replace(/^(dev-|manual-)/, '');
+
+  const nextManual = (currentHubData.manualDevices ?? []).filter(
+    (d) => d.id !== targetId && d.ip !== ipKey
+  );
+  const nextKnown = { ...(currentHubData.knownDevices ?? {}) };
+  delete nextKnown[ipKey];
+  const nextDeleted = Array.from(
+    new Set([...(currentHubData.deletedDeviceIds ?? []), targetId, ipKey, `dev-${ipKey}`])
+  );
+
+  currentHubData = await saveHubData({
+    ...currentHubData,
+    manualDevices: nextManual,
+    knownDevices: nextKnown,
+    deletedDeviceIds: nextDeleted,
+  });
+
+  const nextDevices = snapshot.devices.filter((d) => d.id !== targetId && d.ip !== ipKey);
+  snapshot = { ...snapshot, devices: nextDevices, stats: computeStats({ ...snapshot, devices: nextDevices }) };
+  broadcastSnapshot();
+  res.json({ ok: true, devices: nextDevices });
+});
+
+app.post('/api/devices/cleanup', async (_req, res) => {
+  const offlineDevices = snapshot.devices.filter((d) => d.status === 'offline');
+  const offlineIds = new Set(offlineDevices.map((d) => d.id));
+  const offlineIps = new Set(offlineDevices.map((d) => d.ip));
+
+  const nextKnown = { ...(currentHubData.knownDevices ?? {}) };
+  for (const ip of offlineIps) delete nextKnown[ip];
+  const nextManual = (currentHubData.manualDevices ?? []).filter((d) => !offlineIps.has(d.ip));
+
+  currentHubData = await saveHubData({
+    ...currentHubData,
+    manualDevices: nextManual,
+    knownDevices: nextKnown,
+  });
+
+  const nextDevices = snapshot.devices.filter((d) => !offlineIds.has(d.id));
+  snapshot = { ...snapshot, devices: nextDevices, stats: computeStats({ ...snapshot, devices: nextDevices }) };
+  broadcastSnapshot();
+  res.json({ ok: true, removedCount: offlineDevices.length, devices: nextDevices });
+});
+
 app.get('/api/cleanup/audit', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.json(buildCleanupAudit(currentSettings, currentHubData, snapshot));

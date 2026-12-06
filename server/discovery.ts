@@ -1,4 +1,5 @@
 import os from 'node:os';
+import fs from 'node:fs/promises';
 import net from 'node:net';
 import http from 'node:http';
 import https from 'node:https';
@@ -131,22 +132,73 @@ export function detectLocalNetwork(): { localIp?: string; subnetPrefix?: string;
 
 async function readArpTable(): Promise<Map<string, string>> {
   const map = new Map<string, string>();
+  const addEntry = (ip: string, rawMac: string) => {
+    const mac = normalizeMac(rawMac);
+    if (
+      mac &&
+      mac !== '00:00:00:00:00:00' &&
+      mac !== 'FF:FF:FF:FF:FF:FF' &&
+      !ip.startsWith('224.') &&
+      !ip.startsWith('239.') &&
+      !ip.endsWith('.255')
+    ) {
+      map.set(ip, mac);
+    }
+  };
+
+  // 1. Linux / Raspberry Pi: /proc/net/arp (always available, no net-tools required)
+  if (process.platform === 'linux') {
+    try {
+      const content = await fs.readFile('/proc/net/arp', 'utf8');
+      for (const line of content.split(/\r?\n/).slice(1)) {
+        const cols = line.trim().split(/\s+/);
+        if (cols.length >= 4 && cols[2] !== '0x0') {
+          addEntry(cols[0], cols[3]);
+        }
+      }
+    } catch {
+      // ignore if not readable
+    }
+
+    // 2. Linux iproute2: `ip neigh show`
+    try {
+      const { stdout } = await execAsync('ip neigh show', { timeout: 3000 });
+      for (const line of stdout.split(/\r?\n/)) {
+        if (/\b(FAILED|INCOMPLETE)\b/i.test(line)) continue;
+        const m = line.match(/^(\d{1,3}(?:\.\d{1,3}){3})\s+dev\s+\S+\s+lladdr\s+([0-9a-fA-F:]{17})/);
+        if (m) addEntry(m[1], m[2]);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  // 3. Cross-platform fallback (Windows & macOS & Linux with net-tools): `arp -a`
   try {
     const { stdout } = await execAsync('arp -a', { timeout: 3000 });
     for (const line of stdout.split(/\r?\n/)) {
-      const match = line.match(/(\d{1,3}(?:\.\d{1,3}){3})\s+([0-9a-fA-F:-]{17})/);
-      if (match) {
-        const ip = match[1];
-        const mac = normalizeMac(match[2]);
-        if (mac && mac !== 'FF:FF:FF:FF:FF:FF' && !ip.startsWith('224.') && !ip.startsWith('239.') && !ip.endsWith('.255')) {
-          map.set(ip, mac);
-        }
-      }
+      // Matches both Windows ("192.168.178.1  aa-bb-cc-dd-ee-ff") and Unix ("(192.168.178.1) at aa:bb:cc:dd:ee:ff")
+      const match = line.match(/(\d{1,3}(?:\.\d{1,3}){3})\)?\s+(?:at\s+)?([0-9a-fA-F:-]{17})/);
+      if (match) addEntry(match[1], match[2]);
     }
   } catch {
     // ignore ARP read failure
   }
   return map;
+}
+
+async function pingHost(ip: string): Promise<{ alive: boolean; latencyMs?: number }> {
+  const start = performance.now();
+  const cmd =
+    process.platform === 'win32'
+      ? `ping -n 1 -w 350 ${ip}`
+      : `ping -c 1 -W 1 ${ip}`;
+  try {
+    await execAsync(cmd, { timeout: 1400 });
+    return { alive: true, latencyMs: Math.max(1, Math.round(performance.now() - start)) };
+  } catch {
+    return { alive: false };
+  }
 }
 
 async function detectGatewayIp(): Promise<string | undefined> {
@@ -464,10 +516,22 @@ export async function runLanDiscovery(
   if (gatewayIp) ensureHost(gatewayIp, 'arp');
 
   if (subnetPrefix) {
-    onProgress({ phase: `Sweeping ${subnetCidr} for active hosts`, percent: 35 });
+    onProgress({ phase: `Sweeping ${subnetCidr} via ICMP ping & TCP probes`, percent: 35 });
+    const subnetIps = Array.from({ length: 254 }, (_, i) => `${subnetPrefix}.${i + 1}`);
+
+    // Fast ICMP ping sweep wakes silent mobile/IoT hosts and populates kernel ARP cache
+    await mapWithConcurrency(subnetIps, 48, async (ip) => {
+      const ping = await pingHost(ip);
+      if (ping.alive) {
+        const h = ensureHost(ip, 'arp');
+        if (ping.latencyMs !== undefined) {
+          h.latencyMs = h.latencyMs ? Math.min(h.latencyMs, ping.latencyMs) : ping.latencyMs;
+        }
+      }
+    });
+
     const sweepPairs: Array<{ ip: string; port: number }> = [];
-    for (let i = 1; i <= 254; i++) {
-      const ip = `${subnetPrefix}.${i}`;
+    for (const ip of subnetIps) {
       for (const port of [80, 443, 8123]) {
         sweepPairs.push({ ip, port });
       }

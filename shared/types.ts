@@ -803,6 +803,25 @@ export interface MealCalendarEntry {
   recipes?: Partial<Record<'breakfast' | 'lunch' | 'dinner', MealRecipe>>;
 }
 
+export interface ManualNetworkDevice {
+  id: string;
+  name: string;
+  ip: string;
+  mac?: string;
+  category: DeviceCategory;
+  addedAt: string;
+}
+
+export interface KnownNetworkDeviceRecord {
+  id: string;
+  ip: string;
+  mac?: string;
+  hostname?: string;
+  vendor?: string;
+  category: DeviceCategory;
+  lastSeen: string;
+}
+
 export interface HubData {
   mealPlan: MealDayPlan[];
   mealCalendar?: Record<string, MealCalendarEntry>;
@@ -811,6 +830,9 @@ export interface HubData {
   mediaPresets: MediaPreset[];
   todoLists: TodoList[];
   familyProfiles?: FamilyProfile[];
+  manualDevices?: ManualNetworkDevice[];
+  knownDevices?: Record<string, KnownNetworkDeviceRecord>;
+  deletedDeviceIds?: string[];
 }
 
 export type DebugLogLevel = 'info' | 'warn' | 'error';
