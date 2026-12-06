@@ -43,6 +43,7 @@ import { WeatherWidget } from './WeatherWidget';
 import { TransitAlertsCompactWidget } from './TransitAlertsView';
 import { CamerasView } from './CamerasView';
 import { EventDetailModal } from './calendar/EventDetailModal';
+import { CalendarFilterDropdown } from './CalendarFilterDropdown';
 import { SwissBadge, SwissMetricCell, SwissSection } from './ui/SwissLayout';
 import type { SmartHomeDrillView } from './SmartHomeView';
 import { toLocalDateKey } from './calendar/calendarUtils';
@@ -817,29 +818,6 @@ export function OverviewView({
         lang === 'de' ? 'Kalender & Termine' : 'Calendars & Schedule',
         <Calendar className="h-4 w-4" />,
         <div>
-          {size !== 'sm' && nonUntisSources.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 border-b border-zinc-800 bg-zinc-950/60 px-5 py-2.5">
-              {nonUntisSources.map((src) => {
-                const active = visibleCalendarIds.length === 0 || visibleCalendarIds.includes(src.id);
-                return (
-                  <button
-                    key={src.id}
-                    type="button"
-                    onClick={() => onToggleCalendarVisibility(src.id)}
-                    className={`inline-flex items-center gap-1.5 rounded-[2px] border px-2 py-0.5 text-[11px] font-medium transition-colors ${
-                      active
-                        ? 'border-zinc-700 bg-zinc-900 text-zinc-200'
-                        : 'border-zinc-800/60 bg-zinc-950 text-zinc-600 line-through'
-                    }`}
-                  >
-                    <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: src.color }} />
-                    <span>{src.name}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
           {events.length === 0 ? (
             <p className="p-6 text-center text-xs text-zinc-500">
               {lang === 'de' ? 'Keine anstehenden Termine.' : 'No upcoming events.'}
@@ -893,13 +871,22 @@ export function OverviewView({
         {
           noPadding: true,
           action: (
-            <button
-              type="button"
-              onClick={() => onNavigate('calendars')}
-              className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-amber-400 hover:text-amber-300"
-            >
-              {t('nav.calendars')} <ChevronRight className="h-3.5 w-3.5" />
-            </button>
+            <div className="flex items-center gap-2">
+              {nonUntisSources.length > 0 && (
+                <CalendarFilterDropdown
+                  sources={nonUntisSources}
+                  visibleCalendarIds={visibleCalendarIds}
+                  onToggleCalendar={onToggleCalendarVisibility}
+                />
+              )}
+              <button
+                type="button"
+                onClick={() => onNavigate('calendars')}
+                className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-amber-400 hover:text-amber-300"
+              >
+                {t('nav.calendars')} <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
           ),
         }
       );

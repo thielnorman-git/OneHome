@@ -55,6 +55,7 @@ import { WeatherWidget } from './WeatherWidget';
 import { TransitAlertsCompactWidget } from './TransitAlertsView';
 import type { MediaPlaybackSnapshot } from './MediaPlayerView';
 import { EventDetailModal } from './calendar/EventDetailModal';
+import { CalendarFilterDropdown } from './CalendarFilterDropdown';
 import { EmbeddedWebViewer } from './EmbeddedWebViewer';
 import { ProfileSwitcher } from './ProfileSwitcher';
 import { toLocalDateKey } from './calendar/calendarUtils';
@@ -1016,27 +1017,12 @@ export function KioskView({
                         {lang === 'de' ? 'Kalender-Tagesübersicht' : 'Today’s Calendar'}
                       </h3>
                     </div>
-                    {modSize !== 'sm' && (
-                      <div className="flex flex-wrap gap-1">
-                        {enabledNonUntisSources.map((src) => {
-                          const active = visibleCalendarIds.length === 0 || visibleCalendarIds.includes(src.id);
-                          return (
-                            <button
-                              key={src.id}
-                              type="button"
-                              onClick={() => onToggleCalendarVisibility(src.id)}
-                              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] ${
-                                active
-                                  ? 'border-slate-700 bg-slate-900 text-slate-200'
-                                  : 'border-slate-800/60 bg-slate-950/40 text-slate-500 opacity-50'
-                              }`}
-                            >
-                              <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: src.color }} />
-                              <span>{src.name}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
+                    {enabledNonUntisSources.length > 0 && (
+                      <CalendarFilterDropdown
+                        sources={enabledNonUntisSources}
+                        visibleCalendarIds={visibleCalendarIds}
+                        onToggleCalendar={onToggleCalendarVisibility}
+                      />
                     )}
                   </div>
                   {items.length === 0 ? (

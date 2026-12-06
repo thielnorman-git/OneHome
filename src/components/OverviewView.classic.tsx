@@ -34,6 +34,7 @@ import { WeatherWidget } from './WeatherWidget';
 import { TransitAlertsCompactWidget } from './TransitAlertsView';
 import { CamerasView } from './CamerasView';
 import { EventDetailModal } from './calendar/EventDetailModal';
+import { CalendarFilterDropdown } from './CalendarFilterDropdown';
 import type { SmartHomeDrillView } from './SmartHomeView';
 import { useI18n } from '../i18n';
 
@@ -486,7 +487,7 @@ export function OverviewViewClassic({
       return (
         <section key={id} {...wrapProps} className="np-card rounded-3xl p-5">
           {renderReorderBar(id, idx, t('hub.calendar.title'))}
-          <div className="mb-3 flex items-center justify-between">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400">
                 <Calendar className="h-4 w-4" />
@@ -496,37 +497,23 @@ export function OverviewViewClassic({
                 <p className="text-[11px] text-slate-400">{t('hub.calendar.tapHint')}</p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('calendars')}
-              className="inline-flex items-center gap-1 text-xs font-medium text-cyan-400 hover:text-cyan-300"
-            >
-              {t('nav.calendars')} <ChevronRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
-
-          {nonUntisSources.length > 0 && (
-            <div className="mb-4 flex flex-wrap gap-1.5">
-              {nonUntisSources.map((src) => {
-                const visible = !activeCalSet || activeCalSet.has(src.id);
-                return (
-                  <button
-                    key={src.id}
-                    type="button"
-                    onClick={() => onToggleCalendarVisibility(src.id)}
-                    className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11px] font-medium transition ${
-                      visible
-                        ? 'border-slate-700 bg-slate-900 text-slate-200'
-                        : 'border-slate-800/60 bg-slate-950/40 text-slate-500 opacity-55'
-                    }`}
-                  >
-                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: src.color }} />
-                    <span className="max-w-[130px] truncate">{src.name}</span>
-                  </button>
-                );
-              })}
+            <div className="flex items-center gap-2">
+              {nonUntisSources.length > 0 && (
+                <CalendarFilterDropdown
+                  sources={nonUntisSources}
+                  visibleCalendarIds={visibleCalendarIds}
+                  onToggleCalendar={onToggleCalendarVisibility}
+                />
+              )}
+              <button
+                type="button"
+                onClick={() => onNavigate('calendars')}
+                className="inline-flex items-center gap-1 text-xs font-medium text-cyan-400 hover:text-cyan-300"
+              >
+                {t('nav.calendars')} <ChevronRight className="h-3.5 w-3.5" />
+              </button>
             </div>
-          )}
+          </div>
 
           {upcomingEvents.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-800 p-5 text-center text-xs text-slate-400">
