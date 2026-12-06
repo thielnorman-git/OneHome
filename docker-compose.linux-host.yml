@@ -1,7 +1,11 @@
 # Linux Host-Network Override for full LAN ARP/mDNS/SSDP auto-discovery:
 # Run with: docker compose -f docker-compose.yml -f docker-compose.linux-host.yml up -d --build
+# With built-in HTTPS: HTTPS=true docker compose -f docker-compose.yml -f docker-compose.linux-host.yml up -d
 
 services:
   onehome:
     network_mode: host
     ports: !reset []
+    environment:
+      - HTTPS=${HTTPS:-false}
+      - HTTPS_EXTRA_SANS=${HTTPS_EXTRA_SANS:-}
