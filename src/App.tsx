@@ -803,11 +803,28 @@ export default function App() {
     if (profileId) localStorage.setItem('oh-active-profile', profileId);
     else localStorage.removeItem('oh-active-profile');
 
-    // If switching to a profile without admin rights while admin mode is active, lock admin mode cleanly
+    // Immediately clear transient UI states so no data/modals from the previous profile remain
+    setMobileNavOpen(false);
+    setPaletteOpen(false);
+    setEmbeddedTarget(null);
+
     const targetProf = familyProfiles.find((p) => p.id === profileId);
+    // If switching to a profile without admin rights, immediately lock admin mode
     if (targetProf && !targetProf.permissions.canAccessAdmin && isAdmin) {
       setAdminUnlockedState(false);
-      if (tab === 'admin') {
+    }
+
+    // Redirect cleanly to overview if current tab is not permitted for the newly selected profile
+    if (targetProf) {
+      const p = targetProf.permissions;
+      const tabForbidden =
+        (tab === 'admin' && !p.canAccessAdmin) ||
+        (tab === 'smarthome' && !p.canManageSmartHome) ||
+        (tab === 'services' && (p.canViewServices === false || (targetProf.role === 'child' && p.canViewServices !== true))) ||
+        (tab === 'media' && p.canUseMedia === false) ||
+        (tab === 'calendars' && p.canViewCalendars === false) ||
+        (tab === 'transit' && p.canViewTransit === false);
+      if (tabForbidden) {
         setTab('overview');
       }
     }
@@ -1077,9 +1094,29 @@ export default function App() {
     }`;
   };
 
+  const canAccessAdmin = !activeProfile || Boolean(activeProfile.permissions.canAccessAdmin);
+  const canViewCameras = !activeProfile
+    ? isAdmin
+    : Boolean(activeProfile.permissions.canAccessAdmin || activeProfile.permissions.canViewCameras === true);
+
+  const visibleNavItems = useMemo(() => {
+    if (!activeProfile) return PRIMARY_NAV_ITEMS;
+    const p = activeProfile.permissions;
+    return PRIMARY_NAV_ITEMS.filter((item) => {
+      if (item.id === 'smarthome' && !p.canManageSmartHome) return false;
+      if (item.id === 'services' && (p.canViewServices === false || (activeProfile.role === 'child' && p.canViewServices !== true))) {
+        return false;
+      }
+      if (item.id === 'media' && p.canUseMedia === false) return false;
+      if (item.id === 'calendars' && p.canViewCalendars === false) return false;
+      if (item.id === 'transit' && p.canViewTransit === false) return false;
+      return true;
+    });
+  }, [activeProfile]);
+
   const renderPrimaryTabItemsClassic = (orientation: 'horizontal' | 'vertical') => (
     <>
-      {PRIMARY_NAV_ITEMS.map((item) => {
+      {visibleNavItems.map((item) => {
         const Icon = item.icon;
         const active = tab === item.id;
         const badge = getTabBadge(item.id);
@@ -1112,6 +1149,7 @@ export default function App() {
   );
 
   const renderAdminTabButtonClassic = (orientation: 'horizontal' | 'vertical') => {
+    if (!canAccessAdmin) return null;
     const active = tab === 'admin';
     return (
       <button
@@ -1176,7 +1214,7 @@ export default function App() {
 
   const renderPrimaryTabItemsSwiss = (orientation: 'horizontal' | 'vertical') => (
     <>
-      {PRIMARY_NAV_ITEMS.map((item) => {
+      {visibleNavItems.map((item) => {
         const Icon = item.icon;
         const active = tab === item.id;
         const badge = getTabBadge(item.id);
@@ -1211,6 +1249,7 @@ export default function App() {
   );
 
   const renderAdminTabButtonSwiss = (orientation: 'horizontal' | 'vertical') => {
+    if (!canAccessAdmin) return null;
     const active = tab === 'admin';
     return (
       <button
@@ -1261,6 +1300,7 @@ export default function App() {
       <UiStyleContext.Provider value={uiStyle}>
       {kioskMode && snapshot && (
         <KioskView
+          key={activeProfile?.id || 'family'}
           snapshot={snapshot}
           weather={weather}
           transitFeed={transitFeed}
@@ -1374,7 +1414,7 @@ export default function App() {
                   variant="header"
                   onRequestSelectProfile={requestSelectProfile}
                   onOpenMyProfile={() => selectTab('profile')}
-                  onOpenManage={() => selectTab('family')}
+                  onOpenManage={canAccessAdmin ? () => selectTab('family') : undefined}
                   onLogout={handleLogout}
                 />
               )}
@@ -1599,7 +1639,7 @@ export default function App() {
                   variant="header"
                   onRequestSelectProfile={requestSelectProfile}
                   onOpenMyProfile={() => selectTab('profile')}
-                  onOpenManage={() => selectTab('family')}
+                  onOpenManage={canAccessAdmin ? () => selectTab('family') : undefined}
                   onLogout={handleLogout}
                 />
               )}
@@ -1968,6 +2008,7 @@ export default function App() {
               <>
                 {tab === 'overview' && (
                   <OverviewView
+                    key={activeProfile?.id || 'family'}
                     snapshot={snapshot}
                     weather={weather}
                     transitFeed={transitFeed}
@@ -1998,8 +2039,8 @@ export default function App() {
                     initialDrill={smartHomeDrill}
                     isAdmin={isAdmin}
                     activeProfile={activeProfile}
-                    accessibleCamerasCount={accessibleCamerasCount}
-                    onOpenCameraAdminSettings={() => openAdminArea('settings')}
+                    accessibleCamerasCount={canViewCameras ? accessibleCamerasCount : 0}
+                    onOpenCameraAdminSettings={canAccessAdmin ? () => openAdminArea('settings') : undefined}
                     onAction={handleSmartAction}
                     onRoomLights={handleRoomLights}
                     onActivateScene={handleActivateScene}
@@ -2421,9 +2462,9 @@ export default function App() {
             </button>
           </div>
 
-          {/* Vertical Main Navigation List */}
+          {/* Vertical Main Navigation List (strictly filtered by active profile permissions) */}
           <nav className="flex-1 space-y-1 overflow-y-auto p-3">
-            {PRIMARY_NAV_ITEMS.map((item) => {
+            {visibleNavItems.map((item) => {
               const Icon = item.icon;
               const active = tab === item.id;
               const badge = getTabBadge(item.id);
@@ -2456,40 +2497,90 @@ export default function App() {
               );
             })}
 
-            <div className="my-2 border-t border-slate-800/80" />
+            {/* Settings & Admin Entries — strictly hidden when profile lacks admin permission */}
+            {canAccessAdmin && (
+              <>
+                <div className="my-2 border-t border-slate-800/80" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    openAdminArea('settings');
+                    setMobileNavOpen(false);
+                  }}
+                  className={`flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${
+                    tab === 'admin' && adminSection === 'settings'
+                      ? 'bg-amber-500/15 text-amber-200 ring-1 ring-amber-500/40'
+                      : 'text-slate-300 hover:bg-slate-900 hover:text-white'
+                  }`}
+                >
+                  <Settings className="h-4 w-4 shrink-0 text-amber-400" />
+                  <span>{lang === 'de' ? 'Einstellungen' : 'Settings'}</span>
+                </button>
 
-            {/* Settings & Admin Entry */}
-            <button
-              type="button"
-              onClick={() => {
-                openAdminArea('settings');
-                setMobileNavOpen(false);
-              }}
-              className={`flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${
-                tab === 'admin' && adminSection === 'settings'
-                  ? 'bg-amber-500/15 text-amber-200 ring-1 ring-amber-500/40'
-                  : 'text-slate-300 hover:bg-slate-900 hover:text-white'
-              }`}
-            >
-              <Settings className="h-4 w-4 shrink-0 text-amber-400" />
-              <span>{lang === 'de' ? 'Einstellungen' : 'Settings'}</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    openAdminArea('dashboard');
+                    setMobileNavOpen(false);
+                  }}
+                  className={`flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${
+                    tab === 'admin' && adminSection !== 'settings'
+                      ? 'bg-amber-500/15 text-amber-200 ring-1 ring-amber-500/40'
+                      : 'text-slate-300 hover:bg-slate-900 hover:text-white'
+                  }`}
+                >
+                  <Shield className="h-4 w-4 shrink-0 text-amber-400" />
+                  <span>{lang === 'de' ? 'Admin-Zentrale' : 'Admin Center'}</span>
+                </button>
+              </>
+            )}
 
-            <button
-              type="button"
-              onClick={() => {
-                openAdminArea('dashboard');
-                setMobileNavOpen(false);
-              }}
-              className={`flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${
-                tab === 'admin' && adminSection !== 'settings'
-                  ? 'bg-amber-500/15 text-amber-200 ring-1 ring-amber-500/40'
-                  : 'text-slate-300 hover:bg-slate-900 hover:text-white'
-              }`}
-            >
-              <Shield className="h-4 w-4 shrink-0 text-amber-400" />
-              <span>{lang === 'de' ? 'Admin-Zentrale' : 'Admin Center'}</span>
-            </button>
+            {/* Quick Touch-Friendly Profile Switcher inside Drawer */}
+            {familyProfiles.length > 0 && (
+              <div className="mt-3 border-t border-slate-800/80 pt-3">
+                <div className="mb-1.5 px-2 text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
+                  {lang === 'de' ? 'Profil wechseln' : 'Switch Profile'}
+                </div>
+                <div className="space-y-1">
+                  {familyProfiles.map((prof) => {
+                    const isCurrent = activeProfile?.id === prof.id;
+                    return (
+                      <button
+                        key={prof.id}
+                        type="button"
+                        onClick={() => {
+                          setMobileNavOpen(false);
+                          requestSelectProfile(prof.id);
+                        }}
+                        className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium transition ${
+                          isCurrent
+                            ? 'bg-cyan-500/15 text-cyan-200 ring-1 ring-cyan-500/40'
+                            : 'text-slate-300 hover:bg-slate-900 hover:text-white'
+                        }`}
+                      >
+                        <span className="flex min-w-0 items-center gap-2.5">
+                          <span
+                            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[11px] font-bold text-white"
+                            style={{ backgroundColor: prof.color || '#0ea5e9' }}
+                          >
+                            {prof.avatar || prof.initials || prof.name.slice(0, 2).toUpperCase()}
+                          </span>
+                          <span className="truncate">{prof.displayName || prof.name}</span>
+                        </span>
+                        <span className="flex shrink-0 items-center gap-1">
+                          {prof.hasPin && !isCurrent && <Lock className="h-3 w-3 text-slate-500" />}
+                          {isCurrent && (
+                            <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-200">
+                              {lang === 'de' ? 'Aktiv' : 'Active'}
+                            </span>
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </nav>
 
           {/* Drawer Footer: Quick Kiosk + Logout */}

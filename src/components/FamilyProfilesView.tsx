@@ -55,6 +55,11 @@ function rolePresetPermissions(role: FamilyRole): FamilyPermissions {
       canEditMeals: true,
       canEditShopping: true,
       canEditTodos: true,
+      canViewCameras: true,
+      canUseMedia: true,
+      canViewServices: true,
+      canViewCalendars: true,
+      canViewTransit: true,
     };
   }
   if (role === 'member') {
@@ -66,6 +71,11 @@ function rolePresetPermissions(role: FamilyRole): FamilyPermissions {
       canEditMeals: true,
       canEditShopping: true,
       canEditTodos: true,
+      canViewCameras: false,
+      canUseMedia: true,
+      canViewServices: true,
+      canViewCalendars: true,
+      canViewTransit: true,
     };
   }
   return {
@@ -76,6 +86,11 @@ function rolePresetPermissions(role: FamilyRole): FamilyPermissions {
     canEditMeals: false,
     canEditShopping: true,
     canEditTodos: true,
+    canViewCameras: false,
+    canUseMedia: true,
+    canViewServices: false,
+    canViewCalendars: true,
+    canViewTransit: true,
   };
 }
 
@@ -159,6 +174,27 @@ export function FamilyProfilesView({
       key: 'canManageSmartHome',
       label: lang === 'de' ? 'Smart Home steuern' : 'Control Smart Home',
       desc: lang === 'de' ? 'Lichter, Szenen & Thermostate schalten' : 'Control lights, scenes & thermostats',
+    },
+    {
+      key: 'canViewCameras',
+      label: lang === 'de' ? 'Kameras anzeigen' : 'View Cameras',
+      desc: lang === 'de' ? 'Live-Kameras & Aufnahmen im Smart Home' : 'Live cameras & recordings in Smart Home',
+      sensitive: true,
+    },
+    {
+      key: 'canUseMedia',
+      label: lang === 'de' ? 'Mediaplayer nutzen' : 'Use Media Player',
+      desc: lang === 'de' ? 'Radio, Spotify & YouTube im Hub' : 'Radio, Spotify & YouTube in Hub',
+    },
+    {
+      key: 'canViewServices',
+      label: lang === 'de' ? 'Web-Dienste anzeigen' : 'View Web Services',
+      desc: lang === 'de' ? 'Lokale Homelab- & Router-Links' : 'Local homelab & router web links',
+    },
+    {
+      key: 'canViewCalendars',
+      label: lang === 'de' ? 'Kalender anzeigen' : 'View Calendars',
+      desc: lang === 'de' ? 'Familien- & persönliche Kalender' : 'Family & personal calendars',
     },
     {
       key: 'canEditMeals',
@@ -492,6 +528,8 @@ export function FamilyProfilesView({
                         ['canExitKiosk', lang === 'de' ? 'Kiosk verlassen' : 'Exit Kiosk'],
                         ['canManageProfiles', lang === 'de' ? 'Profile' : 'Profiles'],
                         ['canManageSmartHome', 'Smart Home'],
+                        ['canViewCameras', lang === 'de' ? 'Kameras' : 'Cameras'],
+                        ['canUseMedia', lang === 'de' ? 'Medien' : 'Media'],
                         ['canEditMeals', lang === 'de' ? 'Essen' : 'Meals'],
                         ['canEditShopping', lang === 'de' ? 'Einkauf' : 'Shopping'],
                         ['canEditTodos', 'To-Dos'],

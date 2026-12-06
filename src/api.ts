@@ -787,8 +787,20 @@ export async function testTransitFilterApi(
 }
 
 
+function getActiveProfileHeaders(): Record<string, string> {
+  try {
+    const pid = localStorage.getItem('oh-active-profile')?.trim();
+    return pid ? { 'x-onehome-profile': pid } : {};
+  } catch {
+    return {};
+  }
+}
+
 export async function fetchCleanupAuditApi(): Promise<import('@shared/types').CleanupAuditResponse> {
-  const res = await fetch(`/api/cleanup/audit?t=${Date.now()}`, { cache: 'no-store' });
+  const res = await fetch(`/api/cleanup/audit?t=${Date.now()}`, {
+    cache: 'no-store',
+    headers: getActiveProfileHeaders(),
+  });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return (await res.json()) as import('@shared/types').CleanupAuditResponse;
 }
@@ -799,7 +811,7 @@ export async function purgeCleanupItemsApi(payload: {
 }): Promise<import('@shared/types').CleanupPurgeResult> {
   const res = await fetch('/api/cleanup/purge', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...getActiveProfileHeaders() },
     body: JSON.stringify(payload),
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -842,19 +854,25 @@ export async function addManualDeviceApi(payload: {
 }): Promise<{ ok: boolean; error?: string }> {
   const res = await fetch('/api/devices/manual', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...getActiveProfileHeaders() },
     body: JSON.stringify(payload),
   });
   return (await res.json()) as { ok: boolean; error?: string };
 }
 
 export async function deleteDeviceApi(id: string): Promise<{ ok: boolean }> {
-  const res = await fetch(`/api/devices/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  const res = await fetch(`/api/devices/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: getActiveProfileHeaders(),
+  });
   return { ok: res.ok };
 }
 
 export async function cleanupOfflineDevicesApi(): Promise<{ ok: boolean; removedCount: number }> {
-  const res = await fetch('/api/devices/cleanup', { method: 'POST' });
+  const res = await fetch('/api/devices/cleanup', {
+    method: 'POST',
+    headers: getActiveProfileHeaders(),
+  });
   if (!res.ok) return { ok: false, removedCount: 0 };
   return (await res.json()) as { ok: boolean; removedCount: number };
 }

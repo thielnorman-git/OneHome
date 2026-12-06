@@ -643,6 +643,12 @@ export interface FamilyPermissions {
   canEditMeals: boolean;
   canEditShopping: boolean;
   canEditTodos: boolean;
+  /** Optional fine-grained module visibility flags (strictly hidden when false) */
+  canViewCameras?: boolean;
+  canUseMedia?: boolean;
+  canViewServices?: boolean;
+  canViewCalendars?: boolean;
+  canViewTransit?: boolean;
 }
 
 export interface FamilyProfilePersonalSettings {

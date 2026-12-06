@@ -2106,7 +2106,22 @@ app.post('/api/settings/test', async (req, res) => {
   }
 });
 
+function requireAdminProfile(req: express.Request, res: express.Response): boolean {
+  const rawProfile =
+    typeof req.headers['x-onehome-profile'] === 'string'
+      ? req.headers['x-onehome-profile'].trim()
+      : currentSettings.dashboardPrefs?.activeProfileId?.trim();
+  if (!rawProfile) return true;
+  const prof = (currentHubData.familyProfiles ?? []).find((p) => p.id === rawProfile);
+  if (prof && !prof.permissions.canAccessAdmin) {
+    res.status(403).json({ ok: false, error: 'Forbidden: insufficient profile permissions.' });
+    return false;
+  }
+  return true;
+}
+
 app.put('/api/settings', async (req, res) => {
+  if (!requireAdminProfile(req, res)) return;
   const body = req.body as IntegrationSettings;
   currentSettings = await saveSettings({
     ...currentSettings,
@@ -2274,14 +2289,24 @@ app.post('/api/transit/test-filter', (req, res) => {
 
 // ── Admin-Controlled RTSP Cameras (Live MJPEG, Snapshot & Lossless Recording) ─
 function extractCameraAuthCtx(req: express.Request): { isAdmin: boolean; profileId?: string } {
-  const isAdmin = req.query.admin === '1' || req.headers['x-onehome-admin'] === '1';
   const rawProfile =
     typeof req.query.profileId === 'string'
       ? req.query.profileId
       : typeof req.headers['x-onehome-profile'] === 'string'
         ? req.headers['x-onehome-profile']
         : currentSettings.dashboardPrefs?.activeProfileId;
-  return { isAdmin, profileId: rawProfile?.trim() || undefined };
+  const profileId = rawProfile?.trim() || undefined;
+  const prof = profileId
+    ? (currentHubData.familyProfiles ?? []).find((p) => p.id === profileId)
+    : undefined;
+  // Strictly deny camera access if the active profile explicitly lacks camera permission
+  if (prof && prof.permissions.canViewCameras === false && !prof.permissions.canAccessAdmin) {
+    return { isAdmin: false, profileId: '__denied__' };
+  }
+  const isAdmin =
+    (req.query.admin === '1' || req.headers['x-onehome-admin'] === '1') &&
+    (!prof || Boolean(prof.permissions.canAccessAdmin));
+  return { isAdmin, profileId };
 }
 
 app.get('/api/cameras', async (req, res) => {
@@ -2713,6 +2738,7 @@ async function mergeAndTrackDevices(discovered: NetworkDevice[]): Promise<Networ
 }
 
 app.post('/api/devices/manual', async (req, res) => {
+  if (!requireAdminProfile(req, res)) return;
   const body = (req.body ?? {}) as {
     name?: string;
     ip?: string;
@@ -2751,6 +2777,7 @@ app.post('/api/devices/manual', async (req, res) => {
 });
 
 app.delete('/api/devices/:id', async (req, res) => {
+  if (!requireAdminProfile(req, res)) return;
   const targetId = decodeURIComponent(req.params.id);
   const existing = snapshot.devices.find((d) => d.id === targetId || d.ip === targetId);
   const ipKey = existing?.ip || targetId.replace(/^(dev-|manual-)/, '');
@@ -2817,7 +2844,8 @@ app.post('/api/devices/unignore', async (req, res) => {
   res.json({ ok: true, ignored: nextIgnored });
 });
 
-app.post('/api/devices/cleanup', async (_req, res) => {
+app.post('/api/devices/cleanup', async (req, res) => {
+  if (!requireAdminProfile(req, res)) return;
   const offlineDevices = snapshot.devices.filter((d) => d.status === 'offline');
   const offlineIds = new Set(offlineDevices.map((d) => d.id));
   const offlineIps = new Set(offlineDevices.map((d) => d.ip));
@@ -2838,12 +2866,14 @@ app.post('/api/devices/cleanup', async (_req, res) => {
   res.json({ ok: true, removedCount: offlineDevices.length, devices: nextDevices });
 });
 
-app.get('/api/cleanup/audit', (_req, res) => {
+app.get('/api/cleanup/audit', (req, res) => {
+  if (!requireAdminProfile(req, res)) return;
   res.setHeader('Cache-Control', 'no-store');
   res.json(buildCleanupAudit(currentSettings, currentHubData, snapshot));
 });
 
 app.post('/api/cleanup/purge', async (req, res) => {
+  if (!requireAdminProfile(req, res)) return;
   const body = (req.body ?? {}) as { itemIds?: string[]; category?: string };
   const currentAudit = buildCleanupAudit(currentSettings, currentHubData, snapshot);
   const targetIds =
