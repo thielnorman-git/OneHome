@@ -919,19 +919,30 @@ export default function App() {
   };
 
   const hiddenServiceIds = settings?.dashboardPrefs?.hiddenServiceIds ?? [];
-  const enabledCalendarSources = (snapshot?.calendarSources ?? []).filter((s) => s.enabled);
+  const isCalendarSourceShown = (s: { enabled: boolean; visible?: boolean; hidden?: boolean }) =>
+    Boolean(s.enabled && s.visible !== false && !s.hidden);
+  const enabledCalendarSources = (snapshot?.calendarSources ?? []).filter(isCalendarSourceShown);
   const enabledCalendarIdSet = new Set(enabledCalendarSources.map((s) => s.id));
   const enabledRegularCalIds = new Set(
     enabledCalendarSources.filter((s) => s.type !== 'webuntis').map((s) => s.id)
   );
   const manualVisibleCalendarIds = settings?.dashboardPrefs?.visibleCalendarIds ?? [];
+  const hasExplicitCalFilter =
+    manualVisibleCalendarIds.length > 0 ||
+    Boolean(activeProfile && activeProfile.assignedCalendarIds.length > 0);
   const rawVisibleCalendarIds =
     manualVisibleCalendarIds.length > 0
       ? manualVisibleCalendarIds
       : activeProfile && activeProfile.assignedCalendarIds.length > 0
         ? activeProfile.assignedCalendarIds
         : [];
-  const visibleCalendarIds = rawVisibleCalendarIds.filter((id) => enabledRegularCalIds.has(id));
+  const filteredVisibleCalIds = rawVisibleCalendarIds.filter((id) => enabledRegularCalIds.has(id));
+  // If a profile or manual filter was set, but all assigned calendars are hidden/disabled in settings,
+  // pass sentinel ['__none__'] so views show 0 events instead of falling back to all calendars.
+  const visibleCalendarIds =
+    hasExplicitCalFilter && filteredVisibleCalIds.length === 0
+      ? ['__none__']
+      : filteredVisibleCalIds;
   const mediaBackgroundMode = settings?.dashboardPrefs?.mediaBackgroundMode ?? 'mini_player';
 
   const activeNav = PRIMARY_NAV_ITEMS.find((n) => n.id === tab);
@@ -956,9 +967,12 @@ export default function App() {
     if (id === 'devices') return snapshot?.stats.totalDevices;
     if (id === 'services') return (snapshot?.services ?? []).filter((s) => !hiddenServiceIds.includes(s.id)).length;
     if (id === 'calendars')
-      return (snapshot?.calendarEvents ?? []).filter(
-        (e) => e.sourceType !== 'webuntis' && new Date(e.end).getTime() >= Date.now()
-      ).length;
+      return (snapshot?.calendarEvents ?? []).filter((e) => {
+        if (e.sourceType === 'webuntis') return false;
+        if (!enabledRegularCalIds.has(e.sourceId)) return false;
+        if (visibleCalendarIds.length > 0 && !visibleCalendarIds.includes(e.sourceId)) return false;
+        return new Date(e.end).getTime() >= Date.now();
+      }).length;
     if (id === 'timetables')
       return (snapshot?.calendarEvents ?? []).filter(
         (e) => e.sourceType === 'webuntis' && new Date(e.end).getTime() >= Date.now()
@@ -1870,7 +1884,13 @@ export default function App() {
             )
           )}
 
-          <main className="flex-1 p-4 sm:p-6">
+          <main
+            className={`oh-main-shell flex-1 p-3 sm:p-5 lg:p-6 ${
+              effectiveShowMiniPlayer
+                ? 'pb-[calc(6.5rem+env(safe-area-inset-bottom))] sm:pb-24'
+                : 'pb-[calc(1.5rem+env(safe-area-inset-bottom))]'
+            }`}
+          >
             {/* Persistent MediaPlayerView: stays unclipped in-viewport (opacity 0.02) when backgrounded so Chromium/Edge/Safari never throttle Spotify/YouTube/Radio */}
             {(mediaMounted || tab === 'media') && (
               <div

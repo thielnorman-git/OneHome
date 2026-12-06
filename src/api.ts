@@ -785,3 +785,23 @@ export async function testTransitFilterApi(
     };
   };
 }
+
+
+export async function fetchCleanupAuditApi(): Promise<import('@shared/types').CleanupAuditResponse> {
+  const res = await fetch(`/api/cleanup/audit?t=${Date.now()}`, { cache: 'no-store' });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as import('@shared/types').CleanupAuditResponse;
+}
+
+export async function purgeCleanupItemsApi(payload: {
+  itemIds?: string[];
+  category?: import('@shared/types').CleanupCategory | 'all';
+}): Promise<import('@shared/types').CleanupPurgeResult> {
+  const res = await fetch('/api/cleanup/purge', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as import('@shared/types').CleanupPurgeResult;
+}

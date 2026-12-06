@@ -62,7 +62,10 @@ export function CalendarsView({
   onSyncCalendars,
 }: CalendarsViewProps) {
   const { lang } = useI18n();
-  const sources = useMemo(() => rawSources.filter((s) => s.enabled), [rawSources]);
+  const sources = useMemo(
+    () => rawSources.filter((s) => s.enabled && s.visible !== false && !s.hidden),
+    [rawSources]
+  );
   const enabledSourceIdSet = useMemo(() => new Set(sources.map((s) => s.id)), [sources]);
   const [layout, setLayout] = useState<CalendarLayoutMode>('week');
   const [anchorDate, setAnchorDate] = useState<Date>(() => atLocalNoon(new Date()));

@@ -62,7 +62,7 @@ function MediaMiniPlayerSwiss({
     <div
       role="region"
       aria-label={lang === 'de' ? 'Mini-Player' : 'Mini Player'}
-      className="fixed right-4 bottom-4 left-4 z-50 mx-auto flex max-w-xl flex-col gap-2.5 rounded-[2px] border border-zinc-700 border-t-2 border-t-amber-400 bg-zinc-900 px-4 py-3 shadow-none sm:left-auto sm:w-[440px]"
+      className="fixed right-3 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] left-3 z-50 mx-auto flex max-w-xl flex-col gap-2.5 rounded-[2px] border border-zinc-700 border-t-2 border-t-amber-400 bg-zinc-900 px-3.5 py-3 shadow-none sm:right-4 sm:bottom-4 sm:left-auto sm:w-[440px] sm:px-4"
     >
       <div className="flex items-center justify-between gap-3">
         <button

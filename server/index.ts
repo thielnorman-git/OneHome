@@ -105,6 +105,7 @@ import { appendHistoryPoint, loadHistory } from './historyStore.js';
 import { sendWakeOnLan } from './wol.js';
 import { evaluateAutomations } from './automations.js';
 import { attemptHuePairing, discoverHueBridges } from './hueDiscovery.js';
+import { applyCleanupPurge, buildCleanupAudit } from './cleanup.js';
 import {
   attemptBoschPairing,
   discoverBoschControllers,
@@ -2552,6 +2553,48 @@ app.use((req, res, next) => {
 });
 
 const distDir = path.resolve(process.cwd(), 'dist');
+app.get('/api/cleanup/audit', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(buildCleanupAudit(currentSettings, currentHubData, snapshot));
+});
+
+app.post('/api/cleanup/purge', async (req, res) => {
+  const body = (req.body ?? {}) as { itemIds?: string[]; category?: string };
+  const currentAudit = buildCleanupAudit(currentSettings, currentHubData, snapshot);
+  const targetIds =
+    Array.isArray(body.itemIds) && body.itemIds.length > 0
+      ? body.itemIds
+      : body.category && body.category !== 'all'
+        ? currentAudit.items.filter((it) => it.category === body.category).map((it) => it.id)
+        : currentAudit.items.map((it) => it.id);
+
+  const result = applyCleanupPurge({
+    itemIds: targetIds,
+    settings: currentSettings,
+    hub: currentHubData,
+    snapshot,
+  });
+
+  if (result.settingsChanged) {
+    currentSettings = await saveSettings(result.nextSettings);
+  }
+  if (result.hubChanged) {
+    currentHubData = await saveHubData(result.nextHub);
+  }
+  if (result.snapshotChanged) {
+    snapshot = { ...result.nextSnapshot, stats: computeStats(result.nextSnapshot) };
+    broadcastSnapshot();
+  }
+
+  const nextAudit = buildCleanupAudit(currentSettings, currentHubData, snapshot);
+  res.json({
+    ok: true,
+    removedCount: result.removedCount,
+    skippedProtected: result.skippedProtected,
+    audit: nextAudit,
+  });
+});
+
 if (fs.existsSync(path.join(distDir, 'index.html'))) {
   app.use(express.static(distDir));
 }

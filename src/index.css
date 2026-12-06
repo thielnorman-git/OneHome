@@ -584,3 +584,102 @@ input[type="range"]::-webkit-slider-thumb:hover {
 :root:not([data-ui-style="classic"]) ::-webkit-scrollbar-thumb {
   border-radius: 0;
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   RESPONSIVE LAYOUT SYSTEM — 3 Breakpoints (iPhone, Tablet/iPad, 15.4" Monitor)
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* Safe-area support for iOS notch & Home Indicator */
+body {
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* Single-line scrollable tab strip utility */
+.oh-tab-strip {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  gap: 0.375rem;
+}
+.oh-tab-strip::-webkit-scrollbar {
+  display: none;
+}
+
+/* Avoid visual clutter from nested frame-in-frame boxes */
+.np-card .np-card {
+  box-shadow: none;
+  background-image: none;
+}
+
+/* ── 1. iPhone (< 768px): strict single-column, 44x44px touch targets, compact padding ── */
+@media (max-width: 767px) {
+  .oh-main-shell {
+    padding: 0.75rem;
+  }
+
+  .oh-bento-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .np-card {
+    padding: 0.875rem;
+  }
+
+  [role="tablist"],
+  .oh-tab-strip {
+    flex-wrap: nowrap !important;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  [role="tablist"]::-webkit-scrollbar {
+    display: none;
+  }
+
+  [role="tablist"] > button,
+  .oh-tab-strip > button {
+    flex-shrink: 0;
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  header button,
+  nav button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+/* ── 2. Tablet / iPad (768px – 1199px): 2-column landscape / 1–2 portrait, touch-ready ── */
+@media (min-width: 768px) and (max-width: 1199px) {
+  .oh-main-shell {
+    padding: 1.25rem;
+  }
+
+  .oh-bento-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  [role="tablist"] > button,
+  .oh-tab-strip > button {
+    min-height: 42px;
+  }
+}
+
+/* ── 3. 15.4" Monitor (>= 1200px): calm 2- to 3-column bento rhythm, zero nested clutter ── */
+@media (min-width: 1200px) {
+  .oh-main-shell {
+    max-width: 1520px;
+    margin-inline: auto;
+    width: 100%;
+    padding: 1.5rem;
+  }
+
+  .oh-bento-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

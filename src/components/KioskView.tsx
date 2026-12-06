@@ -421,7 +421,10 @@ export function KioskView({
 
   // ── 3. Calendars (Today + Upcoming) ─────────────────────────────────────────
   const enabledNonUntisSources = useMemo(
-    () => snapshot.calendarSources.filter((s) => s.type !== 'webuntis' && s.enabled),
+    () =>
+      snapshot.calendarSources.filter(
+        (s) => s.type !== 'webuntis' && s.enabled && s.visible !== false && !s.hidden
+      ),
     [snapshot.calendarSources]
   );
   const enabledNonUntisIds = useMemo(
@@ -429,7 +432,12 @@ export function KioskView({
     [enabledNonUntisSources]
   );
   const enabledUntisIds = useMemo(
-    () => new Set(snapshot.calendarSources.filter((s) => s.type === 'webuntis' && s.enabled).map((s) => s.id)),
+    () =>
+      new Set(
+        snapshot.calendarSources
+          .filter((s) => s.type === 'webuntis' && s.enabled && s.visible !== false && !s.hidden)
+          .map((s) => s.id)
+      ),
     [snapshot.calendarSources]
   );
   const activeCalFilter = visibleCalendarIds.length > 0 ? new Set(visibleCalendarIds) : null;

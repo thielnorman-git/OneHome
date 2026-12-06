@@ -188,6 +188,9 @@ export interface CalendarSource {
   name: string;
   type: CalendarSourceType;
   enabled: boolean;
+  /** Optional explicit visibility flags (respected alongside enabled) */
+  visible?: boolean;
+  hidden?: boolean;
   color: string;
   url?: string;
   googleCalendarId?: string;
@@ -1132,4 +1135,32 @@ export interface NetworkSnapshot {
     upcomingEventsCount: number;
     avgLatencyMs: number;
   };
+}
+
+
+export type CleanupCategory = 'smarthome' | 'calendars' | 'transit' | 'profiles';
+
+export interface CleanupAuditItem {
+  id: string;
+  category: CleanupCategory;
+  kind: string;
+  label: string;
+  detail: string;
+  targetId: string;
+  parentId?: string;
+  protected?: boolean;
+}
+
+export interface CleanupAuditResponse {
+  ok: boolean;
+  checkedAt: string;
+  items: CleanupAuditItem[];
+  counts: Record<CleanupCategory, number>;
+}
+
+export interface CleanupPurgeResult {
+  ok: boolean;
+  removedCount: number;
+  skippedProtected: number;
+  audit: CleanupAuditResponse;
 }

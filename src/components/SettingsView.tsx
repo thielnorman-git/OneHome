@@ -34,6 +34,7 @@ import {
 import { useI18n } from '../i18n';
 import { getKioskModuleLabel, normalizeKioskLayout } from './KioskView';
 import { HuePairingWidget } from './HuePairingWidget';
+import { CleanupCenterCard } from './CleanupCenterCard';
 import { HomeAssistantDialog } from './dialogs/HomeAssistantDialog';
 import { WebUntisDialog } from './dialogs/WebUntisDialog';
 import { GoogleCalendarDialog } from './dialogs/GoogleCalendarDialog';
@@ -400,7 +401,7 @@ export function SettingsView({
         </div>
 
         {/* Scrollable / Responsive Tab Bar */}
-        <div className="mt-3 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+        <div role="tablist" className="oh-tab-strip mt-3 pb-0.5">
           {(
             [
               { id: 'design', label: lang === 'de' ? 'Design & Kiosk' : 'Design & Kiosk' },
@@ -429,6 +430,17 @@ export function SettingsView({
       </div>
 
       {/* ── 1. Discovery Engine & Scheduler (System Tab) ────────────────────── */}
+      {activeSettingsTab === 'system' && (
+        <CleanupCenterCard
+          onAfterPurge={() => {
+            void fetchSettings().then((s) => {
+              setForm(s);
+              setSavedBaseline(structuredClone(s));
+            });
+          }}
+        />
+      )}
+
       {activeSettingsTab === 'system' && (
       <section className="np-card space-y-4 rounded-2xl p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">

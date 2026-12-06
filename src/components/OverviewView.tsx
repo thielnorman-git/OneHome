@@ -354,7 +354,9 @@ export function OverviewView({
   const hiddenSvcSet = new Set(hiddenServiceIds);
   const visibleServices = services.filter((s) => !hiddenSvcSet.has(s.id));
 
-  const nonUntisSources = calendarSources.filter((s) => s.type !== 'webuntis' && s.enabled);
+  const nonUntisSources = calendarSources.filter(
+    (s) => s.type !== 'webuntis' && s.enabled && s.visible !== false && !s.hidden
+  );
   const enabledNonUntisIds = new Set(nonUntisSources.map((s) => s.id));
   const activeCalSet = visibleCalendarIds.length > 0 ? new Set(visibleCalendarIds) : null;
   const upcomingEventsAll = calendarEvents.filter((ev) => {
