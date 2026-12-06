@@ -894,6 +894,8 @@ export interface MediaLibraryResponse {
   ok: boolean;
   connected: boolean;
   accountName?: string;
+  accountAvatar?: string;
+  insufficientScope?: boolean;
   sections: MediaLibrarySection[];
   notice?: string;
   error?: string;

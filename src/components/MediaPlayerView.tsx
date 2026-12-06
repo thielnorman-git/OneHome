@@ -40,6 +40,7 @@ import {
   fetchSpotifyLibraryApi,
   fetchSpotifyTokenApi,
   fetchYouTubeLibraryApi,
+  getSpotifyAuthUrlApi,
   resolveMediaUrlApi,
   searchMediaApi,
 } from '../api';
@@ -410,6 +411,37 @@ export function MediaPlayerView({
     setVolume: (v: number) => Promise<void>;
   } | null>(null);
   const spotifySdkTokenRef = useRef<string | null>(null);
+
+  const handleReconnectSpotify = async () => {
+    setPlayerError(null);
+    const redirectUri = `${window.location.origin}/api/spotify/callback`;
+    const res: { ok: boolean; authUrl?: string; error?: string } = await getSpotifyAuthUrlApi({
+      redirectUri,
+    }).catch(() => ({
+      ok: false,
+      error: 'Spotify OAuth konnte nicht gestartet werden.',
+    }));
+    if (!res.ok || !res.authUrl) {
+      setPlayerError(
+        res.error ||
+          (lang === 'de'
+            ? 'Spotify Client ID/Secret in den Einstellungen hinterlegen.'
+            : 'Configure Spotify Client ID/Secret in Settings first.')
+      );
+      return;
+    }
+    const popup = window.open(res.authUrl, 'onehome-spotify-oauth', 'width=520,height=720');
+    if (popup) {
+      const poll = window.setInterval(() => {
+        if (popup.closed) {
+          window.clearInterval(poll);
+          void loadLibraries(true);
+        }
+      }, 700);
+    } else {
+      window.location.href = res.authUrl;
+    }
+  };
 
   const handleDisconnectActiveService = async () => {
     if (activeTab === 'spotify') {
@@ -1319,12 +1351,11 @@ export function MediaPlayerView({
       });
     }
     for (const p of presets) add(p);
-    if (items.length === 0) {
-      for (const p of STARTER_PRESETS.spotify.slice(0, 3)) add(p);
+    if (items.length === 0 && !spotifyAccountConnected) {
       for (const p of STARTER_PRESETS.youtube.slice(0, 2)) add(p);
     }
     return items;
-  }, [presets, activeProfile, personalSpotifyUrl, personalYoutubeUrl, activeProfileName]);
+  }, [presets, activeProfile, personalSpotifyUrl, personalYoutubeUrl, activeProfileName, spotifyAccountConnected]);
 
   return (
     <div className={isViewVisible ? 'space-y-4' : ''}>
@@ -2135,15 +2166,23 @@ export function MediaPlayerView({
             </div>
           )}
 
-          {/* Compact Account / Auth Status Line (never a large warning banner) */}
+          {/* Compact Account / Auth Status Line (shows real Spotify profile name & avatar) */}
           {activeTab !== 'radio' && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-800/80 bg-slate-950/70 px-3 py-2 text-[11px]">
               <div className="flex min-w-0 items-center gap-2">
-                <span
-                  className={`h-2 w-2 shrink-0 rounded-full ${
-                    activeConnected ? 'bg-emerald-400' : 'bg-amber-400'
-                  }`}
-                />
+                {activeTab === 'spotify' && spotifyLib?.accountAvatar ? (
+                  <img
+                    src={spotifyLib.accountAvatar}
+                    alt={activeAccountLabel || 'Spotify'}
+                    className="h-5 w-5 shrink-0 rounded-full object-cover ring-1 ring-emerald-400/50"
+                  />
+                ) : (
+                  <span
+                    className={`h-2 w-2 shrink-0 rounded-full ${
+                      activeConnected ? 'bg-emerald-400' : 'bg-amber-400'
+                    }`}
+                  />
+                )}
                 <span className="truncate font-semibold text-slate-200">
                   {activeTab === 'spotify' ? 'Spotify' : 'YouTube'}:{' '}
                   {activeConnected
@@ -2156,7 +2195,30 @@ export function MediaPlayerView({
                   <span className="text-[10px] text-cyan-300">· {libRefreshMessage}</span>
                 )}
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {activeTab === 'spotify' && (
+                  <button
+                    type="button"
+                    onClick={() => void handleReconnectSpotify()}
+                    className={`rounded-lg border px-2.5 py-1 text-[10px] font-semibold transition ${
+                      spotifyLib?.insufficientScope || spotifyLib?.error || !spotifyLib?.connected
+                        ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                        : 'border-slate-700 bg-slate-900 text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {spotifyLib?.insufficientScope
+                      ? lang === 'de'
+                        ? 'Spotify Berechtigungen aktualisieren (Neu verbinden)'
+                        : 'Update Spotify Permissions (Reconnect)'
+                      : !spotifyLib?.connected
+                        ? lang === 'de'
+                          ? 'Mit Spotify verbinden'
+                          : 'Connect Spotify'
+                        : lang === 'de'
+                          ? 'Neu verbinden'
+                          : 'Reconnect'}
+                  </button>
+                )}
                 {(activeLibrary?.connected || activeLibrary?.error) && (
                   <button
                     type="button"
@@ -2172,13 +2234,7 @@ export function MediaPlayerView({
                     onClick={onOpenMyProfile}
                     className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-semibold text-slate-300 hover:text-white"
                   >
-                    {!activeConnected
-                      ? lang === 'de'
-                        ? 'Verbinden →'
-                        : 'Connect →'
-                      : lang === 'de'
-                        ? 'Profil'
-                        : 'Profile'}
+                    {lang === 'de' ? 'Profil' : 'Profile'}
                   </button>
                 )}
               </div>
@@ -2188,9 +2244,38 @@ export function MediaPlayerView({
           {activeTab !== 'radio' && rightPanelTab === 'library' ? (
             <div className="max-h-[540px] space-y-3 overflow-y-auto pr-1">
               {activeLibrary?.error && (
-                <div className="flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
-                  <AlertCircle className="h-4 w-4 shrink-0 text-amber-400" />
-                  <span>{activeLibrary.error}</span>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-200">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <AlertCircle className="h-4 w-4 shrink-0 text-amber-400" />
+                    <span>{activeLibrary.error}</span>
+                  </div>
+                  {activeTab === 'spotify' && (
+                    <button
+                      type="button"
+                      onClick={() => void handleReconnectSpotify()}
+                      className="shrink-0 rounded-lg bg-emerald-500 px-3 py-1.5 text-[11px] font-semibold text-slate-950 hover:bg-emerald-400"
+                    >
+                      {lang === 'de'
+                        ? 'Spotify Berechtigungen aktualisieren (Neu verbinden)'
+                        : 'Update Spotify Permissions (Reconnect)'}
+                    </button>
+                  )}
+                </div>
+              )}
+              {activeTab === 'spotify' && spotifyLib?.connected && spotifyLib.sections.length === 0 && !spotifyLib.error && !loadingLib && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-3 text-xs text-slate-300">
+                  <span>
+                    {lang === 'de'
+                      ? 'Keine Spotify-Bibliothekseinträge gefunden. Klicke auf „Aktualisieren“ oder verbinde dein Konto neu.'
+                      : 'No Spotify library items found. Click Refresh or reconnect your account.'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleReconnectSpotify()}
+                    className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                  >
+                    {lang === 'de' ? 'Neu verbinden' : 'Reconnect'}
+                  </button>
                 </div>
               )}
               {/* Live Library Filter Input */}
@@ -2383,18 +2468,14 @@ export function MediaPlayerView({
                       </div>
                     )}
 
-                    {starterFiltered.length > 0 && (
+                    {activeTab !== 'spotify' && starterFiltered.length > 0 && (
                       <div className="space-y-1.5">
                         <div className="flex items-center gap-1 text-[10px] font-semibold text-slate-400 uppercase">
                           <Sparkles className="h-3 w-3 text-cyan-400" />
                           <span>
-                            {activeTab === 'spotify'
-                              ? lang === 'de'
-                                ? 'Spotify Playlists & Mixe'
-                                : 'Spotify Playlists & Mixes'
-                              : lang === 'de'
-                                ? 'YouTube Live-Streams & Empfehlungen'
-                                : 'YouTube Live Streams & Picks'}
+                            {lang === 'de'
+                              ? 'YouTube Live-Streams & Empfehlungen'
+                              : 'YouTube Live Streams & Picks'}
                           </span>
                         </div>
                         {starterFiltered.map((item) => (

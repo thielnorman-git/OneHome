@@ -293,8 +293,8 @@ export async function clearAdminLogsApi(): Promise<DebugLogEntry[]> {
 }
 
 export async function getSpotifyAuthUrlApi(payload: {
-  clientId: string;
-  clientSecret: string;
+  clientId?: string;
+  clientSecret?: string;
   redirectUri: string;
 }): Promise<{ ok: boolean; authUrl?: string; error?: string }> {
   const res = await fetch('/api/spotify/auth-url', {

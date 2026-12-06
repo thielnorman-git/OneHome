@@ -1766,31 +1766,34 @@ const pendingSpotifyOAuth = new Map<
 >();
 
 app.post('/api/spotify/auth-url', (req, res) => {
-  const { clientId, clientSecret, redirectUri: rawRedirectUri } = (req.body ?? {}) as {
+  const body = (req.body ?? {}) as {
     clientId?: string;
     clientSecret?: string;
     redirectUri?: string;
   };
+  const clientId = (body.clientId || currentSettings.spotify.clientId || '').trim();
+  const clientSecret = (body.clientSecret || currentSettings.spotify.clientSecret || '').trim();
   const forwardedProto = String(req.headers['x-forwarded-proto'] ?? '').split(',')[0]?.trim();
   const activeProto = forwardedProto || (HTTPS_ENABLED || req.secure ? 'https' : 'http');
   const activeHost = req.headers.host || `localhost:${PORT}`;
-  const resolvedRedirectUri = (rawRedirectUri?.trim() || `${activeProto}://${activeHost}/api/spotify/callback`);
+  const resolvedRedirectUri = (body.redirectUri?.trim() || `${activeProto}://${activeHost}/api/spotify/callback`);
 
-  if (!clientId?.trim() || !clientSecret?.trim() || !resolvedRedirectUri) {
-    res.status(400).json({ ok: false, error: 'Spotify Client ID, Client Secret, and Redirect URI are required.' });
+  if (!clientId || !clientSecret || !resolvedRedirectUri) {
+    res.status(400).json({ ok: false, error: 'Spotify Client ID und Client Secret werden in den Einstellungen benötigt.' });
     return;
   }
   const state = `sp_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
   pendingSpotifyOAuth.set(state, {
-    clientId: clientId.trim(),
-    clientSecret: clientSecret.trim(),
+    clientId,
+    clientSecret,
     redirectUri: resolvedRedirectUri,
     createdAt: Date.now(),
   });
   const authUrl = buildSpotifyAuthUrl({
-    clientId: clientId.trim(),
+    clientId,
     redirectUri: resolvedRedirectUri,
     state,
+    showDialog: true,
   });
   res.json({ ok: true, authUrl, state, redirectUri: resolvedRedirectUri });
 });

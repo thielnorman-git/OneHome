@@ -15,20 +15,33 @@ const SPOTIFY_API = 'https://api.spotify.com/v1';
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36';
 
+export const SPOTIFY_OAUTH_SCOPES = [
+  'user-read-private',
+  'user-read-email',
+  'playlist-read-private',
+  'playlist-read-collaborative',
+  'user-library-read',
+  'user-read-recently-played',
+  'streaming',
+  'user-read-playback-state',
+  'user-modify-playback-state',
+].join(' ');
+
 export function buildSpotifyAuthUrl(params: {
   clientId: string;
   redirectUri: string;
   state: string;
+  showDialog?: boolean;
 }): string {
   const u = new URL(SPOTIFY_AUTH_URL);
   u.searchParams.set('response_type', 'code');
   u.searchParams.set('client_id', params.clientId.trim());
-  u.searchParams.set(
-    'scope',
-    'user-read-private user-library-read playlist-read-private playlist-read-collaborative user-top-read user-read-recently-played'
-  );
+  u.searchParams.set('scope', SPOTIFY_OAUTH_SCOPES);
   u.searchParams.set('redirect_uri', params.redirectUri.trim());
   u.searchParams.set('state', params.state);
+  if (params.showDialog !== false) {
+    u.searchParams.set('show_dialog', 'true');
+  }
   return u.toString();
 }
 
@@ -726,16 +739,18 @@ export async function fetchSpotifyLibrary(
 
   const loadSpotifyEndpoints = async (authHeaders: { Authorization: string }) =>
     Promise.all([
-      fetch(`${SPOTIFY_API}/me/playlists?limit=15`, { headers: authHeaders, signal: AbortSignal.timeout(6000) }).catch(() => null),
-      fetch(`${SPOTIFY_API}/me/tracks?limit=15`, { headers: authHeaders, signal: AbortSignal.timeout(6000) }).catch(() => null),
-      fetch(`${SPOTIFY_API}/me/albums?limit=12`, { headers: authHeaders, signal: AbortSignal.timeout(6000) }).catch(() => null),
+      fetch(`${SPOTIFY_API}/me`, { headers: authHeaders, cache: 'no-store', signal: AbortSignal.timeout(6000) }).catch(() => null),
+      fetch(`${SPOTIFY_API}/me/playlists?limit=50`, { headers: authHeaders, cache: 'no-store', signal: AbortSignal.timeout(6000) }).catch(() => null),
+      fetch(`${SPOTIFY_API}/me/tracks?limit=50`, { headers: authHeaders, cache: 'no-store', signal: AbortSignal.timeout(6000) }).catch(() => null),
+      fetch(`${SPOTIFY_API}/me/albums?limit=50`, { headers: authHeaders, cache: 'no-store', signal: AbortSignal.timeout(6000) }).catch(() => null),
+      fetch(`${SPOTIFY_API}/me/player/recently-played?limit=20`, { headers: authHeaders, cache: 'no-store', signal: AbortSignal.timeout(6000) }).catch(() => null),
     ]);
 
   try {
-    let [plRes, tracksRes, albumsRes] = await loadSpotifyEndpoints(headers);
+    let [meRes, plRes, tracksRes, albumsRes, recentRes] = await loadSpotifyEndpoints(headers);
 
     // Retry once with a forced refresh if Spotify rejects the access token with 401
-    const got401 = [plRes, tracksRes, albumsRes].some((r) => r?.status === 401);
+    const got401 = [meRes, plRes, tracksRes, albumsRes, recentRes].some((r) => r?.status === 401);
     if (got401 && cfg.refreshToken && cfg.clientId?.trim() && cfg.clientSecret?.trim()) {
       try {
         const basic = Buffer.from(`${cfg.clientId.trim()}:${cfg.clientSecret.trim()}`).toString('base64');
@@ -759,7 +774,9 @@ export async function fetchSpotifyLibrary(
               accessToken: json.access_token,
               tokenExpiry: json.expires_in ? Date.now() + json.expires_in * 1000 : undefined,
             };
-            [plRes, tracksRes, albumsRes] = await loadSpotifyEndpoints({ Authorization: `Bearer ${token}` });
+            [meRes, plRes, tracksRes, albumsRes, recentRes] = await loadSpotifyEndpoints({
+              Authorization: `Bearer ${token}`,
+            });
           }
         }
       } catch {
@@ -767,8 +784,10 @@ export async function fetchSpotifyLibrary(
       }
     }
 
-    const stillUnauthorized = [plRes, tracksRes, albumsRes].every((r) => !r || r.status === 401) &&
-      [plRes, tracksRes, albumsRes].some((r) => r?.status === 401);
+    const allResponses = [meRes, plRes, tracksRes, albumsRes, recentRes];
+    const stillUnauthorized =
+      allResponses.every((r) => !r || r.status === 401) &&
+      allResponses.some((r) => r?.status === 401);
     if (stillUnauthorized) {
       return {
         response: {
@@ -780,6 +799,20 @@ export async function fetchSpotifyLibrary(
         },
       };
     }
+
+    let accountName = cfg.displayName;
+    let accountAvatar: string | undefined;
+    if (meRes?.ok) {
+      const meData = (await meRes.json()) as {
+        display_name?: string;
+        email?: string;
+        images?: Array<{ url?: string }>;
+      };
+      accountName = meData.display_name || meData.email || accountName;
+      accountAvatar = meData.images?.[0]?.url;
+    }
+
+    const got403 = [plRes, tracksRes, albumsRes, recentRes].some((r) => r?.status === 403);
 
     if (plRes?.ok) {
       const data = (await plRes.json()) as {
@@ -802,7 +835,7 @@ export async function fetchSpotifyLibrary(
           url: p.external_urls!.spotify!,
           artwork: p.images?.[0]?.url,
         }));
-      if (items.length > 0) sections.push({ id: 'sp-playlists', title: 'Meine Playlists', items });
+      if (items.length > 0) sections.push({ id: 'sp-playlists', title: 'Deine Playlists', items });
     }
 
     if (tracksRes?.ok) {
@@ -855,12 +888,50 @@ export async function fetchSpotifyLibrary(
       if (items.length > 0) sections.push({ id: 'sp-albums', title: 'Gespeicherte Alben', items });
     }
 
+    if (recentRes?.ok) {
+      const data = (await recentRes.json()) as {
+        items?: Array<{
+          track?: {
+            id: string;
+            name: string;
+            artists?: Array<{ name: string }>;
+            external_urls?: { spotify?: string };
+            album?: { images?: Array<{ url?: string }> };
+          };
+        }>;
+      };
+      const seenRecent = new Set<string>();
+      const items: MediaSearchResult[] = [];
+      for (const x of data.items ?? []) {
+        const tr = x.track;
+        if (!tr?.external_urls?.spotify || seenRecent.has(tr.id)) continue;
+        seenRecent.add(tr.id);
+        items.push({
+          id: `sp-lib-rec-${tr.id}`,
+          kind: 'spotify',
+          title: tr.name,
+          subtitle: (tr.artists ?? []).map((a) => a.name).join(', '),
+          url: tr.external_urls.spotify,
+          artwork: tr.album?.images?.[0]?.url,
+        });
+      }
+      if (items.length > 0) sections.push({ id: 'sp-recent', title: 'Zuletzt gehört', items });
+    }
+
     return {
       response: {
-        ok: true,
+        ok: !got403 || sections.length > 0,
         connected: true,
-        accountName: cfg.displayName,
+        accountName,
+        accountAvatar,
+        insufficientScope: got403,
         sections,
+        ...(got403
+          ? {
+              error:
+                'Spotify-Berechtigungen unvollständig (403 Insufficient client scope). Bitte Spotify-Berechtigungen aktualisieren.',
+            }
+          : {}),
       },
       refreshed,
     };
