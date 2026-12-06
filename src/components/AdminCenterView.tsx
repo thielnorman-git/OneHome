@@ -248,8 +248,8 @@ export function AdminCenterView({
   // ── Locked Admin Gate View ─────────────────────────────────────────────────────────────
   if (!isAdmin) {
     return (
-      <div className="mx-auto max-w-3xl space-y-6 py-4">
-        <div className="np-card rounded-3xl border border-amber-500/30 p-6 sm:p-8">
+      <div className="mx-auto max-w-lg space-y-6 py-4">
+        <div className="np-card rounded-3xl border border-amber-500/30 p-5 sm:p-7">
           <div className="flex flex-wrap items-start gap-4">
             <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-amber-500/15 text-amber-400">
               <Shield className="h-6 w-6" />
@@ -259,7 +259,13 @@ export function AdminCenterView({
                 {lang === 'de' ? 'Admin-Zentrale' : 'Admin Center'}
               </h2>
               <p className="mt-1 text-xs text-slate-400">
-                {adminPwdConfigured ? t('admin.auth.subtitle') : t('admin.auth.setupSubtitle')}
+                {adminPwdConfigured
+                  ? lang === 'de'
+                    ? 'Gib das Administrator-Passwort ein, um fortzufahren.'
+                    : 'Enter the administrator password to continue.'
+                  : lang === 'de'
+                    ? 'Lege ein Administrator-Passwort fest, um fortzufahren.'
+                    : 'Create an administrator password to continue.'}
               </p>
             </div>
           </div>
@@ -344,38 +350,13 @@ export function AdminCenterView({
                 type="button"
                 disabled={submitting}
                 onClick={() => void handleSubmitUnlock()}
-                className="inline-flex items-center gap-2 rounded-xl bg-amber-500 px-5 py-2.5 text-xs font-bold text-slate-950 shadow-lg shadow-amber-500/15 transition hover:bg-amber-400 disabled:opacity-60"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-amber-500 px-5 py-2.5 text-xs font-bold text-slate-950 shadow-lg shadow-amber-500/15 transition hover:bg-amber-400 disabled:opacity-60"
               >
                 <Unlock className="h-4 w-4" />
                 <span>{adminPwdConfigured ? t('admin.auth.unlock') : t('admin.auth.createAndUnlock')}</span>
               </button>
             </div>
           )}
-
-          <div className="mt-7 border-t border-slate-800/80 pt-5">
-            <p className="mb-3 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
-              {lang === 'de' ? 'Enthaltene Admin-Module' : 'Included Admin Modules'}
-            </p>
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              {modules.map((m) => {
-                const Icon = m.icon;
-                return (
-                  <div
-                    key={m.id}
-                    className="flex items-start gap-2.5 rounded-2xl border border-slate-800/80 bg-slate-950/60 p-3"
-                  >
-                    <div className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border ${m.accent}`}>
-                      <Icon className="h-4 w-4" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-slate-200">{m.title}</div>
-                      <p className="mt-0.5 text-[11px] text-slate-500">{m.desc}</p>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
         </div>
       </div>
     );
