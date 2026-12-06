@@ -2614,13 +2614,20 @@ async function mergeAndTrackDevices(discovered: NetworkDevice[]): Promise<Networ
   const nowIso = new Date().toISOString();
   const known = { ...(currentHubData.knownDevices ?? {}) };
   const manualList = currentHubData.manualDevices ?? [];
-  const deletedSet = new Set(currentHubData.deletedDeviceIds ?? []);
+  const ignoredSet = new Set(currentHubData.ignoredDeviceIds ?? []);
   const byIp = new Map<string, NetworkDevice>();
   let hubDirty = false;
 
+  // Clear legacy deletedDeviceIds so previously deleted active devices are cleanly re-discovered
+  const hadLegacyDeleted = (currentHubData.deletedDeviceIds?.length ?? 0) > 0;
+  if (hadLegacyDeleted) hubDirty = true;
+
   for (const dev of discovered) {
-    if (deletedSet.has(dev.id) || deletedSet.has(dev.ip)) continue;
-    byIp.set(dev.ip, dev);
+    const macKey = dev.mac?.toUpperCase();
+    if (ignoredSet.has(dev.id) || ignoredSet.has(dev.ip) || (macKey && ignoredSet.has(macKey))) {
+      continue;
+    }
+    byIp.set(dev.ip, { ...dev, status: 'online' });
     const prev = known[dev.ip];
     if (!prev || prev.lastSeen !== dev.lastSeen || prev.hostname !== dev.hostname) {
       known[dev.ip] = {
@@ -2661,7 +2668,15 @@ async function mergeAndTrackDevices(discovered: NetworkDevice[]): Promise<Networ
 
   // Include previously seen devices as offline until offline threshold expires or user cleans them up
   for (const [ip, rec] of Object.entries(known)) {
-    if (byIp.has(ip) || deletedSet.has(rec.id) || deletedSet.has(ip)) continue;
+    const macKey = rec.mac?.toUpperCase();
+    if (
+      byIp.has(ip) ||
+      ignoredSet.has(rec.id) ||
+      ignoredSet.has(ip) ||
+      (macKey && ignoredSet.has(macKey))
+    ) {
+      continue;
+    }
     const ageMs = Date.now() - new Date(rec.lastSeen).getTime();
     if (Number.isFinite(ageMs) && ageMs > OFFLINE_PRUNE_THRESHOLD_MS) {
       delete known[ip];
@@ -2687,6 +2702,7 @@ async function mergeAndTrackDevices(discovered: NetworkDevice[]): Promise<Networ
     currentHubData = await saveHubData({
       ...currentHubData,
       knownDevices: known,
+      ...(hadLegacyDeleted ? { deletedDeviceIds: [] } : {}),
     });
   }
 
@@ -2718,11 +2734,14 @@ app.post('/api/devices/manual', async (req, res) => {
     ...(currentHubData.manualDevices ?? []).filter((d) => d.ip !== ip && d.id !== id),
     entry,
   ];
-  const nextDeleted = (currentHubData.deletedDeviceIds ?? []).filter((x) => x !== id && x !== ip && x !== `dev-${ip}`);
+  const nextIgnored = (currentHubData.ignoredDeviceIds ?? []).filter(
+    (x) => x !== id && x !== ip && x !== `dev-${ip}` && (!mac || x !== mac)
+  );
   currentHubData = await saveHubData({
     ...currentHubData,
     manualDevices: nextManual,
-    deletedDeviceIds: nextDeleted,
+    deletedDeviceIds: [],
+    ignoredDeviceIds: nextIgnored,
   });
 
   const merged = await mergeAndTrackDevices(snapshot.devices.filter((d) => d.status === 'online'));
@@ -2735,27 +2754,67 @@ app.delete('/api/devices/:id', async (req, res) => {
   const targetId = decodeURIComponent(req.params.id);
   const existing = snapshot.devices.find((d) => d.id === targetId || d.ip === targetId);
   const ipKey = existing?.ip || targetId.replace(/^(dev-|manual-)/, '');
+  const macKey = existing?.mac?.toUpperCase();
 
+  // Normal delete removes the device completely (and clears any stale delete/ignore entry)
+  // so the next LAN scan will re-discover it cleanly if it is still active on the network.
   const nextManual = (currentHubData.manualDevices ?? []).filter(
     (d) => d.id !== targetId && d.ip !== ipKey
   );
   const nextKnown = { ...(currentHubData.knownDevices ?? {}) };
   delete nextKnown[ipKey];
-  const nextDeleted = Array.from(
-    new Set([...(currentHubData.deletedDeviceIds ?? []), targetId, ipKey, `dev-${ipKey}`])
-  );
+  const stripKeys = new Set([targetId, ipKey, `dev-${ipKey}`, `manual-${ipKey}`, ...(macKey ? [macKey] : [])]);
+  const nextDeleted = (currentHubData.deletedDeviceIds ?? []).filter((x) => !stripKeys.has(x));
+  const nextIgnored = (currentHubData.ignoredDeviceIds ?? []).filter((x) => !stripKeys.has(x));
 
   currentHubData = await saveHubData({
     ...currentHubData,
     manualDevices: nextManual,
     knownDevices: nextKnown,
     deletedDeviceIds: nextDeleted,
+    ignoredDeviceIds: nextIgnored,
   });
 
   const nextDevices = snapshot.devices.filter((d) => d.id !== targetId && d.ip !== ipKey);
   snapshot = { ...snapshot, devices: nextDevices, stats: computeStats({ ...snapshot, devices: nextDevices }) };
   broadcastSnapshot();
   res.json({ ok: true, devices: nextDevices });
+});
+
+app.get('/api/devices/ignored', (_req, res) => {
+  res.json({ ok: true, ignored: currentHubData.ignoredDeviceIds ?? [] });
+});
+
+app.post('/api/devices/:id/ignore', async (req, res) => {
+  const targetId = decodeURIComponent(req.params.id);
+  const existing = snapshot.devices.find((d) => d.id === targetId || d.ip === targetId);
+  const ipKey = existing?.ip || targetId.replace(/^(dev-|manual-)/, '');
+  const nextIgnored = Array.from(new Set([...(currentHubData.ignoredDeviceIds ?? []), ipKey]));
+  const nextKnown = { ...(currentHubData.knownDevices ?? {}) };
+  delete nextKnown[ipKey];
+
+  currentHubData = await saveHubData({
+    ...currentHubData,
+    knownDevices: nextKnown,
+    ignoredDeviceIds: nextIgnored,
+  });
+
+  const nextDevices = snapshot.devices.filter((d) => d.id !== targetId && d.ip !== ipKey);
+  snapshot = { ...snapshot, devices: nextDevices, stats: computeStats({ ...snapshot, devices: nextDevices }) };
+  broadcastSnapshot();
+  res.json({ ok: true, ignored: nextIgnored, devices: nextDevices });
+});
+
+app.post('/api/devices/unignore', async (req, res) => {
+  const body = (req.body ?? {}) as { id?: string };
+  const nextIgnored = body.id
+    ? (currentHubData.ignoredDeviceIds ?? []).filter((x) => x !== body.id)
+    : [];
+  currentHubData = await saveHubData({
+    ...currentHubData,
+    ignoredDeviceIds: nextIgnored,
+  });
+  res.json({ ok: true, ignored: nextIgnored });
 });
 
 app.post('/api/devices/cleanup', async (_req, res) => {

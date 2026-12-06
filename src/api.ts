@@ -858,3 +858,27 @@ export async function cleanupOfflineDevicesApi(): Promise<{ ok: boolean; removed
   if (!res.ok) return { ok: false, removedCount: 0 };
   return (await res.json()) as { ok: boolean; removedCount: number };
 }
+
+
+export async function fetchIgnoredDevicesApi(): Promise<string[]> {
+  const res = await fetch('/api/devices/ignored', { cache: 'no-store' });
+  if (!res.ok) return [];
+  const data = (await res.json()) as { ignored?: string[] };
+  return data.ignored ?? [];
+}
+
+export async function ignoreDeviceApi(id: string): Promise<{ ok: boolean; ignored: string[] }> {
+  const res = await fetch(`/api/devices/${encodeURIComponent(id)}/ignore`, { method: 'POST' });
+  if (!res.ok) return { ok: false, ignored: [] };
+  return (await res.json()) as { ok: boolean; ignored: string[] };
+}
+
+export async function unignoreDevicesApi(id?: string): Promise<{ ok: boolean; ignored: string[] }> {
+  const res = await fetch('/api/devices/unignore', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(id ? { id } : {}),
+  });
+  if (!res.ok) return { ok: false, ignored: [] };
+  return (await res.json()) as { ok: boolean; ignored: string[] };
+}

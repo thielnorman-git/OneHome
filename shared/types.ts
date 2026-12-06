@@ -832,7 +832,10 @@ export interface HubData {
   familyProfiles?: FamilyProfile[];
   manualDevices?: ManualNetworkDevice[];
   knownDevices?: Record<string, KnownNetworkDeviceRecord>;
+  /** Legacy field cleared automatically so deleted devices can be re-discovered */
   deletedDeviceIds?: string[];
+  /** Explicitly ignored/permanently hidden devices (only set via Ignore action, never on Delete) */
+  ignoredDeviceIds?: string[];
 }
 
 export type DebugLogLevel = 'info' | 'warn' | 'error';

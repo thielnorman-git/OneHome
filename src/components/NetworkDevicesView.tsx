@@ -23,7 +23,14 @@ import {
   X,
 } from 'lucide-react';
 import type { DeviceCategory, NetworkDevice } from '@shared/types';
-import { addManualDeviceApi, cleanupOfflineDevicesApi, deleteDeviceApi } from '../api';
+import {
+  addManualDeviceApi,
+  cleanupOfflineDevicesApi,
+  deleteDeviceApi,
+  fetchIgnoredDevicesApi,
+  ignoreDeviceApi,
+  unignoreDevicesApi,
+} from '../api';
 import { useI18n } from '../i18n';
 
 interface NetworkDevicesViewProps {
@@ -133,6 +140,22 @@ export function NetworkDevicesView({
   const [submittingManual, setSubmittingManual] = useState(false);
   const [confirmCleanup, setConfirmCleanup] = useState(false);
   const [busyCleanup, setBusyCleanup] = useState(false);
+  const [ignoredIds, setIgnoredIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    void fetchIgnoredDevicesApi().then(setIgnoredIds);
+  }, []);
+
+  const handleIgnoreDevice = async (id: string) => {
+    const res = await ignoreDeviceApi(id);
+    if (res.ok) setIgnoredIds(res.ignored);
+    if (selectedId === id) setSelectedId(null);
+  };
+
+  const handleUnignoreAll = async () => {
+    const res = await unignoreDevicesApi();
+    if (res.ok) setIgnoredIds(res.ignored);
+  };
 
   const offlineCount = useMemo(
     () => devices.filter((d) => d.status === 'offline').length,
@@ -331,6 +354,25 @@ export function NetworkDevicesView({
                   {lang === 'de'
                     ? `Inaktive bereinigen (${offlineCount})`
                     : `Clean up inactive (${offlineCount})`}
+                </span>
+              </button>
+            )}
+            {ignoredIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void handleUnignoreAll()}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-2 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25"
+                title={
+                  lang === 'de'
+                    ? 'Dauerhaft ignorierte Geräte wieder für den LAN-Scan freigeben'
+                    : 'Reset ignored devices so LAN scan discovers them again'
+                }
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>
+                  {lang === 'de'
+                    ? `Ignorierte freigeben (${ignoredIds.length})`
+                    : `Unignore (${ignoredIds.length})`}
                 </span>
               </button>
             )}
@@ -607,10 +649,29 @@ export function NetworkDevicesView({
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
+                                void handleIgnoreDevice(dev.id);
+                              }}
+                              className="inline-flex items-center justify-center rounded-lg border border-slate-700 bg-slate-800 p-1.5 text-slate-300 hover:border-amber-500/50 hover:text-amber-300"
+                              title={
+                                lang === 'de'
+                                  ? 'Dauerhaft ignorieren / ausblenden'
+                                  : 'Ignore / hide permanently'
+                              }
+                            >
+                              <EyeOff className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
                                 void handleDeleteDevice(dev.id);
                               }}
                               className="inline-flex items-center justify-center rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20"
-                              title={lang === 'de' ? 'Gerät löschen' : 'Delete device'}
+                              title={
+                                lang === 'de'
+                                  ? 'Gerät löschen (wird beim nächsten Scan neu erkannt, falls online)'
+                                  : 'Delete device (will be re-discovered on next scan if online)'
+                              }
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
