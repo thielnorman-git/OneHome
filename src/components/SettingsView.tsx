@@ -891,6 +891,30 @@ export function SettingsView({
               className="rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 font-mono text-xs text-slate-100"
             />
           </div>
+          {typeof window !== 'undefined' && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-2 text-[11px]">
+              <div className="min-w-0 flex-1">
+                <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                  {lang === 'de'
+                    ? 'Spotify Redirect-URI (im Spotify Developer Dashboard eintragen)'
+                    : 'Spotify Redirect URI (add to Spotify Developer Dashboard)'}
+                </div>
+                <code className="block truncate font-mono text-xs text-cyan-300">
+                  {`${window.location.origin}/api/spotify/callback`}
+                </code>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const uri = `${window.location.origin}/api/spotify/callback`;
+                  void navigator.clipboard?.writeText(uri);
+                }}
+                className="min-h-[34px] shrink-0 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:border-cyan-500/50 hover:text-cyan-200"
+              >
+                {lang === 'de' ? 'Kopieren' : 'Copy'}
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Bring! Shopping List Integration */}

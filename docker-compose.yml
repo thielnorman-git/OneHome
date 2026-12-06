@@ -13,10 +13,15 @@ services:
       - NODE_ENV=production
       - PORT=3100
       - TZ=Europe/Berlin
+      # Set HTTPS=true to enable built-in HTTPS (auto-generates persistent cert in /app/data/certs)
+      - HTTPS=${HTTPS:-false}
+      # Optional custom TLS certificate paths inside the container:
+      # - HTTPS_CERT_PATH=/app/data/certs/cert.pem
+      # - HTTPS_KEY_PATH=/app/data/certs/key.pem
     volumes:
       - onehome_data:/app/data
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3100/api/admin/auth/status"]
+      test: ["CMD-SHELL", "if [ \"$HTTPS\" = \"true\" ]; then wget -qO- --no-check-certificate https://127.0.0.1:3100/api/admin/auth/status; else wget -qO- http://127.0.0.1:3100/api/admin/auth/status; fi"]
       interval: 30s
       timeout: 5s
       start_period: 15s

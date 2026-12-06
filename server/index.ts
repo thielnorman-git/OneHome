@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
 import path from 'node:path';
 import express, { type Response } from 'express';
 import type {
@@ -107,6 +109,7 @@ import { sendWakeOnLan } from './wol.js';
 import { evaluateAutomations } from './automations.js';
 import { attemptHuePairing, discoverHueBridges } from './hueDiscovery.js';
 import { applyCleanupPurge, buildCleanupAudit } from './cleanup.js';
+import { isHttpsEnabled, loadOrCreateHttpsCert } from './httpsCert.js';
 import {
   attemptBoschPairing,
   discoverBoschControllers,
@@ -115,6 +118,7 @@ import {
 } from './boschSmartHome.js';
 
 const PORT = Number(process.env.PORT) || 3100;
+const HTTPS_ENABLED = isHttpsEnabled();
 const app = express();
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
@@ -1746,12 +1750,17 @@ const pendingSpotifyOAuth = new Map<
 >();
 
 app.post('/api/spotify/auth-url', (req, res) => {
-  const { clientId, clientSecret, redirectUri } = (req.body ?? {}) as {
+  const { clientId, clientSecret, redirectUri: rawRedirectUri } = (req.body ?? {}) as {
     clientId?: string;
     clientSecret?: string;
     redirectUri?: string;
   };
-  if (!clientId?.trim() || !clientSecret?.trim() || !redirectUri?.trim()) {
+  const forwardedProto = String(req.headers['x-forwarded-proto'] ?? '').split(',')[0]?.trim();
+  const activeProto = forwardedProto || (HTTPS_ENABLED || req.secure ? 'https' : 'http');
+  const activeHost = req.headers.host || `localhost:${PORT}`;
+  const resolvedRedirectUri = (rawRedirectUri?.trim() || `${activeProto}://${activeHost}/api/spotify/callback`);
+
+  if (!clientId?.trim() || !clientSecret?.trim() || !resolvedRedirectUri) {
     res.status(400).json({ ok: false, error: 'Spotify Client ID, Client Secret, and Redirect URI are required.' });
     return;
   }
@@ -1759,15 +1768,15 @@ app.post('/api/spotify/auth-url', (req, res) => {
   pendingSpotifyOAuth.set(state, {
     clientId: clientId.trim(),
     clientSecret: clientSecret.trim(),
-    redirectUri: redirectUri.trim(),
+    redirectUri: resolvedRedirectUri,
     createdAt: Date.now(),
   });
   const authUrl = buildSpotifyAuthUrl({
     clientId: clientId.trim(),
-    redirectUri: redirectUri.trim(),
+    redirectUri: resolvedRedirectUri,
     state,
   });
-  res.json({ ok: true, authUrl, state });
+  res.json({ ok: true, authUrl, state, redirectUri: resolvedRedirectUri });
 });
 
 app.get('/api/spotify/oauth/callback', async (req, res) => {
@@ -2842,9 +2851,25 @@ if (fs.existsSync(path.join(distDir, 'index.html'))) {
   });
 }
 
-const httpServer = app.listen(PORT, () => {
-  console.log(`OneHome API listening on http://localhost:${PORT}`);
-  logEvent('info', 'system', `OneHome API started on port ${PORT}`);
+let httpServer: http.Server | https.Server;
+if (HTTPS_ENABLED) {
+  const certInfo = loadOrCreateHttpsCert();
+  httpServer = https.createServer({ key: certInfo.key, cert: certInfo.cert }, app);
+  if (certInfo.generated) {
+    console.log(
+      `[HTTPS] Generated persistent self-signed certificate in ${certInfo.certPath} (SANs: ${certInfo.sans.join(', ')})`
+    );
+  } else {
+    console.log(`[HTTPS] Loaded TLS certificate from ${certInfo.certPath}`);
+  }
+} else {
+  httpServer = http.createServer(app);
+}
+
+const activeScheme = HTTPS_ENABLED ? 'https' : 'http';
+httpServer.listen(PORT, () => {
+  console.log(`OneHome API listening on ${activeScheme}://localhost:${PORT}`);
+  logEvent('info', 'system', `OneHome API started on ${activeScheme}://localhost:${PORT}`);
   rescheduleAutoScan();
   syncHueLiveMonitor();
   syncMotionDetectors(currentSettings.cameras, (ev) => {

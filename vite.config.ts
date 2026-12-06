@@ -2,6 +2,7 @@ import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import path from 'node:path';
+import { isHttpsEnabled, loadOrCreateHttpsCert } from './server/httpsCert';
 
 function lanProxyDevFallbackPlugin(): Plugin {
   return {
@@ -34,6 +35,14 @@ function lanProxyDevFallbackPlugin(): Plugin {
   };
 }
 
+const httpsActive = isHttpsEnabled();
+const viteHttpsConfig = httpsActive
+  ? (() => {
+      const certInfo = loadOrCreateHttpsCert();
+      return { key: certInfo.key, cert: certInfo.cert };
+    })()
+  : undefined;
+
 export default defineConfig({
   plugins: [lanProxyDevFallbackPlugin(), react(), tailwindcss()],
   resolve: {
@@ -43,10 +52,12 @@ export default defineConfig({
   },
   server: {
     port: 5173,
+    https: viteHttpsConfig,
     proxy: {
       '/api': {
-        target: 'http://localhost:3100',
+        target: httpsActive ? 'https://localhost:3100' : 'http://localhost:3100',
         changeOrigin: true,
+        secure: false,
         ws: true,
       },
     },
