@@ -127,6 +127,7 @@ import {
   learnProductsIntoCatalog,
   loadInventoryStore,
   loadProductCatalogStore,
+  parseRecipeIngredientLine,
   saveInventoryStore,
   saveProductCatalogStore,
 } from './inventoryStore.js';
@@ -2366,6 +2367,102 @@ app.get('/api/recipes', (req, res) => {
     };
   });
   res.json({ ok: true, recipes });
+});
+
+// Persistent Recipe Edit (`PUT /api/recipes/:id`) with normalizedKey recalculation & mealCalendar sync
+app.put('/api/recipes/:id', async (req, res) => {
+  const profiles = currentHubData.familyProfiles ?? [];
+  const session = extractRequestSession(req, profiles, !isAdminSessionExpired());
+  const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
+  if (!eff.visible.meals || (!session.isAdmin && session.profile && !session.profile.permissions.canEditMeals)) {
+    res.status(403).json({ ok: false, error: 'Forbidden.' });
+    return;
+  }
+
+  const { id } = req.params;
+  const body = (req.body ?? {}) as Partial<import('../shared/types.js').MealRecipe>;
+  const title = String(body.title ?? '').trim();
+  if (!title) {
+    res.status(400).json({ ok: false, error: 'Recipe title is required.' });
+    return;
+  }
+
+  const cleanIngredients = Array.isArray(body.ingredients)
+    ? body.ingredients.map((s) => String(s ?? '').trim()).filter(Boolean)
+    : [];
+
+  const structuredIngredients = cleanIngredients.map((raw) => {
+    const p = parseRecipeIngredientLine(raw);
+    return {
+      raw,
+      name: p.name,
+      normalizedKey: p.normalizedKey,
+      amount: p.quantity,
+      unit: p.unit,
+    };
+  });
+
+  const existingList = currentHubData.savedRecipes ?? [];
+  const prevRecipe = existingList.find((r) => r.id === id);
+  const updatedRecipe: import('../shared/types.js').MealRecipe = {
+    ...(prevRecipe ?? {}),
+    id,
+    title,
+    ingredients: cleanIngredients,
+    structuredIngredients,
+    instructions: String(body.instructions ?? prevRecipe?.instructions ?? ''),
+    servings: body.servings !== undefined ? String(body.servings).trim() || undefined : prevRecipe?.servings,
+    prepTime: body.prepTime !== undefined ? String(body.prepTime).trim() || undefined : prevRecipe?.prepTime,
+    url: body.url !== undefined ? String(body.url).trim() || undefined : prevRecipe?.url,
+    imageUrl: body.imageUrl !== undefined ? String(body.imageUrl).trim() || undefined : prevRecipe?.imageUrl,
+    tags: Array.isArray(body.tags) ? body.tags : prevRecipe?.tags,
+    createdByProfileId: prevRecipe?.createdByProfileId ?? session.profile?.id,
+  };
+
+  const nextSavedRecipes = prevRecipe
+    ? existingList.map((r) => (r.id === id ? updatedRecipe : r))
+    : [updatedRecipe, ...existingList];
+
+  // Also synchronize any embedded copy of this recipe in `mealCalendar` so removed ingredients never reappear
+  const nextMealCalendar: NonNullable<HubData['mealCalendar']> = {};
+  for (const [dateKey, entry] of Object.entries(currentHubData.mealCalendar ?? {})) {
+    let slotMatched = false;
+    const nextRecipes = entry.recipes ? { ...entry.recipes } : undefined;
+    const nextEntry = { ...entry };
+    for (const slot of ['breakfast', 'lunch', 'dinner'] as const) {
+      const slotRec = nextRecipes?.[slot];
+      const matchesById = slotRec?.id === id;
+      const matchesByOldTitle =
+        prevRecipe &&
+        ((slotRec?.title && slotRec.title.toLowerCase() === prevRecipe.title.toLowerCase()) ||
+          (entry[slot] && entry[slot].toLowerCase() === prevRecipe.title.toLowerCase()));
+      if (matchesById || matchesByOldTitle) {
+        slotMatched = true;
+        nextEntry[slot] = updatedRecipe.title;
+        if (nextRecipes) nextRecipes[slot] = updatedRecipe;
+      }
+    }
+    nextMealCalendar[dateKey] = slotMatched
+      ? {
+          ...nextEntry,
+          ingredients: [...cleanIngredients],
+          ...(nextRecipes ? { recipes: nextRecipes } : {}),
+        }
+      : entry;
+  }
+
+  currentHubData = await saveHubData({
+    ...currentHubData,
+    savedRecipes: nextSavedRecipes,
+    mealCalendar: nextMealCalendar,
+  });
+
+  res.json({
+    ok: true,
+    recipe: updatedRecipe,
+    recipes: currentHubData.savedRecipes,
+    mealCalendar: currentHubData.mealCalendar,
+  });
 });
 
 // Transfer ONLY missing recipe ingredient differences to OneHome shopping list + Product Catalog + Bring!

@@ -710,6 +710,41 @@ export async function addMissingRecipeIngredientsApi(
   };
 }
 
+export async function fetchRecipesApi(): Promise<import('@shared/types').MealRecipe[]> {
+  try {
+    const res = await fetch('/api/recipes');
+    if (!res.ok) return [];
+    const data = (await res.json()) as { ok?: boolean; recipes?: import('@shared/types').MealRecipe[] };
+    return Array.isArray(data.recipes) ? data.recipes : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function updateRecipeApi(
+  id: string,
+  recipe: Partial<import('@shared/types').MealRecipe>
+): Promise<{
+  ok: boolean;
+  recipe?: import('@shared/types').MealRecipe;
+  recipes?: import('@shared/types').MealRecipe[];
+  mealCalendar?: HubData['mealCalendar'];
+  error?: string;
+}> {
+  const res = await fetch(`/api/recipes/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(recipe),
+  });
+  return (await res.json()) as {
+    ok: boolean;
+    recipe?: import('@shared/types').MealRecipe;
+    recipes?: import('@shared/types').MealRecipe[];
+    mealCalendar?: HubData['mealCalendar'];
+    error?: string;
+  };
+}
+
 export async function fetchProductCatalogApi(): Promise<import('@shared/types').ProductCatalogEntry[]> {
   try {
     const res = await fetch('/api/catalog');

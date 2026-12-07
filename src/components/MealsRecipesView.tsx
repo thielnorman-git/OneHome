@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   Calendar,
@@ -46,7 +46,13 @@ import {
 import { useI18n } from '../i18n';
 import { useUiStyle } from '../uiStyle';
 import { evaluateRecipeMatch } from './InventoryView';
-import { addMissingRecipeIngredientsApi, cookRecipeDeductInventoryApi } from '../api';
+import {
+  addMissingRecipeIngredientsApi,
+  cookRecipeDeductInventoryApi,
+  fetchInventoryApi,
+  fetchRecipesApi,
+  updateRecipeApi,
+} from '../api';
 import type { PantryItem } from '@shared/types';
 
 interface MealsRecipesViewProps {
@@ -86,6 +92,25 @@ export function MealsRecipesView({
   const [modalPortions, setModalPortions] = useState<number>(2);
   const [pantryActionMsg, setPantryActionMsg] = useState<string | null>(null);
   const [busyRecipeKey, setBusyRecipeKey] = useState<string | null>(null);
+  const [cookedRecipeKeys, setCookedRecipeKeys] = useState<Set<string>>(() => new Set());
+  const [newDraftIngredient, setNewDraftIngredient] = useState('');
+
+  // Always reload fresh recipes & pantry stock from backend whenever Meals/Recipes view mounts
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all([fetchRecipesApi(), fetchInventoryApi()]).then(([freshRecipes, freshPantry]) => {
+      if (cancelled) return;
+      if (freshPantry.length > 0 || pantryItems.length > 0) {
+        onPantryChanged?.(freshPantry);
+      }
+      if (freshRecipes.length > 0) {
+        void onSaveHub({ savedRecipes: freshRecipes });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const { t, lang, locale } = useI18n();
   const uiStyle = useUiStyle();
   const isSwiss = uiStyle === 'swiss';
@@ -569,6 +594,7 @@ export function MealsRecipesView({
         };
         await onSaveHub({ mealCalendar: nextCalendar });
       }
+      setCookedRecipeKeys((prev) => new Set(prev).add(params.key));
 
       const detailsText =
         res.deductedDetails && res.deductedDetails.length > 0
@@ -596,27 +622,68 @@ export function MealsRecipesView({
 
   const saveActiveRecipeModal = async (nextRecipe: MealRecipe) => {
     if (!activeRecipeModal) return;
+    const cleanIngredients = nextRecipe.ingredients.map((s) => s.trim()).filter(Boolean);
+    const cleanedRecipe: MealRecipe = {
+      ...nextRecipe,
+      id: nextRecipe.id || `recipe-${Date.now()}`,
+      title: nextRecipe.title.trim() || (lang === 'de' ? 'Rezept' : 'Recipe'),
+      ingredients: cleanIngredients,
+    };
+
     if (activeRecipeModal.mode === 'book') {
-      await saveRecipeToBook(nextRecipe);
+      const res = await updateRecipeApi(cleanedRecipe.id!, cleanedRecipe);
+      if (res.ok && res.recipes) {
+        await onSaveHub({
+          savedRecipes: res.recipes,
+          ...(res.mealCalendar ? { mealCalendar: res.mealCalendar } : {}),
+        });
+      } else {
+        await saveRecipeToBook(cleanedRecipe);
+      }
     } else if (activeRecipeModal.mode === 'calendar' && activeRecipeModal.dateKey && activeRecipeModal.slot) {
+      // If linked to a saved recipe in the recipe book, persist via PUT /api/recipes/:id too!
+      if (cleanedRecipe.id && savedRecipes.some((r) => r.id === cleanedRecipe.id)) {
+        const res = await updateRecipeApi(cleanedRecipe.id, cleanedRecipe);
+        if (res.ok && res.recipes) {
+          await onSaveHub({
+            savedRecipes: res.recipes,
+            ...(res.mealCalendar ? { mealCalendar: res.mealCalendar } : {}),
+          });
+        }
+      }
       const parsed = new Date(`${activeRecipeModal.dateKey}T12:00:00`);
       const cur = getMealForDate(parsed);
-      const mergedIngs = Array.from(new Set([...cur.ingredients, ...nextRecipe.ingredients]));
+      // Replace ingredients cleanly (NEVER re-merge deleted ingredients!)
       await saveMealForDate(activeRecipeModal.dateKey, {
         ...cur,
-        [activeRecipeModal.slot]: nextRecipe.title,
-        ingredients: mergedIngs,
-        recipeUrl: nextRecipe.url || cur.recipeUrl,
+        [activeRecipeModal.slot]: cleanedRecipe.title,
+        ingredients: cleanIngredients,
+        recipeUrl: cleanedRecipe.url || cur.recipeUrl,
         recipes: {
           ...(cur.recipes ?? {}),
-          [activeRecipeModal.slot]: nextRecipe,
+          [activeRecipeModal.slot]: cleanedRecipe,
         },
       });
     }
-    setActiveRecipeModal({ ...activeRecipeModal, recipe: nextRecipe });
-    setRecipeDraft(nextRecipe);
-    setRecipeSelectedIngs(new Set(nextRecipe.ingredients));
+
+    // Reload fresh pantry stock so availability badges reflect the edited recipe immediately
+    const freshPantry = await fetchInventoryApi();
+    onPantryChanged?.(freshPantry);
+
+    const evalMatch = evaluateRecipeMatch(cleanedRecipe.ingredients, freshPantry, 1);
+    const defaultChecked = evalMatch.perIngredient
+      .filter((x) => x.status !== 'available')
+      .map((x) => x.raw);
+
+    setActiveRecipeModal({ ...activeRecipeModal, recipe: cleanedRecipe });
+    setRecipeDraft(cleanedRecipe);
+    setRecipeSelectedIngs(new Set(defaultChecked));
+    setNewDraftIngredient('');
     setEditingRecipeInModal(false);
+    setRecipeActionMsg({
+      ok: true,
+      text: lang === 'de' ? 'Rezept gespeichert.' : 'Recipe saved.',
+    });
   };
 
   const handleSendRecipeIngredientsToBring = async () => {
@@ -1417,7 +1484,7 @@ export function MealsRecipesView({
                                     </button>
 
                                     {entry.cookedSlots?.[s.slot] ? (
-                                      <span className="shrink-0 rounded-md bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                                      <span className="shrink-0 rounded-md bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-300 ring-1 ring-emerald-500/40">
                                         ✓ {lang === 'de' ? 'Gekocht' : 'Cooked'}
                                       </span>
                                     ) : (
@@ -1444,12 +1511,13 @@ export function MealsRecipesView({
                                         }}
                                         title={
                                           lang === 'de'
-                                            ? 'Als gekocht markieren & Bestand abziehen'
-                                            : 'Mark cooked & deduct pantry stock'
+                                            ? 'Klicken wenn gekocht: Bestand abziehen & Status auf Gekocht setzen'
+                                            : 'Click when cooked: deduct stock & mark Cooked'
                                         }
-                                        className="shrink-0 rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
+                                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] font-medium text-zinc-200 transition hover:border-amber-400/50 hover:text-white disabled:opacity-50"
                                       >
-                                        ✓ {lang === 'de' ? 'Gekocht' : 'Cooked'}
+                                        <ChefHat className="h-3 w-3 text-zinc-400" />
+                                        <span>{lang === 'de' ? 'Geplant' : 'Planned'}</span>
                                       </button>
                                     )}
 
@@ -2031,9 +2099,20 @@ export function MealsRecipesView({
                               chosenPortions,
                             })
                           }
-                          className="rounded-lg bg-emerald-500/20 px-2 py-1 text-[10px] font-semibold text-emerald-200 ring-1 ring-emerald-500/40 hover:bg-emerald-500/30 disabled:opacity-50"
+                          className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[10px] font-semibold transition disabled:opacity-50 ${
+                            cookedRecipeKeys.has(recKey)
+                              ? 'bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-500/40 hover:bg-emerald-500/30'
+                              : 'border border-zinc-700 bg-zinc-900 text-zinc-200 hover:border-amber-400/50 hover:text-white'
+                          }`}
                         >
-                          {lang === 'de' ? '✓ Gekocht' : '✓ Cooked'}
+                          {cookedRecipeKeys.has(recKey) ? (
+                            <span>✓ {lang === 'de' ? 'Gekocht' : 'Cooked'}</span>
+                          ) : (
+                            <>
+                              <ChefHat className="h-3 w-3 text-zinc-400" />
+                              <span>{lang === 'de' ? 'Geplant' : 'Planned'}</span>
+                            </>
+                          )}
                         </button>
                       </div>
                     </div>
@@ -2212,21 +2291,75 @@ export function MealsRecipesView({
                     className="rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-zinc-200"
                   />
                 </div>
-                <textarea
-                  rows={4}
-                  value={recipeDraft.ingredients.join('\n')}
-                  onChange={(e) =>
-                    setRecipeDraft({
-                      ...recipeDraft,
-                      ingredients: e.target.value
-                        .split(/\r?\n|,/)
-                        .map((s) => s.trim())
-                        .filter(Boolean),
-                    })
-                  }
-                  placeholder={lang === 'de' ? 'Zutaten (eine pro Zeile)…' : 'Ingredients…'}
-                  className="w-full rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-zinc-100"
-                />
+                {/* Row-by-row Editable & Deletable Ingredient List */}
+                <div className="space-y-2 rounded-[2px] border border-zinc-800 bg-zinc-950 p-3">
+                  <div className="text-[11px] font-semibold text-zinc-400 uppercase">
+                    {t('meals.ingredients')} ({recipeDraft.ingredients.length})
+                  </div>
+                  <div className="space-y-1.5">
+                    {recipeDraft.ingredients.map((ing, idx) => (
+                      <div key={idx} className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={ing}
+                          onChange={(e) => {
+                            const next = [...recipeDraft.ingredients];
+                            next[idx] = e.target.value;
+                            setRecipeDraft({ ...recipeDraft, ingredients: next });
+                          }}
+                          className="flex-1 rounded-[2px] border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRecipeDraft({
+                              ...recipeDraft,
+                              ingredients: recipeDraft.ingredients.filter((_, i) => i !== idx),
+                            })
+                          }
+                          title={lang === 'de' ? 'Zutat entfernen' : 'Remove ingredient'}
+                          className="rounded p-1.5 text-zinc-500 hover:bg-rose-500/15 hover:text-rose-400"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-1.5 pt-1">
+                    <input
+                      type="text"
+                      value={newDraftIngredient}
+                      onChange={(e) => setNewDraftIngredient(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && newDraftIngredient.trim()) {
+                          e.preventDefault();
+                          setRecipeDraft({
+                            ...recipeDraft,
+                            ingredients: [...recipeDraft.ingredients, newDraftIngredient.trim()],
+                          });
+                          setNewDraftIngredient('');
+                        }
+                      }}
+                      placeholder={lang === 'de' ? 'Neue Zutat (z. B. 500 g Kartoffeln)…' : 'Add ingredient…'}
+                      className="flex-1 rounded-[2px] border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!newDraftIngredient.trim()) return;
+                        setRecipeDraft({
+                          ...recipeDraft,
+                          ingredients: [...recipeDraft.ingredients, newDraftIngredient.trim()],
+                        });
+                        setNewDraftIngredient('');
+                      }}
+                      className="inline-flex items-center gap-1 rounded-[2px] border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>{lang === 'de' ? 'Zutat' : 'Add'}</span>
+                    </button>
+                  </div>
+                </div>
                 <textarea
                   rows={6}
                   value={recipeDraft.instructions}
@@ -2379,7 +2512,7 @@ export function MealsRecipesView({
                               disabled={busyRecipeKey === 'modal-cook'}
                               onClick={() =>
                                 void handleCookDish({
-                                  key: 'modal-cook',
+                                  key: activeRecipeModal.recipe.id || 'modal-cook',
                                   ingredients: activeRecipeModal.recipe.ingredients,
                                   baseServings: baseServ,
                                   chosenPortions: modalPortions,
@@ -2388,17 +2521,20 @@ export function MealsRecipesView({
                                   inModal: true,
                                 })
                               }
-                              className="inline-flex items-center gap-1 rounded-[2px] bg-emerald-500 px-3 py-1 text-[11px] font-bold text-zinc-950 hover:bg-emerald-400 disabled:opacity-50"
+                              className={`inline-flex items-center gap-1.5 rounded-[2px] px-3 py-1 text-[11px] font-bold transition disabled:opacity-50 ${
+                                isSlotCooked || cookedRecipeKeys.has(activeRecipeModal.recipe.id || 'modal-cook')
+                                  ? 'bg-emerald-500 text-zinc-950 hover:bg-emerald-400'
+                                  : 'border border-zinc-700 bg-zinc-900 text-zinc-100 hover:border-amber-400/60'
+                              }`}
                             >
-                              <span>
-                                {isSlotCooked
-                                  ? lang === 'de'
-                                    ? '✓ Erneut kochen'
-                                    : '✓ Cook again'
-                                  : lang === 'de'
-                                    ? '✓ Gekocht'
-                                    : '✓ Cooked'}
-                              </span>
+                              {isSlotCooked || cookedRecipeKeys.has(activeRecipeModal.recipe.id || 'modal-cook') ? (
+                                <span>✓ {lang === 'de' ? 'Gekocht' : 'Cooked'}</span>
+                              ) : (
+                                <>
+                                  <ChefHat className="h-3.5 w-3.5 text-zinc-400" />
+                                  <span>{lang === 'de' ? 'Geplant' : 'Planned'}</span>
+                                </>
+                              )}
                             </button>
                           </div>
                         )}
