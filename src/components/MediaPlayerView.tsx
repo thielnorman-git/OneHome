@@ -644,10 +644,10 @@ export function MediaPlayerView({
   }, [loadLibraries, activeProfile?.id]);
 
   useEffect(() => {
-    if (isViewVisible) {
+    if (isViewVisible && activeTab === 'spotify') {
       void loadLibraries(false);
     }
-  }, [isViewVisible, loadLibraries]);
+  }, [isViewVisible, activeTab, loadLibraries]);
 
   const profileSpotifyConnected = Boolean(
     !spotifyDisconnectedLocally && activeProfile?.personalSettings?.spotifyConnected
@@ -2308,11 +2308,11 @@ export function MediaPlayerView({
 
           {activeTab !== 'radio' && rightPanelTab === 'library' ? (
             <div className="max-h-[540px] space-y-3 overflow-y-auto pr-1">
-              {activeLibrary?.error && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-200">
+              {(activeLibrary?.errorMessage || activeLibrary?.error) && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
                   <div className="flex min-w-0 items-center gap-2">
-                    <AlertCircle className="h-4 w-4 shrink-0 text-amber-400" />
-                    <span>{activeLibrary.error}</span>
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                    <span>{activeLibrary.errorMessage || activeLibrary.error}</span>
                   </div>
                 </div>
               )}
@@ -2327,6 +2327,28 @@ export function MediaPlayerView({
                   className="w-full rounded-xl border border-slate-800 bg-slate-950 py-1.5 pr-3 pl-8 text-xs text-slate-200 placeholder-slate-500"
                 />
               </div>
+
+              {activeTab === 'spotify' &&
+                spotifyAccountConnected &&
+                spotifyLib?.needsUserAuth &&
+                !(spotifyLib.errorMessage || spotifyLib.error) && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-950/60 px-3 py-2 text-[11px] text-slate-400">
+                    <span>
+                      {lang === 'de'
+                        ? 'Für deine persönlichen Playlists & Alben ist eine einmalige Spotify-Freigabe im Profil nötig.'
+                        : 'A one-time Spotify authorization in your profile is needed to load personal playlists & albums.'}
+                    </span>
+                    {onOpenMyProfile && (
+                      <button
+                        type="button"
+                        onClick={onOpenMyProfile}
+                        className="shrink-0 font-semibold text-emerald-300 underline decoration-emerald-500/40 underline-offset-2 hover:text-emerald-200"
+                      >
+                        {lang === 'de' ? 'Im Profil freigeben' : 'Authorize in Profile'}
+                      </button>
+                    )}
+                  </div>
+                )}
 
               {activeLibrary?.connected && activeLibrary.sections.length > 0 &&
                 activeLibrary.sections.map((section) => {

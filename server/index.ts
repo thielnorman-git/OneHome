@@ -3176,10 +3176,17 @@ app.get('/api/spotify/library', async (req, res) => {
     }
   }
   const effectiveConnected = Boolean(response.connected || configured || profileMarkedConnected);
+  const hasUserOAuthToken = Boolean(config.accessToken || config.refreshToken || refreshed?.accessToken);
+  const needsUserAuth = Boolean(
+    response.needsUserAuth || (effectiveConnected && !hasUserOAuthToken)
+  );
+  const errorMessage = response.errorMessage || response.error;
   res.json({
     ...response,
     connected: effectiveConnected,
     configured: effectiveConfigured,
+    needsUserAuth,
+    ...(errorMessage ? { errorMessage } : {}),
     accountName:
       response.accountName ||
       ps.spotifyDisplayName ||

@@ -1,4 +1,5 @@
 import type {
+  MediaLibraryNormalizedItem,
   MediaLibraryResponse,
   MediaLibrarySection,
   MediaPreset,
@@ -766,16 +767,25 @@ export async function fetchSpotifyLibrary(
                 } | null>;
               };
             };
-            const items = (searchJson.playlists?.items ?? [])
+            const normalizedItems: MediaLibraryNormalizedItem[] = (searchJson.playlists?.items ?? [])
               .filter((pl): pl is NonNullable<typeof pl> => Boolean(pl?.id && pl?.name))
               .map((pl) => ({
-                id: `sp-pl-${pl.id}`,
-                kind: 'spotify' as const,
-                title: pl.name || 'Spotify Playlist',
+                id: pl.id!,
+                name: pl.name || 'Spotify Playlist',
+                uri: `spotify:playlist:${pl.id}`,
+                type: 'playlist',
                 subtitle: pl.tracks?.total ? `${pl.tracks.total} Tracks` : 'Spotify Playlist',
+                imageUrl: (Array.isArray(pl.images) ? pl.images[0]?.url : '') || '',
                 url: pl.external_urls?.spotify || `https://open.spotify.com/playlist/${pl.id}`,
-                artwork: (Array.isArray(pl.images) ? pl.images[0]?.url : '') || '',
               }));
+            const items: MediaSearchResult[] = normalizedItems.map((pl) => ({
+              id: `sp-pl-${pl.id}`,
+              kind: 'spotify' as const,
+              title: pl.name,
+              subtitle: pl.subtitle,
+              url: pl.url,
+              artwork: pl.imageUrl,
+            }));
             if (items.length > 0) {
               sections.push({
                 id: 'sp-profile-discover',
@@ -783,14 +793,27 @@ export async function fetchSpotifyLibrary(
                 items,
               });
             }
+            return {
+              response: {
+                ok: true,
+                connected: true,
+                configured: true,
+                needsUserAuth: true,
+                accountName: cfg.displayName,
+                sections,
+                items: normalizedItems,
+              },
+            };
           }
           return {
             response: {
               ok: true,
               connected: true,
               configured: true,
+              needsUserAuth: true,
               accountName: cfg.displayName,
               sections,
+              items: [],
             },
           };
         }
@@ -805,16 +828,19 @@ export async function fetchSpotifyLibrary(
       response: {
         ok: true,
         connected: false,
+        needsUserAuth: true,
         accountName: cfg.displayName,
         sections: [],
+        items: [],
         notice:
-          'Verbinde dein Spotify-Konto per OAuth, um deine Playlists, Lieblingssongs und gespeicherten Alben direkt hier anzuzeigen.',
+          'Verbinde dein Spotify-Konto per OAuth im Profil, um deine persönlichen Playlists und Alben direkt hier anzuzeigen.',
       },
     };
   }
 
   const headers = { Authorization: `Bearer ${token}` };
   const sections: MediaLibrarySection[] = [];
+  const flatItems: MediaLibraryNormalizedItem[] = [];
 
   const loadSpotifyEndpoints = async (authHeaders: { Authorization: string }) =>
     Promise.all([
@@ -882,13 +908,17 @@ export async function fetchSpotifyLibrary(
       allResponses.every((r) => !r || r.status === 401) &&
       allResponses.some((r) => r?.status === 401);
     if (stillUnauthorized) {
+      const errMsg = 'Spotify-Sitzung abgelaufen (401). Bitte Konto im Profil erneut autorisieren.';
       return {
         response: {
           ok: false,
           connected: false,
+          needsUserAuth: true,
           accountName: cfg.displayName,
           sections: [],
-          error: 'Spotify-Sitzung abgelaufen (401). Bitte Konto im Profil erneut verbinden.',
+          items: [],
+          error: errMsg,
+          errorMessage: errMsg,
         },
       };
     }
@@ -925,14 +955,25 @@ export async function fetchSpotifyLibrary(
         .filter((p): p is NonNullable<typeof p> => Boolean(p?.id && p?.name))
         .map((p) => {
           const url = p.external_urls?.spotify || `https://open.spotify.com/playlist/${p.id}`;
+          const uri = p.uri || `spotify:playlist:${p.id}`;
           const artwork = (Array.isArray(p.images) ? p.images[0]?.url : '') || '';
           const total = typeof p.tracks?.total === 'number' ? p.tracks.total : 0;
           const owner = p.owner?.display_name || 'Spotify';
+          const subtitle = `${total} Tracks · ${owner}`;
+          flatItems.push({
+            id: p.id!,
+            name: p.name!,
+            uri,
+            type: 'playlist',
+            subtitle,
+            imageUrl: artwork,
+            url,
+          });
           return {
             id: `sp-lib-pl-${p.id}`,
             kind: 'spotify',
             title: p.name!,
-            subtitle: `${total} Tracks · ${owner}`,
+            subtitle,
             url,
             artwork,
           };
@@ -999,16 +1040,27 @@ export async function fetchSpotifyLibrary(
         .map((x) => {
           const alb = x.album;
           const url = alb.external_urls?.spotify || `https://open.spotify.com/album/${alb.id}`;
+          const uri = alb.uri || `spotify:album:${alb.id}`;
           const artwork = (Array.isArray(alb.images) ? alb.images[0]?.url : '') || '';
           const artists = (Array.isArray(alb.artists) ? alb.artists : [])
             .map((a) => a?.name)
             .filter(Boolean)
             .join(', ');
+          const subtitle = artists ? `Album · ${artists}` : 'Album';
+          flatItems.push({
+            id: alb.id!,
+            name: alb.name!,
+            uri,
+            type: 'album',
+            subtitle,
+            imageUrl: artwork,
+            url,
+          });
           return {
             id: `sp-lib-alb-${alb.id}`,
             kind: 'spotify',
             title: alb.name!,
-            subtitle: artists ? `Album · ${artists}` : 'Album',
+            subtitle,
             url,
             artwork,
           };
@@ -1054,20 +1106,19 @@ export async function fetchSpotifyLibrary(
       if (items.length > 0) sections.push({ id: 'sp-recent', title: 'Zuletzt gehört', items });
     }
 
+    const scopeErr =
+      'Spotify-Berechtigungen unvollständig (403). Bitte im Profil einmalig Spotify-Zugriff (playlist-read-private, user-library-read) freigeben.';
     return {
       response: {
         ok: !got403 || sections.length > 0,
         connected: true,
+        needsUserAuth: got403,
         accountName,
         accountAvatar,
         insufficientScope: got403,
         sections,
-        ...(got403
-          ? {
-              error:
-                'Spotify-Berechtigungen unvollständig (403 Insufficient client scope). Bitte Spotify-Berechtigungen aktualisieren.',
-            }
-          : {}),
+        items: flatItems,
+        ...(got403 ? { error: scopeErr, errorMessage: scopeErr } : {}),
       },
       refreshed,
     };

@@ -1072,16 +1072,29 @@ export interface MediaLibrarySection {
   items: MediaSearchResult[];
 }
 
+export interface MediaLibraryNormalizedItem {
+  id: string;
+  name: string;
+  uri: string;
+  type: 'playlist' | 'album' | 'track';
+  subtitle: string;
+  imageUrl: string;
+  url: string;
+}
+
 export interface MediaLibraryResponse {
   ok: boolean;
   connected: boolean;
   configured?: boolean;
+  needsUserAuth?: boolean;
   accountName?: string;
   accountAvatar?: string;
   insufficientScope?: boolean;
   sections: MediaLibrarySection[];
+  items?: MediaLibraryNormalizedItem[];
   notice?: string;
   error?: string;
+  errorMessage?: string;
 }
 
 export type TransitChannelPlatform = 'bluesky' | 'mastodon' | 'x' | 'instagram';
