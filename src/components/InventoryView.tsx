@@ -234,6 +234,7 @@ export function InventoryView({
   const [filter, setFilter] = useState<string>('all');
   const [query, setQuery] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [qtyDrafts, setQtyDrafts] = useState<Record<string, string>>({});
   const [importingBasics, setImportingBasics] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
@@ -441,6 +442,34 @@ export function InventoryView({
     setBusyId(item.id);
     try {
       const nextQty = Math.max(0, Math.round((item.quantity + delta) * 100) / 100);
+      setQtyDrafts((prev) => {
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
+      });
+      const res = await updateInventoryItemApi(item.id, { quantity: nextQty, inStock: nextQty > 0 });
+      if (res.ok && res.items) onItemsChanged(res.items);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const commitQuantityDraft = async (item: PantryItem) => {
+    const raw = qtyDrafts[item.id];
+    setQtyDrafts((prev) => {
+      const next = { ...prev };
+      delete next[item.id];
+      return next;
+    });
+    if (raw === undefined) return;
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    const parsed = parseFloat(trimmed.replace(',', '.'));
+    if (!Number.isFinite(parsed)) return;
+    const nextQty = Math.max(0, Math.round(parsed * 100) / 100);
+    if (nextQty === item.quantity) return;
+    setBusyId(item.id);
+    try {
       const res = await updateInventoryItemApi(item.id, { quantity: nextQty, inStock: nextQty > 0 });
       if (res.ok && res.items) onItemsChanged(res.items);
     } finally {
@@ -684,24 +713,62 @@ export function InventoryView({
                             : 'Empty'}
                       </button>
                     ) : (
-                      <div className="inline-flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-950 p-0.5">
+                      <div className="inline-flex items-center gap-0.5 rounded-xl border border-slate-800 bg-slate-950 p-0.5">
                         <button
                           type="button"
                           disabled={isBusy || item.quantity <= 0}
                           onClick={() => void adjustQuantity(item, -stepForUnit(item.unit))}
-                          className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-300 hover:bg-slate-800 disabled:opacity-40"
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-300 hover:bg-slate-800 disabled:opacity-40"
                           aria-label="-"
                         >
                           <Minus className="h-3.5 w-3.5" />
                         </button>
-                        <span className="min-w-[60px] text-center font-mono text-xs font-semibold text-white tabular-nums">
-                          {item.quantity} {item.unit}
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          disabled={isBusy}
+                          aria-label={lang === 'de' ? `Menge für ${item.name}` : `Quantity for ${item.name}`}
+                          value={
+                            qtyDrafts[item.id] !== undefined
+                              ? qtyDrafts[item.id]
+                              : String(item.quantity).replace('.', lang === 'de' ? ',' : '.')
+                          }
+                          onFocus={(e) => {
+                            if (qtyDrafts[item.id] === undefined) {
+                              setQtyDrafts((prev) => ({
+                                ...prev,
+                                [item.id]: String(item.quantity).replace('.', lang === 'de' ? ',' : '.'),
+                              }));
+                            }
+                            e.currentTarget.select();
+                          }}
+                          onChange={(e) => {
+                            const val = e.target.value.replace(/[^0-9.,]/g, '');
+                            setQtyDrafts((prev) => ({ ...prev, [item.id]: val }));
+                          }}
+                          onBlur={() => void commitQuantityDraft(item)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.currentTarget.blur();
+                            } else if (e.key === 'Escape') {
+                              setQtyDrafts((prev) => {
+                                const next = { ...prev };
+                                delete next[item.id];
+                                return next;
+                              });
+                              e.currentTarget.blur();
+                            }
+                          }}
+                          className="h-7 w-14 rounded-md bg-transparent px-1 text-center font-mono text-xs font-semibold text-white tabular-nums focus:bg-slate-900 focus:ring-1 focus:ring-cyan-500/60 focus:outline-none"
+                        />
+                        <span className="shrink-0 pr-1 font-mono text-[11px] text-slate-400">
+                          {item.unit === 'Stück' ? 'Stk.' : item.unit}
                         </span>
                         <button
                           type="button"
                           disabled={isBusy}
                           onClick={() => void adjustQuantity(item, stepForUnit(item.unit))}
-                          className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-300 hover:bg-slate-800"
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-300 hover:bg-slate-800"
                           aria-label="+"
                         >
                           <Plus className="h-3.5 w-3.5" />
