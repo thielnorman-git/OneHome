@@ -67,6 +67,7 @@ interface MealsRecipesViewProps {
   initialEditRecipe?: MealRecipe | null;
   onClearInitialEditRecipe?: () => void;
   onSaveHub: (next: Partial<HubData>) => Promise<void>;
+  onRecipesHydrated?: (recipes: MealRecipe[]) => void;
   onPantryChanged?: (next: PantryItem[]) => void;
   onOpenShoppingList?: () => void;
 }
@@ -93,6 +94,7 @@ export function MealsRecipesView({
   initialEditRecipe,
   onClearInitialEditRecipe,
   onSaveHub,
+  onRecipesHydrated,
   onPantryChanged,
   onOpenShoppingList,
 }: MealsRecipesViewProps) {
@@ -129,7 +131,7 @@ export function MealsRecipesView({
     onClearInitialEditRecipe?.();
   }, [initialEditRecipe]);
 
-  // Always reload fresh recipes & pantry stock from backend whenever Meals/Recipes view mounts
+  // Always reload fresh recipes & pantry stock from backend whenever Meals/Recipes view mounts (no redundant PUT /api/hub)
   useEffect(() => {
     let cancelled = false;
     void Promise.all([fetchRecipesApi(), fetchInventoryApi()]).then(([freshRecipes, freshPantry]) => {
@@ -138,7 +140,7 @@ export function MealsRecipesView({
         onPantryChanged?.(freshPantry);
       }
       if (freshRecipes.length > 0) {
-        void onSaveHub({ savedRecipes: freshRecipes });
+        onRecipesHydrated?.(freshRecipes);
       }
     });
     return () => {

@@ -1469,6 +1469,12 @@ app.get('/api/hub', (req, res) => {
 });
 
 app.put('/api/hub', async (req, res) => {
+  const profiles = currentHubData.familyProfiles ?? [];
+  const session = extractRequestSession(req, profiles, !isAdminSessionExpired());
+  if (!session.isAdmin && !session.profile) {
+    res.status(403).json({ ok: false, error: 'Forbidden: guest mode is read-only.' });
+    return;
+  }
   const body = req.body as Partial<HubData>;
   // Auto-learn any new products added to OneHome's shoppingList into `data/productCatalog.json`
   if (Array.isArray(body.shoppingList) && body.shoppingList.length > 0) {
@@ -1853,6 +1859,13 @@ app.get('/api/recipes/chefkoch/search', async (req, res) => {
 });
 
 app.post('/api/recipes/chefkoch/import', async (req, res) => {
+  const profiles = currentHubData.familyProfiles ?? [];
+  const session = extractRequestSession(req, profiles, !isAdminSessionExpired());
+  const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
+  if (!eff.visible.meals || (!session.isAdmin && session.profile && !session.profile.permissions.canEditMeals)) {
+    res.status(403).json({ ok: false, error: 'Forbidden: no permission to import recipes.' });
+    return;
+  }
   const { url, saveToBook = true } = (req.body ?? {}) as { url?: string; saveToBook?: boolean };
   const result = await importChefkochRecipe(url ?? '');
   if (!result.ok || !result.recipe) {
@@ -3460,6 +3473,13 @@ function extractCameraAuthCtx(
 
 app.get('/api/cameras', async (req, res) => {
   const ctx = extractCameraAuthCtx(req);
+  const profiles = currentHubData.familyProfiles ?? [];
+  const session = extractRequestSession(req, profiles, !isAdminSessionExpired());
+  const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
+  if (!eff.visible.cameras) {
+    res.status(403).json({ ok: false, error: 'Forbidden: no camera access.' });
+    return;
+  }
   const camSettings = currentSettings.cameras;
   const ffmpegBin = resolveFfmpegBinary(camSettings?.ffmpegPath);
   const allCams = camSettings?.cameras ?? [];

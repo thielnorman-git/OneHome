@@ -58,6 +58,8 @@ const PLURAL_SINGULAR_MAP: Record<string, string> = {
   limetten: 'limette',
   eier: 'ei',
   paprikas: 'paprika',
+  paprikaschote: 'paprika',
+  paprikaschoten: 'paprika',
   haehnchenbrustfilets: 'haehnchenbrustfilet',
   haehnchenfilets: 'haehnchenfilet',
   putenbrustfilets: 'putenbrustfilet',
@@ -89,6 +91,7 @@ const STOP_WORDS = new Set([
   'mittelgross',
   'mittelgrosse',
   'mittelgrosser',
+  'm',
   'dick',
   'dicke',
   'dicker',
@@ -317,7 +320,7 @@ export function sanitizeCatalogProductName(raw: string): string {
   );
   // Strip leading filler / size / color words
   const leadStop =
-    /^(?:etwas|wenig|ca\.?|evtl\.?|optional|kleine[rs]?|große[rs]?|grosse[rs]?|mittelgroße[rs]?|dicke[rs]?|frische[rs]?|rote[rs]?|weiße[rs]?|weisse[rs]?|gelbe[rs]?|grüne[rs]?|gruene[rs]?|edelsüße[rs]?|rosenscharfe[rs]?|griechische[rs]?|bio|zehe\/n|zehen?)\s+/i;
+    /^(?:etwas|wenig|ca\.?|evtl\.?|optional|m\.-große[rs]?|m\.-grosse[rs]?|kleine[rs]?|große[rs]?|grosse[rs]?|mittelgroße[rs]?|dicke[rs]?|frische[rs]?|rote[rs]?|weiße[rs]?|weisse[rs]?|gelbe[rs]?|grüne[rs]?|gruene[rs]?|edelsüße[rs]?|rosenscharfe[rs]?|griechische[rs]?|bio|zehe\/n|zehen?)\s+/i;
   for (let i = 0; i < 4; i++) {
     const next = s.replace(leadStop, '').trim();
     if (next === s) break;

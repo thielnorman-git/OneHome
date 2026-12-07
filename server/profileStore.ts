@@ -152,6 +152,11 @@ export async function loadProfilesStore(legacyHubProfiles?: FamilyProfile[]): Pr
         !['admin', 'parent', 'member'].includes(String((p as { role?: unknown }).role))
     );
     const cleaned = list.map(cleanProfileRecord);
+    if (cleaned.length === 0 && (legacyHubProfiles?.length ?? 0) > 0) {
+      const migrated = (legacyHubProfiles ?? []).map(cleanProfileRecord);
+      await saveProfilesStore(migrated);
+      return migrated;
+    }
     if (!Array.isArray(parsed) && parsed.version === 2 && !hadLegacyRole) {
       return cleaned;
     }

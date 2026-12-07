@@ -2272,6 +2272,9 @@ export default function App() {
                     initialEditRecipe={pendingEditRecipe}
                     onClearInitialEditRecipe={() => setPendingEditRecipe(null)}
                     onSaveHub={handleSaveHub}
+                    onRecipesHydrated={(freshRecipes) =>
+                      setHub((prev) => ({ ...prev, savedRecipes: freshRecipes }))
+                    }
                     onPantryChanged={setPantryItems}
                     onOpenShoppingList={() => selectTab('shopping')}
                   />
