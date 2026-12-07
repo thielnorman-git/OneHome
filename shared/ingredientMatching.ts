@@ -282,6 +282,52 @@ export function mergeDuplicateIngredients(ingredients: string[]): string[] {
   });
 }
 
+export function isExactIngredientMatch(keyA: string, keyB: string): boolean {
+  const a = keyA.trim();
+  const b = keyB.trim();
+  if (!a || !b) return false;
+  if (a === b) return true;
+
+  // Whole-word token matching only (prevents substring bugs like "ei" matching "rotwein"!)
+  const tokensA = a.split(' ').filter(Boolean);
+  const tokensB = b.split(' ').filter(Boolean);
+  const setA = new Set(tokensA);
+  const setB = new Set(tokensB);
+
+  // Same word set regardless of order (e.g. "passierte tomate" === "tomate passiert")
+  if (setA.size === setB.size && tokensA.every((t) => setB.has(t))) return true;
+
+  // Single-word whole-token match only for words >= 4 chars (e.g. "tomate" in "rispen tomate", never "ei" in "rotwein")
+  if (tokensA.length === 1 && tokensA[0].length >= 4 && setB.has(tokensA[0])) return true;
+  if (tokensB.length === 1 && tokensB[0].length >= 4 && setA.has(tokensB[0])) return true;
+
+  return false;
+}
+
+/**
+ * Cleans a raw string into a pure product name for the Product Catalog
+ * (strips leading quantities/units like "150 ml ", filler words like "etwas ", comma qualifiers, and "(n)"/"(s)").
+ */
+export function sanitizeCatalogProductName(raw: string): string {
+  let s = (raw.split(',')[0] ?? raw).trim();
+  // Strip leading numeric quantity + optional unit (e.g. "150 ml ", "2,5 kg ", "0.5 TL ", "1 Packung (10 Stk.) ")
+  s = s.replace(
+    /^\d+(?:[.,]\d+)?\s*(?:(?:packung(?:en)?|pck\.?|pkg\.?|sack|säcke|netz|beutel|dose[n]?|glas|gläser|flasche[n]?|bund|kasten|becher)\s*(?:\([^)]*\))?|(?:kg|g|gr|ml|l|liter|el|tl|prise[n]?|msp\.?|messerspitze[n]?|zehe\/n|zehen?|stange\/n|stangen?|scheibe[n]?|stück|stk\.?))?\s+/i,
+    ''
+  );
+  // Strip leading filler / size / color words
+  const leadStop =
+    /^(?:etwas|wenig|ca\.?|evtl\.?|optional|kleine[rs]?|große[rs]?|grosse[rs]?|mittelgroße[rs]?|dicke[rs]?|frische[rs]?|rote[rs]?|weiße[rs]?|weisse[rs]?|gelbe[rs]?|grüne[rs]?|gruene[rs]?|edelsüße[rs]?|rosenscharfe[rs]?|griechische[rs]?|bio|zehe\/n|zehen?)\s+/i;
+  for (let i = 0; i < 4; i++) {
+    const next = s.replace(leadStop, '').trim();
+    if (next === s) break;
+    s = next;
+  }
+  // Remove parenthetical plural suffixes like "(n)", "(s)", "(e)", "(es)"
+  s = s.replace(/\((?:n|s|e|es|en)\)/gi, '').replace(/\/(?:n|s|e|es|en)\b/gi, '').replace(/\s+/g, ' ').trim();
+  return s;
+}
+
 export function lookupPieceWeightGrams(normalizedKey: string): number | null {
   if (!normalizedKey) return null;
   if (PIECE_WEIGHT_GRAMS[normalizedKey]) return PIECE_WEIGHT_GRAMS[normalizedKey];

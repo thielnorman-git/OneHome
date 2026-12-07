@@ -32,6 +32,7 @@ import type {
 import {
   bookInventoryPurchaseApi,
   connectBringApi,
+  deleteProductCatalogEntryApi,
   disconnectBringApi,
   fetchProductCatalogApi,
   listBringListsApi,
@@ -1335,13 +1336,11 @@ export function ShoppingListView({
               {filteredCatalog.map((item) => {
                 const label = lang === 'de' ? item.nameDe : item.nameEn;
                 const onList = activeNamesLower.has(label.toLowerCase());
+                const learnedId = item.id.startsWith('learned-') ? item.id.slice('learned-'.length) : null;
                 return (
-                  <button
+                  <div
                     key={item.id}
-                    type="button"
-                    disabled={!canEdit}
-                    onClick={() => void addCatalogItemToggle(item)}
-                    className={`group flex flex-col items-start justify-between border p-2.5 text-left transition ${
+                    className={`group relative flex flex-col items-start justify-between border p-2.5 text-left transition ${
                       isSwiss ? 'rounded-[2px]' : 'rounded-2xl'
                     } ${
                       onList
@@ -1351,21 +1350,39 @@ export function ShoppingListView({
                           : 'border-slate-800 bg-slate-950/70 text-slate-200 hover:border-cyan-500/40'
                     }`}
                   >
-                    <div className="flex w-full items-center justify-between">
-                      <span className="text-lg leading-none">{item.icon}</span>
-                      {onList ? (
-                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-                      ) : (
-                        <Plus className="h-3 w-3 text-zinc-600 group-hover:text-amber-400" />
-                      )}
-                    </div>
-                    <div className="mt-2 w-full">
-                      <div className="truncate text-xs font-semibold">{label}</div>
-                      {item.defaultQty && (
-                        <div className="font-mono text-[9px] text-zinc-500">{item.defaultQty}</div>
-                      )}
-                    </div>
-                  </button>
+                    <button
+                      type="button"
+                      disabled={!canEdit}
+                      onClick={() => void addCatalogItemToggle(item)}
+                      className="flex w-full flex-col items-start text-left"
+                    >
+                      <div className="flex w-full items-center justify-between">
+                        <span className="text-lg leading-none">{item.icon}</span>
+                        {onList ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                        ) : (
+                          <Plus className="h-3 w-3 text-zinc-600 group-hover:text-amber-400" />
+                        )}
+                      </div>
+                      <div className="mt-2 w-full pr-4">
+                        <div className="truncate text-xs font-semibold">{label}</div>
+                      </div>
+                    </button>
+                    {learnedId && canEdit && (
+                      <button
+                        type="button"
+                        title={lang === 'de' ? 'Aus Katalog löschen' : 'Delete from catalog'}
+                        onClick={async (e) => {
+                          e.stopPropagation();
+                          const res = await deleteProductCatalogEntryApi(learnedId);
+                          if (res.ok && res.entries) setLearnedCatalog(res.entries);
+                        }}
+                        className="absolute right-1.5 bottom-1.5 rounded p-1 text-zinc-500 opacity-75 transition hover:bg-rose-500/15 hover:text-rose-400 hover:opacity-100"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
                 );
               })}
             </div>

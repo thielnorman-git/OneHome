@@ -31,6 +31,7 @@ import {
 import { useI18n } from '../i18n';
 import {
   convertIngredientQuantity,
+  isExactIngredientMatch,
   normalizeIngredientKey,
 } from '@shared/ingredientMatching';
 
@@ -162,12 +163,7 @@ export function evaluateRecipeMatch(
   for (const raw of ingredients) {
     const parsed = parseIngredient(raw);
     if (!parsed.key) continue;
-    const hit = pantry.find(
-      (p) =>
-        p.normalizedKey === parsed.key ||
-        parsed.key.includes(p.normalizedKey) ||
-        p.normalizedKey.includes(parsed.key)
-    );
+    const hit = pantry.find((p) => isExactIngredientMatch(p.normalizedKey, parsed.key));
     if (!hit) {
       const mQty =
         parsed.qty && parsed.unit

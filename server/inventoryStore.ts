@@ -54,7 +54,9 @@ export function normalizeInventoryUnit(raw?: string): InventoryUnit {
 
 import {
   convertIngredientQuantity,
+  isExactIngredientMatch,
   normalizeIngredientKey,
+  sanitizeCatalogProductName,
 } from '../shared/ingredientMatching.js';
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 export const INVENTORY_FILE = path.join(DATA_DIR, 'inventory.json');
@@ -362,7 +364,8 @@ export async function saveInventoryStore(items: PantryItem[]): Promise<PantryIte
 }
 
 export function cleanCatalogEntry(raw: Partial<ProductCatalogEntry>): ProductCatalogEntry {
-  const name = String(raw.name ?? '').trim() || 'Artikel';
+  const cleanedName = sanitizeCatalogProductName(String(raw.name ?? ''));
+  const name = cleanedName || String(raw.name ?? '').trim() || 'Artikel';
   const defaults = inferPantryDefaults(name);
   const trackingMode: InventoryTrackingMode =
     raw.trackingMode === 'staple' || raw.trackingMode === 'quantity'
@@ -436,7 +439,29 @@ export async function loadProductCatalogStore(): Promise<ProductCatalogEntry[]> 
       : Array.isArray(parsed.entries)
         ? parsed.entries
         : [];
-    return list.map(cleanCatalogEntry);
+    // Auto-clean legacy quantity/recipe junk entries & deduplicate by normalizedKey
+    const seen = new Set<string>();
+    const cleaned: ProductCatalogEntry[] = [];
+    let modified = false;
+    for (const item of list) {
+      const cleanName = sanitizeCatalogProductName(String(item.name ?? ''));
+      if (!cleanName || cleanName.length < 2) {
+        modified = true;
+        continue;
+      }
+      if (cleanName !== item.name) modified = true;
+      const entry = cleanCatalogEntry({ ...item, name: cleanName });
+      if (!entry.normalizedKey || seen.has(entry.normalizedKey)) {
+        modified = true;
+        continue;
+      }
+      seen.add(entry.normalizedKey);
+      cleaned.push(entry);
+    }
+    if (modified) {
+      await saveProductCatalogStore(cleaned);
+    }
+    return cleaned;
   } catch {
     return [];
   }
@@ -480,16 +505,16 @@ export function learnProductsIntoCatalog(
   const nowIso = new Date().toISOString();
 
   for (const c of candidates) {
-    const trimmed = c.name.trim();
-    if (!trimmed) continue;
-    const key = normalizeInventoryKey(trimmed);
+    const cleanName = sanitizeCatalogProductName(c.name);
+    if (!cleanName || cleanName.length < 2) continue;
+    const key = normalizeInventoryKey(cleanName);
     if (!key || existingKeys.has(key)) continue;
 
-    const defaults = inferPantryDefaults(trimmed);
+    const defaults = inferPantryDefaults(cleanName);
     const parsedQty = c.quantity?.trim() ? parseQuantityAndUnit(c.quantity) : null;
     additions.push(
       cleanCatalogEntry({
-        name: trimmed,
+        name: cleanName,
         defaultUnit: c.defaultUnit ?? (parsedQty ? parsedQty.unit : defaults.defaultUnit),
         defaultLocation: c.defaultLocation ?? defaults.location,
         defaultShelfLifeClass: c.defaultShelfLifeClass ?? defaults.shelfLifeClass,
@@ -712,12 +737,7 @@ export function evaluateRecipeAgainstPantry(
     if (!parsed.normalizedKey) continue;
     totalCount += 1;
 
-    const hit = pantry.find(
-      (item) =>
-        item.normalizedKey === parsed.normalizedKey ||
-        parsed.normalizedKey.includes(item.normalizedKey) ||
-        item.normalizedKey.includes(parsed.normalizedKey)
-    );
+    const hit = pantry.find((item) => isExactIngredientMatch(item.normalizedKey, parsed.normalizedKey));
 
     if (!hit) {
       missingIngredients.push({
@@ -789,13 +809,8 @@ export function deductRecipeIngredientsFromPantry(
     const parsed = parseRecipeIngredientLine(rawLine);
     if (!parsed.normalizedKey) continue;
 
-    // Find matching pantry item (exact key or substring match)
-    const idx = next.findIndex(
-      (item) =>
-        item.normalizedKey === parsed.normalizedKey ||
-        parsed.normalizedKey.includes(item.normalizedKey) ||
-        item.normalizedKey.includes(parsed.normalizedKey)
-    );
+    // Strict normalizedKey matching (never false substring hits like "ei" in "rotwein")
+    const idx = next.findIndex((item) => isExactIngredientMatch(item.normalizedKey, parsed.normalizedKey));
     if (idx < 0) continue;
 
     const target = next[idx];
