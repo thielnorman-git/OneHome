@@ -373,17 +373,25 @@ export async function getSpotifyAuthUrlApi(payload: {
   clientId?: string;
   clientSecret?: string;
   redirectUri: string;
+  profileId?: string;
 }): Promise<{ ok: boolean; authUrl?: string; error?: string }> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (payload.profileId) headers['X-Active-Profile-Id'] = payload.profileId;
   const res = await fetch('/api/spotify/auth-url', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify(payload),
   });
   return (await res.json()) as { ok: boolean; authUrl?: string; error?: string };
 }
 
-export async function fetchSpotifyLibraryApi(): Promise<MediaLibraryResponse> {
-  const res = await fetch(`/api/spotify/library?t=${Date.now()}`, { cache: 'no-store' });
+export async function fetchSpotifyLibraryApi(profileId?: string): Promise<MediaLibraryResponse> {
+  const qs = profileId
+    ? `profileId=${encodeURIComponent(profileId)}&t=${Date.now()}`
+    : `t=${Date.now()}`;
+  const headers: Record<string, string> = {};
+  if (profileId) headers['X-Active-Profile-Id'] = profileId;
+  const res = await fetch(`/api/spotify/library?${qs}`, { cache: 'no-store', headers });
   if (!res.ok) return { ok: false, connected: false, sections: [], error: `HTTP ${res.status}` };
   return (await res.json()) as MediaLibraryResponse;
 }
@@ -1145,13 +1153,18 @@ export async function purgeCleanupItemsApi(payload: {
 }
 
 
-export async function fetchSpotifyTokenApi(): Promise<{
+export async function fetchSpotifyTokenApi(profileId?: string): Promise<{
   ok: boolean;
   connected: boolean;
   accessToken?: string;
   accountName?: string;
 }> {
-  const res = await fetch(`/api/spotify/token?t=${Date.now()}`, { cache: 'no-store' });
+  const qs = profileId
+    ? `profileId=${encodeURIComponent(profileId)}&t=${Date.now()}`
+    : `t=${Date.now()}`;
+  const headers: Record<string, string> = {};
+  if (profileId) headers['X-Active-Profile-Id'] = profileId;
+  const res = await fetch(`/api/spotify/token?${qs}`, { cache: 'no-store', headers });
   if (!res.ok) return { ok: false, connected: false };
   return (await res.json()) as {
     ok: boolean;
@@ -1161,8 +1174,14 @@ export async function fetchSpotifyTokenApi(): Promise<{
   };
 }
 
-export async function disconnectSpotifyApi(): Promise<{ ok: boolean }> {
-  const res = await fetch('/api/spotify/disconnect', { method: 'POST' });
+export async function disconnectSpotifyApi(profileId?: string): Promise<{ ok: boolean }> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (profileId) headers['X-Active-Profile-Id'] = profileId;
+  const res = await fetch('/api/spotify/disconnect', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ profileId }),
+  });
   return { ok: res.ok };
 }
 

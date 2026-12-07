@@ -435,11 +435,14 @@ export function MediaPlayerView({
   } | null>(null);
   const spotifySdkTokenRef = useRef<string | null>(null);
 
+  const [spotifyDisconnectedLocally, setSpotifyDisconnectedLocally] = useState(false);
+
   const handleReconnectSpotify = async () => {
     setPlayerError(null);
     const redirectUri = `${window.location.origin}/api/spotify/callback`;
     const res: { ok: boolean; authUrl?: string; error?: string } = await getSpotifyAuthUrlApi({
       redirectUri,
+      profileId: activeProfile?.id,
     }).catch(() => ({
       ok: false,
       error: 'Spotify OAuth konnte nicht gestartet werden.',
@@ -468,13 +471,14 @@ export function MediaPlayerView({
 
   const handleDisconnectActiveService = async () => {
     if (activeTab === 'spotify') {
-      await disconnectSpotifyApi();
+      await disconnectSpotifyApi(activeProfile?.id);
       spotifySdkPlayerRef.current?.disconnect();
       spotifySdkPlayerRef.current = null;
       spotifySdkTokenRef.current = null;
       setSpotifySdkReady(false);
       setSpotifySdkDeviceId(null);
-      setSpotifyLib({ ok: true, connected: false, sections: [] });
+      setSpotifyDisconnectedLocally(true);
+      setSpotifyLib({ ok: true, connected: false, configured: false, sections: [] });
     } else if (activeTab === 'youtube') {
       await disconnectYouTubeApi();
       setYoutubeLib({ ok: true, connected: false, sections: [] });
@@ -492,12 +496,16 @@ export function MediaPlayerView({
   const loadLibraries = useCallback(async (forceEmbedReload = false) => {
     setLoadingLib(true);
     try {
+      const pid = activeProfile?.id;
       const [sp, yt, tok] = await Promise.all([
-        fetchSpotifyLibraryApi().catch(() => null),
+        fetchSpotifyLibraryApi(pid).catch(() => null),
         fetchYouTubeLibraryApi().catch(() => null),
-        fetchSpotifyTokenApi().catch(() => null),
+        fetchSpotifyTokenApi(pid).catch(() => null),
       ]);
-      if (sp) setSpotifyLib(sp);
+      if (sp) {
+        setSpotifyLib(sp);
+        if (sp.connected) setSpotifyDisconnectedLocally(false);
+      }
       if (yt) setYoutubeLib(yt);
       if (tok?.connected && tok.accessToken) {
         spotifySdkTokenRef.current = tok.accessToken;
@@ -517,7 +525,7 @@ export function MediaPlayerView({
     } finally {
       setLoadingLib(false);
     }
-  }, [lang]);
+  }, [lang, activeProfile?.id]);
 
   // Initialize Spotify Web Playback SDK when OAuth token & secure context are available
   useEffect(() => {
@@ -548,7 +556,7 @@ export function MediaPlayerView({
       const player = new SpotifyGlobal.Player({
         name: 'OneHome Hub',
         getOAuthToken: (cb) => {
-          void fetchSpotifyTokenApi().then((r) => {
+          void fetchSpotifyTokenApi(activeProfile?.id).then((r) => {
             if (r.connected && r.accessToken) {
               spotifySdkTokenRef.current = r.accessToken;
               cb(r.accessToken);
@@ -625,6 +633,13 @@ export function MediaPlayerView({
   };
 
   useEffect(() => {
+    // Reset per-profile Spotify SDK state cleanly on profile switch
+    setSpotifyDisconnectedLocally(false);
+    spotifySdkPlayerRef.current?.disconnect();
+    spotifySdkPlayerRef.current = null;
+    spotifySdkTokenRef.current = null;
+    setSpotifySdkReady(false);
+    setSpotifySdkDeviceId(null);
     void loadLibraries(false);
   }, [loadLibraries, activeProfile?.id]);
 
@@ -634,20 +649,24 @@ export function MediaPlayerView({
     }
   }, [isViewVisible, loadLibraries]);
 
-  const profileSpotifyConnected = Boolean(activeProfile?.personalSettings?.spotifyConnected);
+  const profileSpotifyConnected = Boolean(
+    !spotifyDisconnectedLocally && activeProfile?.personalSettings?.spotifyConnected
+  );
   const profileHasSpotifyCreds = Boolean(
     activeProfile?.personalSettings?.spotifyClientId?.trim() &&
       activeProfile?.personalSettings?.hasSpotifyClientSecret
   );
   const spotifyConfigured = Boolean(
-    spotifyLib?.connected ||
-      spotifyLib?.configured ||
-      profileHasSpotifyCreds ||
-      profileSpotifyConnected
+    !spotifyDisconnectedLocally &&
+      (spotifyLib?.connected ||
+        spotifyLib?.configured ||
+        profileHasSpotifyCreds ||
+        profileSpotifyConnected)
   );
   // Connected when active profile has Spotify linked (OAuth, API creds, or profile account flag)
   const spotifyAccountConnected = Boolean(
-    spotifyLib?.connected || profileSpotifyConnected || profileHasSpotifyCreds
+    !spotifyDisconnectedLocally &&
+      (spotifyLib?.connected || profileSpotifyConnected || profileHasSpotifyCreds)
   );
   const youtubeAccountConnected = Boolean(youtubeLib?.connected || youtubeProfileConnected);
   const spotifyAccountLabel = spotifyAccountConnected

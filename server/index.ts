@@ -2931,12 +2931,14 @@ function resolveSpotifyConfigForRequest(req: express.Request): {
   configured: boolean;
   usingLegacyFallback: boolean;
 } {
-  const session = extractRequestSession(
-    req,
-    currentHubData.familyProfiles ?? [],
-    !isAdminSessionExpired()
-  );
-  const profile = session.profile;
+  const profiles = currentHubData.familyProfiles ?? [];
+  const session = extractRequestSession(req, profiles, !isAdminSessionExpired());
+  const bodyProfileId =
+    typeof (req.body as { profileId?: unknown } | undefined)?.profileId === 'string'
+      ? ((req.body as { profileId: string }).profileId || '').trim()
+      : '';
+  const profile =
+    session.profile ?? (bodyProfileId ? profiles.find((p) => p.id === bodyProfileId) ?? null : null);
   if (!profile) {
     return {
       profile: null,

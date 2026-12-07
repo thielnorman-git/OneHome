@@ -289,6 +289,7 @@ export function MyProfileView({
       clientId: trimmedId || undefined,
       clientSecret: trimmedSecret || undefined,
       redirectUri,
+      profileId: activeProfile.id,
     }).catch(() => ({ ok: false, error: 'Spotify OAuth konnte nicht gestartet werden.' }));
     if (!res.ok || !res.authUrl) {
       setErrorMsg(
@@ -638,7 +639,7 @@ export function MyProfileView({
                     type="button"
                     onClick={() => {
                       setSpotifyConnected(false);
-                      void disconnectSpotifyApi();
+                      void disconnectSpotifyApi(activeProfile.id);
                       void persistPersonal({ spotifyConnected: false });
                     }}
                     className="rounded-lg p-1 text-slate-500 hover:text-rose-400"
