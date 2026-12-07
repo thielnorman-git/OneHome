@@ -2307,7 +2307,9 @@ app.post('/api/transit/test-filter', (req, res) => {
 });
 
 // ── Admin-Controlled RTSP Cameras (Live MJPEG, Snapshot & Lossless Recording) ─
-function extractCameraAuthCtx(req: express.Request): { isAdmin: boolean; profileId?: string } {
+function extractCameraAuthCtx(
+  req: express.Request
+): { isAdmin: boolean; profileId?: string; profile?: FamilyProfile | null } {
   const rawProfile =
     typeof req.query.profileId === 'string'
       ? req.query.profileId
@@ -2315,17 +2317,12 @@ function extractCameraAuthCtx(req: express.Request): { isAdmin: boolean; profile
         ? req.headers['x-onehome-profile']
         : currentSettings.dashboardPrefs?.activeProfileId;
   const profileId = rawProfile?.trim() || undefined;
-  const prof = profileId
-    ? (currentHubData.familyProfiles ?? []).find((p) => p.id === profileId)
-    : undefined;
-  // Strictly deny camera access if the active profile explicitly lacks camera permission
-  if (prof && prof.permissions.canViewCameras === false && !prof.permissions.canAccessAdmin) {
-    return { isAdmin: false, profileId: '__denied__' };
-  }
-  const isAdmin =
-    (req.query.admin === '1' || req.headers['x-onehome-admin'] === '1') &&
-    (!prof || Boolean(prof.permissions.canAccessAdmin));
-  return { isAdmin, profileId };
+  const profile = profileId
+    ? (currentHubData.familyProfiles ?? []).find((p) => p.id === profileId) ?? null
+    : null;
+  const wantsAdmin = req.query.admin === '1' || req.headers['x-onehome-admin'] === '1';
+  const isAdmin = wantsAdmin && (!profile || Boolean(profile.permissions.canAccessAdmin));
+  return { isAdmin, profileId, profile };
 }
 
 app.get('/api/cameras', async (req, res) => {
@@ -2601,6 +2598,7 @@ app.delete('/api/cameras/:id/motion/snapshots', async (req, res) => {
 });
 
 app.post('/api/cameras/test', async (req, res) => {
+  if (!requireAdminProfile(req, res)) return;
   const { url, ffmpegPath } = (req.body ?? {}) as { url?: string; ffmpegPath?: string };
   const result = await testCameraConnection(
     String(url ?? ''),

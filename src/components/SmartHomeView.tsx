@@ -151,6 +151,12 @@ export function SmartHomeView({
   const [kwhPriceCents, setKwhPriceCents] = useState(34);
 
   useEffect(() => {
+    if (drill.kind === 'cameras' && accessibleCamerasCount === 0) {
+      setDrill({ kind: 'overview' });
+    }
+  }, [drill.kind, accessibleCamerasCount]);
+
+  useEffect(() => {
     if (!initialDrill) return;
     setDrill(initialDrill);
     if (initialDrill.kind === 'system') {
@@ -838,6 +844,7 @@ export function SmartHomeView({
     const q = search.trim().toLowerCase();
     const enforceControllable = onlyControllable && !PASSIVE_DOMAINS.has(selectedDomain);
     return entities.filter((e) => {
+      if (accessibleCamerasCount === 0 && e.domain === 'camera') return false;
       if (enforceControllable && !e.controllable) return false;
       if (drill.kind === 'system' && e.source !== drill.source) return false;
       if (drill.kind === 'all' && selectedSource !== 'ALL' && e.source !== selectedSource) return false;

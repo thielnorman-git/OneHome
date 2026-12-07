@@ -1035,15 +1035,21 @@ export default function App() {
   const accessibleCamerasCount = useMemo(() => {
     const camCfg = settings?.cameras;
     if (!camCfg?.enabled) return 0;
+    const hasProfilePerm =
+      isAdmin ||
+      Boolean(
+        activeProfile &&
+          (activeProfile.permissions.canAccessAdmin || activeProfile.permissions.canViewCameras === true)
+      );
+    if (!hasProfilePerm) return 0;
     return (camCfg.cameras ?? []).filter((c) => {
       if (!c.enabled) return false;
-      if (isAdmin) return true;
+      if (isAdmin || activeProfile?.permissions.canAccessAdmin) return true;
       if (c.accessMode === 'admin_only') return false;
-      if (c.accessMode === 'all_family') return true;
       if (c.accessMode === 'selected_profiles') {
         return Boolean(activeProfile && c.allowedProfileIds.includes(activeProfile.id));
       }
-      return false;
+      return c.accessMode === 'all_family';
     }).length;
   }, [settings?.cameras, isAdmin, activeProfile]);
 

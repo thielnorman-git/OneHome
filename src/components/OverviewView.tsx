@@ -303,9 +303,20 @@ export function OverviewView({
     return map;
   }, [overviewLayout?.sizes]);
 
+  const canViewCameras =
+    isAdmin ||
+    Boolean(
+      activeProfile &&
+        (activeProfile.permissions.canAccessAdmin || activeProfile.permissions.canViewCameras === true)
+    );
+
   const visibleOrderedIds = useMemo(
-    () => orderedIds.filter((id) => !hiddenSet.has(id)),
-    [orderedIds, hiddenSet]
+    () =>
+      orderedIds.filter((id) => {
+        if (id === 'cameras' && !canViewCameras) return false;
+        return !hiddenSet.has(id);
+      }),
+    [orderedIds, hiddenSet, canViewCameras]
   );
 
   const saveLayout = (order: OverviewWidgetId[], hidden: OverviewWidgetId[], sizes: Record<string, WidgetSize>) => {
@@ -1306,8 +1317,9 @@ export function OverviewView({
       );
     }
 
-    // 11. CAMERAS
+    // 11. CAMERAS (Strict Default-Deny: completely omitted from DOM when unauthorized)
     if (id === 'cameras') {
+      if (!canViewCameras) return null;
       content = renderCard(
         lang === 'de' ? 'Kameras' : 'Cameras',
         <Video className="h-4 w-4 text-cyan-400" />,
@@ -1315,7 +1327,7 @@ export function OverviewView({
           compact
           isAdmin={isAdmin}
           activeProfile={activeProfile ?? null}
-          onOpenAdminSettings={() => onNavigate('settings')}
+          onOpenAdminSettings={isAdmin ? () => onNavigate('settings') : undefined}
         />
       );
     }

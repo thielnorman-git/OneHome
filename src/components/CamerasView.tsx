@@ -92,8 +92,29 @@ export function CamerasView({
   const [actionMsg, setActionMsg] = useState<string | null>(null);
 
   const profileId = activeProfile?.id;
+  const canViewCameras =
+    isAdmin ||
+    Boolean(
+      activeProfile &&
+        (activeProfile.permissions.canAccessAdmin || activeProfile.permissions.canViewCameras === true)
+    );
+
+  // Immediately wipe all camera state on profile switch, logout, or revoked permission
+  useEffect(() => {
+    setCameras([]);
+    setRecordingsByCam({});
+    setMotionSnapsByCam({});
+    setLightboxSnap(null);
+    setFullscreenCamId(null);
+    setLiveActive({});
+  }, [profileId, isAdmin, canViewCameras]);
 
   const loadCameras = useCallback(async () => {
+    if (!canViewCameras) {
+      setCameras([]);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const res = await fetchCamerasApi({ isAdmin, profileId });
@@ -244,6 +265,8 @@ export function CamerasView({
   }
 
   const fullscreenItem = cameras.find((c) => c.config.id === fullscreenCamId) ?? null;
+
+  if (!canViewCameras) return null;
 
   return (
     <div className="space-y-4">

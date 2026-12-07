@@ -11,6 +11,7 @@ import type {
   CameraRecordingItem,
   CameraSettings,
   CameraStreamQuality,
+  FamilyProfile,
 } from '../shared/types.js';
 
 const RECORDINGS_ROOT = path.resolve(process.cwd(), 'data', 'recordings');
@@ -1159,15 +1160,27 @@ export function isValidRtspUrl(raw: string): boolean {
 export function canAccessCamera(
   cameraSettings: CameraSettings | undefined,
   camera: CameraConfig,
-  ctx: { isAdmin: boolean; profileId?: string }
+  ctx: { isAdmin: boolean; profileId?: string; profile?: FamilyProfile | null }
 ): boolean {
   if (!cameraSettings?.enabled) return false;
   if (!camera.enabled) return false;
   if (ctx.isAdmin) return true;
-  if (camera.accessMode === 'admin_only') return false;
-  if (camera.accessMode === 'all_family') return true;
+
+  // Strict Default-Deny: without an authenticated profile with explicit camera permission, deny all cameras
+  if (!ctx.profileId || !ctx.profile) return false;
+  const hasProfileCameraPerm =
+    Boolean(ctx.profile.permissions.canAccessAdmin) ||
+    ctx.profile.permissions.canViewCameras === true;
+  if (!hasProfileCameraPerm) return false;
+
+  if (camera.accessMode === 'admin_only') {
+    return Boolean(ctx.profile.permissions.canAccessAdmin);
+  }
   if (camera.accessMode === 'selected_profiles') {
-    return Boolean(ctx.profileId && camera.allowedProfileIds.includes(ctx.profileId));
+    return camera.allowedProfileIds.includes(ctx.profile.id);
+  }
+  if (camera.accessMode === 'all_family') {
+    return true;
   }
   return false;
 }
