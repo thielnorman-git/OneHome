@@ -247,13 +247,17 @@ function toSpotifyEmbedUrl(raw: string): string | null {
     const trimmed = raw.trim();
     const uriMatch = trimmed.match(/^spotify:(track|album|playlist|artist|episode|show):([a-zA-Z0-9]+)$/i);
     if (uriMatch) {
-      return `https://open.spotify.com/embed/${uriMatch[1].toLowerCase()}/${uriMatch[2]}?utm_source=generator&theme=0`;
+      return `https://open.spotify.com/embed/${uriMatch[1].toLowerCase()}/${uriMatch[2]}?utm_source=generator`;
     }
     const u = new URL(trimmed);
     if (!u.hostname.includes('spotify.com')) return null;
-    if (u.pathname.startsWith('/embed/')) return u.toString();
+    if (u.pathname.startsWith('/embed/')) {
+      u.searchParams.delete('autoplay');
+      if (!u.searchParams.has('utm_source')) u.searchParams.set('utm_source', 'generator');
+      return u.toString();
+    }
     const cleanPath = u.pathname.replace(/^\/intl-[a-z-]+/i, '');
-    return `https://open.spotify.com/embed${cleanPath}?utm_source=generator&theme=0`;
+    return `https://open.spotify.com/embed${cleanPath}?utm_source=generator`;
   } catch {
     return null;
   }
@@ -1346,11 +1350,8 @@ export function MediaPlayerView({
       if (spotifyHostRef.current) spotifyHostRef.current.innerHTML = '';
     }
 
-    const shouldMount =
-      activeTab === 'spotify' &&
-      !embedStopped &&
-      Boolean(spotifyUri) &&
-      !spotifyApiFallback;
+    // Use the single native Spotify <iframe> (direct open.spotify.com/embed) so browser session cookies & full-track EME work without 30s preview fallback
+    const shouldMount = false;
     if (!shouldMount || !spotifyUri) {
       if (spotifyControllerRef.current) {
         try {
@@ -1897,24 +1898,18 @@ export function MediaPlayerView({
                 </div>
               </div>
               {spotifyEmbed && !embedStopped ? (
-                spotifyUri && !spotifyApiFallback ? (
-                  <div
-                    ref={spotifyHostRef}
-                    className="min-h-[420px] w-full overflow-hidden rounded-2xl border border-slate-800 bg-slate-950"
-                  />
-                ) : (
-                  <iframe
-                    ref={spotifyIframeRef}
-                    key={spotifyEmbed}
-                    title={currentMedia?.title ?? 'Spotify'}
-                    src={spotifyEmbed}
-                    width="100%"
-                    height="420"
-                    allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
-                    loading="eager"
-                    className="w-full rounded-2xl border border-slate-800 bg-slate-950"
-                  />
-                )
+                <iframe
+                  ref={spotifyIframeRef}
+                  key={`${spotifyEmbed}-${spotifyReloadNonce}`}
+                  title={currentMedia?.title ?? 'Spotify'}
+                  src={spotifyEmbed}
+                  width="100%"
+                  height="420"
+                  frameBorder="0"
+                  allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
+                  loading="eager"
+                  className="w-full rounded-2xl border border-slate-800 bg-slate-950"
+                />
               ) : (
                 <div className="flex min-h-[260px] flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-slate-800 bg-slate-950/50 p-6 text-center">
                   <Disc3 className="h-8 w-8 text-slate-600" />
