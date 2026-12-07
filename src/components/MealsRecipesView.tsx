@@ -64,6 +64,8 @@ interface MealsRecipesViewProps {
   bring?: BringSettings;
   activeProfile?: FamilyProfile | null;
   pantryItems?: PantryItem[];
+  initialEditRecipe?: MealRecipe | null;
+  onClearInitialEditRecipe?: () => void;
   onSaveHub: (next: Partial<HubData>) => Promise<void>;
   onPantryChanged?: (next: PantryItem[]) => void;
   onOpenShoppingList?: () => void;
@@ -88,6 +90,8 @@ export function MealsRecipesView({
   bring,
   activeProfile,
   pantryItems = [],
+  initialEditRecipe,
+  onClearInitialEditRecipe,
   onSaveHub,
   onPantryChanged,
   onOpenShoppingList,
@@ -98,6 +102,21 @@ export function MealsRecipesView({
   const [busyRecipeKey, setBusyRecipeKey] = useState<string | null>(null);
   const [cookedRecipeKeys, setCookedRecipeKeys] = useState<Set<string>>(() => new Set());
   const [newDraftIngredient, setNewDraftIngredient] = useState('');
+
+  // Open recipe editor immediately when jumped here from Shopping List ("Aus dem Rezeptbuch" / "Aus dem Wochenplan")
+  useEffect(() => {
+    if (!initialEditRecipe) return;
+    openMealRecipeModal({
+      mode: 'book',
+      dayLabel: lang === 'de' ? 'Rezeptbuch' : 'Recipe Book',
+      title: initialEditRecipe.title,
+      existingRecipe: initialEditRecipe,
+      fallbackIngredients: initialEditRecipe.ingredients ?? [],
+      fallbackUrl: initialEditRecipe.url,
+      startEditing: true,
+    });
+    onClearInitialEditRecipe?.();
+  }, [initialEditRecipe]);
 
   // Always reload fresh recipes & pantry stock from backend whenever Meals/Recipes view mounts
   useEffect(() => {

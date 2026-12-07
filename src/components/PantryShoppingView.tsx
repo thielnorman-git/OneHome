@@ -18,6 +18,7 @@ interface PantryShoppingViewProps {
   onSaveHub: (next: Partial<HubData>) => Promise<void>;
   onBringSettingsChanged?: (nextBring: BringSettings) => void;
   onPantryChanged: (next: PantryItem[]) => void;
+  onOpenEditRecipe?: (recipe: import('@shared/types').MealRecipe) => void;
 }
 
 function readInitialSubTab(
@@ -46,6 +47,7 @@ export function PantryShoppingView({
   onSaveHub,
   onBringSettingsChanged,
   onPantryChanged,
+  onOpenEditRecipe,
 }: PantryShoppingViewProps) {
   const { lang } = useI18n();
   const [subTab, setSubTab] = useState<PantryShoppingSubTab>(() =>
@@ -156,6 +158,7 @@ export function PantryShoppingView({
           onSaveHub={onSaveHub}
           onBringSettingsChanged={onBringSettingsChanged}
           onPantryChanged={onPantryChanged}
+          onOpenEditRecipe={onOpenEditRecipe}
         />
       )}
 

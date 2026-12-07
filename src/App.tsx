@@ -222,6 +222,7 @@ export default function App() {
   const [transitRefreshing, setTransitRefreshing] = useState(false);
   const [hub, setHub] = useState<HubData>(EMPTY_HUB);
   const [pantryItems, setPantryItems] = useState<PantryItem[]>([]);
+  const [pendingEditRecipe, setPendingEditRecipe] = useState<import('@shared/types').MealRecipe | null>(null);
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -2268,6 +2269,8 @@ export default function App() {
                     bring={settings?.bring}
                     activeProfile={activeProfile}
                     pantryItems={pantryItems}
+                    initialEditRecipe={pendingEditRecipe}
+                    onClearInitialEditRecipe={() => setPendingEditRecipe(null)}
                     onSaveHub={handleSaveHub}
                     onPantryChanged={setPantryItems}
                     onOpenShoppingList={() => selectTab('shopping')}
@@ -2288,6 +2291,10 @@ export default function App() {
                         setSettings((prev) => (prev ? { ...prev, bring: nextBring } : prev))
                       }
                       onPantryChanged={setPantryItems}
+                      onOpenEditRecipe={(rec) => {
+                        setPendingEditRecipe(rec);
+                        selectTab('meals');
+                      }}
                     />
                   )}
                 {tab === 'admin' && (

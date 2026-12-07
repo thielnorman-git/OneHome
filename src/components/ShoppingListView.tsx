@@ -56,6 +56,7 @@ interface ShoppingListViewProps {
   onSaveHub: (next: Partial<HubData>) => Promise<void>;
   onBringSettingsChanged?: (nextBring: BringSettings) => void;
   onPantryChanged?: (next: import('@shared/types').PantryItem[]) => void;
+  onOpenEditRecipe?: (recipe: import('@shared/types').MealRecipe) => void;
 }
 
 const PROVIDER_LABELS: Record<BringAuthProvider, string> = {
@@ -126,6 +127,7 @@ export function ShoppingListView({
   onSaveHub,
   onBringSettingsChanged,
   onPantryChanged,
+  onOpenEditRecipe,
 }: ShoppingListViewProps) {
   const { t, lang, locale } = useI18n();
   const uiStyle = useUiStyle();
@@ -270,29 +272,64 @@ export function ShoppingListView({
     });
   }, [catalogCategory, catalogSearch, mergedFoodCatalog]);
 
-  // Current week planned meals with ingredients
+  // Current week planned UNCOOKED meals from today onwards, listed individually per slot
   const weekMealSources = useMemo(() => {
+    const todayKey = toLocalDateKey(new Date());
     const days = getWeekDays(startOfIsoWeek(atLocalNoon(new Date())));
-    return days
-      .map((d) => {
-        const key = toLocalDateKey(d);
-        const entry = mealCalendar[key];
-        const ingSet = new Set<string>(entry?.ingredients ?? []);
-        for (const slot of ['breakfast', 'lunch', 'dinner'] as const) {
-          for (const ing of entry?.recipes?.[slot]?.ingredients ?? []) {
-            if (ing.trim()) ingSet.add(ing.trim());
-          }
-        }
-        const label = [entry?.breakfast, entry?.lunch, entry?.dinner].filter(Boolean).join(' / ');
-        return {
-          key,
-          dayLabel: d.toLocaleDateString(locale, { weekday: 'short', day: '2-digit', month: '2-digit' }),
-          mealLabel: label,
-          ingredients: Array.from(ingSet),
-        };
-      })
-      .filter((x) => x.ingredients.length > 0);
-  }, [mealCalendar, locale]);
+    const rows: Array<{
+      key: string;
+      dayLabel: string;
+      mealLabel: string;
+      ingredients: string[];
+      recipe?: import('@shared/types').MealRecipe;
+    }> = [];
+
+    for (const d of days) {
+      const dateKey = toLocalDateKey(d);
+      if (dateKey < todayKey) continue;
+      const entry = mealCalendar[dateKey];
+      if (!entry) continue;
+      const dayLabel = d.toLocaleDateString(locale, {
+        weekday: 'short',
+        day: '2-digit',
+        month: '2-digit',
+      });
+
+      for (const slot of ['breakfast', 'lunch', 'dinner'] as const) {
+        const title = (entry[slot] ?? '').trim();
+        if (!title) continue;
+        // Hide meals already marked cooked (`cookedSlots[slot] === true`)
+        if (entry.cookedSlots?.[slot]) continue;
+
+        const matchedSaved = savedRecipes.find(
+          (r) =>
+            (entry.recipes?.[slot]?.id && r.id === entry.recipes[slot]!.id) ||
+            r.title.trim().toLowerCase() === title.toLowerCase()
+        );
+        const slotRecipe = matchedSaved ?? entry.recipes?.[slot];
+        const ingredients =
+          slotRecipe?.ingredients && slotRecipe.ingredients.length > 0
+            ? slotRecipe.ingredients
+            : entry.ingredients ?? [];
+        if (ingredients.length === 0) continue;
+
+        rows.push({
+          key: `${dateKey}-${slot}`,
+          dayLabel,
+          mealLabel: title,
+          ingredients,
+          recipe:
+            slotRecipe ?? {
+              title,
+              ingredients,
+              instructions: '',
+              url: entry.recipeUrl,
+            },
+        });
+      }
+    }
+    return rows;
+  }, [mealCalendar, savedRecipes, locale]);
 
   const addIngredientsBatch = async (
     ingredients: Array<string | { name: string; quantity?: string }>,
@@ -1368,20 +1405,39 @@ export function ShoppingListView({
                       key={day.key}
                       className="flex items-center justify-between gap-2 rounded-[2px] border border-zinc-800 bg-zinc-950 px-3 py-2"
                     >
-                      <div className="min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => day.recipe && onOpenEditRecipe?.(day.recipe)}
+                        disabled={!day.recipe || !onOpenEditRecipe}
+                        className="min-w-0 flex-1 text-left disabled:cursor-default"
+                      >
                         <div className="text-[11px] font-semibold text-amber-400">{day.dayLabel}</div>
-                        <div className="truncate text-xs text-zinc-200">{day.mealLabel}</div>
+                        <div className="truncate text-xs text-zinc-200 hover:text-cyan-300">
+                          {day.mealLabel}
+                        </div>
                         <div className="font-mono text-[10px] text-zinc-500">
                           {day.ingredients.length} {t('meals.ingredients')}
                         </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => void addIngredientsBatch(day.ingredients, day.dayLabel)}
-                        className="shrink-0 rounded-[2px] border border-emerald-400/40 bg-emerald-400/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-400/20"
-                      >
-                        + {lang === 'de' ? 'Übernehmen' : 'Add'}
                       </button>
+                      <div className="flex shrink-0 items-center gap-1">
+                        {day.recipe && onOpenEditRecipe && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenEditRecipe(day.recipe!)}
+                            title={lang === 'de' ? 'Rezept bearbeiten' : 'Edit recipe'}
+                            className="rounded-[2px] border border-zinc-800 bg-zinc-900 p-1.5 text-zinc-400 hover:border-cyan-500/40 hover:text-cyan-300"
+                          >
+                            <Edit3 className="h-3 w-3" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void addIngredientsBatch(day.ingredients, day.mealLabel)}
+                          className="rounded-[2px] border border-emerald-400/40 bg-emerald-400/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-400/20"
+                        >
+                          + {lang === 'de' ? 'Übernehmen' : 'Add'}
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -1407,19 +1463,38 @@ export function ShoppingListView({
                         key={rec.id ?? `${rec.title}-${i}`}
                         className="flex items-center justify-between gap-2 rounded-[2px] border border-zinc-800 bg-zinc-950 px-3 py-2"
                       >
-                        <div className="min-w-0">
-                          <div className="truncate text-xs font-semibold text-zinc-100">{rec.title}</div>
+                        <button
+                          type="button"
+                          onClick={() => onOpenEditRecipe?.(rec)}
+                          disabled={!onOpenEditRecipe}
+                          className="min-w-0 flex-1 text-left disabled:cursor-default"
+                        >
+                          <div className="truncate text-xs font-semibold text-zinc-100 hover:text-cyan-300">
+                            {rec.title}
+                          </div>
                           <div className="font-mono text-[10px] text-zinc-500">
                             {rec.ingredients.length} {t('meals.ingredients')}
                           </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => void addIngredientsBatch(rec.ingredients, rec.title)}
-                          className="shrink-0 rounded-[2px] border border-cyan-400/40 bg-cyan-400/10 px-2.5 py-1 text-[11px] font-semibold text-cyan-300 hover:bg-cyan-400/20"
-                        >
-                          + {lang === 'de' ? 'Zutaten' : 'Add'}
                         </button>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {onOpenEditRecipe && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenEditRecipe(rec)}
+                              title={lang === 'de' ? 'Rezept bearbeiten' : 'Edit recipe'}
+                              className="rounded-[2px] border border-zinc-800 bg-zinc-900 p-1.5 text-zinc-400 hover:border-cyan-500/40 hover:text-cyan-300"
+                            >
+                              <Edit3 className="h-3 w-3" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void addIngredientsBatch(rec.ingredients, rec.title)}
+                            className="rounded-[2px] border border-cyan-400/40 bg-cyan-400/10 px-2.5 py-1 text-[11px] font-semibold text-cyan-300 hover:bg-cyan-400/20"
+                          >
+                            + {lang === 'de' ? 'Zutaten' : 'Add'}
+                          </button>
+                        </div>
                       </div>
                     ))}
                 </div>
