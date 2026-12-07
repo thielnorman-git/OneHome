@@ -964,6 +964,8 @@ export interface MealCalendarEntry {
   recipeUrl?: string;
   requestedByProfileId?: string;
   recipes?: Partial<Record<'breakfast' | 'lunch' | 'dinner', MealRecipe>>;
+  /** Tracks which planned slots in the weekly meal plan have been cooked (entry stays in plan!) */
+  cookedSlots?: Partial<Record<'breakfast' | 'lunch' | 'dinner', boolean>>;
 }
 
 export interface ManualNetworkDevice {

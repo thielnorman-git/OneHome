@@ -2317,13 +2317,14 @@ app.post('/api/inventory/cook', async (req, res) => {
   };
   const ingredients = Array.isArray(body.ingredients) ? body.ingredients : [];
   const portionFactor = Number(body.portionFactor ?? 1);
-  const { nextItems, deductedCount } = deductRecipeIngredientsFromPantry(
+  const { nextItems, deductedCount, deductedDetails } = deductRecipeIngredientsFromPantry(
     currentInventory,
     ingredients,
-    portionFactor
+    portionFactor,
+    currentProductCatalog
   );
   currentInventory = await saveInventoryStore(nextItems);
-  res.json({ ok: true, deductedCount, items: currentInventory });
+  res.json({ ok: true, deductedCount, deductedDetails, items: currentInventory });
 });
 
 app.post('/api/inventory/consume-recipe', async (req, res) => {
@@ -2335,13 +2336,14 @@ app.post('/api/inventory/consume-recipe', async (req, res) => {
   };
   const ingredients = Array.isArray(body.ingredients) ? body.ingredients : [];
   const portionFactor = Number(body.portionFactor ?? 1);
-  const { nextItems, deductedCount } = deductRecipeIngredientsFromPantry(
+  const { nextItems, deductedCount, deductedDetails } = deductRecipeIngredientsFromPantry(
     currentInventory,
     ingredients,
-    portionFactor
+    portionFactor,
+    currentProductCatalog
   );
   currentInventory = await saveInventoryStore(nextItems);
-  res.json({ ok: true, deductedCount, items: currentInventory });
+  res.json({ ok: true, deductedCount, deductedDetails, items: currentInventory });
 });
 
 // Live recipe list with automatic Pantry stock evaluation (`complete` | `partial` | `missing`)
@@ -2378,12 +2380,18 @@ app.post('/api/shopping-list/from-recipe', async (req, res) => {
   const body = (req.body ?? {}) as {
     ingredients?: string[];
     portionFactor?: number;
+    selectedItems?: Array<{ name: string; quantity?: string }>;
   };
   const ingredients = Array.isArray(body.ingredients) ? body.ingredients : [];
   const portionFactor = Number(body.portionFactor ?? 1);
-  const evaluation = evaluateRecipeAgainstPantry(ingredients, currentInventory, portionFactor);
+  const targetList = Array.isArray(body.selectedItems)
+    ? body.selectedItems.map((s) => ({
+        name: String(s.name ?? '').trim(),
+        quantity: s.quantity ? String(s.quantity).trim() : undefined,
+      }))
+    : evaluateRecipeAgainstPantry(ingredients, currentInventory, portionFactor).missingIngredients;
 
-  if (evaluation.missingIngredients.length === 0) {
+  if (targetList.length === 0) {
     res.json({
       ok: true,
       addedCount: 0,
@@ -2402,8 +2410,8 @@ app.post('/api/shopping-list/from-recipe', async (req, res) => {
   const nowIso = new Date().toISOString();
   const additions: import('../shared/types.js').ShoppingItem[] = [];
 
-  for (let idx = 0; idx < evaluation.missingIngredients.length; idx++) {
-    const m = evaluation.missingIngredients[idx];
+  for (let idx = 0; idx < targetList.length; idx++) {
+    const m = targetList[idx];
     const lower = m.name.trim().toLowerCase();
     if (!lower || existingOpen.has(lower)) continue;
     existingOpen.add(lower);

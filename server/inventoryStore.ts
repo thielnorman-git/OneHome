@@ -766,16 +766,25 @@ export function evaluateRecipeAgainstPantry(
 
 /**
  * Deducts recipe ingredients proportionally from pantry (`quantity` items only, min 0; `staple` items stay `inStock: true`).
+ * Supports `1000 g = 1 kg`, `1000 ml = 1 l`, and package/container unit conversion via the self-learning Product Catalog.
  */
 export function deductRecipeIngredientsFromPantry(
   current: PantryItem[],
   ingredients: string[],
-  portionFactor: number
-): { nextItems: PantryItem[]; deductedCount: number } {
+  portionFactor: number,
+  catalog: ProductCatalogEntry[] = []
+): {
+  nextItems: PantryItem[];
+  deductedCount: number;
+  deductedDetails: Array<{ name: string; deducted: number; remaining: number; unit: InventoryUnit }>;
+} {
   const factor = Math.max(0.25, Math.min(20, Number.isFinite(portionFactor) ? portionFactor : 1));
   const next = current.map((i) => ({ ...i }));
+  const catalogByKey = new Map<string, ProductCatalogEntry>();
+  for (const c of catalog) catalogByKey.set(c.normalizedKey, c);
   const nowIso = new Date().toISOString();
   let deductedCount = 0;
+  const deductedDetails: Array<{ name: string; deducted: number; remaining: number; unit: InventoryUnit }> = [];
 
   for (const rawLine of ingredients) {
     const parsed = parseRecipeIngredientLine(rawLine);
@@ -794,11 +803,26 @@ export function deductRecipeIngredientsFromPantry(
     // Staple items are NOT deducted when cooking — they remain `inStock: true`
     if (target.trackingMode === 'staple') continue;
 
-    const reqQty = (parsed.quantity ?? 1) * factor;
-    const reqUnit = parsed.unit ?? target.unit;
+    let reqQty = (parsed.quantity ?? 1) * factor;
+    let reqUnit: InventoryUnit = parsed.unit ?? target.unit;
+
+    // If recipe specifies a container unit (e.g. "1 Packung Nudeln") and catalog knows its base content -> convert!
+    if (isPackageUnit(reqUnit)) {
+      const cat = catalogByKey.get(target.normalizedKey);
+      const defaults = inferPantryDefaults(target.name);
+      const contentAmt = cat?.packageContentAmount ?? defaults.packageContentAmount;
+      const contentUnit = cat?.packageContentUnit ?? defaults.packageContentUnit;
+      if (contentAmt && contentUnit) {
+        reqQty = reqQty * contentAmt;
+        reqUnit = contentUnit;
+      }
+    }
+
     const converted = convertUnit(reqQty, reqUnit, target.unit);
     const deductAmt = converted !== null ? converted : reqQty;
-    const remaining = Math.max(0, Math.round((target.quantity - deductAmt) * 100) / 100);
+    const prevQty = Math.max(0, target.quantity);
+    const remaining = Math.max(0, Math.round((prevQty - deductAmt) * 100) / 100);
+    const actualDeducted = Math.round((prevQty - remaining) * 100) / 100;
 
     next[idx] = {
       ...target,
@@ -807,7 +831,13 @@ export function deductRecipeIngredientsFromPantry(
       updatedAt: nowIso,
     };
     deductedCount += 1;
+    deductedDetails.push({
+      name: target.name,
+      deducted: actualDeducted > 0 ? actualDeducted : Math.round(deductAmt * 100) / 100,
+      remaining,
+      unit: target.unit === 'Stück' ? 'Stk.' : target.unit,
+    });
   }
 
-  return { nextItems: next, deductedCount };
+  return { nextItems: next, deductedCount, deductedDetails };
 }

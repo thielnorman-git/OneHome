@@ -666,7 +666,13 @@ export async function bookInventoryPurchaseApi(
 export async function cookRecipeDeductInventoryApi(
   ingredients: string[],
   portionFactor: number
-): Promise<{ ok: boolean; deductedCount?: number; items?: import('@shared/types').PantryItem[]; error?: string }> {
+): Promise<{
+  ok: boolean;
+  deductedCount?: number;
+  deductedDetails?: Array<{ name: string; deducted: number; remaining: number; unit: string }>;
+  items?: import('@shared/types').PantryItem[];
+  error?: string;
+}> {
   const res = await fetch('/api/inventory/consume-recipe', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -675,6 +681,7 @@ export async function cookRecipeDeductInventoryApi(
   return (await res.json()) as {
     ok: boolean;
     deductedCount?: number;
+    deductedDetails?: Array<{ name: string; deducted: number; remaining: number; unit: string }>;
     items?: import('@shared/types').PantryItem[];
     error?: string;
   };
@@ -682,7 +689,8 @@ export async function cookRecipeDeductInventoryApi(
 
 export async function addMissingRecipeIngredientsApi(
   ingredients: string[],
-  portionFactor: number
+  portionFactor: number,
+  selectedItems?: Array<{ name: string; quantity?: string }>
 ): Promise<{
   ok: boolean;
   addedCount?: number;
@@ -692,7 +700,7 @@ export async function addMissingRecipeIngredientsApi(
   const res = await fetch('/api/shopping-list/from-recipe', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ingredients, portionFactor }),
+    body: JSON.stringify({ ingredients, portionFactor, ...(selectedItems ? { selectedItems } : {}) }),
   });
   return (await res.json()) as {
     ok: boolean;

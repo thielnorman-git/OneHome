@@ -1,14 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  Check,
-  ChefHat,
   Clock,
   Minus,
   Package,
   Plus,
   Search,
-  ShoppingCart,
   Sparkles,
   Trash2,
   X,
@@ -19,12 +16,10 @@ import type {
   InventoryShelfLifeClass,
   InventoryTrackingMode,
   InventoryUnit,
-  MealRecipe,
   PantryItem,
   ProductCatalogEntry,
 } from '@shared/types';
 import {
-  cookRecipeDeductInventoryApi,
   createInventoryItemApi,
   deleteInventoryItemApi,
   deleteProductCatalogEntryApi,
@@ -37,9 +32,7 @@ import { useI18n } from '../i18n';
 
 interface InventoryViewProps {
   items: PantryItem[];
-  savedRecipes?: MealRecipe[];
   onItemsChanged: (next: PantryItem[]) => void;
-  onAddMissingToShopping?: (items: Array<{ name: string; quantity?: string }>) => Promise<void>;
 }
 
 const LOCATIONS: InventoryLocation[] = [
@@ -153,6 +146,14 @@ function parseIngredient(line: string): {
   return { qty: Number.isFinite(qty) ? qty : null, unit, name: rest, key: normalizeKey(rest) };
 }
 
+export interface EvaluatedIngredient {
+  raw: string;
+  name: string;
+  status: 'available' | 'partial' | 'missing';
+  stockLabel?: string;
+  missingQty?: string;
+}
+
 export function evaluateRecipeMatch(
   ingredients: string[],
   pantry: PantryItem[],
@@ -162,8 +163,10 @@ export function evaluateRecipeMatch(
   matchedCount: number;
   totalCount: number;
   missing: Array<{ name: string; quantity?: string }>;
+  perIngredient: EvaluatedIngredient[];
 } {
   const missing: Array<{ name: string; quantity?: string }> = [];
+  const perIngredient: EvaluatedIngredient[] = [];
   let matchedCount = 0;
 
   for (const raw of ingredients) {
@@ -176,26 +179,52 @@ export function evaluateRecipeMatch(
         p.normalizedKey.includes(parsed.key)
     );
     if (!hit) {
-      missing.push({
-        name: parsed.name,
-        quantity: parsed.qty && parsed.unit ? `${Math.round(parsed.qty * portionFactor * 10) / 10} ${parsed.unit}` : undefined,
-      });
+      const mQty =
+        parsed.qty && parsed.unit
+          ? `${Math.round(parsed.qty * portionFactor * 10) / 10} ${parsed.unit}`
+          : undefined;
+      missing.push({ name: parsed.name, quantity: mQty });
+      perIngredient.push({ raw, name: parsed.name, status: 'missing', missingQty: mQty });
       continue;
     }
     if (hit.trackingMode === 'staple') {
-      if (hit.inStock) matchedCount += 1;
-      else missing.push({ name: parsed.name });
+      if (hit.inStock) {
+        matchedCount += 1;
+        perIngredient.push({ raw, name: hit.name, status: 'available', stockLabel: 'Basis' });
+      } else {
+        missing.push({ name: hit.name });
+        perIngredient.push({ raw, name: hit.name, status: 'missing' });
+      }
       continue;
     }
     const needQty = (parsed.qty ?? 1) * portionFactor;
     const needUnit = parsed.unit ?? hit.unit;
     const conv = convertUnits(needQty, needUnit, hit.unit);
     const required = conv !== null ? conv : needQty;
+    const displayUnit = hit.unit === 'Stück' ? 'Stk.' : hit.unit;
     if (hit.quantity >= required - 0.001) {
       matchedCount += 1;
-    } else {
+      perIngredient.push({
+        raw,
+        name: hit.name,
+        status: 'available',
+        stockLabel: `${hit.quantity} ${displayUnit}`,
+      });
+    } else if (hit.quantity > 0) {
       const diff = Math.max(0.1, Math.round((required - hit.quantity) * 10) / 10);
-      missing.push({ name: hit.name, quantity: `${diff} ${hit.unit}` });
+      const mQty = `${diff} ${displayUnit}`;
+      missing.push({ name: hit.name, quantity: mQty });
+      perIngredient.push({
+        raw,
+        name: hit.name,
+        status: 'partial',
+        stockLabel: `${hit.quantity} ${displayUnit}`,
+        missingQty: mQty,
+      });
+    } else {
+      const mQty = `${Math.max(0.1, Math.round(required * 10) / 10)} ${displayUnit}`;
+      missing.push({ name: hit.name, quantity: mQty });
+      perIngredient.push({ raw, name: hit.name, status: 'missing', missingQty: mQty });
     }
   }
 
@@ -206,14 +235,12 @@ export function evaluateRecipeMatch(
       : matchedCount > 0
         ? 'partial'
         : 'missing';
-  return { status, matchedCount, totalCount, missing };
+  return { status, matchedCount, totalCount, missing, perIngredient };
 }
 
 export function InventoryView({
   items,
-  savedRecipes = [],
   onItemsChanged,
-  onAddMissingToShopping,
 }: InventoryViewProps) {
   const { lang } = useI18n();
   const [filter, setFilter] = useState<string>('all');
@@ -233,10 +260,6 @@ export function InventoryView({
   const [location, setLocation] = useState<InventoryLocation>('Kühlschrank');
   const [shelfLifeClass, setShelfLifeClass] = useState<InventoryShelfLifeClass>('chilled_14d');
   const [minQuantity, setMinQuantity] = useState('');
-
-  // Recipe cooking state
-  const [recipePortions, setRecipePortions] = useState<Record<string, number>>({});
-  const [cookingId, setCookingId] = useState<string | null>(null);
 
   // Self-learning Product Catalog state (calm collapsible section)
   const [catalogEntries, setCatalogEntries] = useState<ProductCatalogEntry[]>([]);
@@ -655,127 +678,6 @@ export function InventoryView({
             );
           })}
         </div>
-      )}
-
-      {/* Recipe Match & Proportional Cooking Deduction */}
-      {savedRecipes.length > 0 && (
-        <section className="np-card space-y-3 rounded-3xl p-4 sm:p-5">
-          <div className="flex items-center gap-2">
-            <ChefHat className="h-4 w-4 text-cyan-400" />
-            <h3 className="text-sm font-bold text-white">
-              {lang === 'de' ? 'Rezept-Abgleich & Kochen' : 'Recipe Check & Cooking'}
-            </h3>
-          </div>
-          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-            {savedRecipes.map((rec, idx) => {
-              const recKey = rec.id || `rec-${idx}`;
-              const baseServings = Math.max(1, parseInt(rec.servings ?? '2', 10) || 2);
-              const chosenPortions = recipePortions[recKey] ?? baseServings;
-              const factor = chosenPortions / baseServings;
-              const match = evaluateRecipeMatch(rec.ingredients ?? [], items, factor);
-
-              return (
-                <div
-                  key={recKey}
-                  className="flex flex-col justify-between gap-2.5 rounded-2xl border border-slate-800 bg-slate-950/60 p-3.5"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="truncate text-sm font-semibold text-white">{rec.title}</div>
-                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                        <span
-                          className={`rounded-md px-2 py-0.5 text-[10px] font-semibold ${
-                            match.status === 'complete'
-                              ? 'bg-emerald-500/20 text-emerald-300'
-                              : match.status === 'partial'
-                                ? 'bg-amber-500/20 text-amber-300'
-                                : 'bg-rose-500/20 text-rose-300'
-                          }`}
-                        >
-                          {match.status === 'complete'
-                            ? lang === 'de'
-                              ? 'Komplett da'
-                              : 'All in stock'
-                            : match.status === 'partial'
-                              ? lang === 'de'
-                                ? `Teilweise da (${match.matchedCount}/${match.totalCount})`
-                                : `Partial (${match.matchedCount}/${match.totalCount})`
-                              : lang === 'de'
-                                ? 'Fehlt'
-                                : 'Missing'}
-                        </span>
-                      </div>
-                    </div>
-
-                    <select
-                      value={chosenPortions}
-                      onChange={(e) =>
-                        setRecipePortions((prev) => ({ ...prev, [recKey]: Number(e.target.value) }))
-                      }
-                      aria-label={lang === 'de' ? 'Portionen' : 'Portions'}
-                      className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200"
-                    >
-                      {[1, 2, 3, 4, 6, 8].map((p) => (
-                        <option key={p} value={p}>
-                          {p} {lang === 'de' ? 'Port.' : 'serv.'}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-end gap-2">
-                    {match.missing.length > 0 && onAddMissingToShopping && (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await onAddMissingToShopping(match.missing);
-                          showToast(
-                            lang === 'de'
-                              ? `${match.missing.length} fehlende Zutat(en) auf die Einkaufsliste gesetzt.`
-                              : `Added ${match.missing.length} missing ingredient(s) to shopping list.`
-                          );
-                        }}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/20"
-                      >
-                        <ShoppingCart className="h-3.5 w-3.5" />
-                        <span>
-                          {lang === 'de'
-                            ? `Fehlende (${match.missing.length}) auf Liste`
-                            : `Add missing (${match.missing.length})`}
-                        </span>
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      disabled={cookingId === recKey}
-                      onClick={async () => {
-                        setCookingId(recKey);
-                        try {
-                          const res = await cookRecipeDeductInventoryApi(rec.ingredients ?? [], factor);
-                          if (res.ok && res.items) {
-                            onItemsChanged(res.items);
-                            showToast(
-                              lang === 'de'
-                                ? `Gekocht (${chosenPortions} Port.): ${res.deductedCount ?? 0} Zutat(en) abgezogen.`
-                                : `Cooked (${chosenPortions} serv.): deducted ${res.deductedCount ?? 0} item(s).`
-                            );
-                          }
-                        } finally {
-                          setCookingId(null);
-                        }
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-1.5 text-[11px] font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
-                    >
-                      <Check className="h-3.5 w-3.5" />
-                      <span>{lang === 'de' ? 'Gekocht' : 'Cooked'}</span>
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
       )}
 
       {/* Calm Collapsible Self-Learning Product Catalog (Stammdaten) */}

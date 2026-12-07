@@ -2288,33 +2288,6 @@ export default function App() {
                         setSettings((prev) => (prev ? { ...prev, bring: nextBring } : prev))
                       }
                       onPantryChanged={setPantryItems}
-                      onAddMissingToShopping={async (missing) => {
-                        const existingNames = new Set(
-                          hub.shoppingList.map((i) => i.name.trim().toLowerCase())
-                        );
-                        const nowIso = new Date().toISOString();
-                        const additions = missing
-                          .filter(
-                            (m) => m.name.trim() && !existingNames.has(m.name.trim().toLowerCase())
-                          )
-                          .map((m, idx) => ({
-                            id: `shop-${Date.now()}-${idx}`,
-                            name: m.name.trim(),
-                            quantity: m.quantity,
-                            category: 'Other' as const,
-                            checked: false,
-                            addedAt: nowIso,
-                            syncedWithBring: false,
-                            bringItemKey: `${m.name.trim().toLowerCase()}${m.quantity ? `::${m.quantity.trim().toLowerCase()}` : ''}`,
-                            createdByProfileId: activeProfile?.id,
-                            createdByName: activeProfile?.displayName || activeProfile?.name,
-                          }));
-                        if (additions.length > 0) {
-                          await handleSaveHub({
-                            shoppingList: [...hub.shoppingList, ...additions],
-                          });
-                        }
-                      }}
                     />
                   )}
                 {tab === 'admin' && (
