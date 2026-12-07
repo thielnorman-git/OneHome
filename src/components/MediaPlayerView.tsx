@@ -283,13 +283,13 @@ function toYouTubeEmbedUrl(raw: string): string | null {
       }
     }
     if (videoId) {
-      const qs = new URLSearchParams({ autoplay: '1', rel: '0', enablejsapi: '1' });
+      const qs = new URLSearchParams({ rel: '0', enablejsapi: '1' });
       if (origin) qs.set('origin', origin);
       if (listId) qs.set('list', listId);
       return `https://www.youtube.com/embed/${encodeURIComponent(videoId)}?${qs.toString()}`;
     }
     if (listId) {
-      const qs = new URLSearchParams({ list: listId, autoplay: '1', enablejsapi: '1' });
+      const qs = new URLSearchParams({ list: listId, enablejsapi: '1' });
       if (origin) qs.set('origin', origin);
       return `https://www.youtube.com/embed/videoseries?${qs.toString()}`;
     }
@@ -323,13 +323,7 @@ export function MediaPlayerView({
   const [libRefreshMessage, setLibRefreshMessage] = useState<string | null>(null);
   const [presetScope, setPresetScope] = useState<'all' | 'personal'>('all');
   const [saveAsPersonal, setSaveAsPersonal] = useState(true);
-  const [activePreset, setActivePreset] = useState<MediaPreset | null>(() =>
-    guestRadioOnly
-      ? presets.find((p) => p.kind === 'radio' && !p.profileId) ?? presets.find((p) => p.kind === 'radio') ?? null
-      : presets.find((p) => p.kind === 'spotify' && !p.profileId) ??
-        presets.find((p) => p.kind === 'spotify') ??
-        STARTER_PRESETS.spotify[0]
-  );
+  const [activePreset, setActivePreset] = useState<MediaPreset | null>(null);
 
   // Enforce strict Radio-only mode when running in Guest / Family mode
   useEffect(() => {
@@ -338,16 +332,12 @@ export function MediaPlayerView({
     setSearchScope('radio');
     setRightPanelTab('presets');
     if (activePreset && activePreset.kind !== 'radio') {
-      const radioFallback =
-        presets.find((p) => p.kind === 'radio' && !p.profileId) ??
-        presets.find((p) => p.kind === 'radio') ??
-        null;
-      setActivePreset(radioFallback);
+      setActivePreset(null);
     }
-  }, [guestRadioOnly, presets]);
+  }, [guestRadioOnly, activePreset]);
   const [playingRadio, setPlayingRadio] = useState(false);
   const [radioSessionActive, setRadioSessionActive] = useState(false);
-  const [playingYouTube, setPlayingYouTube] = useState(true);
+  const [playingYouTube, setPlayingYouTube] = useState(false);
   const [playingSpotify, setPlayingSpotify] = useState(false);
   const [spotifyControlReady, setSpotifyControlReady] = useState(false);
   const [spotifyApiFallback, setSpotifyApiFallback] = useState(false);
@@ -740,12 +730,8 @@ export function MediaPlayerView({
     ) {
       return activePreset;
     }
-    if (profileStartPreset) return profileStartPreset;
-    if (savedForTab.length > 0) return savedForTab[0];
-    if (activeTab === 'spotify') return STARTER_PRESETS.spotify[0];
-    if (activeTab === 'youtube') return STARTER_PRESETS.youtube[0];
     return null;
-  }, [activePreset, activeTab, activeProfile?.id, profileStartPreset, savedForTab]);
+  }, [activePreset, activeTab, activeProfile?.id]);
 
   const sendYouTubeCmd = useCallback((func: string, args: unknown[] = []) => {
     try {
@@ -999,15 +985,16 @@ export function MediaPlayerView({
       setActiveTab('spotify');
       setActivePreset(preset);
       setEmbedStopped(false);
-      setEmbedSessionActive(true);
+      // Show preview in left slot without forcing autoplay; session activates when user starts playback inside embed
+      setEmbedSessionActive(false);
     } else {
       stopRadioCompletely();
       stopSpotifyCompletely();
       setActiveTab('youtube');
       setActivePreset(preset);
       setEmbedStopped(false);
-      setEmbedSessionActive(true);
-      setPlayingYouTube(true);
+      setEmbedSessionActive(false);
+      setPlayingYouTube(false);
     }
   };
 
@@ -1134,18 +1121,12 @@ export function MediaPlayerView({
     return () => window.removeEventListener('blur', onWindowBlur);
   }, []);
 
-  // Automatically track active Spotify/YouTube embed session while user is on the Media view
+  // Stop playback on leave only when backgroundMode === 'stop_on_leave' (never auto-start on view open)
   useEffect(() => {
-    if (isViewVisible && embedStopped) {
-      setEmbedStopped(false);
-    }
-    if (isViewVisible && !embedStopped && (activeTab === 'spotify' || activeTab === 'youtube') && currentMedia) {
-      setEmbedSessionActive(true);
-    }
     if (!isViewVisible && backgroundMode === 'stop_on_leave') {
       stopAllPlayback();
     }
-  }, [isViewVisible, backgroundMode, embedStopped, activeTab, currentMedia, stopAllPlayback]);
+  }, [isViewVisible, backgroundMode, stopAllPlayback]);
 
   useEffect(() => {
     const sessionActive =
@@ -1345,27 +1326,6 @@ export function MediaPlayerView({
 
   const spotifyEmbed = currentMedia?.kind === 'spotify' ? toSpotifyEmbedUrl(currentMedia.url) : null;
   const spotifyUri = currentMedia?.kind === 'spotify' ? toSpotifyUri(currentMedia.url) : null;
-
-  // Play selected Spotify URI directly via Web Playback SDK when ready
-  useEffect(() => {
-    if (activeTab !== 'spotify' || !spotifySdkReady || !spotifySdkDeviceId || !spotifyUri || embedStopped) {
-      return;
-    }
-    const token = spotifySdkTokenRef.current;
-    if (!token) return;
-    const isTrack = spotifyUri.startsWith('spotify:track:') || spotifyUri.startsWith('spotify:episode:');
-    const body = isTrack ? { uris: [spotifyUri] } : { context_uri: spotifyUri };
-    void fetch(`https://api.spotify.com/v1/me/player/play?device_id=${encodeURIComponent(spotifySdkDeviceId)}`, {
-      method: 'PUT',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(body),
-    }).catch(() => {
-      // fallback remains available if user does not have Spotify Premium
-    });
-  }, [activeTab, spotifySdkReady, spotifySdkDeviceId, spotifyUri, embedStopped]);
   const youtubeEmbed = currentMedia?.kind === 'youtube' ? toYouTubeEmbedUrl(currentMedia.url) : null;
   const activeLibrary = activeTab === 'spotify' ? spotifyLib : activeTab === 'youtube' ? youtubeLib : null;
 
@@ -1390,8 +1350,7 @@ export function MediaPlayerView({
       activeTab === 'spotify' &&
       !embedStopped &&
       Boolean(spotifyUri) &&
-      !spotifyApiFallback &&
-      !(spotifySdkReady && spotifySdkDeviceId);
+      !spotifyApiFallback;
     if (!shouldMount || !spotifyUri) {
       if (spotifyControllerRef.current) {
         try {
@@ -1467,7 +1426,7 @@ export function MediaPlayerView({
     return () => {
       cancelled = true;
     };
-  }, [activeTab, embedStopped, spotifyUri, spotifyApiFallback, spotifyReloadNonce, spotifySdkReady, spotifySdkDeviceId]);
+  }, [activeTab, embedStopped, spotifyUri, spotifyApiFallback, spotifyReloadNonce]);
 
   useEffect(() => {
     return () => {
@@ -1937,67 +1896,11 @@ export function MediaPlayerView({
                   </span>
                 </div>
               </div>
-              {spotifySdkReady && spotifySdkDeviceId && !embedStopped ? (
-                <div className="space-y-4 rounded-2xl border border-emerald-500/30 bg-slate-950/80 p-4 sm:p-5">
-                  <div className="flex items-center gap-4">
-                    {spotifySdkTrack?.artwork ? (
-                      <img
-                        src={spotifySdkTrack.artwork}
-                        alt=""
-                        className="h-16 w-16 shrink-0 rounded-xl border border-slate-800 object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/15 text-emerald-300">
-                        <Disc3 className={`h-8 w-8 ${!spotifySdkPaused ? 'animate-spin' : ''}`} />
-                      </div>
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <div className="text-[10px] font-semibold tracking-wider text-emerald-400 uppercase">
-                        Spotify Web Playback SDK · {lang === 'de' ? 'Volltrack aktiv' : 'Full Track Active'}
-                      </div>
-                      <div className="truncate text-base font-bold text-white">
-                        {spotifySdkTrack?.name || currentMedia?.title || 'Spotify'}
-                      </div>
-                      <div className="truncate text-xs text-slate-400">
-                        {spotifySdkTrack?.artists || currentMedia?.subtitle || ''}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <button
-                      type="button"
-                      onClick={() => void spotifySdkPlayerRef.current?.togglePlay()}
-                      className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
-                    >
-                      {spotifySdkPaused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
-                      <span>{spotifySdkPaused ? 'Play' : 'Pause'}</span>
-                    </button>
-                    <div className="flex flex-1 items-center justify-end gap-2">
-                      <Volume2 className="h-4 w-4 text-slate-400" />
-                      <input
-                        type="range"
-                        aria-label="Spotify Volume"
-                        min={0}
-                        max={1}
-                        step={0.05}
-                        value={volume}
-                        onChange={(e) => {
-                          const v = Number(e.target.value);
-                          setVolume(v);
-                          void spotifySdkPlayerRef.current?.setVolume(v);
-                        }}
-                        className="w-full max-w-[160px] accent-emerald-400"
-                      />
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                spotifyEmbed &&
-                !embedStopped &&
-                (spotifyUri && !spotifyApiFallback ? (
+              {spotifyEmbed && !embedStopped ? (
+                spotifyUri && !spotifyApiFallback ? (
                   <div
                     ref={spotifyHostRef}
-                    className="min-h-[430px] w-full overflow-hidden rounded-2xl border border-slate-800 bg-slate-950"
+                    className="min-h-[420px] w-full overflow-hidden rounded-2xl border border-slate-800 bg-slate-950"
                   />
                 ) : (
                   <iframe
@@ -2006,12 +1909,26 @@ export function MediaPlayerView({
                     title={currentMedia?.title ?? 'Spotify'}
                     src={spotifyEmbed}
                     width="100%"
-                    height="430"
+                    height="420"
                     allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
                     loading="eager"
-                    className="rounded-2xl border border-slate-800 bg-slate-950"
+                    className="w-full rounded-2xl border border-slate-800 bg-slate-950"
                   />
-                ))
+                )
+              ) : (
+                <div className="flex min-h-[260px] flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-slate-800 bg-slate-950/50 p-6 text-center">
+                  <Disc3 className="h-8 w-8 text-slate-600" />
+                  <p className="text-xs font-medium text-slate-300">
+                    {lang === 'de'
+                      ? 'Keine Spotify-Playlist ausgewählt'
+                      : 'No Spotify playlist selected'}
+                  </p>
+                  <p className="max-w-xs text-[11px] text-slate-500">
+                    {lang === 'de'
+                      ? 'Wähle rechts eine Playlist, ein Album oder einen Favoriten aus, um Cover und Trackliste hier anzuzeigen.'
+                      : 'Select a playlist, album, or favorite on the right to preview its cover and tracklist here.'}
+                  </p>
+                </div>
               )}
 
               {/* Compact 1-Line Info Badge only when SDK is NOT active and HTTPS/DRM preview applies */}
