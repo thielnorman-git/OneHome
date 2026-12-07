@@ -301,30 +301,22 @@ export function ShoppingListView({
         // Hide meals already marked cooked (`cookedSlots[slot] === true`)
         if (entry.cookedSlots?.[slot]) continue;
 
+        const slotRecRaw = entry.recipes?.[slot];
         const matchedSaved = savedRecipes.find(
           (r) =>
-            (entry.recipes?.[slot]?.id && r.id === entry.recipes[slot]!.id) ||
+            (slotRecRaw?.id && r.id === slotRecRaw.id) ||
             r.title.trim().toLowerCase() === title.toLowerCase()
         );
-        const slotRecipe = matchedSaved ?? entry.recipes?.[slot];
-        const ingredients =
-          slotRecipe?.ingredients && slotRecipe.ingredients.length > 0
-            ? slotRecipe.ingredients
-            : entry.ingredients ?? [];
-        if (ingredients.length === 0) continue;
+        const slotRecipe = matchedSaved ?? (slotRecRaw?.id || (slotRecRaw?.ingredients?.length ?? 0) > 0 ? slotRecRaw : undefined);
+        // Only show weekly plan entries linked to a real recipe (hide plain text entries like "Frühstück" without a recipe)
+        if (!slotRecipe || !slotRecipe.ingredients || slotRecipe.ingredients.length === 0) continue;
 
         rows.push({
           key: `${dateKey}-${slot}`,
           dayLabel,
-          mealLabel: title,
-          ingredients,
-          recipe:
-            slotRecipe ?? {
-              title,
-              ingredients,
-              instructions: '',
-              url: entry.recipeUrl,
-            },
+          mealLabel: slotRecipe.title || title,
+          ingredients: slotRecipe.ingredients,
+          recipe: slotRecipe,
         });
       }
     }

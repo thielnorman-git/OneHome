@@ -102,6 +102,17 @@ export function MealsRecipesView({
   const [busyRecipeKey, setBusyRecipeKey] = useState<string | null>(null);
   const [cookedRecipeKeys, setCookedRecipeKeys] = useState<Set<string>>(() => new Set());
   const [newDraftIngredient, setNewDraftIngredient] = useState('');
+  const [pendingCookDialog, setPendingCookDialog] = useState<{
+    key: string;
+    title: string;
+    ingredients: string[];
+    baseServings: number;
+    chosenPortions: number;
+    selectedIngredients: Set<string>;
+    dateKey?: string;
+    slot?: MealSlotKey;
+    inModal?: boolean;
+  } | null>(null);
 
   // Open recipe editor immediately when jumped here from Shopping List ("Aus dem Rezeptbuch" / "Aus dem Wochenplan")
   useEffect(() => {
@@ -595,6 +606,24 @@ export function MealsRecipesView({
       .map((x) => x.raw);
     setRecipeSelectedIngs(new Set(defaultChecked));
     setRecipeActionMsg(null);
+  };
+
+  const openCookConfirmDialog = (params: {
+    key: string;
+    title: string;
+    ingredients: string[];
+    baseServings: number;
+    chosenPortions: number;
+    dateKey?: string;
+    slot?: MealSlotKey;
+    inModal?: boolean;
+  }) => {
+    const cleanIngs = params.ingredients.map((s) => s.trim()).filter(Boolean);
+    setPendingCookDialog({
+      ...params,
+      ingredients: cleanIngs,
+      selectedIngredients: new Set(cleanIngs),
+    });
   };
 
   /**
@@ -1557,8 +1586,9 @@ export function MealsRecipesView({
                                             1,
                                             parseInt(slotRec?.servings ?? '2', 10) || 2
                                           );
-                                          void handleCookDish({
+                                          void openCookConfirmDialog({
                                             key: `${dateKey}-${s.slot}`,
+                                            title,
                                             ingredients: ings,
                                             baseServings: baseServ,
                                             chosenPortions: baseServ,
@@ -2154,8 +2184,9 @@ export function MealsRecipesView({
                           type="button"
                           disabled={busyRecipeKey === recKey}
                           onClick={() =>
-                            void handleCookDish({
+                            openCookConfirmDialog({
                               key: recKey,
+                              title: rec.title,
                               ingredients: rec.ingredients ?? [],
                               baseServings,
                               chosenPortions,
@@ -2612,8 +2643,9 @@ export function MealsRecipesView({
                               type="button"
                               disabled={busyRecipeKey === 'modal-cook'}
                               onClick={() =>
-                                void handleCookDish({
+                                openCookConfirmDialog({
                                   key: activeRecipeModal.recipe.id || 'modal-cook',
+                                  title: activeRecipeModal.recipe.title,
                                   ingredients: activeRecipeModal.recipe.ingredients,
                                   baseServings: baseServ,
                                   chosenPortions: modalPortions,
@@ -2934,6 +2966,143 @@ export function MealsRecipesView({
                 className="rounded-[2px] bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400"
               >
                 {lang === 'de' ? 'Einplanen' : 'Schedule'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirmation Pop-up: "Gericht als gekocht verbuchen" (selective ingredient deduction) */}
+      {pendingCookDialog && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          onClick={() => setPendingCookDialog(null)}
+        >
+          <div
+            className="w-full max-w-md space-y-4 rounded-3xl border border-slate-800 bg-slate-950 p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-white">
+                  {lang === 'de' ? 'Gericht als gekocht verbuchen' : 'Mark Dish as Cooked'}
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-400">{pendingCookDialog.title}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingCookDialog(null)}
+                className="rounded-lg p-1 text-slate-400 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-900/70 px-3 py-2">
+              <span className="text-xs font-medium text-slate-300">
+                {lang === 'de' ? 'Gekochte Portionen:' : 'Cooked servings:'}
+              </span>
+              <select
+                value={pendingCookDialog.chosenPortions}
+                onChange={(e) =>
+                  setPendingCookDialog({
+                    ...pendingCookDialog,
+                    chosenPortions: Number(e.target.value),
+                  })
+                }
+                className="rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs font-semibold text-white"
+              >
+                {[1, 2, 3, 4, 6, 8].map((p) => (
+                  <option key={p} value={p}>
+                    {p} {lang === 'de' ? 'Portionen' : 'servings'}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {pendingCookDialog.ingredients.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-[11px] text-slate-400">
+                  {lang === 'de'
+                    ? 'Vom Warenbestand abziehen (weggelassene Zutaten einfach abwählen):'
+                    : 'Deduct from pantry stock (uncheck any skipped ingredients):'}
+                </p>
+                <div className="max-h-60 space-y-1.5 overflow-y-auto pr-1">
+                  {evaluateRecipeMatch(
+                    pendingCookDialog.ingredients,
+                    pantryItems,
+                    pendingCookDialog.chosenPortions / Math.max(1, pendingCookDialog.baseServings)
+                  ).perIngredient.map((row) => {
+                    const isStaple = row.stockLabel === 'Basis';
+                    const checked = pendingCookDialog.selectedIngredients.has(row.raw);
+                    return (
+                      <label
+                        key={row.raw}
+                        className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-2 text-xs text-slate-200"
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <input
+                            type="checkbox"
+                            disabled={isStaple}
+                            checked={!isStaple && checked}
+                            onChange={() => {
+                              const next = new Set(pendingCookDialog.selectedIngredients);
+                              if (next.has(row.raw)) next.delete(row.raw);
+                              else next.add(row.raw);
+                              setPendingCookDialog({
+                                ...pendingCookDialog,
+                                selectedIngredients: next,
+                              });
+                            }}
+                            className="h-3.5 w-3.5 shrink-0 accent-emerald-500 disabled:opacity-40"
+                          />
+                          <span className="truncate">{row.raw}</span>
+                        </span>
+                        <span className="shrink-0 text-[10px] text-slate-400">
+                          {isStaple
+                            ? lang === 'de'
+                              ? 'Vorhanden · Basis'
+                              : 'In Stock · Staple'
+                            : row.stockLabel
+                              ? `${lang === 'de' ? 'Bestand' : 'Stock'}: ${row.stockLabel}`
+                              : lang === 'de'
+                                ? 'Nicht im Bestand'
+                                : 'Not in stock'}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setPendingCookDialog(null)}
+                className="min-h-[40px] rounded-xl border border-slate-700 bg-slate-900 px-4 py-2 text-xs font-medium text-slate-300 hover:text-white"
+              >
+                {t('action.cancel')}
+              </button>
+              <button
+                type="button"
+                disabled={busyRecipeKey === pendingCookDialog.key}
+                onClick={async () => {
+                  const dlg = pendingCookDialog;
+                  setPendingCookDialog(null);
+                  await handleCookDish({
+                    key: dlg.key,
+                    ingredients: Array.from(dlg.selectedIngredients),
+                    baseServings: dlg.baseServings,
+                    chosenPortions: dlg.chosenPortions,
+                    dateKey: dlg.dateKey,
+                    slot: dlg.slot,
+                    inModal: dlg.inModal,
+                  });
+                }}
+                className="min-h-[40px] rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+              >
+                ✓ {lang === 'de' ? 'Gekocht & Bestand abziehen' : 'Mark Cooked & Deduct'}
               </button>
             </div>
           </div>
