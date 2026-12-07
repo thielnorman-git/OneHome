@@ -83,10 +83,6 @@ export function MyProfileView({
 
   const [spotifyLabel, setSpotifyLabel] = useState('');
   const [spotifyUrl, setSpotifyUrl] = useState('');
-  const [spotifyClientId, setSpotifyClientId] = useState('');
-  const [spotifyClientSecret, setSpotifyClientSecret] = useState('');
-  const [showSpotifyApiSetup, setShowSpotifyApiSetup] = useState(false);
-  const [copiedRedirectUri, setCopiedRedirectUri] = useState(false);
   const [youtubeLabel, setYoutubeLabel] = useState('');
   const [youtubeUrl, setYoutubeUrl] = useState('');
   const [spotifyConnected, setSpotifyConnected] = useState(false);
@@ -120,8 +116,6 @@ export function MyProfileView({
     if (!activeProfile) return;
     setSpotifyLabel(activeProfile.personalSettings?.spotifyLabel ?? '');
     setSpotifyUrl(activeProfile.personalSettings?.spotifyUrl ?? '');
-    setSpotifyClientId(activeProfile.personalSettings?.spotifyClientId ?? '');
-    setSpotifyClientSecret('');
     setYoutubeLabel(activeProfile.personalSettings?.youtubeLabel ?? '');
     setYoutubeUrl(activeProfile.personalSettings?.youtubeUrl ?? '');
     setSpotifyConnected(Boolean(activeProfile.personalSettings?.spotifyConnected));
@@ -244,8 +238,6 @@ export function MyProfileView({
         personalSettings: {
           spotifyLabel: (overrides?.spotifyLabel ?? spotifyLabel).trim(),
           spotifyUrl: (overrides?.spotifyUrl ?? spotifyUrl).trim(),
-          spotifyClientId: spotifyClientId.trim(),
-          ...(spotifyClientSecret.trim() ? { spotifyClientSecret: spotifyClientSecret.trim() } : {}),
           youtubeLabel: (overrides?.youtubeLabel ?? youtubeLabel).trim(),
           youtubeUrl: (overrides?.youtubeUrl ?? youtubeUrl).trim(),
           spotifyConnected:
@@ -308,15 +300,8 @@ export function MyProfileView({
 
   const handleSpotifyOAuthConnect = async () => {
     setErrorMsg(null);
-    const trimmedId = spotifyClientId.trim();
-    const trimmedSecret = spotifyClientSecret.trim();
-    if (trimmedId || trimmedSecret) {
-      await persistPersonal();
-    }
     const redirectUri = `${window.location.origin}/api/spotify/callback`;
     const res: { ok: boolean; authUrl?: string; error?: string } = await getSpotifyAuthUrlApi({
-      clientId: trimmedId || undefined,
-      clientSecret: trimmedSecret || undefined,
       redirectUri,
       profileId: activeProfile.id,
     }).catch(() => ({ ok: false, error: 'Spotify OAuth konnte nicht gestartet werden.' }));
@@ -324,18 +309,17 @@ export function MyProfileView({
       setErrorMsg(
         res.error ||
           (lang === 'de'
-            ? 'Bitte Spotify Client ID und Client Secret in deinem Profil eintragen.'
-            : 'Please enter Spotify Client ID and Client Secret in your profile.')
+            ? 'Spotify Client ID und Client Secret müssen zuerst vom Admin in den System-Einstellungen hinterlegt werden.'
+            : 'Spotify Client ID and Client Secret must be configured by an Admin in System Settings first.')
       );
       return;
     }
     const popup = window.open(res.authUrl, 'onehome-spotify-oauth', 'width=520,height=720');
     if (popup) {
-      setSpotifyConnected(true);
       setLoginFeedback(
         lang === 'de'
-          ? 'Spotify-Verknüpfung geöffnet. Nach Bestätigung ist deine Bibliothek sofort im Mediaplayer aktiv.'
-          : 'Spotify authorization opened. Once approved, your library is active in the Media Player.'
+          ? 'Spotify-Freigabefenster geöffnet. Nach Bestätigung ist deine persönliche Bibliothek im Mediaplayer aktiv.'
+          : 'Spotify authorization opened. Once approved, your personal library is active in the Media Player.'
       );
     } else {
       window.location.href = res.authUrl;
@@ -740,168 +724,49 @@ export function MyProfileView({
           </div>
         )}
 
-        {/* Per-Profile Spotify API Credentials (Client ID / Client Secret for MediaPlayer library) */}
-        {(() => {
-          const hasSavedCreds = Boolean(
-            activeProfile.personalSettings?.spotifyClientId?.trim() &&
-              activeProfile.personalSettings?.hasSpotifyClientSecret
-          );
-          const hasFormCreds = Boolean(
-            spotifyClientId.trim() &&
-              (spotifyClientSecret.trim() || activeProfile.personalSettings?.hasSpotifyClientSecret)
-          );
-          const hasLibraryAuth = Boolean(activeProfile.personalSettings?.hasSpotifyLibraryAuth);
-          const spotifyRedirectUri =
-            typeof window !== 'undefined' ? `${window.location.origin}/api/spotify/callback` : '';
-
-          return (
-            <div className="border-t border-slate-800/70 pt-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowSpotifyApiSetup((v) => !v)}
-                  className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-400 transition hover:text-emerald-300"
-                >
-                  <Disc3 className="h-3.5 w-3.5 text-emerald-400" />
-                  <span>
-                    {lang === 'de'
-                      ? 'Spotify API-Zugangsdaten (Client ID / Secret für Mediaplayer)'
-                      : 'Spotify API Credentials (Client ID / Secret for Media Player)'}
-                  </span>
-                  {hasLibraryAuth ? (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-                      <CheckCircle2 className="h-3 w-3" />
-                      {lang === 'de' ? 'Bibliothek freigegeben' : 'Library authorized'}
-                    </span>
-                  ) : hasSavedCreds ? (
-                    <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
-                      {lang === 'de' ? 'Freigabe ausstehend' : 'Auth pending'}
-                    </span>
-                  ) : null}
-                </button>
-              </div>
-
-              {showSpotifyApiSetup && (
-                <div className="mt-2.5 grid grid-cols-1 gap-2.5 rounded-2xl border border-slate-800/80 bg-slate-950/60 p-3 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-[10px] font-semibold text-slate-400">
-                      Spotify Client ID
-                    </label>
-                    <input
-                      type="text"
-                      value={spotifyClientId}
-                      onChange={(e) => setSpotifyClientId(e.target.value)}
-                      placeholder={lang === 'de' ? 'Spotify Client ID…' : 'Spotify Client ID…'}
-                      className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 font-mono text-xs text-white focus:border-emerald-500/60 focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[10px] font-semibold text-slate-400">
-                      Spotify Client Secret
-                      {activeProfile.personalSettings?.hasSpotifyClientSecret && (
-                        <span className="ml-1.5 text-emerald-400">
-                          ({lang === 'de' ? 'gespeichert' : 'saved'})
-                        </span>
-                      )}
-                    </label>
-                    <input
-                      type="password"
-                      value={spotifyClientSecret}
-                      onChange={(e) => setSpotifyClientSecret(e.target.value)}
-                      placeholder={
-                        activeProfile.personalSettings?.hasSpotifyClientSecret
-                          ? '••••••••••••'
-                          : lang === 'de'
-                            ? 'Spotify Client Secret…'
-                            : 'Spotify Client Secret…'
-                      }
-                      className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 font-mono text-xs text-white focus:border-emerald-500/60 focus:outline-none"
-                    />
-                  </div>
-
-                  {/* Redirect URI for Spotify Developer Dashboard */}
-                  {spotifyRedirectUri && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-2 text-[11px] sm:col-span-2">
-                      <div className="min-w-0 flex-1">
-                        <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-                          {lang === 'de'
-                            ? 'Redirect URI (im Spotify Developer Dashboard eintragen)'
-                            : 'Redirect URI (add in Spotify Developer Dashboard)'}
-                        </div>
-                        <code className="block truncate font-mono text-xs text-cyan-300">
-                          {spotifyRedirectUri}
-                        </code>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void navigator.clipboard?.writeText(spotifyRedirectUri);
-                          setCopiedRedirectUri(true);
-                          window.setTimeout(() => setCopiedRedirectUri(false), 2000);
-                        }}
-                        className="min-h-[32px] shrink-0 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:border-cyan-500/50 hover:text-cyan-200"
-                      >
-                        {copiedRedirectUri
-                          ? lang === 'de'
-                            ? 'Kopiert'
-                            : 'Copied'
-                          : lang === 'de'
-                            ? 'Kopieren'
-                            : 'Copy'}
-                      </button>
-                    </div>
-                  )}
-
-                  {/* Save & OAuth Library Authorization Row */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 sm:col-span-2">
-                    <div className="flex items-center gap-2 text-[11px]">
-                      {hasLibraryAuth && (
-                        <span className="inline-flex items-center gap-1 font-semibold text-emerald-300">
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          {lang === 'de'
-                            ? '✓ Spotify-Bibliothek freigegeben'
-                            : '✓ Spotify library authorized'}
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={saving}
-                        onClick={() => void persistPersonal()}
-                        className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-slate-200 hover:bg-slate-800"
-                      >
-                        <Save className="h-3 w-3" />
-                        <span>{lang === 'de' ? 'Speichern' : 'Save'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={saving || !hasFormCreds}
-                        onClick={() => void handleSpotifyOAuthConnect()}
-                        className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-[11px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-45 ${
-                          hasLibraryAuth
-                            ? 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
-                            : 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
-                        }`}
-                      >
-                        <LogIn className="h-3 w-3" />
-                        <span>
-                          {hasLibraryAuth
-                            ? lang === 'de'
-                              ? 'Freigabe erneuern'
-                              : 'Renew authorization'
-                            : lang === 'de'
-                              ? 'Spotify-Bibliothek jetzt freigeben'
-                              : 'Authorize Spotify library now'}
-                        </span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-          );
-        })()}
+        {/* Per-Profile 1-Click Spotify Library Authorization (uses central Admin Client ID/Secret; tokens strictly isolated per profile) */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/70 pt-2.5">
+          {activeProfile.personalSettings?.hasSpotifyLibraryAuth ? (
+            <>
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                <span>
+                  {lang === 'de'
+                    ? '✓ Spotify-Bibliothek freigegeben'
+                    : '✓ Spotify library authorized'}
+                </span>
+              </span>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void handleSpotifyOAuthConnect()}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-slate-300 transition hover:border-emerald-500/40 hover:text-emerald-200"
+              >
+                <RefreshCw className="h-3 w-3" />
+                <span>{lang === 'de' ? 'Freigabe erneuern' : 'Renew authorization'}</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <span className="text-[11px] text-slate-400">
+                {lang === 'de'
+                  ? 'Eigene Spotify-Playlists & Alben für den Mediaplayer freigeben (strikt nur für dieses Profil).'
+                  : 'Authorize your personal Spotify playlists & albums for the Media Player (isolated to this profile).'}
+              </span>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void handleSpotifyOAuthConnect()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-1.5 text-[11px] font-semibold text-slate-950 transition hover:bg-emerald-400"
+              >
+                <Disc3 className="h-3.5 w-3.5" />
+                <span>
+                  {lang === 'de' ? 'Spotify-Bibliothek freigeben' : 'Authorize Spotify library'}
+                </span>
+              </button>
+            </>
+          )}
+        </div>
       </section>
 
       {/* Row 1: Spotify & YouTube Personal Settings */}

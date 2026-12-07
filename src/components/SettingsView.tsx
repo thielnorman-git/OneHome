@@ -915,15 +915,41 @@ export function SettingsView({
           </p>
         </div>
 
-        {/* Spotify Account Card */}
+        {/* Spotify App Configuration (Central Client ID / Secret — User Tokens are isolated per profile) */}
         <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-sm font-medium text-white">Spotify</span>
+            <div className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={form.spotify.enabled}
+                onChange={(e) => setForm({ ...form, spotify: { ...form.spotify, enabled: e.target.checked } })}
+                className="accent-cyan-400"
+              />
+              <span className="text-sm font-medium text-white">
+                {lang === 'de' ? 'Spotify App-Konfiguration' : 'Spotify App Configuration'}
+              </span>
+            </div>
             <span className="text-[11px] text-slate-400">
               {lang === 'de'
-                ? 'Zugangsdaten (Client ID / Secret) werden pro Nutzer unter „Mein Profil“ verwaltet.'
-                : 'Credentials (Client ID / Secret) are configured per user under “My Profile”.'}
+                ? 'Zentrale App-Daten; jedes Familienmitglied gibt seine eigene Bibliothek unter „Mein Profil“ frei.'
+                : 'Central app credentials; each family member authorizes their own library under “My Profile”.'}
             </span>
+          </div>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <input
+              type="text"
+              value={form.spotify.clientId}
+              onChange={(e) => setForm({ ...form, spotify: { ...form.spotify, clientId: e.target.value } })}
+              placeholder="Spotify Client ID"
+              className="rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 font-mono text-xs text-slate-100"
+            />
+            <input
+              type="password"
+              value={form.spotify.clientSecret}
+              onChange={(e) => setForm({ ...form, spotify: { ...form.spotify, clientSecret: e.target.value } })}
+              placeholder="Spotify Client Secret"
+              className="rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 font-mono text-xs text-slate-100"
+            />
           </div>
           {typeof window !== 'undefined' && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-2 text-[11px]">
