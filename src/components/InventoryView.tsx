@@ -593,7 +593,7 @@ export function InventoryView({
                         type="button"
                         disabled={isBusy}
                         onClick={() => void toggleStapleStock(item)}
-                        className={`min-h-[36px] rounded-xl border px-3 py-1 text-xs font-semibold transition ${
+                        className={`min-h-[36px] min-w-[92px] whitespace-nowrap rounded-xl border px-3 py-1 text-center text-xs font-semibold transition ${
                           item.inStock
                             ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-200'
                             : 'border-slate-700 bg-slate-900 text-slate-400'
@@ -601,7 +601,7 @@ export function InventoryView({
                       >
                         {item.inStock
                           ? lang === 'de'
-                            ? 'Da'
+                            ? 'Vorhanden'
                             : 'In Stock'
                           : lang === 'de'
                             ? 'Leer'
@@ -944,7 +944,7 @@ export function InventoryView({
                       : 'border-slate-800 bg-slate-900 text-slate-400'
                   }`}
                 >
-                  {lang === 'de' ? 'Basisvorrat (Da/Leer)' : 'Staple (In Stock)'}
+                  {lang === 'de' ? 'Basisvorrat (Vorhanden/Leer)' : 'Staple (In Stock/Empty)'}
                 </button>
               </div>
 
@@ -983,7 +983,7 @@ export function InventoryView({
                 >
                   {inStock
                     ? lang === 'de'
-                      ? 'Status: Vorhanden (Da)'
+                      ? 'Status: Vorhanden'
                       : 'Status: In Stock'
                     : lang === 'de'
                       ? 'Status: Leer'
