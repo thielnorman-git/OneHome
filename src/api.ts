@@ -900,3 +900,18 @@ export async function unignoreDevicesApi(id?: string): Promise<{ ok: boolean; ig
   if (!res.ok) return { ok: false, ignored: [] };
   return (await res.json()) as { ok: boolean; ignored: string[] };
 }
+
+
+export async function logoutAdminSessionApi(): Promise<void> {
+  await fetch('/api/admin/auth/logout', { method: 'POST' }).catch(() => undefined);
+}
+
+export async function heartbeatAdminSessionApi(): Promise<{
+  ok: boolean;
+  expired: boolean;
+  timeoutMinutes: number;
+}> {
+  const res = await fetch('/api/admin/auth/heartbeat', { method: 'POST' }).catch(() => null);
+  if (!res || !res.ok) return { ok: true, expired: false, timeoutMinutes: 60 };
+  return (await res.json()) as { ok: boolean; expired: boolean; timeoutMinutes: number };
+}

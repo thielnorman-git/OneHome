@@ -61,6 +61,8 @@ import {
   fetchSnapshot,
   fetchTransitAlertsApi,
   fetchWeatherApi,
+  heartbeatAdminSessionApi,
+  logoutAdminSessionApi,
   refreshHueLiveApi,
   refreshTransitAlertsApi,
   runAutomationNow,
@@ -115,6 +117,7 @@ import { MealsRecipesView } from './components/MealsRecipesView';
 import { ShoppingListView } from './components/ShoppingListView';
 import { MyProfileView } from './components/MyProfileView';
 import { PinPadModal, ProfileSwitcher } from './components/ProfileSwitcher';
+import { ProfileGateModal } from './components/ProfileGateModal';
 import { AdminCenterView, type AdminSection } from './components/AdminCenterView';
 import { CommandPalette } from './components/CommandPalette';
 import { KioskView } from './components/KioskView';
@@ -187,6 +190,16 @@ export default function App() {
   const [adminSection, setAdminSection] = useState<AdminSection>('dashboard');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const drawerTouchStartXRef = useRef<number | null>(null);
+  const [profileGateOpen, setProfileGateOpen] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('oh-session-profile-chosen') !== '1';
+    } catch {
+      return true;
+    }
+  });
+  const [profileGateAdminOnly, setProfileGateAdminOnly] = useState(false);
+  const [profileGateNotice, setProfileGateNotice] = useState<string | null>(null);
+  const lastAdminActivityRef = useRef<number>(Date.now());
 
   useEffect(() => {
     if (!mobileNavOpen) return;
@@ -446,6 +459,7 @@ export default function App() {
   );
 
   const handleLockAdmin = useCallback(() => {
+    void logoutAdminSessionApi();
     setAdminUnlockedState(false);
     setAdminSection('dashboard');
     setTab((cur) => (cur === 'admin' ? 'overview' : cur));
@@ -807,6 +821,16 @@ export default function App() {
     setMobileNavOpen(false);
     setPaletteOpen(false);
     setEmbeddedTarget(null);
+    if (profileId) {
+      try {
+        sessionStorage.setItem('oh-session-profile-chosen', '1');
+      } catch {
+        // ignore
+      }
+      setProfileGateOpen(false);
+      setProfileGateAdminOnly(false);
+      setProfileGateNotice(null);
+    }
 
     const targetProf = familyProfiles.find((p) => p.id === profileId);
     // If switching to a profile without admin rights, immediately lock admin mode
@@ -869,13 +893,83 @@ export default function App() {
       hidden: [],
     };
 
-  const handleLogout = () => {
+  const handleLogout = (autoTimeoutNotice?: string) => {
+    void logoutAdminSessionApi();
     setAdminUnlockedState(false);
     setAdminSection('dashboard');
     setPendingPinPrompt(null);
+    setMobileNavOpen(false);
+    setPaletteOpen(false);
+    setEmbeddedTarget(null);
+    try {
+      sessionStorage.removeItem('oh-session-profile-chosen');
+    } catch {
+      // ignore
+    }
     void handleSelectActiveProfile('');
-    setTab((cur) => (cur === 'admin' || cur === 'profile' || cur === 'family' ? 'overview' : cur));
+    setTab('overview');
+    setProfileGateAdminOnly(false);
+    setProfileGateNotice(autoTimeoutNotice ?? null);
+    setProfileGateOpen(true);
   };
+
+  const handleOpenAdminProfilePrompt = () => {
+    if (isAdmin) {
+      openAdminArea('dashboard');
+      return;
+    }
+    setProfileGateNotice(null);
+    setProfileGateAdminOnly(true);
+    setProfileGateOpen(true);
+  };
+
+  // Configurable automatic Admin logout on inactivity (default: 60 minutes; 0 = disabled)
+  const adminAutoLogoutMinutes =
+    typeof settings?.dashboardPrefs?.adminAutoLogoutMinutes === 'number'
+      ? settings.dashboardPrefs.adminAutoLogoutMinutes
+      : 60;
+
+  useEffect(() => {
+    if (!isAdmin || adminAutoLogoutMinutes <= 0) return;
+    lastAdminActivityRef.current = Date.now();
+    let lastHeartbeatMs = Date.now();
+
+    const markActive = () => {
+      const now = Date.now();
+      lastAdminActivityRef.current = now;
+      if (now - lastHeartbeatMs > 60_000) {
+        lastHeartbeatMs = now;
+        void heartbeatAdminSessionApi().then((r) => {
+          if (r.expired) {
+            handleLogout(
+              lang === 'de'
+                ? 'Verwaltungs-Sitzung nach Inaktivität automatisch abgemeldet.'
+                : 'Administration session automatically logged out due to inactivity.'
+            );
+          }
+        });
+      }
+    };
+
+    const events: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'touchstart', 'scroll'];
+    for (const ev of events) window.addEventListener(ev, markActive, { passive: true });
+
+    const interval = window.setInterval(() => {
+      const idleMs = Date.now() - lastAdminActivityRef.current;
+      if (idleMs >= adminAutoLogoutMinutes * 60_000) {
+        handleLogout(
+          lang === 'de'
+            ? `Verwaltungs-Sitzung nach ${adminAutoLogoutMinutes} Min. Inaktivität automatisch abgemeldet.`
+            : `Administration session logged out after ${adminAutoLogoutMinutes} min of inactivity.`
+        );
+      }
+    }, 15_000);
+
+    return () => {
+      for (const ev of events) window.removeEventListener(ev, markActive);
+      window.clearInterval(interval);
+    };
+  }, [isAdmin, adminAutoLogoutMinutes, lang]);
 
   const requestSelectProfile = (profileId: string | '') => {
     if (!profileId) {
@@ -1155,7 +1249,7 @@ export default function App() {
   );
 
   const renderAdminTabButtonClassic = (orientation: 'horizontal' | 'vertical') => {
-    if (!canAccessAdmin) return null;
+    if (!isAdmin) return null;
     const active = tab === 'admin';
     return (
       <button
@@ -1255,7 +1349,7 @@ export default function App() {
   );
 
   const renderAdminTabButtonSwiss = (orientation: 'horizontal' | 'vertical') => {
-    if (!canAccessAdmin) return null;
+    if (!isAdmin) return null;
     const active = tab === 'admin';
     return (
       <button
@@ -1419,9 +1513,10 @@ export default function App() {
                   isAdmin={isAdmin}
                   variant="header"
                   onRequestSelectProfile={requestSelectProfile}
+                  onSelectAdmin={handleOpenAdminProfilePrompt}
                   onOpenMyProfile={() => selectTab('profile')}
                   onOpenManage={canAccessAdmin ? () => selectTab('family') : undefined}
-                  onLogout={handleLogout}
+                  onLogout={() => handleLogout()}
                 />
               )}
 
@@ -1429,7 +1524,7 @@ export default function App() {
               {(activeProfile || isAdmin) && (
                 <button
                   type="button"
-                  onClick={handleLogout}
+                  onClick={() => handleLogout()}
                   title={lang === 'de' ? 'Abmelden (Profil & Admin zurücksetzen)' : 'Logout (Reset Profile & Admin)'}
                   className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-xs font-semibold text-rose-200 transition hover:border-rose-400/60 hover:bg-rose-500/20"
                 >
@@ -1644,9 +1739,10 @@ export default function App() {
                   isAdmin={isAdmin}
                   variant="header"
                   onRequestSelectProfile={requestSelectProfile}
+                  onSelectAdmin={handleOpenAdminProfilePrompt}
                   onOpenMyProfile={() => selectTab('profile')}
                   onOpenManage={canAccessAdmin ? () => selectTab('family') : undefined}
-                  onLogout={handleLogout}
+                  onLogout={() => handleLogout()}
                 />
               )}
 
@@ -1654,7 +1750,7 @@ export default function App() {
               {(activeProfile || isAdmin) && (
                 <button
                   type="button"
-                  onClick={handleLogout}
+                  onClick={() => handleLogout()}
                   title={lang === 'de' ? 'Abmelden (Profil & Admin zurücksetzen)' : 'Logout (Reset Profile & Admin)'}
                   className="inline-flex min-h-[34px] items-center gap-1.5 rounded-[2px] border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-xs font-medium text-rose-300 transition-colors hover:border-rose-400/60 hover:bg-rose-500/20 hover:text-rose-100"
                 >
@@ -2584,6 +2680,34 @@ export default function App() {
                       </button>
                     );
                   })}
+
+                  {/* System Entry: Verwaltung / Administration */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileNavOpen(false);
+                      handleOpenAdminProfilePrompt();
+                    }}
+                    className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium transition ${
+                      isAdmin && !activeProfile
+                        ? 'bg-amber-500/15 text-amber-200 ring-1 ring-amber-500/40'
+                        : 'text-amber-300/90 hover:bg-slate-900 hover:text-amber-200'
+                    }`}
+                  >
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-500/20 text-amber-400">
+                        <Shield className="h-3.5 w-3.5" />
+                      </span>
+                      <span className="truncate">{lang === 'de' ? 'Verwaltung' : 'Administration'}</span>
+                    </span>
+                    {isAdmin ? (
+                      <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                        {lang === 'de' ? 'Aktiv' : 'Active'}
+                      </span>
+                    ) : (
+                      <Lock className="h-3 w-3 text-amber-400/70" />
+                    )}
+                  </button>
                 </div>
               </div>
             )}
@@ -2622,6 +2746,47 @@ export default function App() {
           </div>
         </aside>
       </div>
+
+      {/* Startup Profile Selection Pop-up & Administration Password Gate */}
+      {profileGateOpen && !kioskMode && familyProfiles.length > 0 && (
+        <ProfileGateModal
+          profiles={familyProfiles}
+          adminPwdConfigured={adminPwdConfigured}
+          initialAdminPrompt={profileGateAdminOnly}
+          notice={profileGateNotice}
+          onSelectProfile={(pid) => {
+            setProfileGateOpen(false);
+            setProfileGateAdminOnly(false);
+            setProfileGateNotice(null);
+            requestSelectProfile(pid);
+          }}
+          onUnlockAdmin={async (pwd) => {
+            const res = await handleUnlockAdminDirect(pwd);
+            if (res.ok) {
+              lastAdminActivityRef.current = Date.now();
+              try {
+                sessionStorage.setItem('oh-session-profile-chosen', '1');
+              } catch {
+                // ignore
+              }
+              setProfileGateOpen(false);
+              setProfileGateAdminOnly(false);
+              setProfileGateNotice(null);
+              void handleSelectActiveProfile('');
+              openAdminArea('dashboard');
+            }
+            return res;
+          }}
+          onClose={
+            profileGateAdminOnly
+              ? () => {
+                  setProfileGateOpen(false);
+                  setProfileGateAdminOnly(false);
+                }
+              : undefined
+          }
+        />
+      )}
 
       {/* 4-Digit Profile PIN Verification Modal (works across Main Shell & Kiosk Mode) */}
       {pendingPinPrompt && (

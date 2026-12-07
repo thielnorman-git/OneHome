@@ -549,6 +549,67 @@ export function SettingsView({
                 {pwdFeedback.text}
               </p>
             )}
+
+            {/* Configurable Admin Auto-Logout on Inactivity (Default 60 min) */}
+            <div className="mt-4 space-y-2 border-t border-slate-800/80 pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-slate-200">
+                  {lang === 'de'
+                    ? 'Automatischer Admin-Logout bei Inaktivität (Minuten)'
+                    : 'Auto-Logout Admin on Inactivity (Minutes)'}
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={1440}
+                  value={form.dashboardPrefs?.adminAutoLogoutMinutes ?? 60}
+                  onChange={(e) => {
+                    const val = Math.max(0, Math.min(1440, Number(e.target.value) || 0));
+                    setForm({
+                      ...form,
+                      dashboardPrefs: {
+                        ...form.dashboardPrefs,
+                        adminAutoLogoutMinutes: val,
+                      },
+                    });
+                  }}
+                  className="w-24 rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 font-mono text-xs text-white"
+                />
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { mins: 0, label: lang === 'de' ? 'Deaktiviert (0)' : 'Disabled (0)' },
+                  { mins: 15, label: '15 min' },
+                  { mins: 30, label: '30 min' },
+                  { mins: 60, label: lang === 'de' ? '60 min (Standard)' : '60 min (Default)' },
+                  { mins: 120, label: '120 min' },
+                ].map((opt) => {
+                  const active = (form.dashboardPrefs?.adminAutoLogoutMinutes ?? 60) === opt.mins;
+                  return (
+                    <button
+                      key={opt.mins}
+                      type="button"
+                      onClick={() =>
+                        setForm({
+                          ...form,
+                          dashboardPrefs: {
+                            ...form.dashboardPrefs,
+                            adminAutoLogoutMinutes: opt.mins,
+                          },
+                        })
+                      }
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                        active
+                          ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                          : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         </div>
       </section>

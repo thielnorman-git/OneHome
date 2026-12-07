@@ -1676,8 +1676,44 @@ function hasAdminPassword(): boolean {
   return Boolean(currentSettings.dashboardPrefs.adminPasswordHash || currentSettings.dashboardPrefs.adminPin);
 }
 
+let adminSessionLastActivityMs = 0;
+
+function getAdminAutoLogoutMinutes(): number {
+  const raw = currentSettings.dashboardPrefs?.adminAutoLogoutMinutes;
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0) return raw;
+  return 60;
+}
+
+function isAdminSessionExpired(): boolean {
+  if (!adminSessionLastActivityMs) return false;
+  const mins = getAdminAutoLogoutMinutes();
+  if (mins <= 0) return false;
+  return Date.now() - adminSessionLastActivityMs > mins * 60_000;
+}
+
 app.get('/api/admin/auth/status', (_req, res) => {
-  res.json({ configured: hasAdminPassword() });
+  res.json({
+    configured: hasAdminPassword(),
+    autoLogoutMinutes: getAdminAutoLogoutMinutes(),
+    sessionExpired: isAdminSessionExpired(),
+  });
+});
+
+app.post('/api/admin/auth/heartbeat', (_req, res) => {
+  if (isAdminSessionExpired()) {
+    adminSessionLastActivityMs = 0;
+    res.json({ ok: false, expired: true, timeoutMinutes: getAdminAutoLogoutMinutes() });
+    return;
+  }
+  if (adminSessionLastActivityMs > 0) {
+    adminSessionLastActivityMs = Date.now();
+  }
+  res.json({ ok: true, expired: false, timeoutMinutes: getAdminAutoLogoutMinutes() });
+});
+
+app.post('/api/admin/auth/logout', (_req, res) => {
+  adminSessionLastActivityMs = 0;
+  res.json({ ok: true });
 });
 
 app.post('/api/admin/auth/unlock', async (req, res) => {
@@ -1697,6 +1733,7 @@ app.post('/api/admin/auth/unlock', async (req, res) => {
         adminPin: '',
       },
     });
+    adminSessionLastActivityMs = Date.now();
     logEvent('info', 'admin', 'Initial admin password configured');
     res.json({ ok: true, configured: true });
     return;
@@ -1720,6 +1757,7 @@ app.post('/api/admin/auth/unlock', async (req, res) => {
     });
   }
 
+  adminSessionLastActivityMs = Date.now();
   res.json({ ok: true, configured: true });
 });
 
@@ -2126,16 +2164,25 @@ app.post('/api/settings/test', async (req, res) => {
 });
 
 function requireAdminProfile(req: express.Request, res: express.Response): boolean {
+  if (isAdminSessionExpired()) {
+    adminSessionLastActivityMs = 0;
+    res.status(401).json({ ok: false, expired: true, error: 'Admin session expired due to inactivity.' });
+    return false;
+  }
   const rawProfile =
     typeof req.headers['x-onehome-profile'] === 'string'
       ? req.headers['x-onehome-profile'].trim()
       : currentSettings.dashboardPrefs?.activeProfileId?.trim();
-  if (!rawProfile) return true;
+  if (!rawProfile) {
+    if (adminSessionLastActivityMs > 0) adminSessionLastActivityMs = Date.now();
+    return true;
+  }
   const prof = (currentHubData.familyProfiles ?? []).find((p) => p.id === rawProfile);
   if (prof && !prof.permissions.canAccessAdmin) {
     res.status(403).json({ ok: false, error: 'Forbidden: insufficient profile permissions.' });
     return false;
   }
+  if (adminSessionLastActivityMs > 0) adminSessionLastActivityMs = Date.now();
   return true;
 }
 

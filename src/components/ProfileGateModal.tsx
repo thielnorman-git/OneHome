@@ -1,0 +1,228 @@
+import { useState } from 'react';
+import { ArrowLeft, Lock, Shield, Unlock } from 'lucide-react';
+import type { FamilyProfile } from '@shared/types';
+import { useI18n } from '../i18n';
+
+interface ProfileGateModalProps {
+  profiles: FamilyProfile[];
+  adminPwdConfigured: boolean;
+  initialAdminPrompt?: boolean;
+  notice?: string | null;
+  onSelectProfile: (profileId: string) => void;
+  onUnlockAdmin: (password: string) => Promise<{ ok: boolean; error?: string }>;
+  onClose?: () => void;
+}
+
+export function ProfileGateModal({
+  profiles,
+  adminPwdConfigured,
+  initialAdminPrompt = false,
+  notice,
+  onSelectProfile,
+  onUnlockAdmin,
+  onClose,
+}: ProfileGateModalProps) {
+  const { lang } = useI18n();
+  const [adminStep, setAdminStep] = useState(initialAdminPrompt);
+  const [pwd, setPwd] = useState('');
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const adminLabel = lang === 'de' ? 'Verwaltung' : 'Administration';
+
+  const handleSubmitAdmin = async () => {
+    if (!pwd.trim()) {
+      setError(lang === 'de' ? 'Bitte Passwort eingeben.' : 'Please enter password.');
+      return;
+    }
+    setSubmitting(true);
+    setError('');
+    try {
+      const res = await onUnlockAdmin(pwd);
+      if (!res.ok) {
+        setError(res.error || (lang === 'de' ? 'Falsches Passwort.' : 'Invalid password.'));
+      } else {
+        setPwd('');
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={lang === 'de' ? 'Profil auswählen' : 'Select Profile'}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+    >
+      <div className="w-full max-w-lg rounded-3xl border border-slate-800 bg-slate-950 p-5 shadow-2xl sm:p-7">
+        {!adminStep ? (
+          <div className="space-y-5">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-bold text-white sm:text-xl">
+                  {lang === 'de' ? 'Profil auswählen' : 'Select Profile'}
+                </h2>
+                <p className="mt-1 text-xs text-slate-400">
+                  {lang === 'de'
+                    ? 'Wähle dein Profil, um OneHome zu starten.'
+                    : 'Choose your profile to start OneHome.'}
+                </p>
+              </div>
+              {onClose && (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="min-h-[36px] rounded-xl border border-slate-800 bg-slate-900 px-3 py-1 text-xs text-slate-400 hover:text-white"
+                >
+                  {lang === 'de' ? 'Schließen' : 'Close'}
+                </button>
+              )}
+            </div>
+
+            {notice && (
+              <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                {notice}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              {profiles.map((prof) => (
+                <button
+                  key={prof.id}
+                  type="button"
+                  onClick={() => onSelectProfile(prof.id)}
+                  className="flex min-h-[60px] items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/80 px-4 py-3 text-left transition hover:border-cyan-500/50 hover:bg-slate-900 active:scale-[0.99]"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-bold text-white"
+                      style={{ backgroundColor: prof.color || '#0ea5e9' }}
+                    >
+                      {prof.avatar || prof.initials || prof.name.slice(0, 2).toUpperCase()}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-semibold text-white">
+                        {prof.displayName || prof.name}
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        {prof.role === 'child'
+                          ? lang === 'de'
+                            ? 'Kind'
+                            : 'Child'
+                          : prof.role === 'admin'
+                            ? lang === 'de'
+                              ? 'Eltern / Admin'
+                              : 'Parent / Admin'
+                            : lang === 'de'
+                              ? 'Familie'
+                              : 'Family'}
+                      </div>
+                    </div>
+                  </div>
+                  {prof.hasPin && <Lock className="h-4 w-4 shrink-0 text-slate-500" />}
+                </button>
+              ))}
+
+              {/* System Entry: Verwaltung / Administration */}
+              <button
+                type="button"
+                onClick={() => {
+                  setError('');
+                  setPwd('');
+                  setAdminStep(true);
+                }}
+                className="flex min-h-[60px] items-center justify-between gap-3 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-left transition hover:border-amber-400/60 hover:bg-amber-500/15 active:scale-[0.99]"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/20 text-amber-400">
+                    <Shield className="h-5 w-5" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-semibold text-amber-200">{adminLabel}</div>
+                    <div className="text-[11px] text-amber-300/70">
+                      {lang === 'de' ? 'Passwortgeschützt' : 'Password protected'}
+                    </div>
+                  </div>
+                </div>
+                <Lock className="h-4 w-4 shrink-0 text-amber-400" />
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div className="flex items-center gap-3">
+              {!initialAdminPrompt && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAdminStep(false);
+                    setError('');
+                    setPwd('');
+                  }}
+                  className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-300 hover:text-white"
+                  aria-label={lang === 'de' ? 'Zurück' : 'Back'}
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                </button>
+              )}
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400">
+                <Shield className="h-5 w-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h2 className="text-lg font-bold text-white">{adminLabel}</h2>
+                <p className="text-xs text-slate-400">
+                  {adminPwdConfigured
+                    ? lang === 'de'
+                      ? 'Gib das Administrator-Passwort ein, um fortzufahren.'
+                      : 'Enter the administrator password to continue.'
+                    : lang === 'de'
+                      ? 'Lege ein Administrator-Passwort fest, um fortzufahren.'
+                      : 'Create an administrator password to continue.'}
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-2.5">
+              <input
+                type="password"
+                autoFocus
+                value={pwd}
+                onChange={(e) => {
+                  setPwd(e.target.value);
+                  setError('');
+                }}
+                onKeyDown={(e) => e.key === 'Enter' && void handleSubmitAdmin()}
+                placeholder={lang === 'de' ? 'Administrator-Passwort' : 'Administrator password'}
+                className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-sm text-white focus:border-amber-500/60 focus:outline-none"
+              />
+              {error && <p className="text-xs font-medium text-rose-400">{error}</p>}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              {onClose && (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="min-h-[44px] rounded-xl border border-slate-800 bg-slate-900 px-4 py-2 text-xs font-medium text-slate-300 hover:text-white"
+                >
+                  {lang === 'de' ? 'Abbrechen' : 'Cancel'}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void handleSubmitAdmin()}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-amber-500 px-5 py-2 text-xs font-bold text-slate-950 transition hover:bg-amber-400 disabled:opacity-60"
+              >
+                <Unlock className="h-4 w-4" />
+                <span>{lang === 'de' ? 'Entsperren' : 'Unlock'}</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

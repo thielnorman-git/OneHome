@@ -192,6 +192,7 @@ interface ProfileSwitcherProps {
   activeProfile: FamilyProfile | null;
   variant?: 'header' | 'sidebar' | 'kiosk';
   onRequestSelectProfile: (profileId: string | '') => void;
+  onSelectAdmin?: () => void;
   onOpenMyProfile?: () => void;
   onOpenManage?: () => void;
   isAdmin?: boolean;
@@ -204,6 +205,7 @@ export function ProfileSwitcherClassic({
   isAdmin,
   variant = 'header',
   onRequestSelectProfile,
+  onSelectAdmin,
   onOpenMyProfile,
   onOpenManage,
   onLogout,
@@ -355,6 +357,33 @@ export function ProfileSwitcherClassic({
                 );
               })}
             </div>
+
+            {onSelectAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  onSelectAdmin();
+                }}
+                className={`mt-1 flex min-h-[44px] w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs transition ${
+                  isAdmin && !activeProfile
+                    ? 'bg-amber-500/20 font-semibold text-amber-200'
+                    : 'text-amber-200/90 hover:bg-slate-800'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-500/20 text-amber-400">
+                    <Shield className="h-3.5 w-3.5" />
+                  </span>
+                  <span>{lang === 'de' ? 'Verwaltung' : 'Administration'}</span>
+                </span>
+                {isAdmin ? (
+                  <span className="text-[10px] font-bold text-emerald-400">●</span>
+                ) : (
+                  <Lock className="h-3 w-3 text-amber-400/70" />
+                )}
+              </button>
+            )}
 
             {(onOpenMyProfile || onOpenManage) && (
               <>
