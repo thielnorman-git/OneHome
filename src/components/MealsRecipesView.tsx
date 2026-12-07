@@ -45,12 +45,17 @@ import {
 } from './calendar/calendarUtils';
 import { useI18n } from '../i18n';
 import { useUiStyle } from '../uiStyle';
+import { evaluateRecipeMatch } from './InventoryView';
+import { addMissingRecipeIngredientsApi, cookRecipeDeductInventoryApi } from '../api';
+import type { PantryItem } from '@shared/types';
 
 interface MealsRecipesViewProps {
   hub: HubData;
   bring?: BringSettings;
   activeProfile?: FamilyProfile | null;
+  pantryItems?: PantryItem[];
   onSaveHub: (next: Partial<HubData>) => Promise<void>;
+  onPantryChanged?: (next: PantryItem[]) => void;
   onOpenShoppingList?: () => void;
 }
 
@@ -72,9 +77,14 @@ export function MealsRecipesView({
   hub,
   bring,
   activeProfile,
+  pantryItems = [],
   onSaveHub,
+  onPantryChanged,
   onOpenShoppingList,
 }: MealsRecipesViewProps) {
+  const [recipePortions, setRecipePortions] = useState<Record<string, number>>({});
+  const [pantryActionMsg, setPantryActionMsg] = useState<string | null>(null);
+  const [busyRecipeKey, setBusyRecipeKey] = useState<string | null>(null);
   const { t, lang, locale } = useI18n();
   const uiStyle = useUiStyle();
   const isSwiss = uiStyle === 'swiss';
@@ -1782,9 +1792,21 @@ export function MealsRecipesView({
               </p>
             ) : (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {filteredSavedRecipes.map((rec, i) => (
+                {pantryActionMsg && (
+                  <div className="col-span-full rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
+                    {pantryActionMsg}
+                  </div>
+                )}
+                {filteredSavedRecipes.map((rec, i) => {
+                  const recKey = rec.id ?? `${rec.title}-${i}`;
+                  const baseServings = Math.max(1, parseInt(rec.servings ?? '2', 10) || 2);
+                  const chosenPortions = recipePortions[recKey] ?? baseServings;
+                  const factor = chosenPortions / baseServings;
+                  const stockMatch = evaluateRecipeMatch(rec.ingredients ?? [], pantryItems, factor);
+
+                  return (
                   <div
-                    key={rec.id ?? `${rec.title}-${i}`}
+                    key={recKey}
                     className={`flex flex-col justify-between border p-4 ${
                       isSwiss ? 'rounded-[2px] border-zinc-800 bg-zinc-950' : 'rounded-2xl border-slate-800 bg-slate-950/70'
                     }`}
@@ -1814,12 +1836,105 @@ export function MealsRecipesView({
                       >
                         {rec.title}
                       </button>
-                      <div className="mt-1 flex flex-wrap gap-2 font-mono text-[10px] text-zinc-400">
+                      <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[10px] text-zinc-400">
                         {rec.prepTime && <span>{rec.prepTime}</span>}
                         {rec.servings && <span>{rec.servings}P</span>}
                         <span>
                           {rec.ingredients.length} {t('meals.ingredients')}
                         </span>
+                        {pantryItems.length > 0 && (
+                          <span
+                            className={`rounded px-1.5 py-0.5 font-sans text-[10px] font-semibold ${
+                              stockMatch.status === 'complete'
+                                ? 'bg-emerald-500/20 text-emerald-300'
+                                : stockMatch.status === 'partial'
+                                  ? 'bg-amber-500/20 text-amber-300'
+                                  : 'bg-rose-500/20 text-rose-300'
+                            }`}
+                          >
+                            {stockMatch.status === 'complete'
+                              ? lang === 'de'
+                                ? 'Komplett da'
+                                : 'All in stock'
+                              : stockMatch.status === 'partial'
+                                ? lang === 'de'
+                                  ? `Teilweise da (${stockMatch.matchedCount}/${stockMatch.totalCount})`
+                                  : `Partial (${stockMatch.matchedCount}/${stockMatch.totalCount})`
+                                : lang === 'de'
+                                  ? 'Fehlt'
+                                  : 'Missing'}
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Pantry Integration Bar: Portions + Missing to Shopping + Cooked Deduction */}
+                      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                        <select
+                          value={chosenPortions}
+                          onChange={(e) =>
+                            setRecipePortions((prev) => ({ ...prev, [recKey]: Number(e.target.value) }))
+                          }
+                          aria-label={lang === 'de' ? 'Portionen' : 'Portions'}
+                          className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-[10px] text-zinc-200"
+                        >
+                          {[1, 2, 3, 4, 6, 8].map((p) => (
+                            <option key={p} value={p}>
+                              {p} {lang === 'de' ? 'Port.' : 'serv.'}
+                            </option>
+                          ))}
+                        </select>
+                        {stockMatch.missing.length > 0 && (
+                          <button
+                            type="button"
+                            disabled={busyRecipeKey === recKey}
+                            onClick={async () => {
+                              setBusyRecipeKey(recKey);
+                              try {
+                                const res = await addMissingRecipeIngredientsApi(rec.ingredients ?? [], factor);
+                                if (res.ok && res.shoppingList) {
+                                  await onSaveHub({ shoppingList: res.shoppingList });
+                                  setPantryActionMsg(
+                                    lang === 'de'
+                                      ? `${res.addedCount ?? 0} fehlende Zutat(en) auf die Einkaufsliste gesetzt.`
+                                      : `Added ${res.addedCount ?? 0} missing ingredient(s) to shopping list.`
+                                  );
+                                  setTimeout(() => setPantryActionMsg(null), 3000);
+                                }
+                              } finally {
+                                setBusyRecipeKey(null);
+                              }
+                            }}
+                            className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-2 py-1 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/20 disabled:opacity-50"
+                          >
+                            {lang === 'de'
+                              ? `Fehlende (${stockMatch.missing.length}) → Einkauf`
+                              : `Missing (${stockMatch.missing.length}) → Shop`}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={busyRecipeKey === recKey}
+                          onClick={async () => {
+                            setBusyRecipeKey(recKey);
+                            try {
+                              const res = await cookRecipeDeductInventoryApi(rec.ingredients ?? [], factor);
+                              if (res.ok && res.items) {
+                                onPantryChanged?.(res.items);
+                                setPantryActionMsg(
+                                  lang === 'de'
+                                    ? `Gekocht (${chosenPortions} Port.): ${res.deductedCount ?? 0} Zutat(en) vom Bestand abgezogen.`
+                                    : `Cooked (${chosenPortions} serv.): deducted ${res.deductedCount ?? 0} item(s).`
+                                );
+                                setTimeout(() => setPantryActionMsg(null), 3000);
+                              }
+                            } finally {
+                              setBusyRecipeKey(null);
+                            }
+                          }}
+                          className="rounded-lg bg-emerald-500/20 px-2 py-1 text-[10px] font-semibold text-emerald-200 ring-1 ring-emerald-500/40 hover:bg-emerald-500/30 disabled:opacity-50"
+                        >
+                          {lang === 'de' ? '✓ Gekocht' : '✓ Cooked'}
+                        </button>
                       </div>
                     </div>
 
@@ -1858,7 +1973,8 @@ export function MealsRecipesView({
                       )}
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>

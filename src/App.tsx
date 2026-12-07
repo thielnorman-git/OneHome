@@ -123,7 +123,7 @@ import { ShoppingListView } from './components/ShoppingListView';
 import { MyProfileView } from './components/MyProfileView';
 import { PinPadModal, ProfileSwitcher } from './components/ProfileSwitcher';
 import { ProfileGateModal } from './components/ProfileGateModal';
-import { InventoryView } from './components/InventoryView';
+import { PantryShoppingView } from './components/PantryShoppingView';
 import { fetchInventoryApi } from './api';
 import type { PantryItem } from '@shared/types';
 import { AdminCenterView, type AdminSection } from './components/AdminCenterView';
@@ -142,7 +142,6 @@ const PRIMARY_NAV_ITEMS: Array<{
   { id: 'transit', labelKey: 'nav.transit', icon: TrainFront },
   { id: 'meals', labelKey: 'nav.meals', icon: UtensilsCrossed },
   { id: 'shopping', labelKey: 'nav.shopping', icon: ShoppingCart },
-  { id: 'inventory', labelKey: 'nav.inventory', icon: Package },
   { id: 'todos', labelKey: 'nav.todos', icon: CheckSquare },
   { id: 'media', labelKey: 'nav.media', icon: Music },
   { id: 'services', labelKey: 'nav.services', icon: Globe },
@@ -1235,8 +1234,7 @@ export default function App() {
       if (item.id === 'calendars') return v.calendars;
       if (item.id === 'timetables') return v.timetables;
       if (item.id === 'todos') return v.todos;
-      if (item.id === 'shopping') return v.shopping;
-      if (item.id === 'inventory') return v.inventory;
+      if (item.id === 'shopping') return v.shopping || v.inventory;
       if (item.id === 'meals') return v.meals;
       if (item.id === 'transit') return v.transit;
       if (item.id === 'profile') return Boolean(activeProfile);
@@ -2269,54 +2267,56 @@ export default function App() {
                     hub={hub}
                     bring={settings?.bring}
                     activeProfile={activeProfile}
+                    pantryItems={pantryItems}
                     onSaveHub={handleSaveHub}
+                    onPantryChanged={setPantryItems}
                     onOpenShoppingList={() => selectTab('shopping')}
                   />
                 )}
-                {tab === 'shopping' && (
-                  <ShoppingListView
-                    hub={hub}
-                    bring={settings?.bring}
-                    activeProfile={activeProfile}
-                    onSaveHub={handleSaveHub}
-                    onBringSettingsChanged={(nextBring) =>
-                      setSettings((prev) => (prev ? { ...prev, bring: nextBring } : prev))
-                    }
-                    onPantryChanged={setPantryItems}
-                  />
-                )}
-                {tab === 'inventory' && effectiveModules.visible.inventory && (
-                  <InventoryView
-                    items={pantryItems}
-                    savedRecipes={hub.savedRecipes}
-                    onItemsChanged={setPantryItems}
-                    onAddMissingToShopping={async (missing) => {
-                      const existingNames = new Set(
-                        hub.shoppingList.map((i) => i.name.trim().toLowerCase())
-                      );
-                      const nowIso = new Date().toISOString();
-                      const additions = missing
-                        .filter((m) => m.name.trim() && !existingNames.has(m.name.trim().toLowerCase()))
-                        .map((m, idx) => ({
-                          id: `shop-${Date.now()}-${idx}`,
-                          name: m.name.trim(),
-                          quantity: m.quantity,
-                          category: 'Other' as const,
-                          checked: false,
-                          addedAt: nowIso,
-                          syncedWithBring: false,
-                          bringItemKey: `${m.name.trim().toLowerCase()}${m.quantity ? `::${m.quantity.trim().toLowerCase()}` : ''}`,
-                          createdByProfileId: activeProfile?.id,
-                          createdByName: activeProfile?.displayName || activeProfile?.name,
-                        }));
-                      if (additions.length > 0) {
-                        await handleSaveHub({
-                          shoppingList: [...hub.shoppingList, ...additions],
-                        });
+                {(tab === 'shopping' || tab === 'inventory') &&
+                  (effectiveModules.visible.shopping || effectiveModules.visible.inventory) && (
+                    <PantryShoppingView
+                      hub={hub}
+                      bring={settings?.bring}
+                      activeProfile={activeProfile}
+                      pantryItems={pantryItems}
+                      canViewShopping={effectiveModules.visible.shopping}
+                      canViewInventory={effectiveModules.visible.inventory}
+                      initialSubTab={tab === 'inventory' ? 'inventory' : undefined}
+                      onSaveHub={handleSaveHub}
+                      onBringSettingsChanged={(nextBring) =>
+                        setSettings((prev) => (prev ? { ...prev, bring: nextBring } : prev))
                       }
-                    }}
-                  />
-                )}
+                      onPantryChanged={setPantryItems}
+                      onAddMissingToShopping={async (missing) => {
+                        const existingNames = new Set(
+                          hub.shoppingList.map((i) => i.name.trim().toLowerCase())
+                        );
+                        const nowIso = new Date().toISOString();
+                        const additions = missing
+                          .filter(
+                            (m) => m.name.trim() && !existingNames.has(m.name.trim().toLowerCase())
+                          )
+                          .map((m, idx) => ({
+                            id: `shop-${Date.now()}-${idx}`,
+                            name: m.name.trim(),
+                            quantity: m.quantity,
+                            category: 'Other' as const,
+                            checked: false,
+                            addedAt: nowIso,
+                            syncedWithBring: false,
+                            bringItemKey: `${m.name.trim().toLowerCase()}${m.quantity ? `::${m.quantity.trim().toLowerCase()}` : ''}`,
+                            createdByProfileId: activeProfile?.id,
+                            createdByName: activeProfile?.displayName || activeProfile?.name,
+                          }));
+                        if (additions.length > 0) {
+                          await handleSaveHub({
+                            shoppingList: [...hub.shoppingList, ...additions],
+                          });
+                        }
+                      }}
+                    />
+                  )}
                 {tab === 'admin' && (
                   <AdminCenterView
                     isAdmin={isAdmin}

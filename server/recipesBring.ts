@@ -6,6 +6,7 @@ import type {
   ShoppingItem,
 } from '../shared/types.js';
 import { logEvent } from './logger.js';
+import { parseRecipeIngredientLine } from './inventoryStore.js';
 
 const USER_AGENT = 'OneHome-FamilyHub/2.0 (+https://localhost)';
 
@@ -232,6 +233,16 @@ export async function importChefkochRecipe(
                 imageUrl: image,
                 servings: node.recipeYield ? String(node.recipeYield) : undefined,
                 ingredients,
+                structuredIngredients: ingredients.map((raw) => {
+                  const p = parseRecipeIngredientLine(raw);
+                  return {
+                    raw,
+                    name: p.name,
+                    normalizedKey: p.normalizedKey,
+                    amount: p.quantity,
+                    unit: p.unit,
+                  };
+                }),
                 instructions,
               },
             };

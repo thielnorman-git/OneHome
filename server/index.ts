@@ -122,6 +122,7 @@ import {
   cleanCatalogEntry,
   cleanPantryItem,
   deductRecipeIngredientsFromPantry,
+  evaluateRecipeAgainstPantry,
   importKitchenBasicsIntoPantry,
   learnProductsIntoCatalog,
   loadInventoryStore,
@@ -2323,6 +2324,133 @@ app.post('/api/inventory/cook', async (req, res) => {
   );
   currentInventory = await saveInventoryStore(nextItems);
   res.json({ ok: true, deductedCount, items: currentInventory });
+});
+
+app.post('/api/inventory/consume-recipe', async (req, res) => {
+  const session = requireInventoryAccess(req, res);
+  if (!session) return;
+  const body = (req.body ?? {}) as {
+    ingredients?: string[];
+    portionFactor?: number;
+  };
+  const ingredients = Array.isArray(body.ingredients) ? body.ingredients : [];
+  const portionFactor = Number(body.portionFactor ?? 1);
+  const { nextItems, deductedCount } = deductRecipeIngredientsFromPantry(
+    currentInventory,
+    ingredients,
+    portionFactor
+  );
+  currentInventory = await saveInventoryStore(nextItems);
+  res.json({ ok: true, deductedCount, items: currentInventory });
+});
+
+// Live recipe list with automatic Pantry stock evaluation (`complete` | `partial` | `missing`)
+app.get('/api/recipes', (req, res) => {
+  const profiles = currentHubData.familyProfiles ?? [];
+  const session = extractRequestSession(req, profiles, !isAdminSessionExpired());
+  const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
+  if (!eff.visible.meals) {
+    res.status(403).json({ ok: false, error: 'Forbidden.' });
+    return;
+  }
+  const recipes = (currentHubData.savedRecipes ?? []).map((rec) => {
+    const match = evaluateRecipeAgainstPantry(rec.ingredients ?? [], currentInventory, 1);
+    return {
+      ...rec,
+      stockStatus: match.stockStatus,
+      matchedCount: match.matchedCount,
+      totalCount: match.totalCount,
+      missingIngredients: match.missingIngredients,
+    };
+  });
+  res.json({ ok: true, recipes });
+});
+
+// Transfer ONLY missing recipe ingredient differences to OneHome shopping list + Product Catalog + Bring!
+app.post('/api/shopping-list/from-recipe', async (req, res) => {
+  const profiles = currentHubData.familyProfiles ?? [];
+  const session = extractRequestSession(req, profiles, !isAdminSessionExpired());
+  const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
+  if (!eff.visible.shopping) {
+    res.status(403).json({ ok: false, error: 'Forbidden.' });
+    return;
+  }
+  const body = (req.body ?? {}) as {
+    ingredients?: string[];
+    portionFactor?: number;
+  };
+  const ingredients = Array.isArray(body.ingredients) ? body.ingredients : [];
+  const portionFactor = Number(body.portionFactor ?? 1);
+  const evaluation = evaluateRecipeAgainstPantry(ingredients, currentInventory, portionFactor);
+
+  if (evaluation.missingIngredients.length === 0) {
+    res.json({
+      ok: true,
+      addedCount: 0,
+      shoppingList: currentHubData.shoppingList,
+    });
+    return;
+  }
+
+  const creatorName =
+    session.profile?.displayName || session.profile?.name || (session.isAdmin ? 'Admin' : undefined);
+  const existingOpen = new Set(
+    (currentHubData.shoppingList ?? [])
+      .filter((i) => !i.checked)
+      .map((i) => i.name.trim().toLowerCase())
+  );
+  const nowIso = new Date().toISOString();
+  const additions: import('../shared/types.js').ShoppingItem[] = [];
+
+  for (let idx = 0; idx < evaluation.missingIngredients.length; idx++) {
+    const m = evaluation.missingIngredients[idx];
+    const lower = m.name.trim().toLowerCase();
+    if (!lower || existingOpen.has(lower)) continue;
+    existingOpen.add(lower);
+    additions.push({
+      id: `shop-rec-${Date.now()}-${idx}`,
+      name: m.name.trim(),
+      quantity: m.quantity,
+      category: 'Other',
+      checked: false,
+      addedAt: nowIso,
+      syncedWithBring: false,
+      bringItemKey: `${lower}${m.quantity ? `::${m.quantity.trim().toLowerCase()}` : ''}`,
+      createdByProfileId: session.profile?.id,
+      createdByName: creatorName,
+    });
+  }
+
+  if (additions.length > 0) {
+    currentHubData = await saveHubData({
+      ...currentHubData,
+      shoppingList: [...(currentHubData.shoppingList ?? []), ...additions],
+    });
+    // Learn unknown products into Product Catalog
+    const learned = learnProductsIntoCatalog(
+      currentProductCatalog,
+      additions.map((a) => ({
+        name: a.name,
+        quantity: a.quantity,
+        category: a.category,
+        createdByProfileId: a.createdByProfileId,
+        createdByName: a.createdByName,
+      }))
+    );
+    if (learned.addedCount > 0) {
+      currentProductCatalog = await saveProductCatalogStore(learned.nextCatalog);
+    }
+    // If Bring! is connected, trigger immediate background push/reconcile
+    if (isBringConfiguredForAutoSync()) {
+      void runBringAutoReconcile();
+    }
+  }
+
+  res.json({
+    ok: true,
+    addedCount: additions.length,
+    shoppingList: currentHubData.shoppingList,
+  });
 });
 
 app.post('/api/bring/sync', async (req, res) => {

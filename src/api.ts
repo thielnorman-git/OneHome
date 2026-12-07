@@ -667,7 +667,7 @@ export async function cookRecipeDeductInventoryApi(
   ingredients: string[],
   portionFactor: number
 ): Promise<{ ok: boolean; deductedCount?: number; items?: import('@shared/types').PantryItem[]; error?: string }> {
-  const res = await fetch('/api/inventory/cook', {
+  const res = await fetch('/api/inventory/consume-recipe', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ingredients, portionFactor }),
@@ -676,6 +676,28 @@ export async function cookRecipeDeductInventoryApi(
     ok: boolean;
     deductedCount?: number;
     items?: import('@shared/types').PantryItem[];
+    error?: string;
+  };
+}
+
+export async function addMissingRecipeIngredientsApi(
+  ingredients: string[],
+  portionFactor: number
+): Promise<{
+  ok: boolean;
+  addedCount?: number;
+  shoppingList?: HubData['shoppingList'];
+  error?: string;
+}> {
+  const res = await fetch('/api/shopping-list/from-recipe', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ingredients, portionFactor }),
+  });
+  return (await res.json()) as {
+    ok: boolean;
+    addedCount?: number;
+    shoppingList?: HubData['shoppingList'];
     error?: string;
   };
 }

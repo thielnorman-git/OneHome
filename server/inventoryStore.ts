@@ -512,6 +512,81 @@ export function parseRecipeIngredientLine(line: string): {
 }
 
 /**
+ * Evaluates recipe ingredients against current pantry stock (including 1000 g = 1 kg, 1000 ml = 1 l,
+ * and staple `inStock === true`) and returns exact missing difference quantities.
+ */
+export function evaluateRecipeAgainstPantry(
+  ingredients: string[],
+  pantry: PantryItem[],
+  portionFactor = 1
+): {
+  stockStatus: 'complete' | 'partial' | 'missing';
+  matchedCount: number;
+  totalCount: number;
+  missingIngredients: Array<{ name: string; quantity?: string; normalizedKey: string }>;
+} {
+  const factor = Math.max(0.25, Math.min(20, Number.isFinite(portionFactor) ? portionFactor : 1));
+  const missingIngredients: Array<{ name: string; quantity?: string; normalizedKey: string }> = [];
+  let matchedCount = 0;
+  let totalCount = 0;
+
+  for (const rawLine of ingredients) {
+    const parsed = parseRecipeIngredientLine(rawLine);
+    if (!parsed.normalizedKey) continue;
+    totalCount += 1;
+
+    const hit = pantry.find(
+      (item) =>
+        item.normalizedKey === parsed.normalizedKey ||
+        parsed.normalizedKey.includes(item.normalizedKey) ||
+        item.normalizedKey.includes(parsed.normalizedKey)
+    );
+
+    if (!hit) {
+      missingIngredients.push({
+        name: parsed.name,
+        normalizedKey: parsed.normalizedKey,
+        quantity:
+          parsed.quantity && parsed.unit
+            ? `${Math.round(parsed.quantity * factor * 10) / 10} ${parsed.unit}`
+            : undefined,
+      });
+      continue;
+    }
+
+    if (hit.trackingMode === 'staple') {
+      if (hit.inStock) matchedCount += 1;
+      else missingIngredients.push({ name: hit.name, normalizedKey: hit.normalizedKey });
+      continue;
+    }
+
+    const reqQty = (parsed.quantity ?? 1) * factor;
+    const reqUnit = parsed.unit ?? hit.unit;
+    const conv = convertUnit(reqQty, reqUnit, hit.unit);
+    const needed = conv !== null ? conv : reqQty;
+    if (hit.quantity >= needed - 0.001) {
+      matchedCount += 1;
+    } else {
+      const diff = Math.max(0.1, Math.round((needed - hit.quantity) * 10) / 10);
+      missingIngredients.push({
+        name: hit.name,
+        normalizedKey: hit.normalizedKey,
+        quantity: `${diff} ${hit.unit}`,
+      });
+    }
+  }
+
+  const stockStatus =
+    totalCount === 0 || matchedCount === totalCount
+      ? 'complete'
+      : matchedCount > 0
+        ? 'partial'
+        : 'missing';
+
+  return { stockStatus, matchedCount, totalCount, missingIngredients };
+}
+
+/**
  * Deducts recipe ingredients proportionally from pantry (`quantity` items only, min 0; `staple` items stay `inStock: true`).
  */
 export function deductRecipeIngredientsFromPantry(

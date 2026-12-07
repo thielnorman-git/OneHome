@@ -756,10 +756,19 @@ export interface FamilyProfilePayload {
   userPreferences?: ProfileUserPreferences;
 }
 
+export interface StructuredIngredient {
+  raw: string;
+  name: string;
+  normalizedKey: string;
+  amount: number | null;
+  unit: InventoryUnit | null;
+}
+
 export interface MealRecipe {
   id?: string;
   title: string;
   ingredients: string[];
+  structuredIngredients?: StructuredIngredient[];
   instructions: string;
   servings?: string;
   prepTime?: string;
@@ -786,6 +795,7 @@ export interface ChefkochRecipe {
   subtitle?: string;
   url: string;
   imageUrl?: string;
+  structuredIngredients?: StructuredIngredient[];
   servings?: string;
   prepTime?: string;
   rating?: number;
