@@ -127,6 +127,8 @@ export function MyProfileView({
     setHiddenModules(activeProfile.userPreferences?.hiddenModules ?? []);
     setSavedBanner(false);
     setErrorMsg(null);
+    setLoginFeedback(null);
+    setLoginModal(null);
   }, [activeProfile?.id, activeProfile?.updatedAt]);
 
   // Load live departures for personal start stop
@@ -151,7 +153,11 @@ export function MyProfileView({
   useEffect(() => {
     const onMsg = (ev: MessageEvent) => {
       if (ev.data && typeof ev.data === 'object' && (ev.data as { type?: string }).type === 'np-spotify-oauth') {
-        const payload = ev.data as { ok?: boolean; error?: string };
+        const payload = ev.data as { ok?: boolean; error?: string; profileId?: string };
+        // Strictly ignore OAuth callbacks meant for a different profile
+        if (payload.profileId && activeProfile?.id && payload.profileId !== activeProfile.id) {
+          return;
+        }
         if (payload.ok) {
           setSpotifyConnected(true);
           setLoginFeedback(
@@ -174,7 +180,7 @@ export function MyProfileView({
     };
     window.addEventListener('message', onMsg);
     return () => window.removeEventListener('message', onMsg);
-  }, [lang, onProfilesChanged]);
+  }, [lang, activeProfile?.id, onProfilesChanged]);
 
   // If no single profile is selected ("Alle / Familie"), show clean profile picker
   if (!activeProfile) {
@@ -266,36 +272,66 @@ export function MyProfileView({
     }
   };
 
-  const handleConsumerSignIn = (
+  const handleConsumerSignIn = async (
     service: 'spotify' | 'youtube',
     provider: 'google' | 'apple' | 'facebook' | 'spotify'
   ) => {
-    const loginUrl =
-      service === 'spotify'
-        ? 'https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F'
-        : 'https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F';
-
-    window.open(loginUrl, `onehome-${service}-signin`, 'width=520,height=680');
+    setLoginModal(null);
 
     if (service === 'spotify') {
+      // Prefer official Spotify OAuth with show_dialog=true so shared devices always prompt for account selection
+      const redirectUri = `${window.location.origin}/api/spotify/callback`;
+      const oauthRes: { ok: boolean; authUrl?: string } = await getSpotifyAuthUrlApi({
+        redirectUri,
+        profileId: activeProfile.id,
+      }).catch(() => ({ ok: false }));
+
+      if (oauthRes.ok && oauthRes.authUrl) {
+        const popup = window.open(oauthRes.authUrl, 'onehome-spotify-oauth', 'width=520,height=720');
+        setSpotifyProvider(provider);
+        void persistPersonal({ spotifyProvider: provider });
+        if (popup) {
+          setLoginFeedback(
+            lang === 'de'
+              ? `Spotify-Anmeldedialog mit Kontoauswahl geöffnet (${PROVIDER_LABELS[provider]}). Bitte wähle dein eigenes Konto aus.`
+              : `Opened Spotify sign-in dialog with account picker (${PROVIDER_LABELS[provider]}). Please choose your own account.`
+          );
+        } else {
+          window.location.href = oauthRes.authUrl;
+        }
+        return;
+      }
+
+      // Fallback when no central Spotify App is configured yet
+      window.open(
+        'https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F',
+        'onehome-spotify-signin',
+        'width=520,height=680'
+      );
       setSpotifyConnected(true);
       setSpotifyProvider(provider);
       void persistPersonal({ spotifyConnected: true, spotifyProvider: provider });
       setLoginFeedback(
         lang === 'de'
-          ? `Anmeldefenster für Spotify (${PROVIDER_LABELS[provider]}) geöffnet. Nach dem Login spielt der Player direkt mit deinem Konto.`
-          : `Opened Spotify sign-in (${PROVIDER_LABELS[provider]}). Once signed in, playback uses your account.`
+          ? `Anmeldefenster für Spotify (${PROVIDER_LABELS[provider]}) geöffnet.`
+          : `Opened Spotify sign-in (${PROVIDER_LABELS[provider]}).`
       );
-    } else {
-      setYoutubeConnected(true);
-      void persistPersonal({ youtubeConnected: true });
-      setLoginFeedback(
-        lang === 'de'
-          ? 'Anmeldefenster für YouTube (Google-Konto) geöffnet. Nach dem Login läuft die Wiedergabe direkt mit deinem Konto.'
-          : 'Opened YouTube (Google) sign-in. Once signed in, playback uses your account.'
-      );
+      return;
     }
-    setLoginModal(null);
+
+    // YouTube: open Google AccountChooser so shared devices prompt for account selection
+    window.open(
+      'https://accounts.google.com/AccountChooser?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F',
+      'onehome-youtube-signin',
+      'width=520,height=680'
+    );
+    setYoutubeConnected(true);
+    void persistPersonal({ youtubeConnected: true });
+    setLoginFeedback(
+      lang === 'de'
+        ? 'Google-Kontoauswahl für YouTube geöffnet. Nach dem Login läuft die Wiedergabe direkt mit deinem Konto.'
+        : 'Opened Google account chooser for YouTube. Once signed in, playback uses your account.'
+    );
   };
 
   const handleSpotifyOAuthConnect = async () => {
@@ -734,6 +770,9 @@ export function MyProfileView({
                   {lang === 'de'
                     ? '✓ Spotify-Bibliothek freigegeben'
                     : '✓ Spotify library authorized'}
+                  {activeProfile.personalSettings?.spotifyDisplayName
+                    ? ` · ${activeProfile.personalSettings.spotifyDisplayName}`
+                    : ''}
                 </span>
               </span>
               <button

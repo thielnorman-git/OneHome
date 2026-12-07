@@ -40,9 +40,8 @@ export function buildSpotifyAuthUrl(params: {
   u.searchParams.set('scope', SPOTIFY_OAUTH_SCOPES);
   u.searchParams.set('redirect_uri', params.redirectUri.trim());
   u.searchParams.set('state', params.state);
-  if (params.showDialog !== false) {
-    u.searchParams.set('show_dialog', 'true');
-  }
+  // Always enforce show_dialog=true on shared family devices so Spotify prompts for account switch/confirmation
+  u.searchParams.set('show_dialog', 'true');
   return u.toString();
 }
 
