@@ -33,6 +33,7 @@ import {
   bookInventoryPurchaseApi,
   connectBringApi,
   disconnectBringApi,
+  fetchProductCatalogApi,
   listBringListsApi,
   reconcileBringApi,
   syncBringItemsApi,
@@ -180,20 +181,49 @@ export function ShoppingListView({
     [hub.shoppingList]
   );
 
-  // Live Autocomplete Suggestions from Catalog
+  const [learnedCatalog, setLearnedCatalog] = useState<import('@shared/types').ProductCatalogEntry[]>([]);
+
+  // Load self-learning product catalog (auto-updated whenever new products are added in OneHome or Bring!)
+  useEffect(() => {
+    void fetchProductCatalogApi().then(setLearnedCatalog);
+  }, [hub.shoppingList.length]);
+
+  const mergedFoodCatalog = useMemo<FoodCatalogItem[]>(() => {
+    const existingLower = new Set(
+      FOOD_CATALOG.flatMap((c) => [c.nameDe.toLowerCase(), c.nameEn.toLowerCase()])
+    );
+    const dynamicItems: FoodCatalogItem[] = [];
+    for (const entry of learnedCatalog) {
+      const lower = entry.name.trim().toLowerCase();
+      if (!lower || existingLower.has(lower)) continue;
+      existingLower.add(lower);
+      dynamicItems.push({
+        id: `learned-${entry.id}`,
+        nameDe: entry.name,
+        nameEn: entry.name,
+        category: entry.category ?? inferCategoryFromName(entry.name),
+        icon: '🏷️',
+        defaultQty: entry.trackingMode === 'staple' ? undefined : `1 ${entry.defaultUnit}`,
+        popular: true,
+      });
+    }
+    return [...dynamicItems, ...FOOD_CATALOG];
+  }, [learnedCatalog]);
+
+  // Live Autocomplete Suggestions from Static + Self-Learning Catalog
   const autocompleteMatches = useMemo(() => {
     const q = newItemName.trim().toLowerCase();
     if (q.length < 1) return [];
-    return FOOD_CATALOG.filter((item) => {
+    return mergedFoodCatalog.filter((item) => {
       const hay = `${item.nameDe} ${item.nameEn} ${(item.aliases ?? []).join(' ')}`.toLowerCase();
       return hay.includes(q);
     }).slice(0, 6);
-  }, [newItemName]);
+  }, [newItemName, mergedFoodCatalog]);
 
-  // Filtered Food Catalog for right-hand browser
+  // Filtered Food Catalog for right-hand browser (includes self-learned products!)
   const filteredCatalog = useMemo(() => {
     const q = catalogSearch.trim().toLowerCase();
-    return FOOD_CATALOG.filter((item) => {
+    return mergedFoodCatalog.filter((item) => {
       if (q) {
         const hay = `${item.nameDe} ${item.nameEn} ${(item.aliases ?? []).join(' ')}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -204,7 +234,7 @@ export function ShoppingListView({
       }
       return true;
     });
-  }, [catalogCategory, catalogSearch]);
+  }, [catalogCategory, catalogSearch, mergedFoodCatalog]);
 
   // Current week planned meals with ingredients
   const weekMealSources = useMemo(() => {

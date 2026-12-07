@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -20,13 +20,17 @@ import type {
   InventoryUnit,
   MealRecipe,
   PantryItem,
+  ProductCatalogEntry,
 } from '@shared/types';
 import {
   cookRecipeDeductInventoryApi,
   createInventoryItemApi,
   deleteInventoryItemApi,
+  deleteProductCatalogEntryApi,
+  fetchProductCatalogApi,
   importKitchenBasicsApi,
   updateInventoryItemApi,
+  updateProductCatalogEntryApi,
 } from '../api';
 import { useI18n } from '../i18n';
 
@@ -202,6 +206,14 @@ export function InventoryView({
   // Recipe cooking state
   const [recipePortions, setRecipePortions] = useState<Record<string, number>>({});
   const [cookingId, setCookingId] = useState<string | null>(null);
+
+  // Self-learning Product Catalog state (calm collapsible section)
+  const [catalogEntries, setCatalogEntries] = useState<ProductCatalogEntry[]>([]);
+  const [showCatalog, setShowCatalog] = useState(false);
+
+  useEffect(() => {
+    void fetchProductCatalogApi().then(setCatalogEntries);
+  }, [items.length]);
 
   const enriched = useMemo(
     () => items.map((item) => ({ item, freshness: computeFreshness(item) })),
@@ -734,6 +746,137 @@ export function InventoryView({
           </div>
         </section>
       )}
+
+      {/* Calm Collapsible Self-Learning Product Catalog (Stammdaten) */}
+      <section className="np-card rounded-3xl p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-white">
+              {lang === 'de'
+                ? `Selbstlernender Produktkatalog (${catalogEntries.length})`
+                : `Self-Learning Product Catalog (${catalogEntries.length})`}
+            </h3>
+            <p className="text-xs text-slate-400">
+              {lang === 'de'
+                ? 'Neue Produkte aus Einkaufsliste & Bring! werden automatisch gelernt und beim Abhaken mit diesen Stammdaten in den Bestand gebucht.'
+                : 'New products from shopping list & Bring! are learned automatically and booked with these defaults.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowCatalog((v) => !v)}
+            className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+          >
+            {showCatalog
+              ? lang === 'de'
+                ? 'Ausblenden'
+                : 'Hide'
+              : lang === 'de'
+                ? 'Stammdaten bearbeiten'
+                : 'Edit Defaults'}
+          </button>
+        </div>
+
+        {showCatalog && (
+          <div className="mt-3 space-y-2">
+            {catalogEntries.length === 0 ? (
+              <p className="text-xs text-slate-500">
+                {lang === 'de'
+                  ? 'Noch keine gelernten Produkte vorhanden.'
+                  : 'No learned products yet.'}
+              </p>
+            ) : (
+              catalogEntries.map((entry) => (
+                <div
+                  key={entry.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-950/70 px-3 py-2"
+                >
+                  <div className="min-w-0">
+                    <span className="text-xs font-semibold text-white">{entry.name}</span>
+                    {entry.createdByName && (
+                      <span className="ml-1.5 text-[11px] text-slate-500">· {entry.createdByName}</span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <select
+                      value={entry.trackingMode}
+                      onChange={async (e) => {
+                        const res = await updateProductCatalogEntryApi(entry.id, {
+                          trackingMode: e.target.value as InventoryTrackingMode,
+                        });
+                        if (res.ok && res.entries) setCatalogEntries(res.entries);
+                      }}
+                      className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200"
+                    >
+                      <option value="quantity">{lang === 'de' ? 'Menge' : 'Qty'}</option>
+                      <option value="staple">{lang === 'de' ? 'Basis' : 'Staple'}</option>
+                    </select>
+                    <select
+                      value={entry.defaultUnit}
+                      onChange={async (e) => {
+                        const res = await updateProductCatalogEntryApi(entry.id, {
+                          defaultUnit: e.target.value as InventoryUnit,
+                        });
+                        if (res.ok && res.entries) setCatalogEntries(res.entries);
+                      }}
+                      className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200"
+                    >
+                      {UNITS.map((u) => (
+                        <option key={u} value={u}>
+                          {u}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={entry.defaultLocation}
+                      onChange={async (e) => {
+                        const res = await updateProductCatalogEntryApi(entry.id, {
+                          defaultLocation: e.target.value as InventoryLocation,
+                        });
+                        if (res.ok && res.entries) setCatalogEntries(res.entries);
+                      }}
+                      className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200"
+                    >
+                      {LOCATIONS.map((loc) => (
+                        <option key={loc} value={loc}>
+                          {loc}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={entry.defaultShelfLifeClass}
+                      onChange={async (e) => {
+                        const res = await updateProductCatalogEntryApi(entry.id, {
+                          defaultShelfLifeClass: e.target.value as InventoryShelfLifeClass,
+                        });
+                        if (res.ok && res.entries) setCatalogEntries(res.entries);
+                      }}
+                      className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200"
+                    >
+                      {SHELF_CLASSES.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c[lang]}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await deleteProductCatalogEntryApi(entry.id);
+                        if (res.ok && res.entries) setCatalogEntries(res.entries);
+                      }}
+                      className="rounded-lg p-1 text-slate-500 hover:bg-rose-500/10 hover:text-rose-400"
+                      aria-label={lang === 'de' ? 'Entfernen' : 'Delete'}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+      </section>
 
       {/* Add / Edit Pantry Item Modal */}
       {editorOpen && (

@@ -849,6 +849,20 @@ export type InventoryLocation =
 
 export type InventoryShelfLifeClass = 'fresh_5d' | 'chilled_14d' | 'eggs_28d' | 'stable';
 
+export interface ProductCatalogEntry {
+  id: string;
+  name: string;
+  normalizedKey: string;
+  defaultUnit: InventoryUnit;
+  defaultLocation: InventoryLocation;
+  defaultShelfLifeClass: InventoryShelfLifeClass;
+  trackingMode: InventoryTrackingMode;
+  category?: ShoppingCategory;
+  createdByProfileId?: string;
+  createdByName?: string;
+  updatedAt?: string;
+}
+
 export interface PantryItem {
   id: string;
   name: string;

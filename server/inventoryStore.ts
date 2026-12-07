@@ -6,15 +6,24 @@ import type {
   InventoryTrackingMode,
   InventoryUnit,
   PantryItem,
+  ProductCatalogEntry,
+  ShoppingCategory,
 } from '../shared/types.js';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 export const INVENTORY_FILE = path.join(DATA_DIR, 'inventory.json');
+export const PRODUCT_CATALOG_FILE = path.join(DATA_DIR, 'productCatalog.json');
 
 interface InventoryDiskFile {
   version: 1;
   updatedAt: string;
   items: PantryItem[];
+}
+
+interface ProductCatalogDiskFile {
+  version: 1;
+  updatedAt: string;
+  entries: ProductCatalogEntry[];
 }
 
 export function normalizeInventoryKey(name: string): string {
@@ -212,15 +221,149 @@ export async function saveInventoryStore(items: PantryItem[]): Promise<PantryIte
   return cleaned;
 }
 
+export function cleanCatalogEntry(raw: Partial<ProductCatalogEntry>): ProductCatalogEntry {
+  const name = String(raw.name ?? '').trim() || 'Artikel';
+  const defaults = inferPantryDefaults(name);
+  const trackingMode: InventoryTrackingMode =
+    raw.trackingMode === 'staple' || raw.trackingMode === 'quantity'
+      ? raw.trackingMode
+      : defaults.trackingMode;
+  const defaultLocation: InventoryLocation =
+    raw.defaultLocation === 'Kühlschrank' ||
+    raw.defaultLocation === 'Gefrierfach' ||
+    raw.defaultLocation === 'Vorratsschrank' ||
+    raw.defaultLocation === 'Gewürze & Basics'
+      ? raw.defaultLocation
+      : defaults.location;
+  const defaultShelfLifeClass: InventoryShelfLifeClass =
+    raw.defaultShelfLifeClass === 'fresh_5d' ||
+    raw.defaultShelfLifeClass === 'chilled_14d' ||
+    raw.defaultShelfLifeClass === 'eggs_28d' ||
+    raw.defaultShelfLifeClass === 'stable'
+      ? raw.defaultShelfLifeClass
+      : defaults.shelfLifeClass;
+  const defaultUnit: InventoryUnit =
+    raw.defaultUnit === 'g' ||
+    raw.defaultUnit === 'kg' ||
+    raw.defaultUnit === 'ml' ||
+    raw.defaultUnit === 'l' ||
+    raw.defaultUnit === 'Stück' ||
+    raw.defaultUnit === 'Packung'
+      ? raw.defaultUnit
+      : defaults.defaultUnit;
+
+  return {
+    id: String(raw.id || `cat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`),
+    name,
+    normalizedKey: normalizeInventoryKey(name),
+    defaultUnit,
+    defaultLocation,
+    defaultShelfLifeClass,
+    trackingMode,
+    ...(raw.category ? { category: raw.category } : {}),
+    ...(raw.createdByProfileId ? { createdByProfileId: raw.createdByProfileId } : {}),
+    ...(raw.createdByName ? { createdByName: raw.createdByName } : {}),
+    updatedAt: raw.updatedAt || new Date().toISOString(),
+  };
+}
+
+export async function loadProductCatalogStore(): Promise<ProductCatalogEntry[]> {
+  try {
+    const raw = await fs.readFile(PRODUCT_CATALOG_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<ProductCatalogDiskFile> | ProductCatalogEntry[];
+    const list = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed.entries)
+        ? parsed.entries
+        : [];
+    return list.map(cleanCatalogEntry);
+  } catch {
+    return [];
+  }
+}
+
+export async function saveProductCatalogStore(
+  entries: ProductCatalogEntry[]
+): Promise<ProductCatalogEntry[]> {
+  await fs.mkdir(DATA_DIR, { recursive: true });
+  const cleaned = entries.map(cleanCatalogEntry);
+  const payload: ProductCatalogDiskFile = {
+    version: 1,
+    updatedAt: new Date().toISOString(),
+    entries: cleaned,
+  };
+  await fs.writeFile(PRODUCT_CATALOG_FILE, JSON.stringify(payload, null, 2), 'utf8');
+  return cleaned;
+}
+
 /**
- * Books purchased items (from OneHome shopping list or Bring! sync) into `data/inventory.json`.
+ * Self-learning catalog: automatically adds any new product (from OneHome shopping list, Bring! sync, or basics)
+ * whose `normalizedKey` is not yet in `data/productCatalog.json`, using smart keyword defaults.
+ */
+export function learnProductsIntoCatalog(
+  current: ProductCatalogEntry[],
+  candidates: Array<{
+    name: string;
+    quantity?: string;
+    category?: ShoppingCategory;
+    trackingMode?: InventoryTrackingMode;
+    defaultUnit?: InventoryUnit;
+    defaultLocation?: InventoryLocation;
+    defaultShelfLifeClass?: InventoryShelfLifeClass;
+    createdByProfileId?: string;
+    createdByName?: string;
+  }>
+): { nextCatalog: ProductCatalogEntry[]; addedCount: number } {
+  if (!candidates.length) return { nextCatalog: current, addedCount: 0 };
+  const existingKeys = new Set(current.map((e) => e.normalizedKey));
+  const additions: ProductCatalogEntry[] = [];
+  const nowIso = new Date().toISOString();
+
+  for (const c of candidates) {
+    const trimmed = c.name.trim();
+    if (!trimmed) continue;
+    const key = normalizeInventoryKey(trimmed);
+    if (!key || existingKeys.has(key)) continue;
+
+    const defaults = inferPantryDefaults(trimmed);
+    const parsedQty = c.quantity?.trim() ? parseQuantityAndUnit(c.quantity) : null;
+    additions.push(
+      cleanCatalogEntry({
+        name: trimmed,
+        defaultUnit: c.defaultUnit ?? (parsedQty ? parsedQty.unit : defaults.defaultUnit),
+        defaultLocation: c.defaultLocation ?? defaults.location,
+        defaultShelfLifeClass: c.defaultShelfLifeClass ?? defaults.shelfLifeClass,
+        trackingMode: c.trackingMode ?? defaults.trackingMode,
+        category: c.category,
+        createdByProfileId: c.createdByProfileId,
+        createdByName: c.createdByName,
+        updatedAt: nowIso,
+      })
+    );
+    existingKeys.add(key);
+  }
+
+  return {
+    nextCatalog: additions.length ? [...additions, ...current] : current,
+    addedCount: additions.length,
+  };
+}
+
+/**
+ * Books purchased items (from OneHome shopping list or Bring! sync) into `data/inventory.json`,
+ * applying master data (unit, location, shelfLifeClass, trackingMode) from the self-learning Product Catalog.
  */
 export function bookPurchasesIntoPantry(
   current: PantryItem[],
-  purchases: Array<{ name: string; quantity?: string; createdByProfileId?: string; createdByName?: string }>
+  purchases: Array<{ name: string; quantity?: string; createdByProfileId?: string; createdByName?: string }>,
+  catalog: ProductCatalogEntry[] = []
 ): { nextItems: PantryItem[]; bookedCount: number } {
   if (!purchases.length) return { nextItems: current, bookedCount: 0 };
   const next = current.map((i) => ({ ...i }));
+  const catalogByKey = new Map<string, ProductCatalogEntry>();
+  for (const entry of catalog) {
+    catalogByKey.set(entry.normalizedKey, entry);
+  }
   const nowIso = new Date().toISOString();
   let bookedCount = 0;
 
@@ -254,17 +397,23 @@ export function bookPurchasesIntoPantry(
       }
       bookedCount += 1;
     } else {
+      const catEntry = catalogByKey.get(key);
       const defaults = inferPantryDefaults(trimmedName);
+      const trackingMode = catEntry?.trackingMode ?? defaults.trackingMode;
+      const location = catEntry?.defaultLocation ?? defaults.location;
+      const shelfLifeClass = catEntry?.defaultShelfLifeClass ?? defaults.shelfLifeClass;
       const useParsedUnit = Boolean(p.quantity?.trim());
+      const unit = useParsedUnit ? parsed.unit : (catEntry?.defaultUnit ?? defaults.defaultUnit);
+
       next.unshift(
         cleanPantryItem({
           name: trimmedName,
-          trackingMode: defaults.trackingMode,
-          quantity: defaults.trackingMode === 'staple' ? 0 : parsed.quantity,
-          unit: useParsedUnit ? parsed.unit : defaults.defaultUnit,
+          trackingMode,
+          quantity: trackingMode === 'staple' ? 0 : parsed.quantity,
+          unit,
           inStock: true,
-          location: defaults.location,
-          shelfLifeClass: defaults.shelfLifeClass,
+          location,
+          shelfLifeClass,
           lastPurchasedAt: nowIso,
           createdByProfileId: p.createdByProfileId,
           createdByName: p.createdByName,

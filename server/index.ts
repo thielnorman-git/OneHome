@@ -117,12 +117,17 @@ import {
   resolveEffectiveProfileModules,
 } from '../shared/profilePermissions.js';
 import {
+  KITCHEN_BASICS_PRESET,
   bookPurchasesIntoPantry,
+  cleanCatalogEntry,
   cleanPantryItem,
   deductRecipeIngredientsFromPantry,
   importKitchenBasicsIntoPantry,
+  learnProductsIntoCatalog,
   loadInventoryStore,
+  loadProductCatalogStore,
   saveInventoryStore,
+  saveProductCatalogStore,
 } from './inventoryStore.js';
 import {
   extractRequestSession,
@@ -148,6 +153,7 @@ app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 let currentSettings: IntegrationSettings = await loadSettings();
 let currentHubData: HubData = await loadHubData();
 let currentInventory = await loadInventoryStore();
+let currentProductCatalog = await loadProductCatalogStore();
 // Single Source of Truth: load/migrate profiles from data/profiles.json
 currentHubData = {
   ...currentHubData,
@@ -1452,6 +1458,22 @@ app.get('/api/hub', (req, res) => {
 
 app.put('/api/hub', async (req, res) => {
   const body = req.body as Partial<HubData>;
+  // Auto-learn any new products added to OneHome's shoppingList into `data/productCatalog.json`
+  if (Array.isArray(body.shoppingList) && body.shoppingList.length > 0) {
+    const learned = learnProductsIntoCatalog(
+      currentProductCatalog,
+      body.shoppingList.map((item) => ({
+        name: item.name,
+        quantity: item.quantity,
+        category: item.category,
+        createdByProfileId: item.createdByProfileId,
+        createdByName: item.createdByName,
+      }))
+    );
+    if (learned.addedCount > 0) {
+      currentProductCatalog = await saveProductCatalogStore(learned.nextCatalog);
+    }
+  }
   let nextProfiles = currentHubData.familyProfiles ?? [];
   if (Array.isArray(body.familyProfiles)) {
     const existingById = new Map((currentHubData.familyProfiles ?? []).map((p) => [p.id, p]));
@@ -2030,7 +2052,21 @@ async function runBringAutoReconcile(overrideListUuid?: string): Promise<{
         shoppingList: result.nextList,
         inventory: result.nextInventory,
       });
-      // Book newly completed Bring! / OneHome purchases into persistent `data/inventory.json`
+      // Auto-learn any new Bring! / OneHome shopping products into `data/productCatalog.json`
+      const learned = learnProductsIntoCatalog(
+        currentProductCatalog,
+        result.nextList.map((item) => ({
+          name: item.name,
+          quantity: item.quantity,
+          category: item.category,
+          createdByProfileId: item.createdByProfileId,
+          createdByName: item.createdByName,
+        }))
+      );
+      if (learned.addedCount > 0) {
+        currentProductCatalog = await saveProductCatalogStore(learned.nextCatalog);
+      }
+      // Book newly completed Bring! / OneHome purchases into persistent `data/inventory.json` using catalog master data
       if (result.bookedCount > 0) {
         const newlyBooked = result.nextInventory.slice(0, result.bookedCount);
         const booked = bookPurchasesIntoPantry(
@@ -2039,7 +2075,8 @@ async function runBringAutoReconcile(overrideListUuid?: string): Promise<{
             name: b.name,
             quantity: b.quantity,
             createdByName: b.purchasedByName || (b.source === 'bring' ? 'Bring!' : undefined),
-          }))
+          })),
+          currentProductCatalog
         );
         currentInventory = await saveInventoryStore(booked.nextItems);
       }
@@ -2163,13 +2200,31 @@ app.delete('/api/inventory/:id', async (req, res) => {
 app.post('/api/inventory/import-basics', async (req, res) => {
   const session = requireInventoryAccess(req, res);
   if (!session) return;
+  const creatorName =
+    session.profile?.displayName || session.profile?.name || (session.isAdmin ? 'Admin' : undefined);
   const { nextItems, addedCount } = importKitchenBasicsIntoPantry(
     currentInventory,
-    session.profile?.displayName || session.profile?.name || (session.isAdmin ? 'Admin' : undefined),
+    creatorName,
     session.profile?.id
   );
   currentInventory = await saveInventoryStore(nextItems);
-  res.json({ ok: true, addedCount, items: currentInventory });
+  // Also populate self-learning Product Catalog with Kitchen Basics
+  const learned = learnProductsIntoCatalog(
+    currentProductCatalog,
+    KITCHEN_BASICS_PRESET.map((p) => ({
+      name: p.name ?? '',
+      defaultUnit: p.unit,
+      defaultLocation: p.location,
+      defaultShelfLifeClass: p.shelfLifeClass,
+      trackingMode: p.trackingMode,
+      createdByProfileId: session.profile?.id,
+      createdByName: creatorName,
+    }))
+  );
+  if (learned.addedCount > 0) {
+    currentProductCatalog = await saveProductCatalogStore(learned.nextCatalog);
+  }
+  res.json({ ok: true, addedCount, items: currentInventory, catalog: currentProductCatalog });
 });
 
 app.post('/api/inventory/book', async (req, res) => {
@@ -2181,8 +2236,8 @@ app.post('/api/inventory/book', async (req, res) => {
   const list = Array.isArray(body.items) ? body.items : [];
   const creatorName =
     session.profile?.displayName || session.profile?.name || (session.isAdmin ? 'Admin' : undefined);
-  const { nextItems, bookedCount } = bookPurchasesIntoPantry(
-    currentInventory,
+  const learned = learnProductsIntoCatalog(
+    currentProductCatalog,
     list.map((i) => ({
       name: i.name,
       quantity: i.quantity,
@@ -2190,8 +2245,66 @@ app.post('/api/inventory/book', async (req, res) => {
       createdByName: creatorName,
     }))
   );
+  if (learned.addedCount > 0) {
+    currentProductCatalog = await saveProductCatalogStore(learned.nextCatalog);
+  }
+  const { nextItems, bookedCount } = bookPurchasesIntoPantry(
+    currentInventory,
+    list.map((i) => ({
+      name: i.name,
+      quantity: i.quantity,
+      createdByProfileId: session.profile?.id,
+      createdByName: creatorName,
+    })),
+    currentProductCatalog
+  );
   currentInventory = await saveInventoryStore(nextItems);
   res.json({ ok: true, bookedCount, items: currentInventory });
+});
+
+// ── Self-Learning Shopping Product Catalog API (`data/productCatalog.json`) ──
+
+app.get('/api/catalog', (req, res) => {
+  const profiles = currentHubData.familyProfiles ?? [];
+  const session = extractRequestSession(req, profiles, !isAdminSessionExpired());
+  const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
+  if (!eff.visible.shopping && !eff.visible.inventory) {
+    res.status(403).json({ ok: false, error: 'Forbidden.' });
+    return;
+  }
+  res.json({ ok: true, entries: currentProductCatalog });
+});
+
+app.put('/api/catalog/:id', async (req, res) => {
+  const session = requireInventoryAccess(req, res);
+  if (!session) return;
+  const { id } = req.params;
+  const target = currentProductCatalog.find((e) => e.id === id);
+  if (!target) {
+    res.status(404).json({ ok: false, error: 'Catalog entry not found.' });
+    return;
+  }
+  const body = (req.body ?? {}) as Partial<import('../shared/types.js').ProductCatalogEntry>;
+  const updated = cleanCatalogEntry({
+    ...target,
+    ...body,
+    id: target.id,
+    updatedAt: new Date().toISOString(),
+  });
+  currentProductCatalog = await saveProductCatalogStore(
+    currentProductCatalog.map((e) => (e.id === id ? updated : e))
+  );
+  res.json({ ok: true, entry: updated, entries: currentProductCatalog });
+});
+
+app.delete('/api/catalog/:id', async (req, res) => {
+  const session = requireInventoryAccess(req, res);
+  if (!session) return;
+  const { id } = req.params;
+  currentProductCatalog = await saveProductCatalogStore(
+    currentProductCatalog.filter((e) => e.id !== id)
+  );
+  res.json({ ok: true, entries: currentProductCatalog });
 });
 
 app.post('/api/inventory/cook', async (req, res) => {

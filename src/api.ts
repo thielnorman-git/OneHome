@@ -680,6 +680,44 @@ export async function cookRecipeDeductInventoryApi(
   };
 }
 
+export async function fetchProductCatalogApi(): Promise<import('@shared/types').ProductCatalogEntry[]> {
+  try {
+    const res = await fetch('/api/catalog');
+    if (!res.ok) return [];
+    const data = (await res.json()) as { ok?: boolean; entries?: import('@shared/types').ProductCatalogEntry[] };
+    return Array.isArray(data.entries) ? data.entries : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function updateProductCatalogEntryApi(
+  id: string,
+  payload: Partial<import('@shared/types').ProductCatalogEntry>
+): Promise<{ ok: boolean; entries?: import('@shared/types').ProductCatalogEntry[]; error?: string }> {
+  const res = await fetch(`/api/catalog/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return (await res.json()) as {
+    ok: boolean;
+    entries?: import('@shared/types').ProductCatalogEntry[];
+    error?: string;
+  };
+}
+
+export async function deleteProductCatalogEntryApi(
+  id: string
+): Promise<{ ok: boolean; entries?: import('@shared/types').ProductCatalogEntry[]; error?: string }> {
+  const res = await fetch(`/api/catalog/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  return (await res.json()) as {
+    ok: boolean;
+    entries?: import('@shared/types').ProductCatalogEntry[];
+    error?: string;
+  };
+}
+
 export async function syncBringItemsApi(
   items: Array<{ name: string; quantity?: string }>,
   listUuid?: string
