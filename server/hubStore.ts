@@ -192,6 +192,9 @@ export function normalizeProfile(raw: Partial<FamilyProfile> & { role?: unknown 
           ...(typeof raw.personalSettings.spotifyDisplayName === 'string' && raw.personalSettings.spotifyDisplayName.trim()
             ? { spotifyDisplayName: raw.personalSettings.spotifyDisplayName.trim() }
             : {}),
+          ...(typeof raw.personalSettings.spotifyScopes === 'string' && raw.personalSettings.spotifyScopes.trim()
+            ? { spotifyScopes: raw.personalSettings.spotifyScopes.trim() }
+            : {}),
           youtubeConnected: Boolean(raw.personalSettings.youtubeConnected),
           homeTransitStop:
             raw.personalSettings.homeTransitStop &&
@@ -219,10 +222,15 @@ export function sanitizeProfileForClient(profile: FamilyProfile): FamilyProfile 
       spotifyRefreshToken,
       ...publicPersonal
     } = personalSettings;
+    const scopeSet = new Set((publicPersonal.spotifyScopes ?? '').split(/\s+/).filter(Boolean));
     safePersonalSettings = {
       ...publicPersonal,
       hasSpotifyClientSecret: Boolean(spotifyClientSecret?.trim()),
       hasSpotifyLibraryAuth: Boolean(spotifyRefreshToken?.trim() || spotifyAccessToken?.trim()),
+      hasSpotifyStreamingScope:
+        scopeSet.has('streaming') &&
+        scopeSet.has('user-read-playback-state') &&
+        scopeSet.has('user-modify-playback-state'),
     };
   }
   return {

@@ -717,6 +717,10 @@ export interface FamilyProfilePersonalSettings {
   spotifyRefreshToken?: string;
   spotifyTokenExpiry?: number;
   spotifyDisplayName?: string;
+  /** Space-separated OAuth scopes granted by Spotify */
+  spotifyScopes?: string;
+  /** Safe client flag indicating Web Playback SDK scopes (streaming + playback state/modify) are granted */
+  hasSpotifyStreamingScope?: boolean;
   youtubeConnected?: boolean;
   homeTransitStop?: TransitStopConfig | null;
 }
@@ -1082,6 +1086,27 @@ export interface MediaLibraryNormalizedItem {
   subtitle: string;
   imageUrl: string;
   url: string;
+}
+
+export interface SpotifyTrackItem {
+  id: string;
+  uri: string;
+  name: string;
+  artists: string;
+  albumName?: string;
+  durationMs: number;
+  artwork?: string;
+  url: string;
+}
+
+export interface SpotifyContextResponse {
+  ok: boolean;
+  title?: string;
+  subtitle?: string;
+  artwork?: string;
+  uri?: string;
+  tracks: SpotifyTrackItem[];
+  error?: string;
 }
 
 export interface MediaLibraryResponse {

@@ -36,6 +36,7 @@ import { fetchWeatherForecast, searchWeatherLocations } from './weather.js';
 import {
   buildSpotifyAuthUrl,
   exchangeSpotifyCode,
+  fetchSpotifyContextTracks,
   fetchSpotifyLibrary,
   getSpotifyPlaybackToken,
   resolveMediaUrlMetadata,
@@ -3007,6 +3008,7 @@ async function persistSpotifyForProfile(
     spotifyRefreshToken?: string | undefined;
     spotifyTokenExpiry?: number | undefined;
     spotifyDisplayName?: string | undefined;
+    spotifyScopes?: string | undefined;
     spotifyConnected?: boolean;
   }
 ): Promise<FamilyProfile | null> {
@@ -3127,6 +3129,7 @@ app.get(['/api/spotify/callback', '/api/spotify/oauth/callback'], async (req, re
         exchanged.refreshToken ?? existingProfile?.personalSettings?.spotifyRefreshToken,
       spotifyTokenExpiry: exchanged.tokenExpiry,
       spotifyDisplayName: exchanged.displayName ?? existingProfile?.displayName,
+      spotifyScopes: exchanged.scope,
       spotifyConnected: true,
     });
     logEvent(
@@ -3213,6 +3216,31 @@ app.get('/api/spotify/token', async (req, res) => {
   });
 });
 
+app.get('/api/spotify/context', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const uri = typeof req.query.uri === 'string' ? req.query.uri.trim() : '';
+  if (!uri) {
+    res.status(400).json({ ok: false, tracks: [], error: 'Missing Spotify URI.' });
+    return;
+  }
+  const { profile, config, hasUserTokens } = resolveSpotifyConfigForRequest(req);
+  if (!profile || !hasUserTokens) {
+    res.json({ ok: false, tracks: [], error: 'Spotify-Freigabe im Profil erforderlich.' });
+    return;
+  }
+  const { response, refreshed } = await fetchSpotifyContextTracks(config, uri);
+  if (refreshed) {
+    await persistSpotifyForProfile(profile.id, {
+      spotifyAccessToken: refreshed.accessToken ?? config.accessToken,
+      spotifyRefreshToken: refreshed.refreshToken ?? config.refreshToken,
+      spotifyTokenExpiry: refreshed.tokenExpiry ?? config.tokenExpiry,
+      spotifyDisplayName: config.displayName,
+      spotifyConnected: true,
+    });
+  }
+  res.json(response);
+});
+
 app.post('/api/spotify/disconnect', async (req, res) => {
   const { profile } = resolveSpotifyConfigForRequest(req);
   if (profile) {
@@ -3221,6 +3249,7 @@ app.post('/api/spotify/disconnect', async (req, res) => {
       spotifyRefreshToken: undefined,
       spotifyTokenExpiry: undefined,
       spotifyDisplayName: undefined,
+      spotifyScopes: undefined,
       spotifyConnected: false,
     });
   }

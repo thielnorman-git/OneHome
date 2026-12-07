@@ -764,17 +764,26 @@ export function MyProfileView({
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/70 pt-2.5">
           {activeProfile.personalSettings?.hasSpotifyLibraryAuth ? (
             <>
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                <span>
-                  {lang === 'de'
-                    ? '✓ Spotify-Bibliothek freigegeben'
-                    : '✓ Spotify library authorized'}
-                  {activeProfile.personalSettings?.spotifyDisplayName
-                    ? ` · ${activeProfile.personalSettings.spotifyDisplayName}`
-                    : ''}
+              <div className="flex flex-col gap-0.5">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <span>
+                    {lang === 'de'
+                      ? '✓ Spotify-Bibliothek freigegeben'
+                      : '✓ Spotify library authorized'}
+                    {activeProfile.personalSettings?.spotifyDisplayName
+                      ? ` · ${activeProfile.personalSettings.spotifyDisplayName}`
+                      : ''}
+                  </span>
                 </span>
-              </span>
+                {!activeProfile.personalSettings?.hasSpotifyStreamingScope && (
+                  <span className="text-[11px] text-amber-300/90">
+                    {lang === 'de'
+                      ? 'Für volle Premium-Wiedergabe Spotify-Freigabe einmalig erneuern'
+                      : 'Renew Spotify authorization once for full Premium playback'}
+                  </span>
+                )}
+              </div>
               <button
                 type="button"
                 disabled={saving}

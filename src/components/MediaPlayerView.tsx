@@ -15,6 +15,8 @@ import {
   Radio,
   RefreshCw,
   Search,
+  SkipBack,
+  SkipForward,
   Sparkles,
   Star,
   Trash2,
@@ -31,11 +33,13 @@ import type {
   MediaLibraryResponse,
   MediaPreset,
   MediaSearchResult,
+  SpotifyContextResponse,
   YouTubeSettings,
 } from '@shared/types';
 import {
   disconnectSpotifyApi,
   disconnectYouTubeApi,
+  fetchSpotifyContextApi,
   fetchSpotifyLibraryApi,
   fetchSpotifyTokenApi,
   fetchYouTubeLibraryApi,
@@ -418,16 +422,29 @@ export function MediaPlayerView({
   const [spotifySdkReady, setSpotifySdkReady] = useState(false);
   const [spotifySdkDeviceId, setSpotifySdkDeviceId] = useState<string | null>(null);
   const [spotifySdkPaused, setSpotifySdkPaused] = useState(true);
+  const [spotifySdkPositionMs, setSpotifySdkPositionMs] = useState(0);
+  const [spotifySdkDurationMs, setSpotifySdkDurationMs] = useState(0);
+  const [spotifySdkError, setSpotifySdkError] = useState<string | null>(null);
   const [spotifySdkTrack, setSpotifySdkTrack] = useState<{
+    uri?: string;
     name: string;
     artists: string;
+    albumName?: string;
     artwork?: string;
   } | null>(null);
+  const [spotifyContext, setSpotifyContext] = useState<SpotifyContextResponse | null>(null);
+  const [loadingSpotifyContext, setLoadingSpotifyContext] = useState(false);
   const spotifySdkPlayerRef = useRef<{
     connect: () => Promise<boolean>;
     disconnect: () => void;
+    pause: () => Promise<void>;
+    resume: () => Promise<void>;
     togglePlay: () => Promise<void>;
+    previousTrack: () => Promise<void>;
+    nextTrack: () => Promise<void>;
+    seek: (positionMs: number) => Promise<void>;
     setVolume: (v: number) => Promise<void>;
+    activateElement?: () => Promise<void>;
   } | null>(null);
   const spotifySdkTokenRef = useRef<string | null>(null);
 
@@ -523,10 +540,12 @@ export function MediaPlayerView({
     }
   }, [lang, activeProfile?.id]);
 
-  // Initialize Spotify Web Playback SDK when OAuth token & secure context are available
+  const hasSpotifyProfileAuth = Boolean(activeProfile?.personalSettings?.hasSpotifyLibraryAuth);
+
+  // Initialize Spotify Web Playback SDK when active profile has Spotify OAuth & secure context (never auto-plays on load)
   useEffect(() => {
     if (typeof window === 'undefined' || !window.isSecureContext) return;
-    if (!spotifyLib?.connected && !spotifySdkTokenRef.current) return;
+    if (!hasSpotifyProfileAuth && !spotifySdkTokenRef.current) return;
     if (spotifySdkPlayerRef.current) return;
 
     let cancelled = false;
@@ -541,8 +560,14 @@ export function MediaPlayerView({
           }) => {
             connect: () => Promise<boolean>;
             disconnect: () => void;
+            pause: () => Promise<void>;
+            resume: () => Promise<void>;
             togglePlay: () => Promise<void>;
+            previousTrack: () => Promise<void>;
+            nextTrack: () => Promise<void>;
+            seek: (positionMs: number) => Promise<void>;
             setVolume: (v: number) => Promise<void>;
+            activateElement?: () => Promise<void>;
             addListener: (ev: string, cb: (data: unknown) => void) => void;
           };
         };
@@ -569,31 +594,61 @@ export function MediaPlayerView({
         if (devId && !cancelled) {
           setSpotifySdkDeviceId(devId);
           setSpotifySdkReady(true);
+          setSpotifySdkError(null);
           setSpotifyPreviewOnly(false);
         }
       });
       player.addListener('not_ready', () => {
         if (!cancelled) setSpotifySdkReady(false);
       });
+      player.addListener('authentication_error', () => {
+        if (!cancelled) {
+          setSpotifySdkReady(false);
+          setSpotifySdkError(
+            lang === 'de'
+              ? 'Für volle Premium-Wiedergabe Spotify-Freigabe einmalig im Profil erneuern.'
+              : 'Renew Spotify authorization once in your profile for full Premium playback.'
+          );
+        }
+      });
+      player.addListener('account_error', () => {
+        if (!cancelled) {
+          setSpotifySdkReady(false);
+          setSpotifySdkError(
+            lang === 'de'
+              ? 'Spotify Web Playback SDK erfordert Spotify Premium (Embed-Fallback aktiv).'
+              : 'Spotify Web Playback SDK requires Spotify Premium (using embed fallback).'
+          );
+        }
+      });
       player.addListener('player_state_changed', (state) => {
         if (cancelled || !state) return;
         const st = state as {
           paused?: boolean;
+          position?: number;
+          duration?: number;
           track_window?: {
             current_track?: {
+              uri?: string;
               name?: string;
               artists?: Array<{ name?: string }>;
-              album?: { images?: Array<{ url?: string }> };
+              album?: { name?: string; images?: Array<{ url?: string }> };
             };
           };
         };
-        setSpotifySdkPaused(Boolean(st.paused));
-        setPlayingSpotify(!st.paused);
+        const isPaused = Boolean(st.paused);
+        setSpotifySdkPaused(isPaused);
+        setPlayingSpotify(!isPaused);
+        if (!isPaused) setEmbedSessionActive(true);
+        if (typeof st.position === 'number') setSpotifySdkPositionMs(st.position);
+        if (typeof st.duration === 'number') setSpotifySdkDurationMs(st.duration);
         const tr = st.track_window?.current_track;
         if (tr?.name) {
           setSpotifySdkTrack({
+            uri: tr.uri,
             name: tr.name,
             artists: (tr.artists ?? []).map((a) => a.name).filter(Boolean).join(', '),
+            albumName: tr.album?.name,
             artwork: tr.album?.images?.[0]?.url,
           });
         }
@@ -621,7 +676,83 @@ export function MediaPlayerView({
     return () => {
       cancelled = true;
     };
-  }, [spotifyLib?.connected]);
+  }, [hasSpotifyProfileAuth, spotifyLib?.connected, activeProfile?.id, lang]);
+
+  // Smooth 1s progress ticker while Spotify Web Playback SDK is actively playing
+  useEffect(() => {
+    if (!spotifySdkReady || spotifySdkPaused || spotifySdkDurationMs <= 0) return;
+    const id = window.setInterval(() => {
+      setSpotifySdkPositionMs((prev) => Math.min(spotifySdkDurationMs, prev + 1000));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [spotifySdkReady, spotifySdkPaused, spotifySdkDurationMs]);
+
+  const startSpotifySdkPlayback = useCallback(
+    async (uri: string, offsetTrackUri?: string) => {
+      if (!spotifySdkReady || !spotifySdkDeviceId) return false;
+      try {
+        await spotifySdkPlayerRef.current?.activateElement?.();
+      } catch {
+        // optional
+      }
+      let token = spotifySdkTokenRef.current;
+      if (!token) {
+        const tokRes = await fetchSpotifyTokenApi(activeProfile?.id).catch(() => null);
+        if (tokRes?.connected && tokRes.accessToken) {
+          token = tokRes.accessToken;
+          spotifySdkTokenRef.current = token;
+        }
+      }
+      if (!token) return false;
+
+      const isTrack = uri.startsWith('spotify:track:') || uri.startsWith('spotify:episode:');
+      const body: Record<string, unknown> = isTrack
+        ? { uris: [uri] }
+        : offsetTrackUri
+          ? { context_uri: uri, offset: { uri: offsetTrackUri } }
+          : { context_uri: uri };
+
+      const doPlay = async (bearer: string) =>
+        fetch(`https://api.spotify.com/v1/me/player/play?device_id=${encodeURIComponent(spotifySdkDeviceId)}`, {
+          method: 'PUT',
+          headers: {
+            Authorization: `Bearer ${bearer}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(body),
+        });
+
+      try {
+        let res = await doPlay(token);
+        if (res.status === 401) {
+          const refreshed = await fetchSpotifyTokenApi(activeProfile?.id).catch(() => null);
+          if (refreshed?.connected && refreshed.accessToken) {
+            spotifySdkTokenRef.current = refreshed.accessToken;
+            res = await doPlay(refreshed.accessToken);
+          }
+        }
+        if (res.status === 403) {
+          setSpotifySdkError(
+            lang === 'de'
+              ? 'Für volle Premium-Wiedergabe Spotify-Freigabe einmalig im Profil erneuern.'
+              : 'Renew Spotify authorization once in your profile for full Premium playback.'
+          );
+          return false;
+        }
+        if (res.ok || res.status === 204) {
+          setSpotifySdkError(null);
+          setSpotifySdkPaused(false);
+          setPlayingSpotify(true);
+          setEmbedSessionActive(true);
+          return true;
+        }
+      } catch {
+        // ignore network errors
+      }
+      return false;
+    },
+    [spotifySdkReady, spotifySdkDeviceId, activeProfile?.id, lang]
+  );
 
   const setLibRefreshStatus = (msg: string) => {
     setLibRefreshMessage(msg);
@@ -636,6 +767,12 @@ export function MediaPlayerView({
     spotifySdkTokenRef.current = null;
     setSpotifySdkReady(false);
     setSpotifySdkDeviceId(null);
+    setSpotifySdkPaused(true);
+    setSpotifySdkPositionMs(0);
+    setSpotifySdkDurationMs(0);
+    setSpotifySdkTrack(null);
+    setSpotifySdkError(null);
+    setSpotifyContext(null);
     void loadLibraries(false);
   }, [loadLibraries, activeProfile?.id]);
 
@@ -895,12 +1032,10 @@ export function MediaPlayerView({
   }, [clearRadioTimers]);
 
   const stopSpotifyCompletely = useCallback(() => {
-    // Pause Spotify Web Playback SDK if active
+    // Explicitly pause Spotify Web Playback SDK (never togglePlay!)
     if (spotifySdkPlayerRef.current) {
       try {
-        if (!spotifySdkPaused) {
-          void spotifySdkPlayerRef.current.togglePlay();
-        }
+        void spotifySdkPlayerRef.current.pause();
       } catch {
         // ignore
       }
@@ -938,7 +1073,7 @@ export function MediaPlayerView({
     }
     setPlayingSpotify(false);
     setSpotifyControlReady(false);
-  }, [spotifySdkDeviceId, spotifySdkPaused]);
+  }, [spotifySdkDeviceId]);
 
   const stopYouTubeCompletely = useCallback(() => {
     sendYouTubeCmd('stopVideo');
@@ -989,8 +1124,25 @@ export function MediaPlayerView({
       setActiveTab('spotify');
       setActivePreset(preset);
       setEmbedStopped(false);
-      // Show preview in left slot without forcing autoplay; session activates when user starts playback inside embed
-      setEmbedSessionActive(false);
+      const uri = toSpotifyUri(preset.url);
+      if (hasSpotifyProfileAuth && uri) {
+        // Load cover + clickable tracklist for the selected playlist/album/artist/track
+        setLoadingSpotifyContext(true);
+        void fetchSpotifyContextApi(uri, activeProfile?.id)
+          .then((ctx) => {
+            if (ctx.ok) setSpotifyContext(ctx);
+          })
+          .finally(() => setLoadingSpotifyContext(false));
+        if (spotifySdkReady && spotifySdkDeviceId) {
+          // Explicit user click => start full-length playback via Web Playback SDK
+          void startSpotifySdkPlayback(uri);
+        } else {
+          setEmbedSessionActive(false);
+        }
+      } else {
+        setSpotifyContext(null);
+        setEmbedSessionActive(false);
+      }
     } else {
       stopRadioCompletely();
       stopSpotifyCompletely();
@@ -1137,9 +1289,17 @@ export function MediaPlayerView({
       activeTab === 'radio'
         ? Boolean((radioSessionActive || playingRadio) && currentMedia)
         : Boolean(embedSessionActive && !embedStopped && currentMedia);
+    const effectiveMedia =
+      activeTab === 'spotify' && spotifySdkReady && spotifySdkTrack && currentMedia
+        ? {
+            ...currentMedia,
+            title: spotifySdkTrack.name,
+            subtitle: spotifySdkTrack.artists || currentMedia.subtitle,
+          }
+        : currentMedia;
     const snapshot: MediaPlaybackSnapshot = {
       sessionActive,
-      media: currentMedia,
+      media: effectiveMedia,
       playingRadio,
       playingYouTube,
       playingSpotify: spotifySdkReady ? !spotifySdkPaused : playingSpotify,
@@ -1897,19 +2057,198 @@ export function MediaPlayerView({
                   </span>
                 </div>
               </div>
-              {spotifyEmbed && !embedStopped ? (
-                <iframe
-                  ref={spotifyIframeRef}
-                  key={`${spotifyEmbed}-${spotifyReloadNonce}`}
-                  title={currentMedia?.title ?? 'Spotify'}
-                  src={spotifyEmbed}
-                  width="100%"
-                  height="420"
-                  frameBorder="0"
-                  allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
-                  loading="eager"
-                  className="w-full rounded-2xl border border-slate-800 bg-slate-950"
-                />
+              {hasSpotifyProfileAuth && spotifySdkReady && spotifySdkDeviceId && currentMedia && !embedStopped ? (
+                <div className="space-y-3 rounded-2xl border border-emerald-500/25 bg-slate-950/80 p-4">
+                  {/* Large Cover + Track Info */}
+                  <div className="flex items-center gap-4">
+                    {spotifySdkTrack?.artwork || spotifyContext?.artwork ? (
+                      <img
+                        src={spotifySdkTrack?.artwork || spotifyContext?.artwork}
+                        alt={spotifySdkTrack?.name || currentMedia.title}
+                        className="h-24 w-24 shrink-0 rounded-2xl border border-slate-800 object-cover shadow-lg sm:h-28 sm:w-28"
+                      />
+                    ) : (
+                      <div className="flex h-24 w-24 shrink-0 items-center justify-center rounded-2xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-300 sm:h-28 sm:w-28">
+                        <Disc3 className={`h-10 w-10 ${!spotifySdkPaused ? 'animate-spin' : ''}`} />
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="text-[10px] font-semibold tracking-wider text-emerald-400 uppercase">
+                        Spotify Premium · {lang === 'de' ? 'Volltrack' : 'Full Track'}
+                      </div>
+                      <div className="truncate text-base font-bold text-white">
+                        {spotifySdkTrack?.name || spotifyContext?.title || currentMedia.title}
+                      </div>
+                      <div className="truncate text-xs text-slate-300">
+                        {spotifySdkTrack?.artists || spotifyContext?.subtitle || currentMedia.subtitle || ''}
+                      </div>
+                      {(spotifySdkTrack?.albumName || spotifyContext?.title) && (
+                        <div className="truncate text-[11px] text-slate-500">
+                          {spotifySdkTrack?.albumName || spotifyContext?.title}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Interactive Progress Bar */}
+                  <div className="space-y-1">
+                    <input
+                      type="range"
+                      aria-label={lang === 'de' ? 'Fortschritt' : 'Progress'}
+                      min={0}
+                      max={Math.max(1000, spotifySdkDurationMs)}
+                      step={1000}
+                      value={Math.min(spotifySdkPositionMs, Math.max(1000, spotifySdkDurationMs))}
+                      onChange={(e) => {
+                        const pos = Number(e.target.value);
+                        setSpotifySdkPositionMs(pos);
+                        void spotifySdkPlayerRef.current?.seek(pos);
+                      }}
+                      className="h-1.5 w-full cursor-pointer accent-emerald-400"
+                    />
+                    <div className="flex justify-between font-mono text-[10px] text-slate-400 tabular-nums">
+                      <span>
+                        {`${Math.floor(spotifySdkPositionMs / 60000)}:${String(Math.floor((spotifySdkPositionMs % 60000) / 1000)).padStart(2, '0')}`}
+                      </span>
+                      <span>
+                        {`${Math.floor(spotifySdkDurationMs / 60000)}:${String(Math.floor((spotifySdkDurationMs % 60000) / 1000)).padStart(2, '0')}`}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Transport Controls + Volume */}
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void spotifySdkPlayerRef.current?.previousTrack()}
+                        aria-label={lang === 'de' ? 'Vorheriger Titel' : 'Previous track'}
+                        className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-300 transition hover:border-slate-700 hover:text-white"
+                      >
+                        <SkipBack className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (spotifySdkTrack) {
+                            void spotifySdkPlayerRef.current?.togglePlay();
+                          } else if (spotifyUri) {
+                            void startSpotifySdkPlayback(spotifyUri);
+                          }
+                        }}
+                        aria-label={spotifySdkPaused ? 'Play' : 'Pause'}
+                        className="inline-flex h-10 items-center gap-2 rounded-xl bg-emerald-500 px-4 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400"
+                      >
+                        {spotifySdkPaused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
+                        <span>{spotifySdkPaused ? 'Play' : 'Pause'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void spotifySdkPlayerRef.current?.nextTrack()}
+                        aria-label={lang === 'de' ? 'Nächster Titel' : 'Next track'}
+                        className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-300 transition hover:border-slate-700 hover:text-white"
+                      >
+                        <SkipForward className="h-4 w-4" />
+                      </button>
+                    </div>
+                    <div className="flex min-w-[120px] flex-1 items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={toggleMuteActive}
+                        className="rounded-lg p-1 text-slate-400 hover:text-white"
+                      >
+                        {muted || volume === 0 ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+                      </button>
+                      <input
+                        type="range"
+                        aria-label="Spotify Volume"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        value={muted ? 0 : volume}
+                        onChange={(e) => changeVolumeActive(Number(e.target.value))}
+                        className="w-full max-w-[140px] accent-emerald-400"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Clickable Scrollable Tracklist */}
+                  {loadingSpotifyContext ? (
+                    <div className="flex items-center gap-2 border-t border-slate-800/80 pt-3 text-[11px] text-slate-400">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+                      <span>{lang === 'de' ? 'Trackliste wird geladen…' : 'Loading tracklist…'}</span>
+                    </div>
+                  ) : spotifyContext && spotifyContext.tracks.length > 0 ? (
+                    <div className="max-h-[250px] space-y-1 overflow-y-auto border-t border-slate-800/80 pt-2.5 pr-1">
+                      {spotifyContext.tracks.map((tr, idx) => {
+                        const isCurrentTrack = Boolean(spotifySdkTrack?.uri && spotifySdkTrack.uri === tr.uri);
+                        const mins = Math.floor(tr.durationMs / 60000);
+                        const secs = String(Math.floor((tr.durationMs % 60000) / 1000)).padStart(2, '0');
+                        return (
+                          <button
+                            key={`${tr.id}-${idx}`}
+                            type="button"
+                            onClick={() => {
+                              const ctxUri = spotifyContext.uri || spotifyUri;
+                              if (ctxUri && !ctxUri.startsWith('spotify:track:')) {
+                                void startSpotifySdkPlayback(ctxUri, tr.uri);
+                              } else {
+                                void startSpotifySdkPlayback(tr.uri);
+                              }
+                            }}
+                            className={`flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-1.5 text-left transition ${
+                              isCurrentTrack
+                                ? 'bg-emerald-500/15 text-emerald-200 ring-1 ring-emerald-500/35'
+                                : 'text-slate-300 hover:bg-slate-900/90 hover:text-white'
+                            }`}
+                          >
+                            <span className="w-5 shrink-0 text-right font-mono text-[10px] text-slate-500 tabular-nums">
+                              {isCurrentTrack && !spotifySdkPaused ? '▶' : idx + 1}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-xs font-medium">{tr.name}</div>
+                              {tr.artists && (
+                                <div className="truncate text-[10px] text-slate-400">{tr.artists}</div>
+                              )}
+                            </div>
+                            <span className="shrink-0 font-mono text-[10px] text-slate-500 tabular-nums">
+                              {`${mins}:${secs}`}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </div>
+              ) : spotifyEmbed && !embedStopped ? (
+                <>
+                  {spotifySdkError && hasSpotifyProfileAuth && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+                      <span>{spotifySdkError}</span>
+                      {onOpenMyProfile && (
+                        <button
+                          type="button"
+                          onClick={onOpenMyProfile}
+                          className="shrink-0 font-semibold text-emerald-300 underline decoration-emerald-500/40 underline-offset-2 hover:text-emerald-200"
+                        >
+                          {lang === 'de' ? 'Im Profil erneuern' : 'Renew in Profile'}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  <iframe
+                    ref={spotifyIframeRef}
+                    key={`${spotifyEmbed}-${spotifyReloadNonce}`}
+                    title={currentMedia?.title ?? 'Spotify'}
+                    src={spotifyEmbed}
+                    width="100%"
+                    height="420"
+                    frameBorder="0"
+                    allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
+                    loading="eager"
+                    className="w-full rounded-2xl border border-slate-800 bg-slate-950"
+                  />
+                </>
               ) : (
                 <div className="flex min-h-[260px] flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-slate-800 bg-slate-950/50 p-6 text-center">
                   <Disc3 className="h-8 w-8 text-slate-600" />

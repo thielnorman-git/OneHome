@@ -1174,6 +1174,22 @@ export async function fetchSpotifyTokenApi(profileId?: string): Promise<{
   };
 }
 
+export async function fetchSpotifyContextApi(
+  uri: string,
+  profileId?: string
+): Promise<import('@shared/types').SpotifyContextResponse> {
+  const params = new URLSearchParams({ uri, t: String(Date.now()) });
+  if (profileId) params.set('profileId', profileId);
+  const headers: Record<string, string> = {};
+  if (profileId) headers['X-Active-Profile-Id'] = profileId;
+  const res = await fetch(`/api/spotify/context?${params.toString()}`, {
+    cache: 'no-store',
+    headers,
+  });
+  if (!res.ok) return { ok: false, tracks: [], error: `HTTP ${res.status}` };
+  return (await res.json()) as import('@shared/types').SpotifyContextResponse;
+}
+
 export async function disconnectSpotifyApi(profileId?: string): Promise<{ ok: boolean }> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (profileId) headers['X-Active-Profile-Id'] = profileId;

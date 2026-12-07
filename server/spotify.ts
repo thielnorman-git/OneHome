@@ -4,7 +4,9 @@ import type {
   MediaLibrarySection,
   MediaPreset,
   MediaSearchResult,
+  SpotifyContextResponse,
   SpotifySettings,
+  SpotifyTrackItem,
   YouTubeSettings,
 } from '../shared/types.js';
 import { logEvent } from './logger.js';
@@ -56,6 +58,7 @@ export async function exchangeSpotifyCode(params: {
   refreshToken?: string;
   tokenExpiry?: number;
   displayName?: string;
+  scope?: string;
   error?: string;
 }> {
   try {
@@ -77,6 +80,7 @@ export async function exchangeSpotifyCode(params: {
       access_token?: string;
       refresh_token?: string;
       expires_in?: number;
+      scope?: string;
       error?: string;
       error_description?: string;
     };
@@ -103,6 +107,7 @@ export async function exchangeSpotifyCode(params: {
       refreshToken: json.refresh_token,
       tokenExpiry: json.expires_in ? Date.now() + json.expires_in * 1000 : undefined,
       displayName,
+      scope: json.scope || SPOTIFY_OAUTH_SCOPES,
     };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'Spotify auth failed' };
@@ -1322,4 +1327,262 @@ export async function searchAllMedia(params: {
 
   await Promise.all(tasks);
   return { results, warnings };
+}
+
+/**
+ * Fetch cover, metadata, and clickable tracklist for a Spotify URI (playlist, album, artist, or track)
+ * using the active profile's OAuth token (auto-refreshing if needed).
+ */
+export async function fetchSpotifyContextTracks(
+  cfg: SpotifySettings,
+  rawUri: string
+): Promise<{
+  response: SpotifyContextResponse;
+  refreshed?: { accessToken: string; refreshToken?: string; tokenExpiry?: number };
+}> {
+  const match = rawUri
+    .trim()
+    .match(/^spotify:(playlist|album|artist|track):([a-zA-Z0-9]+)$/i);
+  if (!match) {
+    return { response: { ok: false, tracks: [], error: 'Unsupported Spotify URI.' } };
+  }
+  const type = match[1].toLowerCase() as 'playlist' | 'album' | 'artist' | 'track';
+  const id = match[2];
+
+  const tokRes = await getSpotifyPlaybackToken(cfg);
+  const token = tokRes.accessToken;
+  const refreshed = tokRes.refreshed;
+  if (!token) {
+    return {
+      response: { ok: false, tracks: [], error: 'Spotify-Freigabe im Profil erforderlich.' },
+      refreshed,
+    };
+  }
+
+  const headers = { Authorization: `Bearer ${token}` };
+  try {
+    if (type === 'playlist') {
+      const res = await fetch(
+        `${SPOTIFY_API}/playlists/${encodeURIComponent(id)}?fields=name,description,images,owner(display_name),tracks.items(track(id,uri,name,duration_ms,external_urls,artists(name),album(name,images)))`,
+        { headers, cache: 'no-store', signal: AbortSignal.timeout(7000) }
+      );
+      if (!res.ok) {
+        return { response: { ok: false, tracks: [], error: `Spotify HTTP ${res.status}` }, refreshed };
+      }
+      const data = (await res.json()) as {
+        name?: string;
+        owner?: { display_name?: string } | null;
+        images?: Array<{ url?: string }> | null;
+        tracks?: {
+          items?: Array<{
+            track?: {
+              id?: string;
+              uri?: string;
+              name?: string;
+              duration_ms?: number;
+              external_urls?: { spotify?: string } | null;
+              artists?: Array<{ name?: string }> | null;
+              album?: { name?: string; images?: Array<{ url?: string }> | null } | null;
+            } | null;
+          } | null>;
+        };
+      };
+      const tracks: SpotifyTrackItem[] = (data.tracks?.items ?? [])
+        .map((it) => it?.track)
+        .filter((tr): tr is NonNullable<typeof tr> => Boolean(tr?.id && tr?.name && tr?.uri))
+        .slice(0, 100)
+        .map((tr) => ({
+          id: tr.id!,
+          uri: tr.uri!,
+          name: tr.name!,
+          artists: (Array.isArray(tr.artists) ? tr.artists : [])
+            .map((a) => a?.name)
+            .filter(Boolean)
+            .join(', '),
+          albumName: tr.album?.name,
+          durationMs: tr.duration_ms ?? 0,
+          artwork: (Array.isArray(tr.album?.images) ? tr.album!.images![0]?.url : '') || '',
+          url: tr.external_urls?.spotify || `https://open.spotify.com/track/${tr.id}`,
+        }));
+      return {
+        response: {
+          ok: true,
+          uri: `spotify:playlist:${id}`,
+          title: data.name || 'Spotify Playlist',
+          subtitle: data.owner?.display_name
+            ? `${tracks.length} Tracks · ${data.owner.display_name}`
+            : `${tracks.length} Tracks`,
+          artwork: (Array.isArray(data.images) ? data.images[0]?.url : '') || tracks[0]?.artwork || '',
+          tracks,
+        },
+        refreshed,
+      };
+    }
+
+    if (type === 'album') {
+      const res = await fetch(`${SPOTIFY_API}/albums/${encodeURIComponent(id)}`, {
+        headers,
+        cache: 'no-store',
+        signal: AbortSignal.timeout(7000),
+      });
+      if (!res.ok) {
+        return { response: { ok: false, tracks: [], error: `Spotify HTTP ${res.status}` }, refreshed };
+      }
+      const data = (await res.json()) as {
+        name?: string;
+        artists?: Array<{ name?: string }> | null;
+        images?: Array<{ url?: string }> | null;
+        tracks?: {
+          items?: Array<{
+            id?: string;
+            uri?: string;
+            name?: string;
+            duration_ms?: number;
+            external_urls?: { spotify?: string } | null;
+            artists?: Array<{ name?: string }> | null;
+          } | null>;
+        };
+      };
+      const albumArt = (Array.isArray(data.images) ? data.images[0]?.url : '') || '';
+      const albumArtists = (Array.isArray(data.artists) ? data.artists : [])
+        .map((a) => a?.name)
+        .filter(Boolean)
+        .join(', ');
+      const tracks: SpotifyTrackItem[] = (data.tracks?.items ?? [])
+        .filter((tr): tr is NonNullable<typeof tr> => Boolean(tr?.id && tr?.name && tr?.uri))
+        .slice(0, 100)
+        .map((tr) => ({
+          id: tr.id!,
+          uri: tr.uri!,
+          name: tr.name!,
+          artists:
+            (Array.isArray(tr.artists) ? tr.artists : [])
+              .map((a) => a?.name)
+              .filter(Boolean)
+              .join(', ') || albumArtists,
+          albumName: data.name,
+          durationMs: tr.duration_ms ?? 0,
+          artwork: albumArt,
+          url: tr.external_urls?.spotify || `https://open.spotify.com/track/${tr.id}`,
+        }));
+      return {
+        response: {
+          ok: true,
+          uri: `spotify:album:${id}`,
+          title: data.name || 'Spotify Album',
+          subtitle: albumArtists || `${tracks.length} Tracks`,
+          artwork: albumArt,
+          tracks,
+        },
+        refreshed,
+      };
+    }
+
+    if (type === 'artist') {
+      const [artistRes, topRes] = await Promise.all([
+        fetch(`${SPOTIFY_API}/artists/${encodeURIComponent(id)}`, {
+          headers,
+          cache: 'no-store',
+          signal: AbortSignal.timeout(7000),
+        }),
+        fetch(`${SPOTIFY_API}/artists/${encodeURIComponent(id)}/top-tracks?market=DE`, {
+          headers,
+          cache: 'no-store',
+          signal: AbortSignal.timeout(7000),
+        }),
+      ]);
+      const artistData = artistRes.ok
+        ? ((await artistRes.json()) as { name?: string; images?: Array<{ url?: string }> | null })
+        : {};
+      const topData = topRes.ok
+        ? ((await topRes.json()) as {
+            tracks?: Array<{
+              id?: string;
+              uri?: string;
+              name?: string;
+              duration_ms?: number;
+              external_urls?: { spotify?: string } | null;
+              artists?: Array<{ name?: string }> | null;
+              album?: { name?: string; images?: Array<{ url?: string }> | null } | null;
+            } | null>;
+          })
+        : {};
+      const tracks: SpotifyTrackItem[] = (topData.tracks ?? [])
+        .filter((tr): tr is NonNullable<typeof tr> => Boolean(tr?.id && tr?.name && tr?.uri))
+        .map((tr) => ({
+          id: tr.id!,
+          uri: tr.uri!,
+          name: tr.name!,
+          artists: (Array.isArray(tr.artists) ? tr.artists : [])
+            .map((a) => a?.name)
+            .filter(Boolean)
+            .join(', '),
+          albumName: tr.album?.name,
+          durationMs: tr.duration_ms ?? 0,
+          artwork: (Array.isArray(tr.album?.images) ? tr.album!.images![0]?.url : '') || '',
+          url: tr.external_urls?.spotify || `https://open.spotify.com/track/${tr.id}`,
+        }));
+      return {
+        response: {
+          ok: true,
+          uri: `spotify:artist:${id}`,
+          title: artistData.name || 'Spotify Artist',
+          subtitle: `${tracks.length} Top Tracks`,
+          artwork: (Array.isArray(artistData.images) ? artistData.images[0]?.url : '') || tracks[0]?.artwork || '',
+          tracks,
+        },
+        refreshed,
+      };
+    }
+
+    // Single track
+    const res = await fetch(`${SPOTIFY_API}/tracks/${encodeURIComponent(id)}`, {
+      headers,
+      cache: 'no-store',
+      signal: AbortSignal.timeout(7000),
+    });
+    if (!res.ok) {
+      return { response: { ok: false, tracks: [], error: `Spotify HTTP ${res.status}` }, refreshed };
+    }
+    const tr = (await res.json()) as {
+      id?: string;
+      uri?: string;
+      name?: string;
+      duration_ms?: number;
+      external_urls?: { spotify?: string } | null;
+      artists?: Array<{ name?: string }> | null;
+      album?: { name?: string; images?: Array<{ url?: string }> | null } | null;
+    };
+    const art = (Array.isArray(tr.album?.images) ? tr.album!.images![0]?.url : '') || '';
+    const artists = (Array.isArray(tr.artists) ? tr.artists : [])
+      .map((a) => a?.name)
+      .filter(Boolean)
+      .join(', ');
+    const item: SpotifyTrackItem = {
+      id: tr.id || id,
+      uri: tr.uri || `spotify:track:${id}`,
+      name: tr.name || 'Spotify Track',
+      artists,
+      albumName: tr.album?.name,
+      durationMs: tr.duration_ms ?? 0,
+      artwork: art,
+      url: tr.external_urls?.spotify || `https://open.spotify.com/track/${id}`,
+    };
+    return {
+      response: {
+        ok: true,
+        uri: item.uri,
+        title: item.name,
+        subtitle: artists,
+        artwork: art,
+        tracks: [item],
+      },
+      refreshed,
+    };
+  } catch (err) {
+    return {
+      response: { ok: false, tracks: [], error: err instanceof Error ? err.message : 'Spotify error' },
+      refreshed,
+    };
+  }
 }

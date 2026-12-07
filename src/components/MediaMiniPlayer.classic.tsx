@@ -47,7 +47,7 @@ export function MediaMiniPlayerClassic({
   const isYouTube = media.kind === 'youtube';
   const isSpotify = media.kind === 'spotify';
   const hasPlayControl = isRadio || isYouTube || (isSpotify && Boolean(spotifyControlReady));
-  const hasVolumeControl = isRadio || isYouTube;
+  const hasVolumeControl = isRadio || isYouTube || (isSpotify && Boolean(spotifyControlReady));
   const isPlaying = isRadio
     ? playingRadio
     : isYouTube
