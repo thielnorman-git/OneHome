@@ -62,6 +62,7 @@ import {
   fetchTransitAlertsApi,
   fetchWeatherApi,
   heartbeatAdminSessionApi,
+  loadClientSession,
   logoutAdminSessionApi,
   refreshHueLiveApi,
   refreshTransitAlertsApi,
@@ -70,7 +71,9 @@ import {
   saveSettings,
   sendDeviceWol,
   sendSmartHomeAction,
+  setApiSessionContext,
   setRoomLights,
+  setSessionProfileApi,
   syncCalendars,
   toggleDeviceTrust,
   toggleSmartHomeEntity,
@@ -180,23 +183,13 @@ export default function App() {
   const [tabStyle, setTabStyle] = useState<TabStyle>(() => getInitialTabStyle());
 
   // Password-protected Admin state (persists within current browser tab session until explicitly locked)
-  const [isAdmin, setIsAdmin] = useState<boolean>(() => {
-    try {
-      return sessionStorage.getItem('oh-admin-unlocked') === '1';
-    } catch {
-      return false;
-    }
-  });
+  const initialSession = useMemo(() => loadClientSession(), []);
+  const [isAdmin, setIsAdmin] = useState<boolean>(initialSession.isAdmin);
   const [adminSection, setAdminSection] = useState<AdminSection>('dashboard');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const drawerTouchStartXRef = useRef<number | null>(null);
-  const [profileGateOpen, setProfileGateOpen] = useState<boolean>(() => {
-    try {
-      return sessionStorage.getItem('oh-session-profile-chosen') !== '1';
-    } catch {
-      return true;
-    }
-  });
+  const profileReloadAbortRef = useRef<AbortController | null>(null);
+  const [profileGateOpen, setProfileGateOpen] = useState<boolean>(() => !initialSession.chosen);
   const [profileGateAdminOnly, setProfileGateAdminOnly] = useState(false);
   const [profileGateNotice, setProfileGateNotice] = useState<string | null>(null);
   const lastAdminActivityRef = useRef<number>(Date.now());
@@ -248,7 +241,7 @@ export default function App() {
   });
 
   // Active profile local cache for instant session hydration + PIN verification modal
-  const [cachedProfileId, setCachedProfileId] = useState<string>(() => localStorage.getItem('oh-active-profile') ?? '');
+  const [cachedProfileId, setCachedProfileId] = useState<string>(() => initialSession.profileId);
   const [pendingPinPrompt, setPendingPinPrompt] = useState<{
     profile: FamilyProfile;
     reason?: string;
@@ -439,13 +432,12 @@ export default function App() {
 
   const setAdminUnlockedState = useCallback((unlocked: boolean) => {
     setIsAdmin(unlocked);
-    try {
-      if (unlocked) sessionStorage.setItem('oh-admin-unlocked', '1');
-      else sessionStorage.removeItem('oh-admin-unlocked');
-    } catch {
-      // ignore storage errors
-    }
-  }, []);
+    setApiSessionContext({
+      profileId: unlocked ? '' : cachedProfileId,
+      isAdmin: unlocked,
+      chosen: unlocked || Boolean(cachedProfileId),
+    });
+  }, [cachedProfileId]);
 
   const handleUnlockAdminDirect = useCallback(
     async (password: string): Promise<{ ok: boolean; error?: string }> => {
@@ -812,30 +804,47 @@ export default function App() {
     }
   };
 
+  const reloadProfileScopedData = useCallback(async () => {
+    profileReloadAbortRef.current?.abort();
+    const controller = new AbortController();
+    profileReloadAbortRef.current = controller;
+    try {
+      const [freshSnap, freshHub] = await Promise.all([
+        fetchSnapshot(controller.signal),
+        fetchHubDataApi(controller.signal),
+      ]);
+      if (controller.signal.aborted) return;
+      setSnapshot(freshSnap);
+      setHub(freshHub);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+    }
+  }, []);
+
   const handleSelectActiveProfile = async (profileId: string | '') => {
+    const targetProf = familyProfiles.find((p) => p.id === profileId);
+    const keepAdmin = Boolean(isAdmin && (!targetProf || targetProf.permissions.canAccessAdmin));
+
     setCachedProfileId(profileId);
-    if (profileId) localStorage.setItem('oh-active-profile', profileId);
-    else localStorage.removeItem('oh-active-profile');
+    setApiSessionContext({
+      profileId,
+      isAdmin: keepAdmin,
+      chosen: Boolean(profileId) || keepAdmin,
+    });
 
     // Immediately clear transient UI states so no data/modals from the previous profile remain
     setMobileNavOpen(false);
     setPaletteOpen(false);
     setEmbeddedTarget(null);
     if (profileId) {
-      try {
-        sessionStorage.setItem('oh-session-profile-chosen', '1');
-      } catch {
-        // ignore
-      }
       setProfileGateOpen(false);
       setProfileGateAdminOnly(false);
       setProfileGateNotice(null);
     }
 
-    const targetProf = familyProfiles.find((p) => p.id === profileId);
     // If switching to a profile without admin rights, immediately lock admin mode
     if (targetProf && !targetProf.permissions.canAccessAdmin && isAdmin) {
-      setAdminUnlockedState(false);
+      setIsAdmin(false);
     }
 
     // Redirect cleanly to overview if current tab is not permitted for the newly selected profile
@@ -852,6 +861,10 @@ export default function App() {
         setTab('overview');
       }
     }
+
+    // Bind active profile to server session cookie + reload all profile-scoped data with AbortController
+    await setSessionProfileApi(profileId);
+    void reloadProfileScopedData();
 
     const current = settings ?? (await fetchSettings());
     const saved = await saveSettings({
@@ -894,23 +907,21 @@ export default function App() {
     };
 
   const handleLogout = (autoTimeoutNotice?: string) => {
+    profileReloadAbortRef.current?.abort();
     void logoutAdminSessionApi();
-    setAdminUnlockedState(false);
+    setIsAdmin(false);
+    setCachedProfileId('');
+    setApiSessionContext({ profileId: '', isAdmin: false, chosen: false });
     setAdminSection('dashboard');
     setPendingPinPrompt(null);
     setMobileNavOpen(false);
     setPaletteOpen(false);
     setEmbeddedTarget(null);
-    try {
-      sessionStorage.removeItem('oh-session-profile-chosen');
-    } catch {
-      // ignore
-    }
-    void handleSelectActiveProfile('');
     setTab('overview');
     setProfileGateAdminOnly(false);
     setProfileGateNotice(autoTimeoutNotice ?? null);
     setProfileGateOpen(true);
+    void setSessionProfileApi('');
   };
 
   const handleOpenAdminProfilePrompt = () => {
@@ -2764,15 +2775,12 @@ export default function App() {
             const res = await handleUnlockAdminDirect(pwd);
             if (res.ok) {
               lastAdminActivityRef.current = Date.now();
-              try {
-                sessionStorage.setItem('oh-session-profile-chosen', '1');
-              } catch {
-                // ignore
-              }
+              setApiSessionContext({ profileId: '', isAdmin: true, chosen: true });
+              setCachedProfileId('');
               setProfileGateOpen(false);
               setProfileGateAdminOnly(false);
               setProfileGateNotice(null);
-              void handleSelectActiveProfile('');
+              void reloadProfileScopedData();
               openAdminArea('dashboard');
             }
             return res;

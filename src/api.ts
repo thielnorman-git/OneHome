@@ -24,8 +24,85 @@ import type {
   WeatherForecastData,
 } from '@shared/types';
 
-export async function fetchSnapshot(): Promise<NetworkSnapshot> {
-  const res = await fetch('/api/snapshot');
+// ── Unified Session Binding (Single Source of Truth: Cookie + X-Active-Profile-Id) ──
+const SESSION_STORAGE_KEY = 'oh-session-v2';
+let currentApiProfileId = '';
+let currentApiIsAdmin = false;
+
+export interface StoredClientSession {
+  profileId: string;
+  isAdmin: boolean;
+  chosen: boolean;
+}
+
+export function loadClientSession(): StoredClientSession {
+  try {
+    // Purge legacy keys once so no stale auth/profile state lingers
+    localStorage.removeItem('oh-active-profile');
+    sessionStorage.removeItem('oh-admin-unlocked');
+    sessionStorage.removeItem('oh-session-profile-chosen');
+    const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return { profileId: '', isAdmin: false, chosen: false };
+    const parsed = JSON.parse(raw) as Partial<StoredClientSession>;
+    return {
+      profileId: typeof parsed.profileId === 'string' ? parsed.profileId : '',
+      isAdmin: Boolean(parsed.isAdmin),
+      chosen: Boolean(parsed.chosen),
+    };
+  } catch {
+    return { profileId: '', isAdmin: false, chosen: false };
+  }
+}
+
+export function setApiSessionContext(session: StoredClientSession): void {
+  currentApiProfileId = session.profileId.trim();
+  currentApiIsAdmin = Boolean(session.isAdmin);
+  try {
+    if (session.chosen) {
+      sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+    } else {
+      sessionStorage.removeItem(SESSION_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+// Automatically attach X-Active-Profile-Id + same-origin cookies on every /api/* request
+if (typeof window !== 'undefined' && !(window as unknown as { __ohFetchWrapped?: boolean }).__ohFetchWrapped) {
+  (window as unknown as { __ohFetchWrapped?: boolean }).__ohFetchWrapped = true;
+  const init = loadClientSession();
+  currentApiProfileId = init.profileId;
+  currentApiIsAdmin = init.isAdmin;
+  const origFetch = window.fetch.bind(window);
+  window.fetch = (input: RequestInfo | URL, initOpts?: RequestInit) => {
+    const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    if (urlStr.startsWith('/api/')) {
+      const headers = new Headers(initOpts?.headers ?? (input instanceof Request ? input.headers : undefined));
+      if (currentApiProfileId && !headers.has('X-Active-Profile-Id')) {
+        headers.set('X-Active-Profile-Id', currentApiProfileId);
+      }
+      if (currentApiIsAdmin && !headers.has('x-onehome-admin')) {
+        headers.set('x-onehome-admin', '1');
+      }
+      return origFetch(input, { ...initOpts, headers, credentials: 'same-origin' });
+    }
+    return origFetch(input, initOpts);
+  };
+}
+
+export async function setSessionProfileApi(profileId: string): Promise<{ ok: boolean; profileId: string; isAdmin: boolean }> {
+  const res = await fetch('/api/session/profile', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ profileId }),
+  });
+  if (!res.ok) return { ok: false, profileId: '', isAdmin: false };
+  return (await res.json()) as { ok: boolean; profileId: string; isAdmin: boolean };
+}
+
+export async function fetchSnapshot(signal?: AbortSignal): Promise<NetworkSnapshot> {
+  const res = await fetch('/api/snapshot', { cache: 'no-store', signal });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return (await res.json()) as NetworkSnapshot;
 }
@@ -261,8 +338,8 @@ export async function searchWeatherLocationsApi(
   return data.results ?? [];
 }
 
-export async function fetchHubDataApi(): Promise<HubData> {
-  const res = await fetch('/api/hub');
+export async function fetchHubDataApi(signal?: AbortSignal): Promise<HubData> {
+  const res = await fetch('/api/hub', { cache: 'no-store', signal });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return (await res.json()) as HubData;
 }
@@ -788,12 +865,7 @@ export async function testTransitFilterApi(
 
 
 function getActiveProfileHeaders(): Record<string, string> {
-  try {
-    const pid = localStorage.getItem('oh-active-profile')?.trim();
-    return pid ? { 'x-onehome-profile': pid } : {};
-  } catch {
-    return {};
-  }
+  return currentApiProfileId ? { 'X-Active-Profile-Id': currentApiProfileId } : {};
 }
 
 export async function fetchCleanupAuditApi(): Promise<import('@shared/types').CleanupAuditResponse> {

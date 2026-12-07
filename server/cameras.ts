@@ -1173,6 +1173,17 @@ export function canAccessCamera(
     ctx.profile.permissions.canViewCameras === true;
   if (!hasProfileCameraPerm) return false;
 
+  // Per-profile allowedCameraIds allowlist (if configured on profile)
+  const profileCamAllowlist = ctx.profile.permissions.allowedCameraIds;
+  if (
+    !ctx.profile.permissions.canAccessAdmin &&
+    Array.isArray(profileCamAllowlist) &&
+    profileCamAllowlist.length > 0 &&
+    !profileCamAllowlist.includes(camera.id)
+  ) {
+    return false;
+  }
+
   if (camera.accessMode === 'admin_only') {
     return Boolean(ctx.profile.permissions.canAccessAdmin);
   }

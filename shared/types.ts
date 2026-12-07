@@ -635,7 +635,7 @@ export interface DashboardPrefs {
   };
 }
 
-export type FamilyRole = 'admin' | 'member' | 'child';
+export type FamilyRole = 'admin' | 'member' | 'adult' | 'child' | 'guest';
 
 export interface FamilyPermissions {
   canAccessAdmin: boolean;
@@ -647,6 +647,8 @@ export interface FamilyPermissions {
   canEditTodos: boolean;
   /** Optional fine-grained module visibility flags (strictly hidden when false) */
   canViewCameras?: boolean;
+  canManageSettings?: boolean;
+  allowedCameraIds?: string[];
   canUseMedia?: boolean;
   canViewServices?: boolean;
   canViewCalendars?: boolean;

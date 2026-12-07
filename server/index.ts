@@ -111,6 +111,14 @@ import { attemptHuePairing, discoverHueBridges } from './hueDiscovery.js';
 import { applyCleanupPurge, buildCleanupAudit } from './cleanup.js';
 import { isHttpsEnabled, loadOrCreateHttpsCert } from './httpsCert.js';
 import {
+  extractRequestSession,
+  filterHubForProfile,
+  filterSnapshotForProfile,
+  loadProfilesStore,
+  saveProfilesStore,
+  setSessionCookies,
+} from './profileStore.js';
+import {
   attemptBoschPairing,
   discoverBoschControllers,
   fetchBoschEntities,
@@ -125,6 +133,11 @@ app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
 let currentSettings: IntegrationSettings = await loadSettings();
 let currentHubData: HubData = await loadHubData();
+// Single Source of Truth: load/migrate profiles from data/profiles.json
+currentHubData = {
+  ...currentHubData,
+  familyProfiles: await loadProfilesStore(currentHubData.familyProfiles),
+};
 let liveHistory: TelemetryPoint[] = await loadHistory();
 let automationLogs: AutomationLogEntry[] = [];
 const sseClients = new Set<Response>();
@@ -768,8 +781,9 @@ app.get('/api/events', (req, res) => {
   });
 });
 
-app.get('/api/snapshot', (_req, res) => {
-  res.json(snapshot);
+app.get('/api/snapshot', (req, res) => {
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !isAdminSessionExpired());
+  res.json(filterSnapshotForProfile(snapshot, session.profile, session.isAdmin));
 });
 
 app.post('/api/scan', (_req, res) => {
@@ -1206,8 +1220,9 @@ app.get('/api/weather/search', async (req, res) => {
   res.json({ results });
 });
 
-app.get('/api/hub', (_req, res) => {
-  res.json(sanitizeHubForClient(currentHubData));
+app.get('/api/hub', (req, res) => {
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !isAdminSessionExpired());
+  res.json(sanitizeHubForClient(filterHubForProfile(currentHubData, session.profile, session.isAdmin)));
 });
 
 app.put('/api/hub', async (req, res) => {
@@ -1297,9 +1312,10 @@ app.post('/api/profiles', async (req, res) => {
     updatedAt: new Date().toISOString(),
   });
 
+  const persistedProfiles = await saveProfilesStore([...existing, created]);
   currentHubData = await saveHubData({
     ...currentHubData,
-    familyProfiles: [...existing, created],
+    familyProfiles: persistedProfiles,
   });
   logEvent('info', 'profiles', `Created family profile "${created.displayName}" (${created.role})`);
   res.status(201).json({
@@ -1371,9 +1387,12 @@ app.put('/api/profiles/:id', async (req, res) => {
     updatedAt: new Date().toISOString(),
   });
 
+  const persistedProfiles = await saveProfilesStore(
+    existing.map((p) => (p.id === id ? updated : p))
+  );
   currentHubData = await saveHubData({
     ...currentHubData,
-    familyProfiles: existing.map((p) => (p.id === id ? updated : p)),
+    familyProfiles: persistedProfiles,
   });
   logEvent('info', 'profiles', `Updated family profile "${updated.displayName}" (${updated.role})`);
   res.json({
@@ -1415,9 +1434,12 @@ app.patch('/api/profiles/:id/personal', async (req, res) => {
     updatedAt: new Date().toISOString(),
   });
 
+  const persistedProfiles = await saveProfilesStore(
+    existing.map((p) => (p.id === id ? updated : p))
+  );
   currentHubData = await saveHubData({
     ...currentHubData,
-    familyProfiles: existing.map((p) => (p.id === id ? updated : p)),
+    familyProfiles: persistedProfiles,
   });
   logEvent('info', 'profiles', `Updated personal settings for "${updated.displayName}"`);
   res.json({
@@ -1441,9 +1463,10 @@ app.delete('/api/profiles/:id', async (req, res) => {
     return;
   }
 
+  const persistedRemaining = await saveProfilesStore(remaining);
   currentHubData = await saveHubData({
     ...currentHubData,
-    familyProfiles: remaining,
+    familyProfiles: persistedRemaining,
   });
   if (currentSettings.dashboardPrefs?.activeProfileId === id) {
     currentSettings = await saveSettings({
@@ -1711,8 +1734,47 @@ app.post('/api/admin/auth/heartbeat', (_req, res) => {
   res.json({ ok: true, expired: false, timeoutMinutes: getAdminAutoLogoutMinutes() });
 });
 
-app.post('/api/admin/auth/logout', (_req, res) => {
+app.get('/api/session', (req, res) => {
+  const expired = isAdminSessionExpired();
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !expired);
+  res.json({
+    ok: true,
+    profileId: session.profileId ?? '',
+    isAdmin: session.isAdmin,
+    expired,
+    timeoutMinutes: getAdminAutoLogoutMinutes(),
+  });
+});
+
+app.post('/api/session/profile', (req, res) => {
+  const { profileId } = (req.body ?? {}) as { profileId?: string };
+  const cleanId = typeof profileId === 'string' ? profileId.trim() : '';
+  const profile = cleanId
+    ? (currentHubData.familyProfiles ?? []).find((p) => p.id === cleanId) ?? null
+    : null;
+  if (cleanId && !profile) {
+    res.status(404).json({ ok: false, error: 'Profile not found.' });
+    return;
+  }
+  const keepAdmin = Boolean(
+    adminSessionLastActivityMs > 0 &&
+      !isAdminSessionExpired() &&
+      (!profile || profile.permissions.canAccessAdmin)
+  );
+  if (!keepAdmin) adminSessionLastActivityMs = 0;
+  setSessionCookies(res, cleanId, keepAdmin, HTTPS_ENABLED || req.secure);
+  res.json({ ok: true, profileId: cleanId, isAdmin: keepAdmin });
+});
+
+app.post('/api/session/logout', (req, res) => {
   adminSessionLastActivityMs = 0;
+  setSessionCookies(res, '', false, HTTPS_ENABLED || req.secure);
+  res.json({ ok: true });
+});
+
+app.post('/api/admin/auth/logout', (req, res) => {
+  adminSessionLastActivityMs = 0;
+  setSessionCookies(res, '', false, HTTPS_ENABLED || req.secure);
   res.json({ ok: true });
 });
 
@@ -1758,6 +1820,7 @@ app.post('/api/admin/auth/unlock', async (req, res) => {
   }
 
   adminSessionLastActivityMs = Date.now();
+  setSessionCookies(res, '', true, HTTPS_ENABLED || req.secure);
   res.json({ ok: true, configured: true });
 });
 
@@ -2166,19 +2229,12 @@ app.post('/api/settings/test', async (req, res) => {
 function requireAdminProfile(req: express.Request, res: express.Response): boolean {
   if (isAdminSessionExpired()) {
     adminSessionLastActivityMs = 0;
+    setSessionCookies(res, '', false, HTTPS_ENABLED || req.secure);
     res.status(401).json({ ok: false, expired: true, error: 'Admin session expired due to inactivity.' });
     return false;
   }
-  const rawProfile =
-    typeof req.headers['x-onehome-profile'] === 'string'
-      ? req.headers['x-onehome-profile'].trim()
-      : currentSettings.dashboardPrefs?.activeProfileId?.trim();
-  if (!rawProfile) {
-    if (adminSessionLastActivityMs > 0) adminSessionLastActivityMs = Date.now();
-    return true;
-  }
-  const prof = (currentHubData.familyProfiles ?? []).find((p) => p.id === rawProfile);
-  if (prof && !prof.permissions.canAccessAdmin) {
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], true);
+  if (session.profile && !session.profile.permissions.canAccessAdmin) {
     res.status(403).json({ ok: false, error: 'Forbidden: insufficient profile permissions.' });
     return false;
   }
@@ -2357,19 +2413,8 @@ app.post('/api/transit/test-filter', (req, res) => {
 function extractCameraAuthCtx(
   req: express.Request
 ): { isAdmin: boolean; profileId?: string; profile?: FamilyProfile | null } {
-  const rawProfile =
-    typeof req.query.profileId === 'string'
-      ? req.query.profileId
-      : typeof req.headers['x-onehome-profile'] === 'string'
-        ? req.headers['x-onehome-profile']
-        : currentSettings.dashboardPrefs?.activeProfileId;
-  const profileId = rawProfile?.trim() || undefined;
-  const profile = profileId
-    ? (currentHubData.familyProfiles ?? []).find((p) => p.id === profileId) ?? null
-    : null;
-  const wantsAdmin = req.query.admin === '1' || req.headers['x-onehome-admin'] === '1';
-  const isAdmin = wantsAdmin && (!profile || Boolean(profile.permissions.canAccessAdmin));
-  return { isAdmin, profileId, profile };
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !isAdminSessionExpired());
+  return { isAdmin: session.isAdmin, profileId: session.profileId, profile: session.profile };
 }
 
 app.get('/api/cameras', async (req, res) => {
