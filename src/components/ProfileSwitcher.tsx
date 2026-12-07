@@ -111,7 +111,6 @@ function PinPadModalSwiss({ profile, reason, onSuccess, onCancel }: PinPadModalP
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
-      onClick={onCancel}
     >
       <div
         className="w-full max-w-xs rounded-[2px] border border-zinc-700 bg-zinc-900 p-6 shadow-none"

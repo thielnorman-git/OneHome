@@ -1327,7 +1327,6 @@ export function MyProfileView({
       {loginModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-          onClick={() => setLoginModal(null)}
         >
           <div
             className="w-full max-w-sm rounded-3xl border border-slate-700 bg-slate-900 p-6 shadow-2xl"

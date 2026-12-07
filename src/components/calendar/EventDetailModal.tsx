@@ -68,7 +68,6 @@ function EventDetailModalSwiss({ event, source, onClose }: EventDetailModalProps
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
-      onClick={onClose}
     >
       <div
         className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-[2px] border border-zinc-700 bg-zinc-900 shadow-none"

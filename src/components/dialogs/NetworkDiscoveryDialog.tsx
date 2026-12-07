@@ -80,7 +80,7 @@ export function NetworkDiscoveryDialog({ settings, onSave, onClose }: NetworkDis
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
       <div className="w-full max-w-lg rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <h2 className="mb-1 text-lg font-bold text-white">Network Discovery Settings</h2>
         <p className="mb-5 text-xs text-slate-400">Configure how NetworkPulse scans your local network.</p>

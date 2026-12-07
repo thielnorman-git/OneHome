@@ -985,7 +985,6 @@ export function CamerasView({
       {lightboxSnap && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4 backdrop-blur-sm"
-          onClick={() => setLightboxSnap(null)}
         >
           <div
             className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl border border-slate-700 bg-slate-950"
@@ -1047,7 +1046,6 @@ export function CamerasView({
       {fullscreenItem && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4 backdrop-blur-sm"
-          onClick={() => setFullscreenCamId(null)}
         >
           <div
             className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-3xl border border-slate-700 bg-slate-950"

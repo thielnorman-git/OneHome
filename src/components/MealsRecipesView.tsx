@@ -2287,7 +2287,6 @@ export function MealsRecipesView({
       {activeRecipeModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
-          onClick={() => setActiveRecipeModal(null)}
         >
           <div
             className={`max-h-[88vh] w-full max-w-2xl overflow-y-auto border p-6 ${
@@ -2831,7 +2830,6 @@ export function MealsRecipesView({
       {pendingAssignRecipe && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-          onClick={() => setPendingAssignRecipe(null)}
         >
           <div
             className={`w-full max-w-md border p-6 ${
@@ -2978,7 +2976,6 @@ export function MealsRecipesView({
       {pendingCookDialog && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
-          onClick={() => setPendingCookDialog(null)}
         >
           <div
             className="w-full max-w-md space-y-4 rounded-3xl border border-slate-800 bg-slate-950 p-5 shadow-2xl"

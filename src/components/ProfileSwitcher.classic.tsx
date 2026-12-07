@@ -109,7 +109,6 @@ export function PinPadModalClassic({ profile, reason, onSuccess, onCancel }: Pin
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
-      onClick={onCancel}
     >
       <div
         className="w-full max-w-xs rounded-3xl border border-slate-700 bg-slate-900 p-6 shadow-2xl"

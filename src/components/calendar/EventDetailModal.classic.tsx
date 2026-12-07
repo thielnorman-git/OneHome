@@ -66,7 +66,6 @@ export function EventDetailModalClassic({ event, source, onClose }: EventDetailM
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
-      onClick={onClose}
     >
       <div
         className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-700/80 bg-slate-900 shadow-2xl"
