@@ -117,6 +117,11 @@ import {
   resolveEffectiveProfileModules,
 } from '../shared/profilePermissions.js';
 import {
+  cleanRecipeRecord,
+  loadRecipesStore,
+  saveRecipesStore,
+} from './recipesStore.js';
+import {
   KITCHEN_BASICS_PRESET,
   bookPurchasesIntoPantry,
   cleanCatalogEntry,
@@ -156,6 +161,10 @@ let currentSettings: IntegrationSettings = await loadSettings();
 let currentHubData: HubData = await loadHubData();
 let currentInventory = await loadInventoryStore();
 let currentProductCatalog = await loadProductCatalogStore();
+let currentRecipes = await loadRecipesStore(currentHubData.savedRecipes);
+if (currentRecipes.length > 0 && (currentHubData.savedRecipes ?? []).length === 0) {
+  currentHubData = { ...currentHubData, savedRecipes: currentRecipes };
+}
 // Single Source of Truth: load/migrate profiles from data/profiles.json
 currentHubData = {
   ...currentHubData,
@@ -1843,8 +1852,69 @@ app.get('/api/recipes/chefkoch/search', async (req, res) => {
 });
 
 app.post('/api/recipes/chefkoch/import', async (req, res) => {
-  const { url } = (req.body ?? {}) as { url?: string };
+  const { url, saveToBook = true } = (req.body ?? {}) as { url?: string; saveToBook?: boolean };
   const result = await importChefkochRecipe(url ?? '');
+  if (!result.ok || !result.recipe) {
+    res.json(result);
+    return;
+  }
+
+  // Immediately persist imported Chefkoch recipe as a full standalone local record in `data/recipes.json`
+  if (saveToBook !== false) {
+    const profiles = currentHubData.familyProfiles ?? [];
+    const session = extractRequestSession(req, profiles, !isAdminSessionExpired());
+    const creatorName =
+      session.profile?.displayName || session.profile?.name || (session.isAdmin ? 'Admin' : undefined);
+
+    const importedUrl = (result.recipe.url ?? '').trim();
+    const existingMatch = currentRecipes.find(
+      (r) =>
+        (importedUrl && (r.sourceUrl === importedUrl || r.url === importedUrl)) ||
+        r.title.trim().toLowerCase() === result.recipe!.title.trim().toLowerCase()
+    );
+
+    const savedRecord = cleanRecipeRecord({
+      ...(existingMatch ? { id: existingMatch.id, createdAt: existingMatch.createdAt } : {}),
+      title: result.recipe.title,
+      sourceType: 'chefkoch',
+      sourceUrl: importedUrl || undefined,
+      url: importedUrl || undefined,
+      ingredients: result.recipe.ingredients ?? [],
+      instructions: result.recipe.instructions ?? '',
+      servings: result.recipe.servings,
+      prepTime: result.recipe.prepTime,
+      imageUrl: result.recipe.imageUrl,
+      createdByProfileId: existingMatch?.createdByProfileId ?? session.profile?.id,
+      createdByName: existingMatch?.createdByName ?? creatorName,
+      updatedAt: new Date().toISOString(),
+    });
+
+    const nextList = existingMatch
+      ? currentRecipes.map((r) => (r.id === existingMatch.id ? savedRecord : r))
+      : [savedRecord, ...currentRecipes];
+
+    currentRecipes = await saveRecipesStore(nextList);
+    currentHubData = await saveHubData({
+      ...currentHubData,
+      savedRecipes: currentRecipes,
+    });
+
+    res.json({
+      ok: true,
+      recipe: {
+        ...result.recipe,
+        id: savedRecord.id,
+        ingredients: savedRecord.ingredients,
+        structuredIngredients: savedRecord.structuredIngredients,
+        instructions: savedRecord.instructions,
+        servings: savedRecord.servings,
+      },
+      savedRecipe: savedRecord,
+      recipes: currentRecipes,
+    });
+    return;
+  }
+
   res.json(result);
 });
 
@@ -2347,7 +2417,7 @@ app.post('/api/inventory/consume-recipe', async (req, res) => {
   res.json({ ok: true, deductedCount, deductedDetails, items: currentInventory });
 });
 
-// Live recipe list with automatic Pantry stock evaluation (`complete` | `partial` | `missing`)
+// Live recipe list from `data/recipes.json` with automatic Pantry stock evaluation (`complete` | `partial` | `missing`)
 app.get('/api/recipes', (req, res) => {
   const profiles = currentHubData.familyProfiles ?? [];
   const session = extractRequestSession(req, profiles, !isAdminSessionExpired());
@@ -2356,7 +2426,7 @@ app.get('/api/recipes', (req, res) => {
     res.status(403).json({ ok: false, error: 'Forbidden.' });
     return;
   }
-  const recipes = (currentHubData.savedRecipes ?? []).map((rec) => {
+  const recipes = currentRecipes.map((rec) => {
     const match = evaluateRecipeAgainstPantry(rec.ingredients ?? [], currentInventory, 1);
     return {
       ...rec,
@@ -2369,7 +2439,35 @@ app.get('/api/recipes', (req, res) => {
   res.json({ ok: true, recipes });
 });
 
-// Persistent Recipe Edit (`PUT /api/recipes/:id`) with normalizedKey recalculation & mealCalendar sync
+// Create local recipe in `data/recipes.json`
+app.post('/api/recipes', async (req, res) => {
+  const profiles = currentHubData.familyProfiles ?? [];
+  const session = extractRequestSession(req, profiles, !isAdminSessionExpired());
+  const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
+  if (!eff.visible.meals || (!session.isAdmin && session.profile && !session.profile.permissions.canEditMeals)) {
+    res.status(403).json({ ok: false, error: 'Forbidden.' });
+    return;
+  }
+  const body = (req.body ?? {}) as Partial<import('../shared/types.js').MealRecipe>;
+  const title = String(body.title ?? '').trim();
+  if (!title) {
+    res.status(400).json({ ok: false, error: 'Recipe title is required.' });
+    return;
+  }
+  const creatorName =
+    session.profile?.displayName || session.profile?.name || (session.isAdmin ? 'Admin' : undefined);
+  const created = cleanRecipeRecord({
+    ...body,
+    title,
+    createdByProfileId: session.profile?.id,
+    createdByName: creatorName,
+  });
+  currentRecipes = await saveRecipesStore([created, ...currentRecipes]);
+  currentHubData = await saveHubData({ ...currentHubData, savedRecipes: currentRecipes });
+  res.status(201).json({ ok: true, recipe: created, recipes: currentRecipes });
+});
+
+// Persistent Recipe Edit (`PUT /api/recipes/:id`) in `data/recipes.json` with normalizedKey recalculation & mealCalendar sync
 app.put('/api/recipes/:id', async (req, res) => {
   const profiles = currentHubData.familyProfiles ?? [];
   const session = extractRequestSession(req, profiles, !isAdminSessionExpired());
@@ -2387,41 +2485,25 @@ app.put('/api/recipes/:id', async (req, res) => {
     return;
   }
 
-  const cleanIngredients = Array.isArray(body.ingredients)
-    ? body.ingredients.map((s) => String(s ?? '').trim()).filter(Boolean)
-    : [];
-
-  const structuredIngredients = cleanIngredients.map((raw) => {
-    const p = parseRecipeIngredientLine(raw);
-    return {
-      raw,
-      name: p.name,
-      normalizedKey: p.normalizedKey,
-      amount: p.quantity,
-      unit: p.unit,
-    };
-  });
-
-  const existingList = currentHubData.savedRecipes ?? [];
-  const prevRecipe = existingList.find((r) => r.id === id);
-  const updatedRecipe: import('../shared/types.js').MealRecipe = {
+  const prevRecipe = currentRecipes.find((r) => r.id === id);
+  const creatorName =
+    session.profile?.displayName || session.profile?.name || (session.isAdmin ? 'Admin' : undefined);
+  const updatedRecipe = cleanRecipeRecord({
     ...(prevRecipe ?? {}),
+    ...body,
     id,
     title,
-    ingredients: cleanIngredients,
-    structuredIngredients,
-    instructions: String(body.instructions ?? prevRecipe?.instructions ?? ''),
-    servings: body.servings !== undefined ? String(body.servings).trim() || undefined : prevRecipe?.servings,
-    prepTime: body.prepTime !== undefined ? String(body.prepTime).trim() || undefined : prevRecipe?.prepTime,
-    url: body.url !== undefined ? String(body.url).trim() || undefined : prevRecipe?.url,
-    imageUrl: body.imageUrl !== undefined ? String(body.imageUrl).trim() || undefined : prevRecipe?.imageUrl,
-    tags: Array.isArray(body.tags) ? body.tags : prevRecipe?.tags,
+    ingredients: Array.isArray(body.ingredients) ? body.ingredients : (prevRecipe?.ingredients ?? []),
+    instructions: body.instructions !== undefined ? body.instructions : (prevRecipe?.instructions ?? ''),
     createdByProfileId: prevRecipe?.createdByProfileId ?? session.profile?.id,
-  };
+    createdByName: prevRecipe?.createdByName ?? creatorName,
+    createdAt: prevRecipe?.createdAt,
+    updatedAt: new Date().toISOString(),
+  });
 
   const nextSavedRecipes = prevRecipe
-    ? existingList.map((r) => (r.id === id ? updatedRecipe : r))
-    : [updatedRecipe, ...existingList];
+    ? currentRecipes.map((r) => (r.id === id ? updatedRecipe : r))
+    : [updatedRecipe, ...currentRecipes];
 
   // Also synchronize any embedded copy of this recipe in `mealCalendar` so removed ingredients never reappear
   const nextMealCalendar: NonNullable<HubData['mealCalendar']> = {};
@@ -2445,24 +2527,43 @@ app.put('/api/recipes/:id', async (req, res) => {
     nextMealCalendar[dateKey] = slotMatched
       ? {
           ...nextEntry,
-          ingredients: [...cleanIngredients],
+          ingredients: [...updatedRecipe.ingredients],
           ...(nextRecipes ? { recipes: nextRecipes } : {}),
         }
       : entry;
   }
 
+  currentRecipes = await saveRecipesStore(nextSavedRecipes);
   currentHubData = await saveHubData({
     ...currentHubData,
-    savedRecipes: nextSavedRecipes,
+    savedRecipes: currentRecipes,
     mealCalendar: nextMealCalendar,
   });
 
   res.json({
     ok: true,
     recipe: updatedRecipe,
-    recipes: currentHubData.savedRecipes,
+    recipes: currentRecipes,
     mealCalendar: currentHubData.mealCalendar,
   });
+});
+
+// Persistent Recipe Delete (`DELETE /api/recipes/:id`) from `data/recipes.json`
+app.delete('/api/recipes/:id', async (req, res) => {
+  const profiles = currentHubData.familyProfiles ?? [];
+  const session = extractRequestSession(req, profiles, !isAdminSessionExpired());
+  const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
+  if (!eff.visible.meals || (!session.isAdmin && session.profile && !session.profile.permissions.canEditMeals)) {
+    res.status(403).json({ ok: false, error: 'Forbidden.' });
+    return;
+  }
+  const { id } = req.params;
+  currentRecipes = await saveRecipesStore(currentRecipes.filter((r) => r.id !== id));
+  currentHubData = await saveHubData({
+    ...currentHubData,
+    savedRecipes: currentRecipes,
+  });
+  res.json({ ok: true, recipes: currentRecipes });
 });
 
 // Transfer ONLY missing recipe ingredient differences to OneHome shopping list + Product Catalog + Bring!

@@ -758,6 +758,7 @@ export interface FamilyProfilePayload {
 
 export interface StructuredIngredient {
   raw: string;
+  rawText?: string;
   name: string;
   normalizedKey: string;
   amount: number | null;
@@ -767,6 +768,8 @@ export interface StructuredIngredient {
 export interface MealRecipe {
   id?: string;
   title: string;
+  sourceType?: 'local' | 'chefkoch';
+  sourceUrl?: string;
   ingredients: string[];
   structuredIngredients?: StructuredIngredient[];
   instructions: string;
@@ -776,6 +779,9 @@ export interface MealRecipe {
   imageUrl?: string;
   tags?: string[];
   createdByProfileId?: string;
+  createdByName?: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface MealDayPlan {

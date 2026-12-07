@@ -49,6 +49,7 @@ import { evaluateRecipeMatch } from './InventoryView';
 import {
   addMissingRecipeIngredientsApi,
   cookRecipeDeductInventoryApi,
+  deleteRecipeApi,
   fetchInventoryApi,
   fetchRecipesApi,
   updateRecipeApi,
@@ -393,6 +394,19 @@ export function MealsRecipesView({
 
   const saveRecipeToBook = async (recipe: MealRecipe) => {
     const id = recipe.id || `rec-${Date.now()}`;
+    const res = await updateRecipeApi(id, {
+      ...recipe,
+      id,
+      createdByProfileId: recipe.createdByProfileId ?? activeProfile?.id,
+      createdByName: recipe.createdByName ?? (activeProfile?.displayName || activeProfile?.name),
+    });
+    if (res.ok && res.recipes) {
+      await onSaveHub({
+        savedRecipes: res.recipes,
+        ...(res.mealCalendar ? { mealCalendar: res.mealCalendar } : {}),
+      });
+      return;
+    }
     const exists = savedRecipes.some(
       (r) => r.id === id || r.title.toLowerCase() === recipe.title.trim().toLowerCase()
     );
@@ -407,7 +421,12 @@ export function MealsRecipesView({
   };
 
   const deleteSavedRecipe = async (id: string) => {
-    await onSaveHub({ savedRecipes: savedRecipes.filter((r) => r.id !== id) });
+    const res = await deleteRecipeApi(id);
+    if (res.ok && res.recipes) {
+      await onSaveHub({ savedRecipes: res.recipes });
+    } else {
+      await onSaveHub({ savedRecipes: savedRecipes.filter((r) => r.id !== id) });
+    }
     if (activeRecipeModal?.mode === 'book' && activeRecipeModal.recipe.id === id) {
       setActiveRecipeModal(null);
     }
@@ -736,17 +755,26 @@ export function MealsRecipesView({
     setCkError(null);
     try {
       const detailed = await importChefkochApi(recipe.id);
-      const src = detailed.ok && detailed.recipe ? detailed.recipe : recipe;
-      setPendingAssignRecipe({
-        id: `ck-${src.id}`,
-        title: src.title,
-        ingredients: src.ingredients,
-        instructions: src.instructions || '',
-        servings: src.servings,
-        prepTime: src.prepTime,
-        url: src.url,
-        imageUrl: src.imageUrl,
-      });
+      if (detailed.ok && detailed.recipes) {
+        await onSaveHub({ savedRecipes: detailed.recipes });
+      }
+      if (detailed.ok && detailed.savedRecipe) {
+        setPendingAssignRecipe(detailed.savedRecipe);
+      } else {
+        const src = detailed.ok && detailed.recipe ? detailed.recipe : recipe;
+        setPendingAssignRecipe({
+          id: `ck-${src.id}`,
+          title: src.title,
+          sourceType: 'chefkoch',
+          sourceUrl: src.url,
+          ingredients: src.ingredients,
+          instructions: src.instructions || '',
+          servings: src.servings,
+          prepTime: src.prepTime,
+          url: src.url,
+          imageUrl: src.imageUrl,
+        });
+      }
     } finally {
       setCkImportingId(null);
     }
@@ -761,16 +789,23 @@ export function MealsRecipesView({
       if (!res.ok || !res.recipe) {
         setCkError(res.error || 'Import failed');
       } else {
-        setPendingAssignRecipe({
-          id: `ck-${res.recipe.id}`,
-          title: res.recipe.title,
-          ingredients: res.recipe.ingredients,
-          instructions: res.recipe.instructions || '',
-          servings: res.recipe.servings,
-          prepTime: res.recipe.prepTime,
-          url: res.recipe.url,
-          imageUrl: res.recipe.imageUrl,
-        });
+        if (res.recipes) {
+          await onSaveHub({ savedRecipes: res.recipes });
+        }
+        setPendingAssignRecipe(
+          res.savedRecipe ?? {
+            id: `ck-${res.recipe.id}`,
+            title: res.recipe.title,
+            sourceType: 'chefkoch',
+            sourceUrl: res.recipe.url,
+            ingredients: res.recipe.ingredients,
+            instructions: res.recipe.instructions || '',
+            servings: res.recipe.servings,
+            prepTime: res.recipe.prepTime,
+            url: res.recipe.url,
+            imageUrl: res.recipe.imageUrl,
+          }
+        );
         setCkUrl('');
       }
     } finally {
@@ -2011,7 +2046,12 @@ export function MealsRecipesView({
                         }
                         className="text-left text-sm font-bold text-white hover:text-amber-400"
                       >
-                        {rec.title}
+                        <span>{rec.title}</span>
+                        {(rec.sourceType === 'chefkoch' || rec.createdByName) && (
+                          <span className="ml-1.5 text-[11px] font-normal text-zinc-500">
+                            · {rec.sourceType === 'chefkoch' ? 'Chefkoch' : rec.createdByName}
+                          </span>
+                        )}
                       </button>
                       <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[10px] text-zinc-400">
                         {rec.prepTime && <span>{rec.prepTime}</span>}

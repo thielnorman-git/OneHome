@@ -483,14 +483,26 @@ export async function searchChefkochApi(
 
 export async function importChefkochApi(
   url: string
-): Promise<{ ok: boolean; recipe?: ChefkochRecipe; error?: string }> {
+): Promise<{
+  ok: boolean;
+  recipe?: ChefkochRecipe;
+  savedRecipe?: import('@shared/types').MealRecipe;
+  recipes?: import('@shared/types').MealRecipe[];
+  error?: string;
+}> {
   const res = await fetch('/api/recipes/chefkoch/import', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ url }),
+    body: JSON.stringify({ url, saveToBook: true }),
   });
   if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
-  return (await res.json()) as { ok: boolean; recipe?: ChefkochRecipe; error?: string };
+  return (await res.json()) as {
+    ok: boolean;
+    recipe?: ChefkochRecipe;
+    savedRecipe?: import('@shared/types').MealRecipe;
+    recipes?: import('@shared/types').MealRecipe[];
+    error?: string;
+  };
 }
 
 export async function listBringListsApi(payload?: {
@@ -741,6 +753,21 @@ export async function updateRecipeApi(
     recipe?: import('@shared/types').MealRecipe;
     recipes?: import('@shared/types').MealRecipe[];
     mealCalendar?: HubData['mealCalendar'];
+    error?: string;
+  };
+}
+
+export async function deleteRecipeApi(
+  id: string
+): Promise<{
+  ok: boolean;
+  recipes?: import('@shared/types').MealRecipe[];
+  error?: string;
+}> {
+  const res = await fetch(`/api/recipes/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  return (await res.json()) as {
+    ok: boolean;
+    recipes?: import('@shared/types').MealRecipe[];
     error?: string;
   };
 }
