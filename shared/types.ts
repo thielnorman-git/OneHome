@@ -825,10 +825,24 @@ export interface ShoppingItem {
   category: ShoppingCategory;
   checked: boolean;
   addedAt: string;
-  /** True once this item has been synced with Bring! (used for bidirectional deletion of completed items) */
+  /** Flag-based Bring! sync state (false for newly created OneHome items, true once synced with Bring!) */
+  syncedWithBring?: boolean;
+  /** Normalized comparison key (name + specification) for Bring! reconciliation */
+  bringItemKey?: string;
+  /** Legacy alias kept optional for seamless migration */
   bringSynced?: boolean;
   createdByProfileId?: string;
   createdByName?: string;
+}
+
+export interface InventoryItem {
+  id: string;
+  name: string;
+  quantity?: string;
+  category: ShoppingCategory;
+  purchasedAt: string;
+  source: 'bring' | 'onehome';
+  purchasedByName?: string;
 }
 
 export interface MediaPreset {
@@ -896,6 +910,8 @@ export interface HubData {
   mealCalendar?: Record<string, MealCalendarEntry>;
   savedRecipes?: MealRecipe[];
   shoppingList: ShoppingItem[];
+  /** Purchased items automatically booked into household stock / inventory */
+  inventory?: InventoryItem[];
   mediaPresets: MediaPreset[];
   todoLists: TodoList[];
   familyProfiles?: FamilyProfile[];

@@ -1957,7 +1957,9 @@ async function runBringAutoReconcile(overrideListUuid?: string): Promise<{
   removedCount: number;
   pulledCount: number;
   pushedCount: number;
+  bookedCount: number;
   shoppingList: typeof currentHubData.shoppingList;
+  inventory: NonNullable<typeof currentHubData.inventory>;
   error?: string;
 }> {
   if (bringReconcileInFlight) {
@@ -1967,7 +1969,9 @@ async function runBringAutoReconcile(overrideListUuid?: string): Promise<{
       removedCount: 0,
       pulledCount: 0,
       pushedCount: 0,
+      bookedCount: 0,
       shoppingList: currentHubData.shoppingList,
+      inventory: currentHubData.inventory ?? [],
     };
   }
   if (!overrideListUuid && !isBringConfiguredForAutoSync()) {
@@ -1977,7 +1981,9 @@ async function runBringAutoReconcile(overrideListUuid?: string): Promise<{
       removedCount: 0,
       pulledCount: 0,
       pushedCount: 0,
+      bookedCount: 0,
       shoppingList: currentHubData.shoppingList,
+      inventory: currentHubData.inventory ?? [],
       error: 'Bring! ist nicht verbunden.',
     };
   }
@@ -1988,7 +1994,11 @@ async function runBringAutoReconcile(overrideListUuid?: string): Promise<{
       ...currentSettings.bring,
       listUuid: overrideListUuid || currentSettings.bring.listUuid,
     };
-    const result = await reconcileBringWithShoppingList(cfg, currentHubData.shoppingList ?? []);
+    const result = await reconcileBringWithShoppingList(
+      cfg,
+      currentHubData.shoppingList ?? [],
+      currentHubData.inventory ?? []
+    );
     if (result.ok && result.auth && result.auth.access_token !== currentSettings.bring.accessToken) {
       currentSettings = await saveSettings({
         ...currentSettings,
@@ -2005,11 +2015,12 @@ async function runBringAutoReconcile(overrideListUuid?: string): Promise<{
       currentHubData = await saveHubData({
         ...currentHubData,
         shoppingList: result.nextList,
+        inventory: result.nextInventory,
       });
       logEvent(
         'info',
         'bring',
-        `Bring! sync reconciled: -${result.removedCount} completed, +${result.pulledCount} pulled, ^${result.pushedCount} pushed`
+        `Bring! sync reconciled: -${result.removedCount} completed (+${result.bookedCount} stock), +${result.pulledCount} pulled, ^${result.pushedCount} pushed`
       );
     }
     return {
@@ -2018,7 +2029,9 @@ async function runBringAutoReconcile(overrideListUuid?: string): Promise<{
       removedCount: result.removedCount,
       pulledCount: result.pulledCount,
       pushedCount: result.pushedCount,
+      bookedCount: result.bookedCount,
       shoppingList: currentHubData.shoppingList,
+      inventory: currentHubData.inventory ?? [],
       error: result.error,
     };
   } finally {
@@ -3465,7 +3478,7 @@ httpServer.listen(PORT, () => {
     );
   });
   void performFullRefresh();
-  // Periodic bidirectional Bring! shopping list sync (every 2 minutes) — removes completed items automatically
+  // Periodic flag-based Bring! shopping list sync (every 60 seconds) — removes completed items & books into inventory
   setTimeout(() => {
     if (isBringConfiguredForAutoSync()) {
       void runBringAutoReconcile();
@@ -3475,7 +3488,7 @@ httpServer.listen(PORT, () => {
     if (isBringConfiguredForAutoSync()) {
       void runBringAutoReconcile();
     }
-  }, 120_000);
+  }, 60_000);
 });
 
 httpServer.on('upgrade', (req, socket, head) => {

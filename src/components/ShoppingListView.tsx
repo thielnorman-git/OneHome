@@ -245,6 +245,8 @@ export function ShoppingListView({
         category: inferCategoryFromName(name),
         checked: false,
         addedAt: new Date().toISOString(),
+        syncedWithBring: false,
+        bringItemKey: `${name.trim().toLowerCase()}${quantity ? `::${quantity.trim().toLowerCase()}` : ''}`,
         createdByProfileId: activeProfile?.id,
         createdByName: activeProfile?.displayName || activeProfile?.name,
       });
@@ -292,6 +294,8 @@ export function ShoppingListView({
       category: catItem.category,
       checked: false,
       addedAt: new Date().toISOString(),
+      syncedWithBring: false,
+      bringItemKey: `${label.trim().toLowerCase()}${catItem.defaultQty ? `::${catItem.defaultQty.trim().toLowerCase()}` : ''}`,
       createdByProfileId: activeProfile?.id,
       createdByName: activeProfile?.displayName || activeProfile?.name,
     };
@@ -316,6 +320,8 @@ export function ShoppingListView({
       category: cat,
       checked: false,
       addedAt: new Date().toISOString(),
+      syncedWithBring: false,
+      bringItemKey: `${name.trim().toLowerCase()}${qty ? `::${qty.trim().toLowerCase()}` : ''}`,
       createdByProfileId: activeProfile?.id,
       createdByName: activeProfile?.displayName || activeProfile?.name,
     };
@@ -334,7 +340,10 @@ export function ShoppingListView({
     if (becomingChecked && bringConnected) {
       const res = await reconcileBringApi();
       if (res.ok && res.shoppingList) {
-        await onSaveHub({ shoppingList: res.shoppingList });
+        await onSaveHub({
+          shoppingList: res.shoppingList,
+          ...(res.inventory ? { inventory: res.inventory } : {}),
+        });
       }
     }
   };
@@ -500,7 +509,10 @@ export function ShoppingListView({
       try {
         const res = await reconcileBringApi();
         if (!cancelled && res.ok && res.changed && res.shoppingList) {
-          await onSaveHub({ shoppingList: res.shoppingList });
+          await onSaveHub({
+            shoppingList: res.shoppingList,
+            ...(res.inventory ? { inventory: res.inventory } : {}),
+          });
         }
       } catch {
         // ignore transient network errors
@@ -530,14 +542,17 @@ export function ShoppingListView({
         return;
       }
       if (res.shoppingList) {
-        await onSaveHub({ shoppingList: res.shoppingList });
+        await onSaveHub({
+          shoppingList: res.shoppingList,
+          ...(res.inventory ? { inventory: res.inventory } : {}),
+        });
       }
       setBringStatus({
         ok: true,
         text:
           lang === 'de'
-            ? `Bring! abgeglichen: ${res.removedCount} erledigte gelöscht, ${res.pulledCount} übernommen, ${res.pushedCount} gesendet.`
-            : `Bring! synced: ${res.removedCount} completed removed, ${res.pulledCount} pulled, ${res.pushedCount} pushed.`,
+            ? `Bring! abgeglichen: ${res.removedCount} erledigt (${res.bookedCount} im Bestand), ${res.pulledCount} geladen, ${res.pushedCount} gesendet.`
+            : `Bring! synced: ${res.removedCount} completed (${res.bookedCount} to stock), ${res.pulledCount} pulled, ${res.pushedCount} pushed.`,
       });
     } finally {
       setBringPulling(false);
@@ -1021,6 +1036,54 @@ export function ShoppingListView({
                           </button>
                         )}
                       </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {/* Purchased / Household Stock (Inventory booked from Bring! & OneHome check-offs) */}
+              {(hub.inventory ?? []).length > 0 && (
+                <div className="space-y-1.5 pt-3">
+                  <div className="flex items-center justify-between border-b border-emerald-500/25 pb-1">
+                    <span className="text-[11px] font-semibold tracking-wider text-emerald-400 uppercase">
+                      {lang === 'de' ? 'Eingekauft / Bestand' : 'Purchased / Stock'} ({(hub.inventory ?? []).length})
+                    </span>
+                    {canEdit && (
+                      <button
+                        type="button"
+                        onClick={() => void onSaveHub({ inventory: [] })}
+                        className="text-[10px] text-zinc-500 hover:text-rose-400"
+                      >
+                        {lang === 'de' ? 'Leeren' : 'Clear'}
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(hub.inventory ?? []).slice(0, 24).map((inv) => (
+                      <span
+                        key={inv.id}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 text-[11px] text-emerald-200"
+                      >
+                        <span>{inv.name}</span>
+                        {inv.quantity && (
+                          <span className="font-mono text-[10px] text-emerald-300/70">{inv.quantity}</span>
+                        )}
+                        {inv.purchasedByName && (
+                          <span className="text-[10px] text-emerald-300/60">· {inv.purchasedByName}</span>
+                        )}
+                        {canEdit && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void onSaveHub({
+                                inventory: (hub.inventory ?? []).filter((x) => x.id !== inv.id),
+                              })
+                            }
+                            className="ml-0.5 text-emerald-400/60 hover:text-rose-300"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        )}
+                      </span>
                     ))}
                   </div>
                 </div>

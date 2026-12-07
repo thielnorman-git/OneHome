@@ -571,7 +571,9 @@ export async function reconcileBringApi(listUuid?: string): Promise<{
   removedCount: number;
   pulledCount: number;
   pushedCount: number;
+  bookedCount: number;
   shoppingList?: HubData['shoppingList'];
+  inventory?: HubData['inventory'];
   error?: string;
 }> {
   const res = await fetch('/api/bring/reconcile', {
@@ -585,7 +587,9 @@ export async function reconcileBringApi(listUuid?: string): Promise<{
     removedCount: number;
     pulledCount: number;
     pushedCount: number;
+    bookedCount: number;
     shoppingList?: HubData['shoppingList'];
+    inventory?: HubData['inventory'];
     error?: string;
   };
 }

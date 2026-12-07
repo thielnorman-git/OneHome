@@ -1,4 +1,10 @@
-import type { BringSettings, ChefkochRecipe, ShoppingCategory, ShoppingItem } from '../shared/types.js';
+import type {
+  BringSettings,
+  ChefkochRecipe,
+  InventoryItem,
+  ShoppingCategory,
+  ShoppingItem,
+} from '../shared/types.js';
 import { logEvent } from './logger.js';
 
 const USER_AGENT = 'OneHome-FamilyHub/2.0 (+https://localhost)';
@@ -654,24 +660,37 @@ export async function sendItemsToBring(
 }
 
 /**
- * Marks items as completed (`recently`) on the Bring! shopping list.
+ * Builds a deterministic comparison key from normalized item name + specification/quantity.
  */
-export async function completeItemsInBring(
+export function buildBringItemKey(name: string, specification?: string): string {
+  const n = name.trim().toLowerCase().replace(/\s+/g, ' ');
+  const s = (specification ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return s ? `${n}::${s}` : n;
+}
+
+function normalizeBringName(name: string): string {
+  return name.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+/**
+ * Removes items from the open Bring! shopping list (`remove` operation).
+ */
+export async function removeItemsFromBring(
   cfg: BringSettings,
   itemNames: string[]
 ): Promise<{
   ok: boolean;
-  completedCount: number;
+  removedCount: number;
   listUuid?: string;
   auth?: BringAuthResponse;
   error?: string;
 }> {
   const uniqueNames = Array.from(new Set(itemNames.map((n) => n.trim()).filter(Boolean)));
-  if (!uniqueNames.length) return { ok: true, completedCount: 0 };
+  if (!uniqueNames.length) return { ok: true, removedCount: 0 };
 
   const login = await resolveBringAuth(cfg);
   if (!login.ok || !login.auth) {
-    return { ok: false, completedCount: 0, error: login.error };
+    return { ok: false, removedCount: 0, error: login.error };
   }
 
   let targetListUuid = cfg.listUuid?.trim() || login.auth.bringListUUID;
@@ -680,16 +699,16 @@ export async function completeItemsInBring(
     targetListUuid = listsRes.lists[0]?.listUuid;
   }
   if (!targetListUuid) {
-    return { ok: false, completedCount: 0, error: 'Keine Bring!-Einkaufsliste ausgewählt.' };
+    return { ok: false, removedCount: 0, error: 'Keine Bring!-Einkaufsliste ausgewählt.' };
   }
 
-  let completedCount = 0;
+  let removedCount = 0;
   let latestAuth = login.auth;
   try {
     for (const name of uniqueNames) {
       const body = new URLSearchParams({
         uuid: targetListUuid,
-        recently: name,
+        remove: name,
       });
       const req = await bringFetchWithAutoRefresh(
         {
@@ -713,17 +732,25 @@ export async function completeItemsInBring(
         })
       );
       if (req.auth) latestAuth = req.auth;
-      if (req.ok && req.res?.ok) {
-        completedCount += 1;
+      if (!req.ok || !req.res || !req.res.ok) {
+        return {
+          ok: false,
+          removedCount,
+          listUuid: targetListUuid,
+          auth: latestAuth,
+          error: req.error || `Bring! removeItem fehlgeschlagen (HTTP ${req.res?.status ?? 'ERR'}).`,
+        };
       }
+      removedCount += 1;
     }
-    return { ok: true, completedCount, listUuid: targetListUuid, auth: latestAuth };
+    return { ok: true, removedCount, listUuid: targetListUuid, auth: latestAuth };
   } catch (err) {
     return {
       ok: false,
-      completedCount,
+      removedCount,
       listUuid: targetListUuid,
-      error: err instanceof Error ? err.message : 'Bring! complete failed',
+      auth: latestAuth,
+      error: err instanceof Error ? err.message : 'Bring! removeItem failed',
     };
   }
 }
@@ -758,35 +785,43 @@ function inferBringItemCategory(name: string): ShoppingCategory {
 }
 
 /**
- * Full bidirectional reconciliation between OneHome's shoppingList and Bring!:
- * 1. Items marked `checked: true` in OneHome -> completed (`recently`) on Bring! and deleted from OneHome.
- * 2. Items completed/removed on Bring! (in `recently` or previously `bringSynced` and gone from `purchase`) -> deleted from OneHome.
- * 3. New open items in OneHome (not yet in Bring! `purchase`) -> pushed to Bring! and marked `bringSynced: true`.
- * 4. New open items in Bring! (`purchase`) not yet in OneHome -> added to OneHome with `bringSynced: true`.
+ * Flag-based 4-step Bring! reconciliation (compares EXCLUSIVELY against Bring!'s open `purchase` list — NEVER `recently`):
+ * Aborts without any local deletion on API error.
+ *
+ *   1. New in Bring! (`purchase`) -> create in OneHome (`syncedWithBring: true`, `createdByName: 'Bring!'`); mark existing matches `syncedWithBring: true`.
+ *   2. Checked off in Bring! -> local items with `syncedWithBring === true` missing from `purchase` are deleted from shoppingList & booked into inventory.
+ *   3. New in OneHome (`syncedWithBring === false`) -> push to Bring! (`saveItem`) & mark `syncedWithBring: true`.
+ *   4. Checked off in OneHome (`checked === true`) -> remove from Bring! (`removeItem`), delete from shoppingList & book into inventory.
  */
 export async function reconcileBringWithShoppingList(
   cfg: BringSettings,
-  localList: ShoppingItem[]
+  localList: ShoppingItem[],
+  currentInventory: InventoryItem[] = []
 ): Promise<{
   ok: boolean;
   nextList: ShoppingItem[];
+  nextInventory: InventoryItem[];
   changed: boolean;
   removedCount: number;
   pulledCount: number;
   pushedCount: number;
+  bookedCount: number;
   listUuid?: string;
   auth?: BringAuthResponse;
   error?: string;
 }> {
+  // Fetch ONLY open Bring! `purchase` items; abort immediately without deleting anything on API error
   const pullRes = await fetchBringListItems(cfg);
   if (!pullRes.ok) {
     return {
       ok: false,
       nextList: localList,
+      nextInventory: currentInventory,
       changed: false,
       removedCount: 0,
       pulledCount: 0,
       pushedCount: 0,
+      bookedCount: 0,
       error: pullRes.error,
     };
   }
@@ -804,76 +839,126 @@ export async function reconcileBringWithShoppingList(
       : {}),
   };
 
-  const normKey = (name: string) => name.trim().toLowerCase();
-  const purchaseMap = new Map<string, { name: string; specification: string }>();
+  // Index ONLY Bring!'s open `purchase` list (never `recently`)
+  const purchaseByKey = new Map<string, { name: string; specification: string }>();
+  const purchaseByName = new Map<string, { name: string; specification: string }>();
   for (const item of pullRes.purchase) {
-    purchaseMap.set(normKey(item.name), item);
+    const key = buildBringItemKey(item.name, item.specification);
+    const nName = normalizeBringName(item.name);
+    purchaseByKey.set(key, item);
+    if (!purchaseByName.has(nName)) purchaseByName.set(nName, item);
   }
-  const recentlySet = new Set<string>(pullRes.recently.map((r) => normKey(r.name)));
 
-  const toCompleteInBring: string[] = [];
-  const toPushToBring: Array<{ name: string; quantity?: string }> = [];
+  const matchedBringNames = new Set<string>();
+  const toRemoveFromBring: string[] = [];
+  const toPushToBring: Array<{ indexInNext: number; name: string; quantity?: string }> = [];
   const nextList: ShoppingItem[] = [];
-  const keptKeys = new Set<string>();
+  const nextInventory: InventoryItem[] = [...currentInventory];
+  const nowIso = new Date().toISOString();
+
   let removedCount = 0;
   let pushedCount = 0;
   let pulledCount = 0;
+  let bookedCount = 0;
   let changed = false;
 
-  for (const item of localList) {
-    const key = normKey(item.name);
-    if (!key) {
-      removedCount += 1;
-      changed = true;
-      continue;
-    }
+  const bookIntoInventory = (item: ShoppingItem, source: 'bring' | 'onehome') => {
+    nextInventory.unshift({
+      id: `inv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: item.name.trim(),
+      quantity: item.quantity,
+      category: item.category || inferBringItemCategory(item.name),
+      purchasedAt: nowIso,
+      source,
+      purchasedByName: source === 'bring' ? 'Bring!' : item.createdByName,
+    });
+    bookedCount += 1;
+  };
 
-    // 1. Checked/completed locally in OneHome -> complete on Bring! (if still open there) and delete locally
-    if (item.checked) {
-      if (purchaseMap.has(key)) {
-        toCompleteInBring.push(purchaseMap.get(key)!.name);
-        purchaseMap.delete(key);
+  for (const rawItem of localList) {
+    const name = rawItem.name.trim();
+    if (!name) continue;
+    const isSynced = Boolean(rawItem.syncedWithBring ?? rawItem.bringSynced);
+    const itemKey = rawItem.bringItemKey || buildBringItemKey(name, rawItem.quantity);
+    const nName = normalizeBringName(name);
+    const onBring = purchaseByKey.get(itemKey) ?? purchaseByName.get(nName);
+
+    // Step 4: Checked off in OneHome -> removeItem from Bring!, delete from shoppingList & book into inventory
+    if (rawItem.checked) {
+      if (onBring) {
+        toRemoveFromBring.push(onBring.name);
+        matchedBringNames.add(normalizeBringName(onBring.name));
+      } else if (isSynced) {
+        toRemoveFromBring.push(name);
       }
+      bookIntoInventory(rawItem, 'onehome');
       removedCount += 1;
       changed = true;
       continue;
     }
 
-    // 2. Open locally: check Bring! state
-    const onBringPurchase = purchaseMap.get(key);
-    if (onBringPurchase) {
-      // Present on both sides -> keep, ensure bringSynced=true & sync quantity if empty locally
+    // Step 1b: Existing open match on both sides -> ensure syncedWithBring = true & bringItemKey updated
+    if (onBring) {
+      const nextKey = buildBringItemKey(onBring.name, rawItem.quantity || onBring.specification);
       const updatedItem: ShoppingItem = {
-        ...item,
-        bringSynced: true,
-        quantity: item.quantity || onBringPurchase.specification || undefined,
+        ...rawItem,
+        quantity: rawItem.quantity || onBring.specification || undefined,
+        syncedWithBring: true,
+        bringItemKey: nextKey,
       };
-      if (!item.bringSynced || updatedItem.quantity !== item.quantity) changed = true;
+      delete updatedItem.bringSynced;
+      if (
+        !rawItem.syncedWithBring ||
+        rawItem.bringItemKey !== nextKey ||
+        updatedItem.quantity !== rawItem.quantity
+      ) {
+        changed = true;
+      }
       nextList.push(updatedItem);
-      keptKeys.add(key);
+      matchedBringNames.add(normalizeBringName(onBring.name));
       continue;
     }
 
-    // Not on Bring! `purchase`:
-    // If it was previously synced with Bring! OR is explicitly in Bring!'s `recently` list -> completed in Bring!, delete locally!
-    if (item.bringSynced || recentlySet.has(key)) {
+    // Step 2: syncedWithBring === true AND missing from Bring! `purchase` -> purchased in Bring! -> delete & book into inventory
+    if (isSynced) {
+      bookIntoInventory(rawItem, 'bring');
       removedCount += 1;
       changed = true;
       continue;
     }
 
-    // 3. Brand-new local open item not yet in Bring! -> push to Bring! and keep as synced
-    toPushToBring.push({ name: item.name, quantity: item.quantity });
-    nextList.push({ ...item, bringSynced: true });
-    keptKeys.add(key);
-    changed = true;
+    // Step 3: New in OneHome (syncedWithBring === false) -> queue saveItem to Bring!
+    const idx = nextList.length;
+    nextList.push({
+      ...rawItem,
+      syncedWithBring: false,
+      bringItemKey: itemKey,
+    });
+    toPushToBring.push({ indexInNext: idx, name, quantity: rawItem.quantity });
   }
 
-  // Execute Bring! completions & pushes
-  if (toCompleteInBring.length > 0) {
-    const compRes = await completeItemsInBring(effectiveCfg, toCompleteInBring);
-    if (compRes.auth) latestAuth = compRes.auth;
+  // Execute Step 4 removals in Bring! (abort without committing deletions if API fails!)
+  if (toRemoveFromBring.length > 0) {
+    const remRes = await removeItemsFromBring(effectiveCfg, toRemoveFromBring);
+    if (remRes.auth) latestAuth = remRes.auth;
+    if (!remRes.ok) {
+      return {
+        ok: false,
+        nextList: localList,
+        nextInventory: currentInventory,
+        changed: false,
+        removedCount: 0,
+        pulledCount: 0,
+        pushedCount: 0,
+        bookedCount: 0,
+        listUuid: effectiveCfg.listUuid,
+        auth: latestAuth,
+        error: remRes.error || 'Bring! removeItem fehlgeschlagen – Abbruch ohne Löschung.',
+      };
+    }
   }
+
+  // Execute Step 3 saves in Bring! (only flip syncedWithBring = true on API success)
   if (toPushToBring.length > 0) {
     const pushRes = await sendItemsToBring(
       {
@@ -886,17 +971,40 @@ export async function reconcileBringWithShoppingList(
             }
           : {}),
       },
-      toPushToBring
+      toPushToBring.map((x) => ({ name: x.name, quantity: x.quantity }))
     );
     if (pushRes.auth) latestAuth = pushRes.auth;
+    if (!pushRes.ok) {
+      return {
+        ok: false,
+        nextList: localList,
+        nextInventory: currentInventory,
+        changed: false,
+        removedCount: 0,
+        pulledCount: 0,
+        pushedCount: 0,
+        bookedCount: 0,
+        listUuid: effectiveCfg.listUuid,
+        auth: latestAuth,
+        error: pushRes.error || 'Bring! saveItem fehlgeschlagen – Abbruch ohne Löschung.',
+      };
+    }
+    for (const entry of toPushToBring) {
+      nextList[entry.indexInNext] = {
+        ...nextList[entry.indexInNext],
+        syncedWithBring: true,
+        bringItemKey: buildBringItemKey(entry.name, entry.quantity),
+      };
+    }
     pushedCount = pushRes.sentCount;
+    changed = true;
   }
 
-  // 4. Add remaining open items from Bring! (`purchase`) into OneHome
-  const nowIso = new Date().toISOString();
+  // Step 1a: New open items in Bring! (`purchase`) without match in OneHome -> add with syncedWithBring: true, createdByName: 'Bring!'
   let pullIdx = 0;
-  for (const [key, bItem] of purchaseMap.entries()) {
-    if (keptKeys.has(key)) continue;
+  for (const bItem of pullRes.purchase) {
+    const nName = normalizeBringName(bItem.name);
+    if (matchedBringNames.has(nName)) continue;
     nextList.push({
       id: `bring-${Date.now()}-${pullIdx++}`,
       name: bItem.name,
@@ -904,21 +1012,27 @@ export async function reconcileBringWithShoppingList(
       category: inferBringItemCategory(bItem.name),
       checked: false,
       addedAt: nowIso,
-      bringSynced: true,
+      syncedWithBring: true,
+      bringItemKey: buildBringItemKey(bItem.name, bItem.specification),
       createdByName: 'Bring!',
     });
-    keptKeys.add(key);
+    matchedBringNames.add(nName);
     pulledCount += 1;
     changed = true;
   }
 
+  // Keep inventory bounded to most recent 200 entries
+  const trimmedInventory = nextInventory.slice(0, 200);
+
   return {
     ok: true,
     nextList,
+    nextInventory: trimmedInventory,
     changed,
     removedCount,
     pulledCount,
     pushedCount,
+    bookedCount,
     listUuid: effectiveCfg.listUuid,
     auth: latestAuth,
   };
