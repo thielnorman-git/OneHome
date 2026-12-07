@@ -116,6 +116,7 @@ import {
   clampUserPreferences,
   resolveEffectiveProfileModules,
 } from '../shared/profilePermissions.js';
+import { mergeDuplicateIngredients } from '../shared/ingredientMatching.js';
 import {
   cleanRecipeRecord,
   loadRecipesStore,
@@ -1879,7 +1880,7 @@ app.post('/api/recipes/chefkoch/import', async (req, res) => {
       sourceType: 'chefkoch',
       sourceUrl: importedUrl || undefined,
       url: importedUrl || undefined,
-      ingredients: result.recipe.ingredients ?? [],
+      ingredients: mergeDuplicateIngredients(result.recipe.ingredients ?? []),
       instructions: result.recipe.instructions ?? '',
       servings: result.recipe.servings,
       prepTime: result.recipe.prepTime,

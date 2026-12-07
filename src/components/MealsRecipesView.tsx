@@ -47,6 +47,7 @@ import {
 import { useI18n } from '../i18n';
 import { useUiStyle } from '../uiStyle';
 import { evaluateRecipeMatch } from './InventoryView';
+import { mergeDuplicateIngredients } from '@shared/ingredientMatching';
 import {
   addMissingRecipeIngredientsApi,
   bookInventoryPurchaseApi,
@@ -2265,12 +2266,37 @@ export function MealsRecipesView({
                 {canEditMeals && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setEditingRecipeInModal((v) => !v);
-                      setRecipeDraft({
-                        ...activeRecipeModal.recipe,
-                        ingredients: [...activeRecipeModal.recipe.ingredients],
-                      });
+                    onClick={async () => {
+                      if (!editingRecipeInModal) {
+                        // If recipe is not yet saved in local `data/recipes.json` (e.g. unsaved Chefkoch recipe),
+                        // auto-import it into the recipe book immediately before opening the editor!
+                        const curRec = activeRecipeModal.recipe;
+                        const alreadySaved = Boolean(
+                          curRec.id && savedRecipes.some((r) => r.id === curRec.id)
+                        );
+                        if (!alreadySaved) {
+                          const assignedId = curRec.id || `rec-${Date.now()}`;
+                          const toPersist: MealRecipe = {
+                            ...curRec,
+                            id: assignedId,
+                            ingredients: mergeDuplicateIngredients(curRec.ingredients ?? []),
+                          };
+                          await saveRecipeToBook(toPersist);
+                          setActiveRecipeModal({ ...activeRecipeModal, recipe: toPersist });
+                          setRecipeDraft({
+                            ...toPersist,
+                            ingredients: [...toPersist.ingredients],
+                          });
+                        } else {
+                          setRecipeDraft({
+                            ...curRec,
+                            ingredients: [...curRec.ingredients],
+                          });
+                        }
+                        setEditingRecipeInModal(true);
+                      } else {
+                        setEditingRecipeInModal(false);
+                      }
                     }}
                     className="inline-flex items-center gap-1 rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-200 hover:border-zinc-500"
                   >
@@ -2335,8 +2361,22 @@ export function MealsRecipesView({
                 </div>
                 {/* Row-by-row Editable & Deletable Ingredient List */}
                 <div className="space-y-2 rounded-[2px] border border-zinc-800 bg-zinc-950 p-3">
-                  <div className="text-[11px] font-semibold text-zinc-400 uppercase">
-                    {t('meals.ingredients')} ({recipeDraft.ingredients.length})
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-zinc-400 uppercase">
+                      {t('meals.ingredients')} ({recipeDraft.ingredients.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setRecipeDraft({
+                          ...recipeDraft,
+                          ingredients: mergeDuplicateIngredients(recipeDraft.ingredients),
+                        })
+                      }
+                      className="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] font-medium text-zinc-300 hover:border-cyan-500/40 hover:text-cyan-200"
+                    >
+                      {lang === 'de' ? 'Duplikate zusammenführen' : 'Merge duplicates'}
+                    </button>
                   </div>
                   <div className="space-y-1.5">
                     {recipeDraft.ingredients.map((ing, idx) => (
@@ -2658,10 +2698,10 @@ export function MealsRecipesView({
                                   >
                                     {row.status === 'available'
                                       ? row.stockLabel
-                                        ? `${lang === 'de' ? 'Vorhanden' : 'In stock'} (${row.stockLabel})`
+                                        ? `${lang === 'de' ? 'Vorhanden' : 'In Stock'} · ${row.stockLabel}`
                                         : lang === 'de'
                                           ? 'Vorhanden'
-                                          : 'In stock'
+                                          : 'In Stock'
                                       : row.status === 'partial'
                                         ? `${lang === 'de' ? 'Rest' : 'Left'} ${row.stockLabel}`
                                         : lang === 'de'
