@@ -565,6 +565,31 @@ export async function pullBringItemsApi(listUuid?: string): Promise<{
   };
 }
 
+export async function reconcileBringApi(listUuid?: string): Promise<{
+  ok: boolean;
+  changed: boolean;
+  removedCount: number;
+  pulledCount: number;
+  pushedCount: number;
+  shoppingList?: HubData['shoppingList'];
+  error?: string;
+}> {
+  const res = await fetch('/api/bring/reconcile', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ listUuid }),
+  });
+  return (await res.json()) as {
+    ok: boolean;
+    changed: boolean;
+    removedCount: number;
+    pulledCount: number;
+    pushedCount: number;
+    shoppingList?: HubData['shoppingList'];
+    error?: string;
+  };
+}
+
 export async function syncBringItemsApi(
   items: Array<{ name: string; quantity?: string }>,
   listUuid?: string

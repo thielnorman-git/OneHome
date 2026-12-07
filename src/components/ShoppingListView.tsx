@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   Calendar,
@@ -33,7 +33,7 @@ import {
   connectBringApi,
   disconnectBringApi,
   listBringListsApi,
-  pullBringItemsApi,
+  reconcileBringApi,
   syncBringItemsApi,
 } from '../api';
 import { atLocalNoon, getWeekDays, startOfIsoWeek, toLocalDateKey } from './calendar/calendarUtils';
@@ -326,9 +326,17 @@ export function ShoppingListView({
   };
 
   const toggleItemChecked = async (id: string) => {
+    const target = hub.shoppingList.find((i) => i.id === id);
+    const becomingChecked = target ? !target.checked : false;
     await onSaveHub({
       shoppingList: hub.shoppingList.map((i) => (i.id === id ? { ...i, checked: !i.checked } : i)),
     });
+    if (becomingChecked && bringConnected) {
+      const res = await reconcileBringApi();
+      if (res.ok && res.shoppingList) {
+        await onSaveHub({ shoppingList: res.shoppingList });
+      }
+    }
   };
 
   const saveEditItem = async () => {
@@ -484,6 +492,30 @@ export function ShoppingListView({
     }
   };
 
+  // Automatic periodic bidirectional Bring! reconciliation while Shopping view is open (every 60s)
+  useEffect(() => {
+    if (!bringConnected) return;
+    let cancelled = false;
+    const runSync = async () => {
+      try {
+        const res = await reconcileBringApi();
+        if (!cancelled && res.ok && res.changed && res.shoppingList) {
+          await onSaveHub({ shoppingList: res.shoppingList });
+        }
+      } catch {
+        // ignore transient network errors
+      }
+    };
+    void runSync();
+    const timer = window.setInterval(() => {
+      void runSync();
+    }, 60_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [bringConnected]);
+
   const handlePullFromBring = async () => {
     if (!bringConnected) {
       void openBringAuthModal();
@@ -492,28 +524,20 @@ export function ShoppingListView({
     setBringPulling(true);
     setBringStatus(null);
     try {
-      const res = await pullBringItemsApi();
+      const res = await reconcileBringApi();
       if (!res.ok) {
-        setBringStatus({ ok: false, text: res.error || 'Bring! Abruf fehlgeschlagen.' });
+        setBringStatus({ ok: false, text: res.error || 'Bring! Abgleich fehlgeschlagen.' });
         return;
       }
-      if (res.purchase.length === 0) {
-        setBringStatus({
-          ok: true,
-          text: lang === 'de' ? 'Deine Bring!-Liste ist aktuell leer.' : 'Your Bring! list is currently empty.',
-        });
-        return;
+      if (res.shoppingList) {
+        await onSaveHub({ shoppingList: res.shoppingList });
       }
-      await addIngredientsBatch(
-        res.purchase.map((p) => ({ name: p.name, quantity: p.specification })),
-        `Bring! (${bring?.listName || 'Liste'})`
-      );
       setBringStatus({
         ok: true,
         text:
           lang === 'de'
-            ? `${res.purchase.length} Artikel aus Bring! abgeglichen.`
-            : `Synced ${res.purchase.length} item(s) from Bring!.`,
+            ? `Bring! abgeglichen: ${res.removedCount} erledigte gelöscht, ${res.pulledCount} übernommen, ${res.pushedCount} gesendet.`
+            : `Bring! synced: ${res.removedCount} completed removed, ${res.pulledCount} pulled, ${res.pushedCount} pushed.`,
       });
     } finally {
       setBringPulling(false);

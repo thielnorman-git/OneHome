@@ -57,6 +57,7 @@ import {
   fetchBringListItems,
   importChefkochRecipe,
   listBringLists,
+  reconcileBringWithShoppingList,
   searchChefkochRecipes,
   sendItemsToBring,
 } from './recipesBring.js';
@@ -1938,6 +1939,99 @@ app.post('/api/bring/pull', async (req, res) => {
   });
 });
 
+let bringReconcileInFlight = false;
+
+function isBringConfiguredForAutoSync(): boolean {
+  const b = currentSettings.bring;
+  if (!b?.enabled) return false;
+  return Boolean(
+    b.accessToken?.trim() ||
+      b.refreshToken?.trim() ||
+      (b.email?.trim() && b.password?.trim())
+  );
+}
+
+async function runBringAutoReconcile(overrideListUuid?: string): Promise<{
+  ok: boolean;
+  changed: boolean;
+  removedCount: number;
+  pulledCount: number;
+  pushedCount: number;
+  shoppingList: typeof currentHubData.shoppingList;
+  error?: string;
+}> {
+  if (bringReconcileInFlight) {
+    return {
+      ok: true,
+      changed: false,
+      removedCount: 0,
+      pulledCount: 0,
+      pushedCount: 0,
+      shoppingList: currentHubData.shoppingList,
+    };
+  }
+  if (!overrideListUuid && !isBringConfiguredForAutoSync()) {
+    return {
+      ok: false,
+      changed: false,
+      removedCount: 0,
+      pulledCount: 0,
+      pushedCount: 0,
+      shoppingList: currentHubData.shoppingList,
+      error: 'Bring! ist nicht verbunden.',
+    };
+  }
+
+  bringReconcileInFlight = true;
+  try {
+    const cfg = {
+      ...currentSettings.bring,
+      listUuid: overrideListUuid || currentSettings.bring.listUuid,
+    };
+    const result = await reconcileBringWithShoppingList(cfg, currentHubData.shoppingList ?? []);
+    if (result.ok && result.auth && result.auth.access_token !== currentSettings.bring.accessToken) {
+      currentSettings = await saveSettings({
+        ...currentSettings,
+        bring: {
+          ...currentSettings.bring,
+          accessToken: result.auth.access_token,
+          refreshToken: result.auth.refresh_token || currentSettings.bring.refreshToken,
+          userUuid: result.auth.uuid,
+          listUuid: result.listUuid || currentSettings.bring.listUuid,
+        },
+      });
+    }
+    if (result.ok && result.changed) {
+      currentHubData = await saveHubData({
+        ...currentHubData,
+        shoppingList: result.nextList,
+      });
+      logEvent(
+        'info',
+        'bring',
+        `Bring! sync reconciled: -${result.removedCount} completed, +${result.pulledCount} pulled, ^${result.pushedCount} pushed`
+      );
+    }
+    return {
+      ok: result.ok,
+      changed: result.changed,
+      removedCount: result.removedCount,
+      pulledCount: result.pulledCount,
+      pushedCount: result.pushedCount,
+      shoppingList: currentHubData.shoppingList,
+      error: result.error,
+    };
+  } finally {
+    bringReconcileInFlight = false;
+  }
+}
+
+app.post('/api/bring/reconcile', async (req, res) => {
+  const { listUuid } = (req.body ?? {}) as { listUuid?: string };
+  const result = await runBringAutoReconcile(listUuid);
+  res.json(result);
+});
+
 app.post('/api/bring/sync', async (req, res) => {
   const { items, listUuid } = (req.body ?? {}) as {
     items?: Array<{ name: string; quantity?: string }>;
@@ -3371,6 +3465,17 @@ httpServer.listen(PORT, () => {
     );
   });
   void performFullRefresh();
+  // Periodic bidirectional Bring! shopping list sync (every 2 minutes) — removes completed items automatically
+  setTimeout(() => {
+    if (isBringConfiguredForAutoSync()) {
+      void runBringAutoReconcile();
+    }
+  }, 15_000);
+  setInterval(() => {
+    if (isBringConfiguredForAutoSync()) {
+      void runBringAutoReconcile();
+    }
+  }, 120_000);
 });
 
 httpServer.on('upgrade', (req, socket, head) => {

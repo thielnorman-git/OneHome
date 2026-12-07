@@ -825,6 +825,8 @@ export interface ShoppingItem {
   category: ShoppingCategory;
   checked: boolean;
   addedAt: string;
+  /** True once this item has been synced with Bring! (used for bidirectional deletion of completed items) */
+  bringSynced?: boolean;
   createdByProfileId?: string;
   createdByName?: string;
 }
