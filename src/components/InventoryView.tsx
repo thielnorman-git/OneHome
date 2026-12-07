@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  InventoryBaseUnit,
   InventoryLocation,
   InventoryShelfLifeClass,
   InventoryTrackingMode,
@@ -48,7 +49,23 @@ const LOCATIONS: InventoryLocation[] = [
   'Gewürze & Basics',
 ];
 
-const UNITS: InventoryUnit[] = ['g', 'kg', 'ml', 'l', 'Stück', 'Packung'];
+const BASE_UNITS: InventoryBaseUnit[] = ['g', 'kg', 'ml', 'l', 'Stk.'];
+const PACKAGE_UNITS: InventoryUnit[] = [
+  'Packung',
+  'Sack',
+  'Netz',
+  'Beutel',
+  'Dose',
+  'Glas',
+  'Flasche',
+  'Bund',
+  'Kasten',
+];
+const UNITS: InventoryUnit[] = [...BASE_UNITS, ...PACKAGE_UNITS];
+
+function isPkgUnit(u?: string): boolean {
+  return Boolean(u && (PACKAGE_UNITS as string[]).includes(u));
+}
 
 const SHELF_CLASSES: Array<{
   id: InventoryShelfLifeClass;
@@ -89,12 +106,18 @@ function normalizeKey(name: string): string {
     .trim();
 }
 
+function normUnit(u: InventoryUnit): InventoryUnit {
+  return u === 'Stück' ? 'Stk.' : u;
+}
+
 function convertUnits(qty: number, from: InventoryUnit, to: InventoryUnit): number | null {
-  if (from === to) return qty;
-  if (from === 'g' && to === 'kg') return qty / 1000;
-  if (from === 'kg' && to === 'g') return qty * 1000;
-  if (from === 'ml' && to === 'l') return qty / 1000;
-  if (from === 'l' && to === 'ml') return qty * 1000;
+  const f = normUnit(from);
+  const t = normUnit(to);
+  if (f === t) return qty;
+  if (f === 'g' && t === 'kg') return qty / 1000;
+  if (f === 'kg' && t === 'g') return qty * 1000;
+  if (f === 'ml' && t === 'l') return qty / 1000;
+  if (f === 'l' && t === 'ml') return qty * 1000;
   return null;
 }
 
@@ -106,18 +129,26 @@ function parseIngredient(line: string): {
 } {
   const cleaned = line.trim().replace(/\s+/g, ' ');
   const m = cleaned.match(
-    /^(\d+(?:[.,]\d+)?)\s*(kg|g|gr|ml|l|liter|stück|stk\.?|packung|packungen|pck\.?|pkg\.?|dose|dosen|glas|becher|el|tl|prise|prisen)?\s+(.+)$/i
+    /^(\d+(?:[.,]\d+)?)\s*(kg|g|gr|ml|l|liter|stück|stk\.?|packung|packungen|pck\.?|pkg\.?|sack|säcke|netz|netze|beutel|dose|dosen|glas|gläser|flasche|flaschen|bund|kasten|becher|el|tl|prise|prisen)?\s+(.+)$/i
   );
   if (!m) return { qty: null, unit: null, name: cleaned, key: normalizeKey(cleaned) };
   const qty = parseFloat(m[1].replace(',', '.'));
   const uRaw = (m[2] ?? '').toLowerCase();
   const rest = m[3].trim();
-  let unit: InventoryUnit | null = 'Stück';
+  let unit: InventoryUnit | null = 'Stk.';
   if (uRaw === 'kg') unit = 'kg';
   else if (uRaw === 'g' || uRaw === 'gr') unit = 'g';
   else if (uRaw === 'ml') unit = 'ml';
   else if (uRaw === 'l' || uRaw === 'liter') unit = 'l';
-  else if (/^(pack|pck|pkg|dose|glas|becher)/.test(uRaw)) unit = 'Packung';
+  else if (/^(pack|pck|pkg|becher)/.test(uRaw)) unit = 'Packung';
+  else if (/^sack|säck/.test(uRaw)) unit = 'Sack';
+  else if (/^netz/.test(uRaw)) unit = 'Netz';
+  else if (/^beutel/.test(uRaw)) unit = 'Beutel';
+  else if (/^dose/.test(uRaw)) unit = 'Dose';
+  else if (/^glas|gläs/.test(uRaw)) unit = 'Glas';
+  else if (/^flasch/.test(uRaw)) unit = 'Flasche';
+  else if (/^bund/.test(uRaw)) unit = 'Bund';
+  else if (/^kasten/.test(uRaw)) unit = 'Kasten';
   else if (/^(el|tl|prise)/.test(uRaw)) unit = null;
   return { qty: Number.isFinite(qty) ? qty : null, unit, name: rest, key: normalizeKey(rest) };
 }
@@ -197,7 +228,7 @@ export function InventoryView({
   const [name, setName] = useState('');
   const [trackingMode, setTrackingMode] = useState<InventoryTrackingMode>('quantity');
   const [quantity, setQuantity] = useState('1');
-  const [unit, setUnit] = useState<InventoryUnit>('Stück');
+  const [unit, setUnit] = useState<InventoryUnit>('Stk.');
   const [inStock, setInStock] = useState(true);
   const [location, setLocation] = useState<InventoryLocation>('Kühlschrank');
   const [shelfLifeClass, setShelfLifeClass] = useState<InventoryShelfLifeClass>('chilled_14d');
@@ -262,7 +293,7 @@ export function InventoryView({
     setName('');
     setTrackingMode('quantity');
     setQuantity('1');
-    setUnit('Stück');
+    setUnit('Stk.');
     setInStock(true);
     setLocation('Kühlschrank');
     setShelfLifeClass('chilled_14d');
@@ -812,7 +843,7 @@ export function InventoryView({
                       <option value="staple">{lang === 'de' ? 'Basis' : 'Staple'}</option>
                     </select>
                     <select
-                      value={entry.defaultUnit}
+                      value={entry.defaultUnit === 'Stück' ? 'Stk.' : entry.defaultUnit}
                       onChange={async (e) => {
                         const res = await updateProductCatalogEntryApi(entry.id, {
                           defaultUnit: e.target.value as InventoryUnit,
@@ -827,6 +858,80 @@ export function InventoryView({
                         </option>
                       ))}
                     </select>
+                    {isPkgUnit(entry.defaultUnit) && (
+                      <>
+                        <input
+                          type="number"
+                          step="any"
+                          min="0.01"
+                          defaultValue={entry.packageContentAmount ?? ''}
+                          placeholder={lang === 'de' ? 'Inhalt' : 'Size'}
+                          title={lang === 'de' ? 'Standard-Packungsinhalt' : 'Default package content'}
+                          onBlur={async (e) => {
+                            const val = parseFloat(e.target.value.replace(',', '.'));
+                            if (!Number.isFinite(val) || val <= 0) return;
+                            const res = await updateProductCatalogEntryApi(entry.id, {
+                              packageContentAmount: val,
+                              packageContentUnit: entry.packageContentUnit ?? 'Stk.',
+                            });
+                            if (res.ok && res.entries) setCatalogEntries(res.entries);
+                          }}
+                          className="w-16 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200"
+                        />
+                        <select
+                          value={entry.packageContentUnit ?? 'Stk.'}
+                          onChange={async (e) => {
+                            const nextBase = e.target.value as InventoryBaseUnit;
+                            const res = await updateProductCatalogEntryApi(entry.id, {
+                              packageContentUnit: nextBase,
+                              ...(entry.packageVariants?.length
+                                ? {
+                                    packageVariants: entry.packageVariants.map((v) => ({
+                                      ...v,
+                                      packageContentUnit: nextBase,
+                                    })),
+                                  }
+                                : {}),
+                            });
+                            if (res.ok && res.entries) setCatalogEntries(res.entries);
+                          }}
+                          className="rounded-lg border border-slate-700 bg-slate-900 px-1.5 py-1 text-[11px] text-slate-200"
+                        >
+                          {BASE_UNITS.map((bu) => (
+                            <option key={bu} value={bu}>
+                              {bu}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          defaultValue={(entry.packageVariants ?? [])
+                            .map((v) => v.packageContentAmount)
+                            .join(', ')}
+                          placeholder={lang === 'de' ? 'Varianten (z.B. 10, 18)' : 'Variants (e.g. 10, 18)'}
+                          title={
+                            lang === 'de'
+                              ? 'Frei editierbare Packungsgrößen-Varianten (kommagetrennt)'
+                              : 'Freely editable package size variants (comma-separated)'
+                          }
+                          onBlur={async (e) => {
+                            const nums = e.target.value
+                              .split(/[,;]+/)
+                              .map((x) => parseFloat(x.trim().replace(',', '.')))
+                              .filter((n) => Number.isFinite(n) && n > 0);
+                            const baseUnit = entry.packageContentUnit ?? 'Stk.';
+                            const res = await updateProductCatalogEntryApi(entry.id, {
+                              packageVariants: nums.map((n) => ({
+                                packageContentAmount: n,
+                                packageContentUnit: baseUnit,
+                              })),
+                            });
+                            if (res.ok && res.entries) setCatalogEntries(res.entries);
+                          }}
+                          className="w-28 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200"
+                        />
+                      </>
+                    )}
                     <select
                       value={entry.defaultLocation}
                       onChange={async (e) => {

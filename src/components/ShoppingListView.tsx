@@ -197,18 +197,52 @@ export function ShoppingListView({
       const lower = entry.name.trim().toLowerCase();
       if (!lower || existingLower.has(lower)) continue;
       existingLower.add(lower);
+      const defaultQty =
+        entry.trackingMode === 'staple'
+          ? undefined
+          : entry.packageContentAmount && entry.packageContentUnit
+            ? `1 ${entry.defaultUnit} (${entry.packageContentAmount} ${entry.packageContentUnit})`
+            : `1 ${entry.defaultUnit === 'Stück' ? 'Stk.' : entry.defaultUnit}`;
       dynamicItems.push({
         id: `learned-${entry.id}`,
         nameDe: entry.name,
         nameEn: entry.name,
         category: entry.category ?? inferCategoryFromName(entry.name),
         icon: '🏷️',
-        defaultQty: entry.trackingMode === 'staple' ? undefined : `1 ${entry.defaultUnit}`,
+        defaultQty,
         popular: true,
       });
     }
     return [...dynamicItems, ...FOOD_CATALOG];
   }, [learnedCatalog]);
+
+  // Active product's package size variants (from self-learning catalog) for quick selection
+  const matchedCatalogForInput = useMemo(() => {
+    const q = newItemName.trim().toLowerCase();
+    if (!q) return null;
+    return (
+      learnedCatalog.find(
+        (e) => e.name.trim().toLowerCase() === q || e.normalizedKey === q
+      ) ?? null
+    );
+  }, [newItemName, learnedCatalog]);
+
+  const activePackageVariantOptions = useMemo(() => {
+    if (!matchedCatalogForInput) return [];
+    const unit = matchedCatalogForInput.defaultUnit;
+    const opts: string[] = [];
+    if (matchedCatalogForInput.packageContentAmount && matchedCatalogForInput.packageContentUnit) {
+      opts.push(
+        `1 ${unit} (${matchedCatalogForInput.packageContentAmount} ${matchedCatalogForInput.packageContentUnit})`
+      );
+    }
+    for (const v of matchedCatalogForInput.packageVariants ?? []) {
+      const pu = v.packageUnit ?? unit;
+      const label = `1 ${pu} (${v.packageContentAmount} ${v.packageContentUnit})`;
+      if (!opts.includes(label)) opts.push(label);
+    }
+    return opts;
+  }, [matchedCatalogForInput]);
 
   // Live Autocomplete Suggestions from Static + Self-Learning Catalog
   const autocompleteMatches = useMemo(() => {
@@ -851,6 +885,31 @@ export function ShoppingListView({
                 <span className="hidden sm:inline">{t('action.add')}</span>
               </button>
             </div>
+
+            {/* Compact Package Size Variant Selector (shown only when matching a container product in catalog) */}
+            {activePackageVariantOptions.length > 0 && (
+              <div className="mt-1.5 flex items-center gap-2">
+                <span className="text-[10px] font-medium text-zinc-400">
+                  {lang === 'de' ? 'Packungsgröße:' : 'Package size:'}
+                </span>
+                <select
+                  value={activePackageVariantOptions.includes(newItemQty) ? newItemQty : ''}
+                  onChange={(e) => {
+                    if (e.target.value) setNewItemQty(e.target.value);
+                  }}
+                  className="rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-200"
+                >
+                  <option value="">
+                    {lang === 'de' ? 'Variante wählen oder frei eingeben…' : 'Pick variant or type freely…'}
+                  </option>
+                  {activePackageVariantOptions.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             {/* Autocomplete Dropdown */}
             {showSuggestions && autocompleteMatches.length > 0 && (

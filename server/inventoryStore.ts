@@ -1,14 +1,56 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type {
+  InventoryBaseUnit,
   InventoryLocation,
+  InventoryPackageUnit,
   InventoryShelfLifeClass,
   InventoryTrackingMode,
   InventoryUnit,
+  PackageVariant,
   PantryItem,
   ProductCatalogEntry,
   ShoppingCategory,
 } from '../shared/types.js';
+
+export const BASE_UNITS: InventoryBaseUnit[] = ['g', 'kg', 'ml', 'l', 'Stk.'];
+export const PACKAGE_UNITS: InventoryPackageUnit[] = [
+  'Packung',
+  'Sack',
+  'Netz',
+  'Beutel',
+  'Dose',
+  'Glas',
+  'Flasche',
+  'Bund',
+  'Kasten',
+];
+export const ALL_UNITS: InventoryUnit[] = [...BASE_UNITS, ...PACKAGE_UNITS];
+
+export function isPackageUnit(u?: string): u is InventoryPackageUnit {
+  return Boolean(u && (PACKAGE_UNITS as string[]).includes(u));
+}
+
+export function normalizeInventoryUnit(raw?: string): InventoryUnit {
+  if (!raw) return 'Stk.';
+  const s = raw.trim();
+  if (s === 'Stück' || /^stk\.?$/i.test(s) || /^stueck$/i.test(s)) return 'Stk.';
+  const low = s.toLowerCase();
+  if (low === 'g' || low === 'gr' || low.startsWith('gram')) return 'g';
+  if (low === 'kg' || low.startsWith('kilo')) return 'kg';
+  if (low === 'ml' || low.startsWith('milli')) return 'ml';
+  if (low === 'l' || low.startsWith('liter') || low.startsWith('litre')) return 'l';
+  if (low.startsWith('pack') || low.startsWith('pck') || low.startsWith('pkg')) return 'Packung';
+  if (low.startsWith('sack') || low.startsWith('säck')) return 'Sack';
+  if (low.startsWith('netz')) return 'Netz';
+  if (low.startsWith('beutel')) return 'Beutel';
+  if (low.startsWith('dose')) return 'Dose';
+  if (low.startsWith('glas') || low.startsWith('gläs')) return 'Glas';
+  if (low.startsWith('flasch')) return 'Flasche';
+  if (low.startsWith('bund')) return 'Bund';
+  if (low.startsWith('kasten') || low.startsWith('kiste')) return 'Kasten';
+  return 'Stk.';
+}
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 export const INVENTORY_FILE = path.join(DATA_DIR, 'inventory.json');
@@ -38,21 +80,36 @@ export function normalizeInventoryKey(name: string): string {
     .trim();
 }
 
-export function parseQuantityAndUnit(raw?: string): { quantity: number; unit: InventoryUnit } {
-  if (!raw || !raw.trim()) return { quantity: 1, unit: 'Stück' };
+export function parseQuantityAndUnit(raw?: string): {
+  quantity: number;
+  unit: InventoryUnit;
+  explicitContentAmount?: number;
+  explicitContentUnit?: InventoryBaseUnit;
+} {
+  if (!raw || !raw.trim()) return { quantity: 1, unit: 'Stk.' };
   const s = raw.trim().replace(',', '.');
+
+  // Pattern with explicit package content: e.g. "1 Sack (5 kg)" or "2 Packung (18 Stk.)" or "1 Packung à 10 Stk."
+  const pkgMatch = s.match(
+    /^(\d+(?:\.\d+)?)\s*(packung|packungen|pck\.?|pkg\.?|sack|säcke|netz|netze|beutel|dose|dosen|glas|gläser|flasche|flaschen|bund|kasten)\s*(?:\(|à|a|x)?\s*(\d+(?:\.\d+)?)\s*(kg|g|gr|ml|l|liter|stk\.?|stück)\)?/i
+  );
+  if (pkgMatch) {
+    const qty = Math.max(0.01, parseFloat(pkgMatch[1]));
+    const pkgUnit = normalizeInventoryUnit(pkgMatch[2]);
+    const contentAmt = Math.max(0.01, parseFloat(pkgMatch[3]));
+    const contentUnit = normalizeInventoryUnit(pkgMatch[4]) as InventoryBaseUnit;
+    return {
+      quantity: qty,
+      unit: pkgUnit,
+      explicitContentAmount: contentAmt,
+      explicitContentUnit: (BASE_UNITS as string[]).includes(contentUnit) ? contentUnit : 'Stk.',
+    };
+  }
+
   const m = s.match(/^(\d+(?:\.\d+)?)\s*(.*)$/);
   const qty = m ? Math.max(0.01, parseFloat(m[1])) : 1;
-  const uRaw = (m ? m[2] : s).trim().toLowerCase();
-
-  if (uRaw === 'kg' || uRaw.startsWith('kilo')) return { quantity: qty, unit: 'kg' };
-  if (uRaw === 'g' || uRaw === 'gr' || uRaw.startsWith('gram')) return { quantity: qty, unit: 'g' };
-  if (uRaw === 'ml' || uRaw.startsWith('milli')) return { quantity: qty, unit: 'ml' };
-  if (uRaw === 'l' || uRaw.startsWith('liter') || uRaw.startsWith('litre')) return { quantity: qty, unit: 'l' };
-  if (uRaw.startsWith('pack') || uRaw.startsWith('pkg') || uRaw.startsWith('pck') || uRaw.startsWith('dose') || uRaw.startsWith('glas') || uRaw.startsWith('becher')) {
-    return { quantity: qty, unit: 'Packung' };
-  }
-  return { quantity: qty, unit: 'Stück' };
+  const uRaw = (m ? m[2] : s).trim();
+  return { quantity: qty, unit: normalizeInventoryUnit(uRaw) };
 }
 
 export function inferPantryDefaults(name: string): {
@@ -60,6 +117,9 @@ export function inferPantryDefaults(name: string): {
   location: InventoryLocation;
   shelfLifeClass: InventoryShelfLifeClass;
   defaultUnit: InventoryUnit;
+  packageContentAmount?: number;
+  packageContentUnit?: InventoryBaseUnit;
+  packageVariants?: PackageVariant[];
 } {
   const n = name.toLowerCase();
 
@@ -73,23 +133,98 @@ export function inferPantryDefaults(name: string): {
     };
   }
 
+  // Specific well-known package products with sensible variants
+  if (/(kartoffel)/.test(n)) {
+    return {
+      trackingMode: 'quantity',
+      location: 'Vorratsschrank',
+      shelfLifeClass: 'eggs_28d',
+      defaultUnit: 'Sack',
+      packageContentAmount: 2.5,
+      packageContentUnit: 'kg',
+      packageVariants: [
+        { packageUnit: 'Sack', packageContentAmount: 2.5, packageContentUnit: 'kg' },
+        { packageUnit: 'Sack', packageContentAmount: 5, packageContentUnit: 'kg' },
+      ],
+    };
+  }
+  if (/(zwiebel)/.test(n)) {
+    return {
+      trackingMode: 'quantity',
+      location: 'Vorratsschrank',
+      shelfLifeClass: 'eggs_28d',
+      defaultUnit: 'Netz',
+      packageContentAmount: 1,
+      packageContentUnit: 'kg',
+      packageVariants: [
+        { packageUnit: 'Netz', packageContentAmount: 1, packageContentUnit: 'kg' },
+        { packageUnit: 'Sack', packageContentAmount: 2.5, packageContentUnit: 'kg' },
+      ],
+    };
+  }
+  if (/(^eier$|\beier\b|^ei$)/.test(n)) {
+    return {
+      trackingMode: 'quantity',
+      location: 'Kühlschrank',
+      shelfLifeClass: 'eggs_28d',
+      defaultUnit: 'Packung',
+      packageContentAmount: 10,
+      packageContentUnit: 'Stk.',
+      packageVariants: [
+        { packageUnit: 'Packung', packageContentAmount: 6, packageContentUnit: 'Stk.' },
+        { packageUnit: 'Packung', packageContentAmount: 10, packageContentUnit: 'Stk.' },
+        { packageUnit: 'Packung', packageContentAmount: 18, packageContentUnit: 'Stk.' },
+      ],
+    };
+  }
+  if (/(nudel|pasta|spaghetti|penne|fusilli|mehl|reis)/.test(n)) {
+    const isFlour = /mehl/.test(n);
+    return {
+      trackingMode: 'quantity',
+      location: 'Vorratsschrank',
+      shelfLifeClass: 'stable',
+      defaultUnit: 'Packung',
+      packageContentAmount: isFlour ? 1 : 500,
+      packageContentUnit: isFlour ? 'kg' : 'g',
+      packageVariants: isFlour
+        ? [{ packageUnit: 'Packung', packageContentAmount: 1, packageContentUnit: 'kg' }]
+        : [
+            { packageUnit: 'Packung', packageContentAmount: 500, packageContentUnit: 'g' },
+            { packageUnit: 'Packung', packageContentAmount: 1, packageContentUnit: 'kg' },
+          ],
+    };
+  }
+  if (/(milch|hafermilch|sojamilch)/.test(n)) {
+    return {
+      trackingMode: 'quantity',
+      location: 'Kühlschrank',
+      shelfLifeClass: 'chilled_14d',
+      defaultUnit: 'Packung',
+      packageContentAmount: 1,
+      packageContentUnit: 'l',
+      packageVariants: [{ packageUnit: 'Packung', packageContentAmount: 1, packageContentUnit: 'l' }],
+    };
+  }
+
   // Fresh 5-day perishables
   if (/(fleisch|hack|hähnchen|huhn|pute|rind|schwein|lachs|fisch|garnele|salat|rucola|spinat|beere|erdbeer|himbeer|heidelbeer|blaubeer|kräuter|frisch)/.test(n)) {
     return {
       trackingMode: 'quantity',
       location: 'Kühlschrank',
       shelfLifeClass: 'fresh_5d',
-      defaultUnit: 'g',
+      defaultUnit: /(salat|kräuter)/.test(n) ? 'Bund' : 'g',
     };
   }
 
   // Eggs & longer-fresh 28-day class
-  if (/(^eier$|\beier\b|^ei$|butter|parmesan|hartkäse|emmental|gouda am stück|bergkäse|karotte|möhre|apfel|äpfel|kartoffel|zwiebel|knoblauch)/.test(n)) {
+  if (/(butter|parmesan|hartkäse|emmental|gouda am stück|bergkäse|karotte|möhre|apfel|äpfel|knoblauch)/.test(n)) {
     return {
       trackingMode: 'quantity',
-      location: /(kartoffel|zwiebel|knoblauch)/.test(n) ? 'Vorratsschrank' : 'Kühlschrank',
+      location: /(knoblauch)/.test(n) ? 'Vorratsschrank' : 'Kühlschrank',
       shelfLifeClass: 'eggs_28d',
-      defaultUnit: /(eier|apfel|äpfel|zwiebel|knoblauch)/.test(n) ? 'Stück' : 'g',
+      defaultUnit: /(apfel|äpfel|knoblauch)/.test(n) ? 'Stk.' : /(karotte|möhre)/.test(n) ? 'Beutel' : 'g',
+      ...(/(butter)/.test(n) ? { packageContentAmount: 250, packageContentUnit: 'g' as InventoryBaseUnit } : {}),
+      ...(/(karotte|möhre)/.test(n) ? { packageContentAmount: 1, packageContentUnit: 'kg' as InventoryBaseUnit } : {}),
     };
   }
 
@@ -104,12 +239,24 @@ export function inferPantryDefaults(name: string): {
   }
 
   // Chilled 14-day items (dairy, cold cuts, veggies)
-  if (/(milch|joghurt|quark|sahne|frischkäse|mozzarella|käse|schinken|salami|wurst|aufschnitt|tomate|gurke|paprika|brokkoli|zucchini|pilz|champignon|avocado|banane|obst|gemüse|tofu|hummus)/.test(n)) {
+  if (/(joghurt|quark|sahne|frischkäse|mozzarella|käse|schinken|salami|wurst|aufschnitt|tomate|gurke|paprika|brokkoli|zucchini|pilz|champignon|avocado|banane|obst|gemüse|tofu|hummus)/.test(n)) {
     return {
       trackingMode: 'quantity',
       location: 'Kühlschrank',
       shelfLifeClass: 'chilled_14d',
-      defaultUnit: /(milch|sahne)/.test(n) ? 'l' : /(joghurt|quark|käse|wurst|schinken|salami)/.test(n) ? 'g' : 'Stück',
+      defaultUnit: /(sahne)/.test(n) ? 'Beutel' : /(joghurt|quark|käse|wurst|schinken|salami)/.test(n) ? 'g' : 'Stk.',
+    };
+  }
+
+  // Beverages -> Flasche / Kasten
+  if (/(wasser|sprudel|saft|cola|limo|bier|wein)/.test(n)) {
+    return {
+      trackingMode: 'quantity',
+      location: 'Vorratsschrank',
+      shelfLifeClass: 'stable',
+      defaultUnit: 'Flasche',
+      packageContentAmount: 1,
+      packageContentUnit: 'l',
     };
   }
 
@@ -118,7 +265,7 @@ export function inferPantryDefaults(name: string): {
     trackingMode: 'quantity',
     location: 'Vorratsschrank',
     shelfLifeClass: 'stable',
-    defaultUnit: /(mehl|nudel|pasta|spaghetti|reis|hafer|müsli|kaffee)/.test(n) ? 'g' : 'Packung',
+    defaultUnit: /(kaffee|hafer|müsli)/.test(n) ? 'Packung' : 'Packung',
   };
 }
 
@@ -127,11 +274,13 @@ export function inferPantryDefaults(name: string): {
  * Returns null if units are incompatible.
  */
 export function convertUnit(qty: number, from: InventoryUnit, to: InventoryUnit): number | null {
-  if (from === to) return qty;
-  if (from === 'g' && to === 'kg') return qty / 1000;
-  if (from === 'kg' && to === 'g') return qty * 1000;
-  if (from === 'ml' && to === 'l') return qty / 1000;
-  if (from === 'l' && to === 'ml') return qty * 1000;
+  const f = normalizeInventoryUnit(from);
+  const t = normalizeInventoryUnit(to);
+  if (f === t) return qty;
+  if (f === 'g' && t === 'kg') return qty / 1000;
+  if (f === 'kg' && t === 'g') return qty * 1000;
+  if (f === 'ml' && t === 'l') return qty / 1000;
+  if (f === 'l' && t === 'ml') return qty * 1000;
   return null;
 }
 
@@ -156,15 +305,7 @@ export function cleanPantryItem(raw: Partial<PantryItem>): PantryItem {
     raw.shelfLifeClass === 'stable'
       ? raw.shelfLifeClass
       : defaults.shelfLifeClass;
-  const unit: InventoryUnit =
-    raw.unit === 'g' ||
-    raw.unit === 'kg' ||
-    raw.unit === 'ml' ||
-    raw.unit === 'l' ||
-    raw.unit === 'Stück' ||
-    raw.unit === 'Packung'
-      ? raw.unit
-      : defaults.defaultUnit;
+  const unit: InventoryUnit = raw.unit ? normalizeInventoryUnit(raw.unit) : defaults.defaultUnit;
   const quantity =
     trackingMode === 'staple'
       ? 0
@@ -242,21 +383,41 @@ export function cleanCatalogEntry(raw: Partial<ProductCatalogEntry>): ProductCat
     raw.defaultShelfLifeClass === 'stable'
       ? raw.defaultShelfLifeClass
       : defaults.shelfLifeClass;
-  const defaultUnit: InventoryUnit =
-    raw.defaultUnit === 'g' ||
-    raw.defaultUnit === 'kg' ||
-    raw.defaultUnit === 'ml' ||
-    raw.defaultUnit === 'l' ||
-    raw.defaultUnit === 'Stück' ||
-    raw.defaultUnit === 'Packung'
-      ? raw.defaultUnit
-      : defaults.defaultUnit;
+  const defaultUnit: InventoryUnit = raw.defaultUnit
+    ? normalizeInventoryUnit(raw.defaultUnit)
+    : defaults.defaultUnit;
+
+  const packageContentAmount =
+    raw.packageContentAmount !== undefined && Number.isFinite(Number(raw.packageContentAmount)) && Number(raw.packageContentAmount) > 0
+      ? Number(raw.packageContentAmount)
+      : defaults.packageContentAmount;
+
+  const packageContentUnit: InventoryBaseUnit | undefined =
+    raw.packageContentUnit && (BASE_UNITS as string[]).includes(normalizeInventoryUnit(raw.packageContentUnit))
+      ? (normalizeInventoryUnit(raw.packageContentUnit) as InventoryBaseUnit)
+      : defaults.packageContentUnit;
+
+  const packageVariants: PackageVariant[] | undefined = Array.isArray(raw.packageVariants)
+    ? raw.packageVariants
+        .filter((v) => v && Number.isFinite(Number(v.packageContentAmount)) && Number(v.packageContentAmount) > 0)
+        .map((v) => ({
+          ...(v.label ? { label: String(v.label).trim() } : {}),
+          ...(v.packageUnit && isPackageUnit(v.packageUnit) ? { packageUnit: v.packageUnit } : {}),
+          packageContentAmount: Math.round(Number(v.packageContentAmount) * 1000) / 1000,
+          packageContentUnit: (BASE_UNITS as string[]).includes(normalizeInventoryUnit(v.packageContentUnit))
+            ? (normalizeInventoryUnit(v.packageContentUnit) as InventoryBaseUnit)
+            : 'Stk.',
+        }))
+    : defaults.packageVariants;
 
   return {
     id: String(raw.id || `cat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`),
     name,
     normalizedKey: normalizeInventoryKey(name),
     defaultUnit,
+    ...(packageContentAmount ? { packageContentAmount } : {}),
+    ...(packageContentUnit ? { packageContentUnit } : {}),
+    ...(packageVariants && packageVariants.length > 0 ? { packageVariants } : {}),
     defaultLocation,
     defaultShelfLifeClass,
     trackingMode,
@@ -372,6 +533,30 @@ export function bookPurchasesIntoPantry(
     if (!trimmedName) continue;
     const key = normalizeInventoryKey(trimmedName);
     const parsed = parseQuantityAndUnit(p.quantity);
+    const catEntry = catalogByKey.get(key);
+    const defaults = inferPantryDefaults(trimmedName);
+
+    // Resolve package / container purchases cleanly into base units (`Stk.`, `g`, `kg`, `ml`, `l`):
+    // 1. Explicit package content (e.g. "1 Packung (18 Stk.)" or "1 Sack (5 kg)") -> qty * contentAmount in contentUnit
+    // 2. Package unit without explicit size (e.g. "1 Sack" or Bring! item with no specification) -> qty * catalog.packageContentAmount in catalog.packageContentUnit
+    // 3. Direct base unit (e.g. "500 g", "12 Stk.") -> keep as-is
+    let resolvedQty = parsed.quantity;
+    let resolvedUnit: InventoryUnit = parsed.unit;
+
+    if (parsed.explicitContentAmount && parsed.explicitContentUnit) {
+      resolvedQty = Math.round(parsed.quantity * parsed.explicitContentAmount * 1000) / 1000;
+      resolvedUnit = parsed.explicitContentUnit;
+    } else if (!p.quantity?.trim() || isPackageUnit(parsed.unit)) {
+      const contentAmt = catEntry?.packageContentAmount ?? defaults.packageContentAmount;
+      const contentUnit = catEntry?.packageContentUnit ?? defaults.packageContentUnit;
+      if (contentAmt && contentUnit) {
+        resolvedQty = Math.round(parsed.quantity * contentAmt * 1000) / 1000;
+        resolvedUnit = contentUnit;
+      } else if (!p.quantity?.trim()) {
+        resolvedUnit = catEntry?.defaultUnit ?? defaults.defaultUnit;
+      }
+    }
+
     const existingIdx = next.findIndex((x) => x.normalizedKey === key);
 
     if (existingIdx >= 0) {
@@ -384,8 +569,8 @@ export function bookPurchasesIntoPantry(
           updatedAt: nowIso,
         };
       } else {
-        const converted = convertUnit(parsed.quantity, parsed.unit, target.unit);
-        const addAmt = converted !== null ? converted : parsed.quantity;
+        const converted = convertUnit(resolvedQty, resolvedUnit, target.unit);
+        const addAmt = converted !== null ? converted : resolvedQty;
         const nextQty = Math.round((Math.max(0, target.quantity) + addAmt) * 100) / 100;
         next[existingIdx] = {
           ...target,
@@ -397,20 +582,16 @@ export function bookPurchasesIntoPantry(
       }
       bookedCount += 1;
     } else {
-      const catEntry = catalogByKey.get(key);
-      const defaults = inferPantryDefaults(trimmedName);
       const trackingMode = catEntry?.trackingMode ?? defaults.trackingMode;
       const location = catEntry?.defaultLocation ?? defaults.location;
       const shelfLifeClass = catEntry?.defaultShelfLifeClass ?? defaults.shelfLifeClass;
-      const useParsedUnit = Boolean(p.quantity?.trim());
-      const unit = useParsedUnit ? parsed.unit : (catEntry?.defaultUnit ?? defaults.defaultUnit);
 
       next.unshift(
         cleanPantryItem({
           name: trimmedName,
           trackingMode,
-          quantity: trackingMode === 'staple' ? 0 : parsed.quantity,
-          unit,
+          quantity: trackingMode === 'staple' ? 0 : resolvedQty,
+          unit: resolvedUnit,
           inStock: true,
           location,
           shelfLifeClass,
@@ -436,10 +617,11 @@ export const KITCHEN_BASICS_PRESET: Array<Partial<PantryItem>> = [
   { name: 'Mehl', trackingMode: 'quantity', quantity: 1000, unit: 'g', location: 'Vorratsschrank', shelfLifeClass: 'stable', minQuantity: 250 },
   { name: 'Nudeln', trackingMode: 'quantity', quantity: 500, unit: 'g', location: 'Vorratsschrank', shelfLifeClass: 'stable', minQuantity: 250 },
   { name: 'Reis', trackingMode: 'quantity', quantity: 500, unit: 'g', location: 'Vorratsschrank', shelfLifeClass: 'stable', minQuantity: 250 },
-  { name: 'Passierte Tomaten', trackingMode: 'quantity', quantity: 2, unit: 'Packung', location: 'Vorratsschrank', shelfLifeClass: 'stable', minQuantity: 1 },
-  { name: 'Zwiebeln', trackingMode: 'quantity', quantity: 4, unit: 'Stück', location: 'Vorratsschrank', shelfLifeClass: 'eggs_28d', minQuantity: 1 },
-  { name: 'Knoblauch', trackingMode: 'quantity', quantity: 1, unit: 'Stück', location: 'Vorratsschrank', shelfLifeClass: 'eggs_28d' },
-  { name: 'Eier', trackingMode: 'quantity', quantity: 6, unit: 'Stück', location: 'Kühlschrank', shelfLifeClass: 'eggs_28d', minQuantity: 2 },
+  { name: 'Passierte Tomaten', trackingMode: 'quantity', quantity: 500, unit: 'g', location: 'Vorratsschrank', shelfLifeClass: 'stable', minQuantity: 250 },
+  { name: 'Kartoffeln', trackingMode: 'quantity', quantity: 2.5, unit: 'kg', location: 'Vorratsschrank', shelfLifeClass: 'eggs_28d', minQuantity: 0.5 },
+  { name: 'Zwiebeln', trackingMode: 'quantity', quantity: 1, unit: 'kg', location: 'Vorratsschrank', shelfLifeClass: 'eggs_28d', minQuantity: 0.25 },
+  { name: 'Knoblauch', trackingMode: 'quantity', quantity: 1, unit: 'Stk.', location: 'Vorratsschrank', shelfLifeClass: 'eggs_28d' },
+  { name: 'Eier', trackingMode: 'quantity', quantity: 10, unit: 'Stk.', location: 'Kühlschrank', shelfLifeClass: 'eggs_28d', minQuantity: 2 },
   { name: 'Butter', trackingMode: 'quantity', quantity: 250, unit: 'g', location: 'Kühlschrank', shelfLifeClass: 'eggs_28d', minQuantity: 50 },
   { name: 'Milch', trackingMode: 'quantity', quantity: 1, unit: 'l', location: 'Kühlschrank', shelfLifeClass: 'chilled_14d' },
 ];
@@ -482,7 +664,7 @@ export function parseRecipeIngredientLine(line: string): {
 } {
   const cleaned = line.trim().replace(/\s+/g, ' ');
   const m = cleaned.match(
-    /^(\d+(?:[.,]\d+)?)\s*(kg|g|gr|ml|l|liter|stück|stk\.?|packung|packungen|pck\.?|pkg\.?|dose|dosen|glas|becher|el|tl|prise|prisen)?\s+(.+)$/i
+    /^(\d+(?:[.,]\d+)?)\s*(kg|g|gr|ml|l|liter|stück|stk\.?|packung|packungen|pck\.?|pkg\.?|sack|säcke|netz|netze|beutel|dose|dosen|glas|gläser|flasche|flaschen|bund|kasten|becher|el|tl|prise|prisen)?\s+(.+)$/i
   );
   if (!m) {
     return {
@@ -495,13 +677,9 @@ export function parseRecipeIngredientLine(line: string): {
   const qty = parseFloat(m[1].replace(',', '.'));
   const uRaw = (m[2] ?? '').toLowerCase();
   const restName = m[3].trim();
-  let unit: InventoryUnit | null = 'Stück';
-  if (uRaw === 'kg') unit = 'kg';
-  else if (uRaw === 'g' || uRaw === 'gr') unit = 'g';
-  else if (uRaw === 'ml') unit = 'ml';
-  else if (uRaw === 'l' || uRaw === 'liter') unit = 'l';
-  else if (/^(pack|pck|pkg|dose|glas|becher)/.test(uRaw)) unit = 'Packung';
-  else if (/^(el|tl|prise)/.test(uRaw)) unit = null; // spice/staple pinch
+  let unit: InventoryUnit | null = 'Stk.';
+  if (/^(el|tl|prise)/.test(uRaw)) unit = null;
+  else if (uRaw) unit = normalizeInventoryUnit(uRaw);
 
   return {
     quantity: Number.isFinite(qty) ? qty : null,

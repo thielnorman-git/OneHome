@@ -849,7 +849,27 @@ export interface ShoppingItem {
 
 export type InventoryTrackingMode = 'quantity' | 'staple';
 
-export type InventoryUnit = 'g' | 'kg' | 'ml' | 'l' | 'Stück' | 'Packung';
+export type InventoryBaseUnit = 'g' | 'kg' | 'ml' | 'l' | 'Stk.';
+
+export type InventoryPackageUnit =
+  | 'Packung'
+  | 'Sack'
+  | 'Netz'
+  | 'Beutel'
+  | 'Dose'
+  | 'Glas'
+  | 'Flasche'
+  | 'Bund'
+  | 'Kasten';
+
+export type InventoryUnit = InventoryBaseUnit | InventoryPackageUnit | 'Stück';
+
+export interface PackageVariant {
+  label?: string;
+  packageUnit?: InventoryPackageUnit;
+  packageContentAmount: number;
+  packageContentUnit: InventoryBaseUnit;
+}
 
 export type InventoryLocation =
   | 'Kühlschrank'
@@ -864,6 +884,11 @@ export interface ProductCatalogEntry {
   name: string;
   normalizedKey: string;
   defaultUnit: InventoryUnit;
+  /** Standard base-unit content per package (e.g. 10 Stk., 2.5 kg) for container units */
+  packageContentAmount?: number;
+  packageContentUnit?: InventoryBaseUnit;
+  /** Optional freely editable package size variants (e.g. 10er/18er Packung, 2.5/5 kg Sack) */
+  packageVariants?: PackageVariant[];
   defaultLocation: InventoryLocation;
   defaultShelfLifeClass: InventoryShelfLifeClass;
   trackingMode: InventoryTrackingMode;
