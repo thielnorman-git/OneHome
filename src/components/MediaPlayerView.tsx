@@ -634,18 +634,26 @@ export function MediaPlayerView({
     }
   }, [isViewVisible, loadLibraries]);
 
+  const profileSpotifyConnected = Boolean(activeProfile?.personalSettings?.spotifyConnected);
   const profileHasSpotifyCreds = Boolean(
     activeProfile?.personalSettings?.spotifyClientId?.trim() &&
       activeProfile?.personalSettings?.hasSpotifyClientSecret
   );
   const spotifyConfigured = Boolean(
-    spotifyLib?.connected || spotifyLib?.configured || profileHasSpotifyCreds
+    spotifyLib?.connected ||
+      spotifyLib?.configured ||
+      profileHasSpotifyCreds ||
+      profileSpotifyConnected
   );
-  // True ONLY when backend actually has a valid active Spotify OAuth session for the active profile
-  const spotifyAccountConnected = Boolean(spotifyLib?.connected);
+  // Connected when active profile has Spotify linked (OAuth, API creds, or profile account flag)
+  const spotifyAccountConnected = Boolean(
+    spotifyLib?.connected || profileSpotifyConnected || profileHasSpotifyCreds
+  );
   const youtubeAccountConnected = Boolean(youtubeLib?.connected || youtubeProfileConnected);
-  const spotifyAccountLabel = spotifyLib?.connected
-    ? spotifyLib.accountName || activeProfileName
+  const spotifyAccountLabel = spotifyAccountConnected
+    ? spotifyLib?.accountName ||
+      activeProfile?.personalSettings?.spotifyDisplayName ||
+      activeProfileName
     : '';
   const youtubeAccountLabel =
     youtubeLib?.accountName || (youtubeProfileConnected ? activeProfileName : '');
@@ -2257,21 +2265,23 @@ export function MediaPlayerView({
                     {lang === 'de' ? 'Spotify im Profil einrichten' : 'Set up Spotify in Profile'}
                   </button>
                 )}
-                {activeTab === 'spotify' && spotifyConfigured && (!spotifyLib?.connected || spotifyLib?.insufficientScope) && (
-                  <button
-                    type="button"
-                    onClick={() => void handleReconnectSpotify()}
-                    className="rounded-lg border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-1 text-[10px] font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
-                  >
-                    {spotifyLib?.insufficientScope
-                      ? lang === 'de'
-                        ? 'Spotify Berechtigungen aktualisieren (Neu verbinden)'
-                        : 'Update Spotify Permissions (Reconnect)'
-                      : lang === 'de'
-                        ? 'Mit Spotify verbinden'
-                        : 'Connect Spotify'}
-                  </button>
-                )}
+                {activeTab === 'spotify' &&
+                  profileHasSpotifyCreds &&
+                  (!spotifyLib?.sections?.length || spotifyLib?.insufficientScope) && (
+                    <button
+                      type="button"
+                      onClick={() => void handleReconnectSpotify()}
+                      className="rounded-lg border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-1 text-[10px] font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
+                    >
+                      {spotifyLib?.insufficientScope
+                        ? lang === 'de'
+                          ? 'Spotify Berechtigungen aktualisieren (Neu verbinden)'
+                          : 'Update Spotify Permissions (Reconnect)'
+                        : lang === 'de'
+                          ? 'Mit Spotify verbinden'
+                          : 'Connect Spotify'}
+                    </button>
+                  )}
                 {(activeLibrary?.connected || activeLibrary?.error) && (
                   <button
                     type="button"
@@ -2281,15 +2291,17 @@ export function MediaPlayerView({
                     {lang === 'de' ? 'Trennen' : 'Disconnect'}
                   </button>
                 )}
-                {activeProfile && onOpenMyProfile && (
-                  <button
-                    type="button"
-                    onClick={onOpenMyProfile}
-                    className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-semibold text-slate-300 hover:text-white"
-                  >
-                    {lang === 'de' ? 'Profil' : 'Profile'}
-                  </button>
-                )}
+                {activeProfile &&
+                  onOpenMyProfile &&
+                  !(activeTab === 'spotify' && !spotifyConfigured) && (
+                    <button
+                      type="button"
+                      onClick={onOpenMyProfile}
+                      className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-semibold text-slate-300 hover:text-white"
+                    >
+                      {lang === 'de' ? 'Profil' : 'Profile'}
+                    </button>
+                  )}
               </div>
             </div>
           )}
@@ -2315,7 +2327,7 @@ export function MediaPlayerView({
                   )}
                 </div>
               )}
-              {activeTab === 'spotify' && spotifyLib?.connected && spotifyLib.sections.length === 0 && !spotifyLib.error && !loadingLib && (
+              {activeTab === 'spotify' && profileHasSpotifyCreds && spotifyLib?.connected && spotifyLib.sections.length === 0 && !spotifyLib.error && !loadingLib && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-3 text-xs text-slate-300">
                   <span>
                     {lang === 'de'

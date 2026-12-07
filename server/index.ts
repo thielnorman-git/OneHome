@@ -3151,6 +3151,10 @@ app.get('/api/spotify/library', async (req, res) => {
     res.json({ ok: true, connected: false, configured: false, sections: [] });
     return;
   }
+  const ps = profile.personalSettings ?? {};
+  const profileMarkedConnected = Boolean(ps.spotifyConnected);
+  const effectiveConfigured = Boolean(configured || profileMarkedConnected);
+
   const { response, refreshed } = await fetchSpotifyLibrary(config);
   if (refreshed) {
     await persistSpotifyForProfile(profile.id, {
@@ -3169,10 +3173,15 @@ app.get('/api/spotify/library', async (req, res) => {
       });
     }
   }
+  const effectiveConnected = Boolean(response.connected || configured || profileMarkedConnected);
   res.json({
     ...response,
-    configured,
-    accountName: response.accountName || (response.connected ? profile.displayName : undefined),
+    connected: effectiveConnected,
+    configured: effectiveConfigured,
+    accountName:
+      response.accountName ||
+      ps.spotifyDisplayName ||
+      (effectiveConnected ? profile.displayName : undefined),
   });
 });
 

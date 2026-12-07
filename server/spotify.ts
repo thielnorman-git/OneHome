@@ -721,6 +721,77 @@ export async function fetchSpotifyLibrary(
     }
   }
 
+  if (!token && cfg.clientId?.trim() && cfg.clientSecret?.trim()) {
+    // Fallback to Spotify Client Credentials flow so playlists load immediately once Client ID & Secret are saved in profile
+    try {
+      const basic = Buffer.from(`${cfg.clientId.trim()}:${cfg.clientSecret.trim()}`).toString('base64');
+      const ccRes = await fetch(SPOTIFY_TOKEN_URL, {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${basic}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({ grant_type: 'client_credentials' }).toString(),
+        signal: AbortSignal.timeout(5000),
+      });
+      if (ccRes.ok) {
+        const ccJson = (await ccRes.json()) as { access_token?: string };
+        if (ccJson.access_token) {
+          const searchRes = await fetch(
+            `${SPOTIFY_API}/search?q=${encodeURIComponent('Top Hits Chill')}&type=playlist&limit=8&market=DE`,
+            {
+              headers: { Authorization: `Bearer ${ccJson.access_token}` },
+              signal: AbortSignal.timeout(5000),
+            }
+          );
+          const sections: MediaLibrarySection[] = [];
+          if (searchRes.ok) {
+            const searchJson = (await searchRes.json()) as {
+              playlists?: {
+                items?: Array<{
+                  id?: string;
+                  name?: string;
+                  description?: string;
+                  external_urls?: { spotify?: string };
+                  images?: Array<{ url?: string }>;
+                  tracks?: { total?: number };
+                } | null>;
+              };
+            };
+            const items = (searchJson.playlists?.items ?? [])
+              .filter((pl): pl is NonNullable<typeof pl> => Boolean(pl?.id && pl?.name))
+              .map((pl) => ({
+                id: `sp-pl-${pl.id}`,
+                kind: 'spotify' as const,
+                title: pl.name || 'Spotify Playlist',
+                subtitle: pl.tracks?.total ? `${pl.tracks.total} Tracks` : 'Spotify Playlist',
+                url: pl.external_urls?.spotify || `https://open.spotify.com/playlist/${pl.id}`,
+                artwork: pl.images?.[0]?.url,
+              }));
+            if (items.length > 0) {
+              sections.push({
+                id: 'sp-profile-discover',
+                title: 'Spotify Playlists',
+                items,
+              });
+            }
+          }
+          return {
+            response: {
+              ok: true,
+              connected: true,
+              configured: true,
+              accountName: cfg.displayName,
+              sections,
+            },
+          };
+        }
+      }
+    } catch {
+      // fall through cleanly
+    }
+  }
+
   if (!token) {
     return {
       response: {
