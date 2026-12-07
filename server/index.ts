@@ -16,6 +16,7 @@ import type {
   ScanProgress,
   SmartHomeActionRequest,
   SmartHomeEntity,
+  SpotifySettings,
   TelemetryPoint,
   WebService,
 } from '../shared/types.js';
@@ -1762,18 +1763,47 @@ app.patch('/api/profiles/:id/personal', async (req, res) => {
       ? clampUserPreferences(target, body.userPreferences)
       : target.userPreferences;
 
+  const existingPersonal = target.personalSettings ?? {};
+  const incomingPersonal = body.personalSettings;
+  const mergedPersonalSettings =
+    incomingPersonal !== undefined
+      ? {
+          ...existingPersonal,
+          ...incomingPersonal,
+          // Preserve server-side secrets & OAuth tokens unless explicitly supplied
+          spotifyClientSecret:
+            typeof incomingPersonal.spotifyClientSecret === 'string' &&
+            incomingPersonal.spotifyClientSecret.trim().length > 0
+              ? incomingPersonal.spotifyClientSecret.trim()
+              : existingPersonal.spotifyClientSecret,
+          spotifyAccessToken:
+            typeof incomingPersonal.spotifyAccessToken === 'string' &&
+            incomingPersonal.spotifyAccessToken.trim().length > 0
+              ? incomingPersonal.spotifyAccessToken.trim()
+              : existingPersonal.spotifyAccessToken,
+          spotifyRefreshToken:
+            typeof incomingPersonal.spotifyRefreshToken === 'string' &&
+            incomingPersonal.spotifyRefreshToken.trim().length > 0
+              ? incomingPersonal.spotifyRefreshToken.trim()
+              : existingPersonal.spotifyRefreshToken,
+          spotifyTokenExpiry:
+            typeof incomingPersonal.spotifyTokenExpiry === 'number'
+              ? incomingPersonal.spotifyTokenExpiry
+              : existingPersonal.spotifyTokenExpiry,
+          spotifyDisplayName:
+            typeof incomingPersonal.spotifyDisplayName === 'string' &&
+            incomingPersonal.spotifyDisplayName.trim().length > 0
+              ? incomingPersonal.spotifyDisplayName.trim()
+              : existingPersonal.spotifyDisplayName,
+        }
+      : target.personalSettings;
+
   const updated = normalizeProfile({
     ...target,
     pinHash: nextPinHash,
     mealWishes: Array.isArray(body.mealWishes) ? body.mealWishes : target.mealWishes,
     assignedTodoListIds: nextTodoIds,
-    personalSettings:
-      body.personalSettings !== undefined
-        ? {
-            ...(target.personalSettings ?? {}),
-            ...body.personalSettings,
-          }
-        : target.personalSettings,
+    personalSettings: mergedPersonalSettings,
     adminOverrides: target.adminOverrides,
     parentOverrides: target.parentOverrides,
     userPreferences: nextUserPreferences,
@@ -2914,11 +2944,116 @@ app.delete('/api/admin/logs', (_req, res) => {
   res.json({ ok: true, logs: getLogs() });
 });
 
-// ── Spotify OAuth & Unified Media Search ─────────────────────────────────────
+// ── Spotify OAuth & Unified Media Search (Per-Profile Credentials & Tokens) ──
 const pendingSpotifyOAuth = new Map<
   string,
-  { clientId: string; clientSecret: string; redirectUri: string; createdAt: number }
+  { profileId?: string; clientId: string; clientSecret: string; redirectUri: string; createdAt: number }
 >();
+
+function resolveSpotifyConfigForRequest(req: express.Request): {
+  profile: FamilyProfile | null;
+  config: SpotifySettings;
+  configured: boolean;
+  usingLegacyFallback: boolean;
+} {
+  const session = extractRequestSession(
+    req,
+    currentHubData.familyProfiles ?? [],
+    !isAdminSessionExpired()
+  );
+  const profile = session.profile;
+  if (!profile) {
+    return {
+      profile: null,
+      config: { enabled: false, clientId: '', clientSecret: '' },
+      configured: false,
+      usingLegacyFallback: false,
+    };
+  }
+
+  const ps = profile.personalSettings ?? {};
+  const profileClientId = (ps.spotifyClientId || '').trim();
+  const profileClientSecret = (ps.spotifyClientSecret || '').trim();
+
+  if (profileClientId && profileClientSecret) {
+    const config: SpotifySettings = {
+      enabled: true,
+      clientId: profileClientId,
+      clientSecret: profileClientSecret,
+      accessToken: ps.spotifyAccessToken,
+      refreshToken: ps.spotifyRefreshToken,
+      tokenExpiry: ps.spotifyTokenExpiry,
+      displayName: ps.spotifyDisplayName || profile.displayName,
+    };
+    return { profile, config, configured: true, usingLegacyFallback: false };
+  }
+
+  // Safe migration fallback: if profile was previously marked spotifyConnected while credentials lived in global settings
+  if (
+    ps.spotifyConnected &&
+    currentSettings.spotify.clientId?.trim() &&
+    currentSettings.spotify.clientSecret?.trim()
+  ) {
+    return {
+      profile,
+      config: {
+        ...currentSettings.spotify,
+        displayName: currentSettings.spotify.displayName || profile.displayName,
+      },
+      configured: true,
+      usingLegacyFallback: true,
+    };
+  }
+
+  return {
+    profile,
+    config: {
+      enabled: false,
+      clientId: profileClientId,
+      clientSecret: profileClientSecret,
+      accessToken: ps.spotifyAccessToken,
+      refreshToken: ps.spotifyRefreshToken,
+      tokenExpiry: ps.spotifyTokenExpiry,
+      displayName: ps.spotifyDisplayName,
+    },
+    configured: false,
+    usingLegacyFallback: false,
+  };
+}
+
+async function persistSpotifyForProfile(
+  profileId: string,
+  patch: {
+    spotifyClientId?: string;
+    spotifyClientSecret?: string;
+    spotifyAccessToken?: string | undefined;
+    spotifyRefreshToken?: string | undefined;
+    spotifyTokenExpiry?: number | undefined;
+    spotifyDisplayName?: string | undefined;
+    spotifyConnected?: boolean;
+  }
+): Promise<FamilyProfile | null> {
+  const existing = currentHubData.familyProfiles ?? [];
+  const target = existing.find((p) => p.id === profileId);
+  if (!target) return null;
+
+  const updated = normalizeProfile({
+    ...target,
+    personalSettings: {
+      ...(target.personalSettings ?? {}),
+      ...patch,
+    },
+    updatedAt: new Date().toISOString(),
+  });
+  const persistedProfiles = await saveProfilesStore(
+    existing.map((p) => (p.id === profileId ? updated : p))
+  );
+  currentHubData = await saveHubData({
+    ...currentHubData,
+    familyProfiles: persistedProfiles,
+  });
+  return updated;
+}
 
 app.post('/api/spotify/auth-url', (req, res) => {
   const body = (req.body ?? {}) as {
@@ -2926,19 +3061,24 @@ app.post('/api/spotify/auth-url', (req, res) => {
     clientSecret?: string;
     redirectUri?: string;
   };
-  const clientId = (body.clientId || currentSettings.spotify.clientId || '').trim();
-  const clientSecret = (body.clientSecret || currentSettings.spotify.clientSecret || '').trim();
+  const resolved = resolveSpotifyConfigForRequest(req);
+  const clientId = (body.clientId || resolved.config.clientId || '').trim();
+  const clientSecret = (body.clientSecret || resolved.config.clientSecret || '').trim();
   const forwardedProto = String(req.headers['x-forwarded-proto'] ?? '').split(',')[0]?.trim();
   const activeProto = forwardedProto || (HTTPS_ENABLED || req.secure ? 'https' : 'http');
   const activeHost = req.headers.host || `localhost:${PORT}`;
   const resolvedRedirectUri = (body.redirectUri?.trim() || `${activeProto}://${activeHost}/api/spotify/callback`);
 
   if (!clientId || !clientSecret || !resolvedRedirectUri) {
-    res.status(400).json({ ok: false, error: 'Spotify Client ID und Client Secret werden in den Einstellungen benötigt.' });
+    res.status(400).json({
+      ok: false,
+      error: 'Spotify Client ID und Client Secret werden in deinen Profil-Einstellungen benötigt.',
+    });
     return;
   }
   const state = `sp_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
   pendingSpotifyOAuth.set(state, {
+    profileId: resolved.profile?.id,
     clientId,
     clientSecret,
     redirectUri: resolvedRedirectUri,
@@ -2990,64 +3130,133 @@ app.get('/api/spotify/oauth/callback', async (req, res) => {
   });
 
   if (exchanged.ok && exchanged.accessToken) {
-    currentSettings = await saveSettings({
-      ...currentSettings,
-      spotify: {
-        enabled: true,
-        clientId: pending.clientId,
-        clientSecret: pending.clientSecret,
-        accessToken: exchanged.accessToken,
-        refreshToken: exchanged.refreshToken ?? currentSettings.spotify.refreshToken,
-        tokenExpiry: exchanged.tokenExpiry,
-        displayName: exchanged.displayName,
-      },
-    });
-    logEvent('info', 'spotify', `Linked Spotify account (${exchanged.displayName ?? 'user'})`);
+    if (pending.profileId) {
+      const existingProfile = (currentHubData.familyProfiles ?? []).find(
+        (p) => p.id === pending.profileId
+      );
+      await persistSpotifyForProfile(pending.profileId, {
+        spotifyClientId: pending.clientId,
+        spotifyClientSecret: pending.clientSecret,
+        spotifyAccessToken: exchanged.accessToken,
+        spotifyRefreshToken:
+          exchanged.refreshToken ?? existingProfile?.personalSettings?.spotifyRefreshToken,
+        spotifyTokenExpiry: exchanged.tokenExpiry,
+        spotifyDisplayName: exchanged.displayName ?? existingProfile?.displayName,
+        spotifyConnected: true,
+      });
+      logEvent(
+        'info',
+        'spotify',
+        `Linked Spotify account (${exchanged.displayName ?? 'user'}) for profile ${existingProfile?.displayName ?? pending.profileId}`
+      );
+    } else {
+      currentSettings = await saveSettings({
+        ...currentSettings,
+        spotify: {
+          enabled: true,
+          clientId: pending.clientId,
+          clientSecret: pending.clientSecret,
+          accessToken: exchanged.accessToken,
+          refreshToken: exchanged.refreshToken ?? currentSettings.spotify.refreshToken,
+          tokenExpiry: exchanged.tokenExpiry,
+          displayName: exchanged.displayName,
+        },
+      });
+      logEvent('info', 'spotify', `Linked Spotify account (${exchanged.displayName ?? 'user'})`);
+    }
   }
 
-  renderPopup({ ...exchanged, settings: currentSettings });
+  renderPopup({ ...exchanged, profileId: pending.profileId });
 });
 
-app.get('/api/spotify/library', async (_req, res) => {
+app.get('/api/spotify/library', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  const { response, refreshed } = await fetchSpotifyLibrary(currentSettings.spotify);
+  const { profile, config, configured, usingLegacyFallback } = resolveSpotifyConfigForRequest(req);
+  if (!profile) {
+    res.json({ ok: true, connected: false, configured: false, sections: [] });
+    return;
+  }
+  const { response, refreshed } = await fetchSpotifyLibrary(config);
   if (refreshed) {
-    currentSettings = await saveSettings({
-      ...currentSettings,
-      spotify: { ...currentSettings.spotify, ...refreshed },
+    await persistSpotifyForProfile(profile.id, {
+      spotifyClientId: config.clientId,
+      spotifyClientSecret: config.clientSecret,
+      spotifyAccessToken: refreshed.accessToken ?? config.accessToken,
+      spotifyRefreshToken: config.refreshToken,
+      spotifyTokenExpiry: refreshed.tokenExpiry ?? config.tokenExpiry,
+      spotifyDisplayName: config.displayName,
+      spotifyConnected: true,
     });
+    if (usingLegacyFallback) {
+      currentSettings = await saveSettings({
+        ...currentSettings,
+        spotify: { ...currentSettings.spotify, ...refreshed },
+      });
+    }
   }
-  res.json(response);
+  res.json({
+    ...response,
+    configured,
+    accountName: response.accountName || (response.connected ? profile.displayName : undefined),
+  });
 });
 
-app.get('/api/spotify/token', async (_req, res) => {
+app.get('/api/spotify/token', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  const result = await getSpotifyPlaybackToken(currentSettings.spotify);
+  const { profile, config, usingLegacyFallback } = resolveSpotifyConfigForRequest(req);
+  if (!profile) {
+    res.json({ ok: true, connected: false });
+    return;
+  }
+  const result = await getSpotifyPlaybackToken(config);
   if (result.refreshed) {
-    currentSettings = await saveSettings({
-      ...currentSettings,
-      spotify: { ...currentSettings.spotify, ...result.refreshed },
+    await persistSpotifyForProfile(profile.id, {
+      spotifyClientId: config.clientId,
+      spotifyClientSecret: config.clientSecret,
+      spotifyAccessToken: result.refreshed.accessToken ?? config.accessToken,
+      spotifyRefreshToken: config.refreshToken,
+      spotifyTokenExpiry: result.refreshed.tokenExpiry ?? config.tokenExpiry,
+      spotifyDisplayName: config.displayName,
+      spotifyConnected: true,
     });
+    if (usingLegacyFallback) {
+      currentSettings = await saveSettings({
+        ...currentSettings,
+        spotify: { ...currentSettings.spotify, ...result.refreshed },
+      });
+    }
   }
   res.json({
     ok: true,
     connected: result.connected,
     accessToken: result.accessToken,
-    accountName: result.accountName,
+    accountName: result.accountName || (result.connected ? profile.displayName : undefined),
   });
 });
 
-app.post('/api/spotify/disconnect', async (_req, res) => {
-  currentSettings = await saveSettings({
-    ...currentSettings,
-    spotify: {
-      ...currentSettings.spotify,
-      accessToken: undefined,
-      refreshToken: undefined,
-      tokenExpiry: undefined,
-      displayName: undefined,
-    },
-  });
+app.post('/api/spotify/disconnect', async (req, res) => {
+  const { profile, usingLegacyFallback } = resolveSpotifyConfigForRequest(req);
+  if (profile) {
+    await persistSpotifyForProfile(profile.id, {
+      spotifyAccessToken: undefined,
+      spotifyRefreshToken: undefined,
+      spotifyTokenExpiry: undefined,
+      spotifyDisplayName: undefined,
+      spotifyConnected: false,
+    });
+    if (usingLegacyFallback) {
+      currentSettings = await saveSettings({
+        ...currentSettings,
+        spotify: {
+          ...currentSettings.spotify,
+          accessToken: undefined,
+          refreshToken: undefined,
+          tokenExpiry: undefined,
+          displayName: undefined,
+        },
+      });
+    }
+  }
   res.json({ ok: true });
 });
 

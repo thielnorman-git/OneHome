@@ -174,6 +174,24 @@ export function normalizeProfile(raw: Partial<FamilyProfile> & { role?: unknown 
             raw.personalSettings.spotifyProvider === 'spotify'
               ? raw.personalSettings.spotifyProvider
               : undefined,
+          ...(typeof raw.personalSettings.spotifyClientId === 'string' && raw.personalSettings.spotifyClientId.trim()
+            ? { spotifyClientId: raw.personalSettings.spotifyClientId.trim() }
+            : {}),
+          ...(typeof raw.personalSettings.spotifyClientSecret === 'string' && raw.personalSettings.spotifyClientSecret.trim()
+            ? { spotifyClientSecret: raw.personalSettings.spotifyClientSecret.trim() }
+            : {}),
+          ...(typeof raw.personalSettings.spotifyAccessToken === 'string' && raw.personalSettings.spotifyAccessToken.trim()
+            ? { spotifyAccessToken: raw.personalSettings.spotifyAccessToken.trim() }
+            : {}),
+          ...(typeof raw.personalSettings.spotifyRefreshToken === 'string' && raw.personalSettings.spotifyRefreshToken.trim()
+            ? { spotifyRefreshToken: raw.personalSettings.spotifyRefreshToken.trim() }
+            : {}),
+          ...(typeof raw.personalSettings.spotifyTokenExpiry === 'number' && Number.isFinite(raw.personalSettings.spotifyTokenExpiry)
+            ? { spotifyTokenExpiry: raw.personalSettings.spotifyTokenExpiry }
+            : {}),
+          ...(typeof raw.personalSettings.spotifyDisplayName === 'string' && raw.personalSettings.spotifyDisplayName.trim()
+            ? { spotifyDisplayName: raw.personalSettings.spotifyDisplayName.trim() }
+            : {}),
           youtubeConnected: Boolean(raw.personalSettings.youtubeConnected),
           homeTransitStop:
             raw.personalSettings.homeTransitStop &&
@@ -192,9 +210,23 @@ export function normalizeProfile(raw: Partial<FamilyProfile> & { role?: unknown 
 }
 
 export function sanitizeProfileForClient(profile: FamilyProfile): FamilyProfile {
-  const { pinHash, ...rest } = profile;
+  const { pinHash, personalSettings, ...rest } = profile;
+  let safePersonalSettings = personalSettings;
+  if (personalSettings) {
+    const {
+      spotifyClientSecret,
+      spotifyAccessToken,
+      spotifyRefreshToken,
+      ...publicPersonal
+    } = personalSettings;
+    safePersonalSettings = {
+      ...publicPersonal,
+      hasSpotifyClientSecret: Boolean(spotifyClientSecret?.trim()),
+    };
+  }
   return {
     ...rest,
+    ...(safePersonalSettings ? { personalSettings: safePersonalSettings } : {}),
     hasPin: Boolean(pinHash),
   };
 }

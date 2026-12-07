@@ -79,7 +79,6 @@ interface MediaPlayerViewProps {
   onSavePresets: (next: MediaPreset[]) => Promise<void>;
   onUpdateMediaAccounts?: (next: NonNullable<DashboardPrefs['mediaAccounts']>) => Promise<void>;
   onOpenMyProfile?: () => void;
-  onOpenMediaSettings?: () => void;
 }
 
 const STARTER_PRESETS: Record<'spotify' | 'youtube', MediaPreset[]> = {
@@ -313,7 +312,6 @@ export function MediaPlayerView({
   onPlaybackStateChange,
   onSavePresets,
   onOpenMyProfile,
-  onOpenMediaSettings,
 }: MediaPlayerViewProps) {
   const { t, lang } = useI18n();
   const [activeTab, setActiveTab] = useState<'radio' | 'spotify' | 'youtube'>(
@@ -453,8 +451,8 @@ export function MediaPlayerView({
       setPlayerError(
         res.error ||
           (lang === 'de'
-            ? 'Spotify Client ID/Secret in den Einstellungen hinterlegen.'
-            : 'Configure Spotify Client ID/Secret in Settings first.')
+            ? 'Spotify Client ID/Secret zuerst in deinen Profil-Einstellungen hinterlegen.'
+            : 'Configure Spotify Client ID/Secret in your profile settings first.')
       );
       return;
     }
@@ -639,13 +637,19 @@ export function MediaPlayerView({
     }
   }, [isViewVisible, loadLibraries]);
 
-  const spotifyConfigured = Boolean(
-    spotifyLib?.connected || (spotify?.clientId?.trim() && spotify?.clientSecret?.trim())
+  const profileHasSpotifyCreds = Boolean(
+    activeProfile?.personalSettings?.spotifyClientId?.trim() &&
+      activeProfile?.personalSettings?.hasSpotifyClientSecret
   );
-  // True ONLY when backend actually has a valid active Spotify OAuth session (never fake green from stale profile flag!)
+  const spotifyConfigured = Boolean(
+    spotifyLib?.connected || spotifyLib?.configured || profileHasSpotifyCreds
+  );
+  // True ONLY when backend actually has a valid active Spotify OAuth session for the active profile
   const spotifyAccountConnected = Boolean(spotifyLib?.connected);
   const youtubeAccountConnected = Boolean(youtubeLib?.connected || youtubeProfileConnected);
-  const spotifyAccountLabel = spotifyLib?.connected ? (spotifyLib.accountName || '') : '';
+  const spotifyAccountLabel = spotifyLib?.connected
+    ? spotifyLib.accountName || activeProfileName
+    : '';
   const youtubeAccountLabel =
     youtubeLib?.accountName || (youtubeProfileConnected ? activeProfileName : '');
 
@@ -2233,11 +2237,11 @@ export function MediaPlayerView({
                 <span className="truncate font-semibold text-slate-200">
                   {activeTab === 'spotify' ? 'Spotify' : 'YouTube'}:{' '}
                   {activeConnected
-                    ? `${lang === 'de' ? 'Angemeldet' : 'Signed in'}${activeAccountLabel ? ` · ${activeAccountLabel}` : ''}`
+                    ? `${lang === 'de' ? 'Verbunden' : 'Connected'}${activeAccountLabel ? ` · ${activeAccountLabel}` : ''}`
                     : activeTab === 'spotify' && !spotifyConfigured
                       ? lang === 'de'
-                        ? 'Nicht eingerichtet (Client ID/Secret in Einstellungen hinterlegen)'
-                        : 'Not configured (set Client ID/Secret in Settings)'
+                        ? 'Nicht im Profil eingerichtet'
+                        : 'Not set up in profile'
                       : lang === 'de'
                         ? 'Nicht verbunden'
                         : 'Not connected'}
@@ -2247,13 +2251,13 @@ export function MediaPlayerView({
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
-                {activeTab === 'spotify' && !spotifyConfigured && onOpenMediaSettings && (
+                {activeTab === 'spotify' && !spotifyConfigured && onOpenMyProfile && (
                   <button
                     type="button"
-                    onClick={onOpenMediaSettings}
+                    onClick={onOpenMyProfile}
                     className="rounded-lg border border-amber-500/45 bg-amber-500/15 px-2.5 py-1 text-[10px] font-semibold text-amber-200 transition hover:bg-amber-500/25"
                   >
-                    {lang === 'de' ? 'Mediaplayer-Einstellungen' : 'Media Settings'}
+                    {lang === 'de' ? 'Spotify im Profil einrichten' : 'Set up Spotify in Profile'}
                   </button>
                 )}
                 {activeTab === 'spotify' && spotifyConfigured && (!spotifyLib?.connected || spotifyLib?.insufficientScope) && (

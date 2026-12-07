@@ -704,6 +704,17 @@ export interface FamilyProfilePersonalSettings {
   youtubeLabel?: string;
   spotifyConnected?: boolean;
   spotifyProvider?: 'spotify' | 'google' | 'apple' | 'facebook';
+  spotifyClientId?: string;
+  /** Stored server-side only; stripped by sanitizeProfileForClient */
+  spotifyClientSecret?: string;
+  /** Safe client flag indicating a per-profile Spotify Client Secret is stored */
+  hasSpotifyClientSecret?: boolean;
+  /** Stored server-side only; stripped by sanitizeProfileForClient */
+  spotifyAccessToken?: string;
+  /** Stored server-side only; stripped by sanitizeProfileForClient */
+  spotifyRefreshToken?: string;
+  spotifyTokenExpiry?: number;
+  spotifyDisplayName?: string;
   youtubeConnected?: boolean;
   homeTransitStop?: TransitStopConfig | null;
 }
@@ -1064,6 +1075,7 @@ export interface MediaLibrarySection {
 export interface MediaLibraryResponse {
   ok: boolean;
   connected: boolean;
+  configured?: boolean;
   accountName?: string;
   accountAvatar?: string;
   insufficientScope?: boolean;
