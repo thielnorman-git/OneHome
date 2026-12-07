@@ -224,43 +224,43 @@ function loadSpotifyIFrameAPI(): Promise<SpotifyIFrameAPI | null> {
   return spotifyIframeApiPromise;
 }
 
-function toSpotifyUri(raw: string): string | null {
+const SPOTIFY_EMBED_TYPES = 'track|album|playlist|artist|episode|show';
+
+/** Parses spotify: URIs and open.spotify.com links (incl. /intl-xx/, /embed/, legacy /user/<name>/playlist/<id>) into { type, id }. */
+function parseSpotifyTypeAndId(raw: string): { type: string; id: string } | null {
   try {
     const trimmed = raw.trim();
-    const uriMatch = trimmed.match(/^spotify:(track|album|playlist|artist|episode|show):([a-zA-Z0-9]+)$/i);
-    if (uriMatch) {
-      return `spotify:${uriMatch[1].toLowerCase()}:${uriMatch[2]}`;
-    }
+    // spotify:playlist:ID and legacy spotify:user:NAME:playlist:ID
+    const uriMatch = trimmed.match(
+      new RegExp(`^spotify:(?:user:[^:]+:)?(${SPOTIFY_EMBED_TYPES}):([a-zA-Z0-9]+)$`, 'i')
+    );
+    if (uriMatch) return { type: uriMatch[1].toLowerCase(), id: uriMatch[2] };
+
     const u = new URL(trimmed);
     if (!u.hostname.includes('spotify.com')) return null;
-    const cleanPath = u.pathname.replace(/^\/intl-[a-z-]+/i, '').replace(/^\/embed/i, '');
-    const pathMatch = cleanPath.match(/^\/(track|album|playlist|artist|episode|show)\/([a-zA-Z0-9]+)/i);
+    const cleanPath = u.pathname
+      .replace(/^\/intl-[a-z-]+/i, '')
+      .replace(/^\/embed/i, '')
+      .replace(/^\/user\/[^/]+/i, '');
+    const pathMatch = cleanPath.match(new RegExp(`^/(${SPOTIFY_EMBED_TYPES})/([a-zA-Z0-9]+)`, 'i'));
     if (!pathMatch) return null;
-    return `spotify:${pathMatch[1].toLowerCase()}:${pathMatch[2]}`;
+    return { type: pathMatch[1].toLowerCase(), id: pathMatch[2] };
   } catch {
     return null;
   }
 }
 
+function toSpotifyUri(raw: string): string | null {
+  const parsed = parseSpotifyTypeAndId(raw);
+  return parsed ? `spotify:${parsed.type}:${parsed.id}` : null;
+}
+
+/** Always `https://open.spotify.com/embed/<type>/<id>?utm_source=generator` (never autoplay=1, never /user/... segments). */
 function toSpotifyEmbedUrl(raw: string): string | null {
-  try {
-    const trimmed = raw.trim();
-    const uriMatch = trimmed.match(/^spotify:(track|album|playlist|artist|episode|show):([a-zA-Z0-9]+)$/i);
-    if (uriMatch) {
-      return `https://open.spotify.com/embed/${uriMatch[1].toLowerCase()}/${uriMatch[2]}?utm_source=generator`;
-    }
-    const u = new URL(trimmed);
-    if (!u.hostname.includes('spotify.com')) return null;
-    if (u.pathname.startsWith('/embed/')) {
-      u.searchParams.delete('autoplay');
-      if (!u.searchParams.has('utm_source')) u.searchParams.set('utm_source', 'generator');
-      return u.toString();
-    }
-    const cleanPath = u.pathname.replace(/^\/intl-[a-z-]+/i, '');
-    return `https://open.spotify.com/embed${cleanPath}?utm_source=generator`;
-  } catch {
-    return null;
-  }
+  const parsed = parseSpotifyTypeAndId(raw);
+  return parsed
+    ? `https://open.spotify.com/embed/${parsed.type}/${parsed.id}?utm_source=generator`
+    : null;
 }
 
 function toYouTubeEmbedUrl(raw: string): string | null {
