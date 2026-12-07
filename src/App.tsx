@@ -862,27 +862,24 @@ export default function App() {
       }
     }
 
-    // Bind active profile to server session cookie + reload all profile-scoped data with AbortController
+    // Bind active profile to server session cookie + reset in-memory calendar filter + reload profile-scoped data
+    setSettings((prev) =>
+      prev
+        ? {
+            ...prev,
+            dashboardPrefs: {
+              ...prev.dashboardPrefs,
+              visibleCalendarIds: [],
+            },
+          }
+        : prev
+    );
     await setSessionProfileApi(profileId);
     void reloadProfileScopedData();
-
-    const current = settings ?? (await fetchSettings());
-    const saved = await saveSettings({
-      ...current,
-      dashboardPrefs: {
-        ...current.dashboardPrefs,
-        activeProfileId: profileId || '',
-        visibleCalendarIds: [],
-      },
-    });
-    setSettings(saved);
   };
 
   const familyProfiles = hub.familyProfiles ?? [];
-  const activeProfileId =
-    settings?.dashboardPrefs?.activeProfileId !== undefined
-      ? settings.dashboardPrefs.activeProfileId
-      : cachedProfileId;
+  const activeProfileId = cachedProfileId;
   const activeProfile = familyProfiles.find((p) => p.id === activeProfileId) ?? null;
 
   // Per-profile design style (Swiss Grid / Classic): every family member keeps their own choice
