@@ -343,7 +343,7 @@ export function SettingsView({
       )}
 
       {/* ── Sticky Settings Header: Central Save Button + Responsive Tab Bar ── */}
-      <div className="sticky top-2 z-20 rounded-2xl border border-slate-800/90 bg-slate-950/92 p-3 shadow-lg shadow-black/30 backdrop-blur-md sm:p-4">
+      <div className="sticky top-2 z-10 rounded-2xl border border-slate-800/90 bg-slate-950/92 p-3 shadow-lg shadow-black/30 backdrop-blur-md sm:p-4">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="min-w-0">
             <h2 className="text-sm font-bold text-white sm:text-base">

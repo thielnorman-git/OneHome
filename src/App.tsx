@@ -1471,7 +1471,7 @@ export default function App() {
       >
         {/* Global Persistent Top Shell (dual design: Swiss Grid / Classic) */}
         {classicUi ? (
-<header className="oh-header sticky top-0 z-20 border-b border-slate-800/80 backdrop-blur-md">
+<header className="oh-header sticky top-0 z-40 border-b border-slate-800/80 backdrop-blur-md">
           {/* Row 1: Brand & Global Controls (always outside changing tab content) */}
           <div className="mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-6 sm:py-2.5">
             <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
@@ -1681,7 +1681,7 @@ export default function App() {
           )}
         </header>
         ) : (
-<header className="oh-header sticky top-0 z-20 border-b border-zinc-800">
+<header className="oh-header sticky top-0 z-40 border-b border-zinc-800">
           {/* Row 1: Brand & System Telemetry Bar */}
           <div className="mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-6 sm:py-2.5">
             <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">

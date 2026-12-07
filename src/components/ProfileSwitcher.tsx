@@ -305,8 +305,8 @@ function ProfileSwitcherSwiss({
 
       {open && (
         <>
-          <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
-          <div className="absolute right-0 z-40 mt-1.5 w-64 overflow-hidden rounded-[2px] border border-zinc-700 bg-zinc-900 shadow-none">
+          <div className="fixed inset-0 z-[990]" onClick={() => setOpen(false)} />
+          <div className="absolute right-0 z-[1000] mt-1.5 w-64 overflow-hidden rounded-[2px] border border-zinc-700 bg-zinc-900 shadow-2xl">
             <div className="border-b border-zinc-800 px-3 py-2 text-[10px] font-medium tracking-wider text-zinc-500 uppercase">
               {lang === 'de' ? 'Profil wechseln' : 'Switch Profile'}
             </div>
