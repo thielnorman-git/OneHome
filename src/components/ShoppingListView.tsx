@@ -245,6 +245,8 @@ export function ShoppingListView({
         category: inferCategoryFromName(name),
         checked: false,
         addedAt: new Date().toISOString(),
+        createdByProfileId: activeProfile?.id,
+        createdByName: activeProfile?.displayName || activeProfile?.name,
       });
     });
 
@@ -290,6 +292,8 @@ export function ShoppingListView({
       category: catItem.category,
       checked: false,
       addedAt: new Date().toISOString(),
+      createdByProfileId: activeProfile?.id,
+      createdByName: activeProfile?.displayName || activeProfile?.name,
     };
     await onSaveHub({ shoppingList: [...hub.shoppingList, item] });
   };
@@ -312,6 +316,8 @@ export function ShoppingListView({
       category: cat,
       checked: false,
       addedAt: new Date().toISOString(),
+      createdByProfileId: activeProfile?.id,
+      createdByName: activeProfile?.displayName || activeProfile?.name,
     };
     await onSaveHub({ shoppingList: [...hub.shoppingList, item] });
     setNewItemName('');
@@ -910,6 +916,11 @@ export function ShoppingListView({
                                   <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-zinc-600" />
                                   {match && <span className="text-sm">{match.icon}</span>}
                                   <span className="truncate text-sm font-medium text-zinc-100">{item.name}</span>
+                                  {item.createdByName && (
+                                    <span className="shrink-0 text-[11px] text-zinc-500">
+                                      · {item.createdByName}
+                                    </span>
+                                  )}
                                   {item.quantity && (
                                     <span className="rounded-[2px] border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
                                       {item.quantity}

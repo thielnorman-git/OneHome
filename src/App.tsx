@@ -854,7 +854,7 @@ export default function App() {
       const tabForbidden =
         (tab === 'admin' && !p.canAccessAdmin) ||
         (tab === 'smarthome' && !p.canManageSmartHome) ||
-        (tab === 'services' && (p.canViewServices === false || (targetProf.role === 'child' && p.canViewServices !== true))) ||
+        (tab === 'services' && (p.canViewServices === false || (targetProf.role === 'member' && p.canViewServices !== true))) ||
         (tab === 'media' && p.canUseMedia === false) ||
         (tab === 'calendars' && p.canViewCalendars === false) ||
         (tab === 'transit' && p.canViewTransit === false);
@@ -2093,8 +2093,13 @@ export default function App() {
                 }
               >
                 <MediaPlayerView
-                  presets={hub.mediaPresets}
+                  presets={
+                    effectiveModules.isGuest
+                      ? hub.mediaPresets.filter((p) => p.kind === 'radio' && !p.profileId)
+                      : hub.mediaPresets
+                  }
                   activeProfile={activeProfile}
+                  guestRadioOnly={effectiveModules.isGuest}
                   externalPlayRequest={externalMediaPlay}
                   spotify={settings?.spotify}
                   youtube={settings?.youtube}
@@ -2177,9 +2182,18 @@ export default function App() {
                       (e) => e.sourceType !== 'webuntis' && enabledCalendarIdSet.has(e.sourceId)
                     )}
                     sources={enabledCalendarSources.filter((s) => s.type !== 'webuntis')}
+                    profiles={familyProfiles}
+                    canManageCalendars={
+                      isAdmin ||
+                      activeProfile?.role === 'admin' ||
+                      activeProfile?.role === 'parent'
+                    }
                     visibleCalendarIds={visibleCalendarIds}
                     onToggleCalendarVisibility={(id) => void handleToggleCalendarVisibility(id)}
                     onSyncCalendars={handleSyncCalendars}
+                    onProfilesChanged={(nextProfiles) =>
+                      setHub((prev) => (prev ? { ...prev, familyProfiles: nextProfiles } : prev))
+                    }
                   />
                 )}
                 {tab === 'timetables' && (

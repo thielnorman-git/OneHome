@@ -15,9 +15,9 @@ export function getProfileInitials(profile: Pick<FamilyProfile, 'name' | 'displa
 }
 
 export function getRoleLabel(role: FamilyRole, lang: 'de' | 'en'): string {
-  if (role === 'admin') return lang === 'de' ? 'Admin / Elternteil' : 'Admin / Parent';
-  if (role === 'member') return lang === 'de' ? 'Mitglied / Jugendlicher' : 'Member / Teen';
-  return lang === 'de' ? 'Kind / Kiosk-Nutzer' : 'Child / Kiosk User';
+  if (role === 'admin') return lang === 'de' ? 'Admin' : 'Admin';
+  if (role === 'parent') return lang === 'de' ? 'Eltern' : 'Parent';
+  return lang === 'de' ? 'Benutzer / Kind' : 'Member / Child';
 }
 
 function ProfileAvatarSwiss({

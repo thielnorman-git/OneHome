@@ -18,7 +18,8 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import type { CalendarEvent, CalendarSource } from '@shared/types';
+import type { CalendarEvent, CalendarSource, FamilyProfile } from '@shared/types';
+import { createGoogleCalendarSourceApi } from '../api';
 import {
   type CalendarLayoutMode,
   addDays,
@@ -42,9 +43,12 @@ import { useI18n } from '../i18n';
 interface CalendarsViewProps {
   events: CalendarEvent[];
   sources: CalendarSource[];
+  profiles?: FamilyProfile[];
+  canManageCalendars?: boolean;
   visibleCalendarIds?: string[];
   onToggleCalendarVisibility?: (sourceId: string) => void;
   onSyncCalendars: () => Promise<void>;
+  onProfilesChanged?: (profiles: FamilyProfile[]) => void;
 }
 
 const VIEW_MODES: Array<{ id: CalendarLayoutMode; label: string; icon: typeof Columns3 }> = [
@@ -57,11 +61,21 @@ const VIEW_MODES: Array<{ id: CalendarLayoutMode; label: string; icon: typeof Co
 export function CalendarsView({
   events,
   sources: rawSources,
+  profiles = [],
+  canManageCalendars = false,
   visibleCalendarIds,
   onToggleCalendarVisibility,
   onSyncCalendars,
+  onProfilesChanged,
 }: CalendarsViewProps) {
   const { lang } = useI18n();
+  const [gcalFormOpen, setGcalFormOpen] = useState(false);
+  const [gcalName, setGcalName] = useState('');
+  const [gcalIdOrUrl, setGcalIdOrUrl] = useState('');
+  const [gcalColor, setGcalColor] = useState('#06b6d4');
+  const [gcalAssignIds, setGcalAssignIds] = useState<string[]>([]);
+  const [gcalSaving, setGcalSaving] = useState(false);
+  const [gcalError, setGcalError] = useState('');
   const sources = useMemo(
     () => rawSources.filter((s) => s.enabled && s.visible !== false && !s.hidden),
     [rawSources]
@@ -270,6 +284,18 @@ export function CalendarsView({
       {/* Instance Switcher Bar: All Calendars + Separate View Button per Calendar Instance */}
       <div className="np-card flex flex-wrap items-center justify-between gap-2.5 rounded-2xl p-3">
         <div className="flex flex-wrap items-center gap-2">
+          {canManageCalendars && (
+            <button
+              type="button"
+              onClick={() => {
+                setGcalFormOpen((v) => !v);
+                setGcalError('');
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-500/20"
+            >
+              <span>+ {lang === 'de' ? 'Google-Kalender' : 'Google Calendar'}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setSelectedInstanceId('ALL')}
@@ -335,6 +361,9 @@ export function CalendarsView({
                     <CalendarIcon className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
                   )}
                   <span className="max-w-[160px] truncate">{src.name}</span>
+                  {src.createdByName && (
+                    <span className="text-[10px] text-slate-400">· {src.createdByName}</span>
+                  )}
                   <span className="rounded-md bg-slate-900/90 px-1.5 py-0.5 font-mono text-[10px] text-slate-300 tabular-nums">
                     {count}
                   </span>
@@ -345,6 +374,129 @@ export function CalendarsView({
           })}
         </div>
       </div>
+
+      {/* Quick Google Calendar Creation & Profile Assignment Form */}
+      {canManageCalendars && gcalFormOpen && (
+        <div className="np-card space-y-3 rounded-2xl border border-cyan-500/35 p-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-bold text-white">
+              {lang === 'de'
+                ? 'Google-Kalender direkt eintragen & Profilen zuweisen'
+                : 'Add Google Calendar & Assign to Profiles'}
+            </h3>
+            <button
+              type="button"
+              onClick={() => setGcalFormOpen(false)}
+              className="text-xs text-slate-400 hover:text-white"
+            >
+              {lang === 'de' ? 'Schließen' : 'Close'}
+            </button>
+          </div>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <input
+              type="text"
+              value={gcalName}
+              onChange={(e) => setGcalName(e.target.value)}
+              placeholder={lang === 'de' ? 'Kalendername (z. B. Familie)' : 'Calendar name (e.g. Family)'}
+              className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+            />
+            <input
+              type="text"
+              value={gcalIdOrUrl}
+              onChange={(e) => setGcalIdOrUrl(e.target.value)}
+              placeholder={
+                lang === 'de'
+                  ? 'Google-Kalender-ID (…@gmail.com) oder .ics-URL'
+                  : 'Google Calendar ID (…@gmail.com) or .ics URL'
+              }
+              className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+            />
+          </div>
+          {profiles.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] text-slate-400">
+                {lang === 'de' ? 'Zuweisen an:' : 'Assign to:'}
+              </span>
+              {profiles.map((p) => {
+                const selected = gcalAssignIds.includes(p.id);
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() =>
+                      setGcalAssignIds((prev) =>
+                        prev.includes(p.id) ? prev.filter((id) => id !== p.id) : [...prev, p.id]
+                      )
+                    }
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                      selected
+                        ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                        : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {p.displayName || p.name}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] text-slate-400">{lang === 'de' ? 'Farbe:' : 'Color:'}</span>
+              <input
+                type="color"
+                value={gcalColor}
+                onChange={(e) => setGcalColor(e.target.value)}
+                className="h-7 w-7 cursor-pointer rounded border border-slate-700 bg-transparent"
+              />
+            </div>
+            <button
+              type="button"
+              disabled={gcalSaving}
+              onClick={async () => {
+                const name = gcalName.trim();
+                const target = gcalIdOrUrl.trim();
+                if (!name || !target) {
+                  setGcalError(
+                    lang === 'de'
+                      ? 'Bitte Name und Google-Kalender-ID oder .ics-URL angeben.'
+                      : 'Please enter name and Google Calendar ID or .ics URL.'
+                  );
+                  return;
+                }
+                setGcalSaving(true);
+                setGcalError('');
+                try {
+                  const isUrl = /^https?:\/\//i.test(target);
+                  const res = await createGoogleCalendarSourceApi({
+                    name,
+                    ...(isUrl ? { url: target } : { googleCalendarId: target }),
+                    color: gcalColor,
+                    enabled: true,
+                    visible: true,
+                    assignProfileIds: gcalAssignIds,
+                  });
+                  if (!res.ok) {
+                    setGcalError(res.error || (lang === 'de' ? 'Speichern fehlgeschlagen' : 'Failed to save'));
+                  } else {
+                    if (res.profiles && onProfilesChanged) onProfilesChanged(res.profiles);
+                    setGcalName('');
+                    setGcalIdOrUrl('');
+                    setGcalAssignIds([]);
+                    setGcalFormOpen(false);
+                  }
+                } finally {
+                  setGcalSaving(false);
+                }
+              }}
+              className="rounded-xl bg-cyan-500 px-4 py-1.5 text-xs font-bold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+            >
+              {lang === 'de' ? 'Speichern & synchronisieren' : 'Save & Sync'}
+            </button>
+          </div>
+          {gcalError && <p className="text-xs text-rose-400">{gcalError}</p>}
+        </div>
+      )}
 
       {/* Dedicated Separate Instance View Header (when viewing a single calendar instance) */}
       {selectedInstance && (

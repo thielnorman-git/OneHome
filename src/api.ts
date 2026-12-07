@@ -670,6 +670,7 @@ export async function updateProfilePersonalSettingsApi(
     mealWishes?: string[];
     assignedTodoListIds?: string[];
     userPreferences?: FamilyProfile['userPreferences'];
+    pin?: string;
   }
 ): Promise<{ ok: boolean; profile?: FamilyProfile; profiles?: FamilyProfile[]; error?: string }> {
   const res = await fetch(`/api/profiles/${encodeURIComponent(id)}/personal`, {
@@ -683,6 +684,52 @@ export async function updateProfilePersonalSettingsApi(
     profiles?: FamilyProfile[];
     error?: string;
   };
+}
+
+export async function createGoogleCalendarSourceApi(payload: {
+  name: string;
+  googleCalendarId?: string;
+  url?: string;
+  color?: string;
+  enabled?: boolean;
+  visible?: boolean;
+  assignProfileIds?: string[];
+}): Promise<{ ok: boolean; profiles?: FamilyProfile[]; error?: string }> {
+  const res = await fetch('/api/calendars/sources', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return (await res.json()) as { ok: boolean; profiles?: FamilyProfile[]; error?: string };
+}
+
+export async function updateGoogleCalendarSourceApi(
+  id: string,
+  payload: {
+    name?: string;
+    googleCalendarId?: string;
+    url?: string;
+    color?: string;
+    enabled?: boolean;
+    visible?: boolean;
+    assignProfileIds?: string[];
+  }
+): Promise<{ ok: boolean; profiles?: FamilyProfile[]; error?: string }> {
+  const res = await fetch(`/api/calendars/sources/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return (await res.json()) as { ok: boolean; profiles?: FamilyProfile[]; error?: string };
+}
+
+export async function deleteGoogleCalendarSourceApi(
+  id: string
+): Promise<{ ok: boolean; profiles?: FamilyProfile[]; error?: string }> {
+  const res = await fetch(`/api/calendars/sources/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+  return (await res.json()) as { ok: boolean; profiles?: FamilyProfile[]; error?: string };
 }
 
 export async function searchBvgStopsApi(

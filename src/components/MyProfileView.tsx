@@ -95,6 +95,8 @@ export function MyProfileView({
   const [mealInput, setMealInput] = useState('');
   const [assignedTodoIds, setAssignedTodoIds] = useState<string[]>([]);
   const [hiddenModules, setHiddenModules] = useState<ProfileModuleKey[]>([]);
+  const [newPin, setNewPin] = useState('');
+  const [pinMsg, setPinMsg] = useState<string | null>(null);
   const [newTodoListName, setNewTodoListName] = useState('');
 
   const [stopQuery, setStopQuery] = useState('');
@@ -299,8 +301,14 @@ export function MyProfileView({
   const adminAllowedModules = ALL_PROFILE_MODULES.filter((m) => effectiveModules.allowed[m]);
 
   const togglePersonalModuleVisibility = (mod: ProfileModuleKey) => {
-    // Admin-enforced or Admin-locked modules cannot be toggled by the profile owner
-    if (!effectiveModules.allowed[mod] || effectiveModules.enforcedByAdmin[mod]) return;
+    // Admin- or Parent-enforced / locked modules cannot be toggled by the profile owner
+    if (
+      !effectiveModules.allowed[mod] ||
+      effectiveModules.enforcedByAdmin[mod] ||
+      effectiveModules.enforcedByParent[mod]
+    ) {
+      return;
+    }
     const next = hiddenModules.includes(mod)
       ? hiddenModules.filter((m) => m !== mod)
       : [...hiddenModules, mod];
@@ -308,8 +316,43 @@ export function MyProfileView({
     void persistPersonal({ hiddenModules: next });
   };
 
+  const handleSaveOwnPin = async (pinValue: string) => {
+    const trimmed = pinValue.trim();
+    if (trimmed !== '' && !/^\d{4}$/.test(trimmed)) {
+      setErrorMsg(lang === 'de' ? 'PIN muss genau 4 Ziffern (0–9) haben.' : 'PIN must be exactly 4 digits (0-9).');
+      return;
+    }
+    setSaving(true);
+    setErrorMsg(null);
+    setPinMsg(null);
+    try {
+      const res = await updateProfilePersonalSettingsApi(activeProfile.id, { pin: trimmed });
+      if (!res.ok) {
+        setErrorMsg(res.error || (lang === 'de' ? 'PIN konnte nicht geändert werden.' : 'Failed to update PIN.'));
+        return;
+      }
+      if (res.profiles) onProfilesChanged(res.profiles);
+      setNewPin('');
+      setPinMsg(
+        trimmed
+          ? lang === 'de'
+            ? 'Eigene PIN aktualisiert.'
+            : 'Own PIN updated.'
+          : lang === 'de'
+            ? 'PIN entfernt.'
+            : 'PIN removed.'
+      );
+      setTimeout(() => setPinMsg(null), 2600);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const toggleTodoListAssignment = (listId: string) => {
-    const enforcedTodos = activeProfile.adminOverrides?.enforcedTodoListIds ?? [];
+    const enforcedTodos = [
+      ...(activeProfile.adminOverrides?.enforcedTodoListIds ?? []),
+      ...(activeProfile.role === 'member' ? (activeProfile.parentOverrides?.enforcedTodoListIds ?? []) : []),
+    ];
     if (enforcedTodos.includes(listId)) return;
     const next = assignedTodoIds.includes(listId)
       ? assignedTodoIds.filter((id) => id !== listId)
@@ -440,7 +483,9 @@ export function MyProfileView({
                 transit: { de: 'ÖPNV & Feeds', en: 'Transit & Feeds' },
                 services: { de: 'Dienste & LAN', en: 'Services & LAN' },
               };
-              const enforced = effectiveModules.enforcedByAdmin[mod];
+              const enforcedAdmin = effectiveModules.enforcedByAdmin[mod];
+              const enforcedParent = effectiveModules.enforcedByParent[mod];
+              const enforced = enforcedAdmin || enforcedParent;
               const isVisible = enforced || !hiddenModules.includes(mod);
               return (
                 <button
@@ -450,7 +495,7 @@ export function MyProfileView({
                   onClick={() => togglePersonalModuleVisibility(mod)}
                   className={`inline-flex min-h-[38px] items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
                     enforced
-                      ? 'cursor-default border-amber-500/40 bg-amber-500/10 text-amber-200'
+                      ? 'cursor-not-allowed border-slate-700/70 bg-slate-900/60 text-slate-400 opacity-75'
                       : isVisible
                         ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/20'
                         : 'border-slate-800 bg-slate-950/70 text-slate-400 hover:border-slate-700 hover:text-slate-200'
@@ -459,14 +504,54 @@ export function MyProfileView({
                   <Check className={`h-3.5 w-3.5 ${isVisible ? 'opacity-100' : 'opacity-20'}`} />
                   <span>{labels[mod][lang]}</span>
                   {enforced && (
-                    <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-300">
-                      {lang === 'de' ? 'Admin' : 'Admin'}
+                    <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-bold uppercase text-slate-300">
+                      {enforcedAdmin
+                        ? 'Admin'
+                        : lang === 'de'
+                          ? 'Eltern'
+                          : 'Parent'}
                     </span>
                   )}
                 </button>
               );
             })}
           </div>
+
+          {activeProfile.permissions.canChangeOwnPin && (
+            <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-800/80 pt-4">
+              <span className="text-xs font-semibold text-slate-200">
+                {lang === 'de' ? 'Eigene 4-stellige PIN ändern:' : 'Change own 4-digit PIN:'}
+              </span>
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={4}
+                value={newPin}
+                onChange={(e) => setNewPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                placeholder="••••"
+                className="w-24 rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-center font-mono text-xs tracking-[0.3em] text-white"
+              />
+              <button
+                type="button"
+                disabled={saving || newPin.length !== 4}
+                onClick={() => void handleSaveOwnPin(newPin)}
+                className="rounded-xl bg-cyan-500/20 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/30 disabled:opacity-40"
+              >
+                {lang === 'de' ? 'PIN setzen' : 'Set PIN'}
+              </button>
+              {activeProfile.hasPin && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void handleSaveOwnPin('')}
+                  className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs text-rose-200 hover:bg-rose-500/20"
+                >
+                  {lang === 'de' ? 'PIN entfernen' : 'Remove PIN'}
+                </button>
+              )}
+              {pinMsg && <span className="text-xs text-emerald-300">{pinMsg}</span>}
+            </div>
+          )}
         </section>
       )}
 

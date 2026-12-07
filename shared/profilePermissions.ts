@@ -18,23 +18,30 @@ export const ALL_PROFILE_MODULES: ProfileModuleKey[] = [
   'services',
 ];
 
+/** Modules that ONLY Admin (God Mode) may enable/disable or reveal in profile configuration */
+export const ADMIN_EXCLUSIVE_MODULES: ProfileModuleKey[] = ['cameras', 'services'];
+
 export interface EffectiveProfileModules {
   isGuest: boolean;
-  /** Whether the Admin permits this profile to access the module at all */
+  /** Whether Admin/Parent permits this profile to access the module at all */
   allowed: Record<ProfileModuleKey, boolean>;
-  /** Final visibility after applying Admin overrides > User preferences */
+  /** Final visibility after applying Admin > Parent > User preferences */
   visible: Record<ProfileModuleKey, boolean>;
-  /** Modules locked/blocked by Admin (cannot be enabled by profile owner) */
+  /** Modules locked/blocked by Admin (cannot be enabled by parent or member) */
   lockedByAdmin: Record<ProfileModuleKey, boolean>;
-  /** Modules enforced/required by Admin (cannot be hidden by profile owner) */
+  /** Modules enforced/required by Admin (cannot be hidden by parent or member) */
   enforcedByAdmin: Record<ProfileModuleKey, boolean>;
+  /** Modules locked/blocked by Parent on a member profile (cannot be enabled by member) */
+  lockedByParent: Record<ProfileModuleKey, boolean>;
+  /** Modules enforced/required by Parent on a member profile (cannot be hidden by member) */
+  enforcedByParent: Record<ProfileModuleKey, boolean>;
 }
 
 /**
- * Resolves effective module permissions with strict hierarchical precedence:
- *   1. Admin Session (`isAdmin === true`) -> full access
- *   2. Guest / Family Mode (`!profile && !isAdmin`) -> strictly public basic widgets only (Transit/Weather/Clock)
- *   3. Authenticated Profile -> Admin `permissions` & `adminOverrides` ALWAYS override `userPreferences`
+ * Resolves effective module permissions with strict 3-tier hierarchical precedence:
+ *   1. Admin Session (`isAdmin === true`) -> God Mode (full access)
+ *   2. Guest / Family Mode (`!profile && !isAdmin`) -> strictly public widgets (Weather, Clock, Transit) + Radio-only MediaPlayer
+ *   3. Authenticated Profile -> Admin (`permissions` + `adminOverrides`) > Parent (`parentOverrides`) > User (`userPreferences`)
  */
 export function resolveEffectiveProfileModules(
   profile: FamilyProfile | null,
@@ -44,6 +51,8 @@ export function resolveEffectiveProfileModules(
   const visible = {} as Record<ProfileModuleKey, boolean>;
   const lockedByAdmin = {} as Record<ProfileModuleKey, boolean>;
   const enforcedByAdmin = {} as Record<ProfileModuleKey, boolean>;
+  const lockedByParent = {} as Record<ProfileModuleKey, boolean>;
+  const enforcedByParent = {} as Record<ProfileModuleKey, boolean>;
 
   if (isAdmin) {
     for (const m of ALL_PROFILE_MODULES) {
@@ -51,27 +60,52 @@ export function resolveEffectiveProfileModules(
       visible[m] = true;
       lockedByAdmin[m] = false;
       enforcedByAdmin[m] = false;
+      lockedByParent[m] = false;
+      enforcedByParent[m] = false;
     }
-    return { isGuest: false, allowed, visible, lockedByAdmin, enforcedByAdmin };
+    return {
+      isGuest: false,
+      allowed,
+      visible,
+      lockedByAdmin,
+      enforcedByAdmin,
+      lockedByParent,
+      enforcedByParent,
+    };
   }
 
-  // Guest / Family Mode: only public basic modules (Transit; Weather & Clock are always visible on Overview)
+  // Guest / Family Mode: public basic modules (Transit; Weather & Clock always on Overview) + Radio-only MediaPlayer
   if (!profile) {
     for (const m of ALL_PROFILE_MODULES) {
-      const isPublic = m === 'transit';
+      const isPublic = m === 'transit' || m === 'media';
       allowed[m] = isPublic;
       visible[m] = isPublic;
       lockedByAdmin[m] = !isPublic;
       enforcedByAdmin[m] = false;
+      lockedByParent[m] = false;
+      enforcedByParent[m] = false;
     }
-    return { isGuest: true, allowed, visible, lockedByAdmin, enforcedByAdmin };
+    return {
+      isGuest: true,
+      allowed,
+      visible,
+      lockedByAdmin,
+      enforcedByAdmin,
+      lockedByParent,
+      enforcedByParent,
+    };
   }
 
   const p = profile.permissions;
-  const overrides: ProfileAdminOverrides = profile.adminOverrides ?? {};
+  const adminOv: ProfileAdminOverrides = profile.adminOverrides ?? {};
+  const parentOv: ProfileAdminOverrides =
+    profile.role === 'member' ? (profile.parentOverrides ?? {}) : {};
   const prefs: ProfileUserPreferences = profile.userPreferences ?? {};
-  const lockedSet = new Set<ProfileModuleKey>(overrides.lockedModules ?? []);
-  const enforcedSet = new Set<ProfileModuleKey>(overrides.enforcedModules ?? []);
+
+  const adminLockedSet = new Set<ProfileModuleKey>(adminOv.lockedModules ?? []);
+  const adminEnforcedSet = new Set<ProfileModuleKey>(adminOv.enforcedModules ?? []);
+  const parentLockedSet = new Set<ProfileModuleKey>(parentOv.lockedModules ?? []);
+  const parentEnforcedSet = new Set<ProfileModuleKey>(parentOv.enforcedModules ?? []);
   const userHiddenSet = new Set<ProfileModuleKey>(prefs.hiddenModules ?? []);
 
   const basePerm: Record<ProfileModuleKey, boolean> = {
@@ -82,29 +116,74 @@ export function resolveEffectiveProfileModules(
     meals: p.canViewMeals !== false,
     media: p.canUseMedia !== false,
     smarthome: Boolean(p.canManageSmartHome),
-    cameras: Boolean(p.canAccessAdmin || p.canViewCameras === true) && !overrides.lockCameraAccess,
+    cameras: Boolean(p.canAccessAdmin || p.canViewCameras === true) && !adminOv.lockCameraAccess,
     transit: p.canViewTransit !== false,
     services:
-      p.canViewServices !== false && (profile.role !== 'child' || p.canViewServices === true),
+      p.canViewServices !== false && (profile.role !== 'member' || p.canViewServices === true),
   };
 
   for (const m of ALL_PROFILE_MODULES) {
-    const isLocked = lockedSet.has(m) || (m === 'cameras' && Boolean(overrides.lockCameraAccess));
-    const isAllowed = basePerm[m] && !isLocked;
-    const isEnforced = isAllowed && enforcedSet.has(m);
+    const isAdminLocked =
+      adminLockedSet.has(m) || (m === 'cameras' && Boolean(adminOv.lockCameraAccess)) || !basePerm[m];
+    const isAdminEnforced = !isAdminLocked && adminEnforcedSet.has(m);
+
+    // Parent overrides apply only to member profiles and NEVER override Admin locks or Admin enforcements
+    const isParentLocked =
+      !isAdminLocked && !isAdminEnforced && profile.role === 'member' && parentLockedSet.has(m);
+    const isParentEnforced =
+      !isAdminLocked &&
+      !isAdminEnforced &&
+      !isParentLocked &&
+      profile.role === 'member' &&
+      parentEnforcedSet.has(m);
+
+    const isAllowed = !isAdminLocked && !isParentLocked;
+    const isEnforced = isAdminEnforced || isParentEnforced;
 
     allowed[m] = isAllowed;
-    lockedByAdmin[m] = !isAllowed;
-    enforcedByAdmin[m] = isEnforced;
-    // Admin overrides always win: user can only hide modules that are allowed AND not enforced
+    lockedByAdmin[m] = isAdminLocked;
+    enforcedByAdmin[m] = isAdminEnforced;
+    lockedByParent[m] = isParentLocked;
+    enforcedByParent[m] = isParentEnforced;
     visible[m] = isAllowed && (isEnforced || !userHiddenSet.has(m));
   }
 
-  return { isGuest: false, allowed, visible, lockedByAdmin, enforcedByAdmin };
+  return {
+    isGuest: false,
+    allowed,
+    visible,
+    lockedByAdmin,
+    enforcedByAdmin,
+    lockedByParent,
+    enforcedByParent,
+  };
 }
 
 /**
- * Sanitizes a profile owner's userPreferences so that Admin locks & enforced modules
+ * Checks whether `actor` (or Admin session) is permitted to edit `target` profile.
+ * - Admin: God Mode (can edit any profile)
+ * - Parent: may edit `member` profiles if `canManageMembers !== false`
+ * - Member: cannot edit other profiles
+ */
+export function canManageTargetProfile(
+  actor: FamilyProfile | null,
+  actorIsAdmin: boolean,
+  target: FamilyProfile
+): boolean {
+  if (actorIsAdmin || actor?.role === 'admin' || actor?.permissions.canAccessAdmin) return true;
+  if (
+    actor &&
+    actor.role === 'parent' &&
+    actor.permissions.canManageMembers !== false &&
+    target.role === 'member'
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Sanitizes a profile owner's userPreferences so that Admin & Parent locks/enforcements
  * can NEVER be bypassed or overridden by client requests.
  */
 export function clampUserPreferences(
@@ -119,7 +198,8 @@ export function clampUserPreferences(
         (m): m is ProfileModuleKey =>
           ALL_PROFILE_MODULES.includes(m as ProfileModuleKey) &&
           eff.allowed[m as ProfileModuleKey] &&
-          !eff.enforcedByAdmin[m as ProfileModuleKey]
+          !eff.enforcedByAdmin[m as ProfileModuleKey] &&
+          !eff.enforcedByParent[m as ProfileModuleKey]
       )
     )
   );
@@ -129,21 +209,23 @@ export function clampUserPreferences(
 }
 
 /**
- * Returns the effective calendar IDs for a profile, guaranteeing Admin-enforced IDs are always included.
+ * Returns the effective calendar IDs for a profile, guaranteeing Admin & Parent-enforced IDs are always included.
  */
 export function getEffectiveCalendarIds(profile: FamilyProfile): string[] {
   const base = profile.assignedCalendarIds ?? [];
-  const enforced = profile.adminOverrides?.enforcedCalendarIds ?? [];
-  if (base.length === 0 && enforced.length === 0) return [];
-  return Array.from(new Set([...base, ...enforced].filter(Boolean)));
+  const enforcedAdmin = profile.adminOverrides?.enforcedCalendarIds ?? [];
+  const enforcedParent = profile.role === 'member' ? (profile.parentOverrides?.enforcedCalendarIds ?? []) : [];
+  if (base.length === 0 && enforcedAdmin.length === 0 && enforcedParent.length === 0) return [];
+  return Array.from(new Set([...base, ...enforcedAdmin, ...enforcedParent].filter(Boolean)));
 }
 
 /**
- * Returns the effective to-do list IDs for a profile, guaranteeing Admin-enforced IDs are always included.
+ * Returns the effective to-do list IDs for a profile, guaranteeing Admin & Parent-enforced IDs are always included.
  */
 export function getEffectiveTodoListIds(profile: FamilyProfile): string[] {
   const base = profile.assignedTodoListIds ?? [];
-  const enforced = profile.adminOverrides?.enforcedTodoListIds ?? [];
-  if (base.length === 0 && enforced.length === 0) return [];
-  return Array.from(new Set([...base, ...enforced].filter(Boolean)));
+  const enforcedAdmin = profile.adminOverrides?.enforcedTodoListIds ?? [];
+  const enforcedParent = profile.role === 'member' ? (profile.parentOverrides?.enforcedTodoListIds ?? []) : [];
+  if (base.length === 0 && enforcedAdmin.length === 0 && enforcedParent.length === 0) return [];
+  return Array.from(new Set([...base, ...enforcedAdmin, ...enforcedParent].filter(Boolean)));
 }

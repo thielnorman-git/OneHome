@@ -109,17 +109,15 @@ export function ProfileGateModal({
                         {prof.displayName || prof.name}
                       </div>
                       <div className="text-[11px] text-slate-400">
-                        {prof.role === 'child'
-                          ? lang === 'de'
-                            ? 'Kind'
-                            : 'Child'
-                          : prof.role === 'admin'
+                        {prof.role === 'admin'
+                          ? 'Admin'
+                          : prof.role === 'parent'
                             ? lang === 'de'
-                              ? 'Eltern / Admin'
-                              : 'Parent / Admin'
+                              ? 'Eltern'
+                              : 'Parent'
                             : lang === 'de'
-                              ? 'Familie'
-                              : 'Family'}
+                              ? 'Benutzer / Kind'
+                              : 'Member / Child'}
                       </div>
                     </div>
                   </div>
@@ -169,8 +167,8 @@ export function ProfileGateModal({
                       </div>
                       <div className="text-[11px] text-slate-400">
                         {lang === 'de'
-                          ? 'Öffentliche Basis-Ansicht (Wetter, ÖPNV, Uhr — ohne Kameras & private Daten)'
-                          : 'Public basic view (weather, transit, clock — no cameras or private data)'}
+                          ? 'Öffentliche Basis-Ansicht (Wetter, ÖPNV, Uhr & Radio — ohne Kameras & private Daten)'
+                          : 'Public basic view (weather, transit, clock & radio — no cameras or private data)'}
                       </div>
                     </div>
                   </div>

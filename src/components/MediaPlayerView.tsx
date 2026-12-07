@@ -67,6 +67,7 @@ export interface MediaControllerHandle {
 interface MediaPlayerViewProps {
   presets: MediaPreset[];
   activeProfile?: FamilyProfile | null;
+  guestRadioOnly?: boolean;
   externalPlayRequest?: { kind: 'spotify' | 'youtube'; title: string; url: string; nonce: number } | null;
   spotify?: SpotifySettings;
   youtube?: YouTubeSettings;
@@ -302,6 +303,7 @@ function toYouTubeEmbedUrl(raw: string): string | null {
 export function MediaPlayerView({
   presets,
   activeProfile,
+  guestRadioOnly = false,
   externalPlayRequest,
   backgroundMode = 'mini_player',
   isViewVisible = true,
@@ -311,15 +313,38 @@ export function MediaPlayerView({
   onOpenMyProfile,
 }: MediaPlayerViewProps) {
   const { t, lang } = useI18n();
-  const [activeTab, setActiveTab] = useState<'radio' | 'spotify' | 'youtube'>('spotify');
-  const [rightPanelTab, setRightPanelTab] = useState<'library' | 'presets'>('library');
+  const [activeTab, setActiveTab] = useState<'radio' | 'spotify' | 'youtube'>(
+    guestRadioOnly ? 'radio' : 'spotify'
+  );
+  const [rightPanelTab, setRightPanelTab] = useState<'library' | 'presets'>(
+    guestRadioOnly ? 'presets' : 'library'
+  );
   const [youtubeShowVideo, setYoutubeShowVideo] = useState(true);
   const [libRefreshMessage, setLibRefreshMessage] = useState<string | null>(null);
   const [presetScope, setPresetScope] = useState<'all' | 'personal'>('all');
   const [saveAsPersonal, setSaveAsPersonal] = useState(true);
-  const [activePreset, setActivePreset] = useState<MediaPreset | null>(
-    () => presets.find((p) => p.kind === 'spotify' && !p.profileId) ?? presets.find((p) => p.kind === 'spotify') ?? STARTER_PRESETS.spotify[0]
+  const [activePreset, setActivePreset] = useState<MediaPreset | null>(() =>
+    guestRadioOnly
+      ? presets.find((p) => p.kind === 'radio' && !p.profileId) ?? presets.find((p) => p.kind === 'radio') ?? null
+      : presets.find((p) => p.kind === 'spotify' && !p.profileId) ??
+        presets.find((p) => p.kind === 'spotify') ??
+        STARTER_PRESETS.spotify[0]
   );
+
+  // Enforce strict Radio-only mode when running in Guest / Family mode
+  useEffect(() => {
+    if (!guestRadioOnly) return;
+    setActiveTab('radio');
+    setSearchScope('radio');
+    setRightPanelTab('presets');
+    if (activePreset && activePreset.kind !== 'radio') {
+      const radioFallback =
+        presets.find((p) => p.kind === 'radio' && !p.profileId) ??
+        presets.find((p) => p.kind === 'radio') ??
+        null;
+      setActivePreset(radioFallback);
+    }
+  }, [guestRadioOnly, presets]);
   const [playingRadio, setPlayingRadio] = useState(false);
   const [radioSessionActive, setRadioSessionActive] = useState(false);
   const [playingYouTube, setPlayingYouTube] = useState(true);
@@ -1993,14 +2018,17 @@ export function MediaPlayerView({
               : 'hidden'
           }
         >
-          {/* Single-Line Source Tabs: Radio | Spotify | YouTube */}
+          {/* Single-Line Source Tabs: Radio | Spotify | YouTube (Guest mode: Radio only) */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div role="tablist" className="oh-tab-strip rounded-2xl border border-slate-800 bg-slate-950 p-1">
-              {[
-                { id: 'radio' as const, label: t('media.radio'), icon: Radio },
-                { id: 'spotify' as const, label: t('media.spotify'), icon: Disc3 },
-                { id: 'youtube' as const, label: t('media.youtube'), icon: Tv },
-              ].map(({ id, label, icon: Icon }) => (
+              {(guestRadioOnly
+                ? [{ id: 'radio' as const, label: t('media.radio'), icon: Radio }]
+                : [
+                    { id: 'radio' as const, label: t('media.radio'), icon: Radio },
+                    { id: 'spotify' as const, label: t('media.spotify'), icon: Disc3 },
+                    { id: 'youtube' as const, label: t('media.youtube'), icon: Tv },
+                  ]
+              ).map(({ id, label, icon: Icon }) => (
                 <button
                   key={id}
                   type="button"
@@ -2023,6 +2051,12 @@ export function MediaPlayerView({
                 </button>
               ))}
             </div>
+
+            {guestRadioOnly && (
+              <span className="rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-semibold text-cyan-200">
+                {lang === 'de' ? 'Gast-Radio' : 'Guest Radio'}
+              </span>
+            )}
 
             {activeTab !== 'radio' && (
               <div className="flex items-center gap-1.5">

@@ -22,31 +22,67 @@ export function defaultPermissionsForRole(role: FamilyRole): FamilyPermissions {
       canAccessAdmin: true,
       canExitKiosk: true,
       canManageProfiles: true,
+      canManageMembers: true,
+      canChangeOwnPin: true,
       canManageSmartHome: true,
       canEditMeals: true,
       canEditShopping: true,
       canEditTodos: true,
+      canViewCameras: true,
+      canManageSettings: true,
+      canUseMedia: true,
+      canViewServices: true,
+      canViewCalendars: true,
+      canViewTimetables: true,
+      canViewTodos: true,
+      canViewShopping: true,
+      canViewMeals: true,
+      canViewTransit: true,
     };
   }
-  if (role === 'member') {
+  if (role === 'parent') {
     return {
       canAccessAdmin: false,
       canExitKiosk: true,
       canManageProfiles: false,
+      canManageMembers: true,
+      canChangeOwnPin: true,
       canManageSmartHome: true,
       canEditMeals: true,
       canEditShopping: true,
       canEditTodos: true,
+      canViewCameras: false,
+      canManageSettings: false,
+      canUseMedia: true,
+      canViewServices: false,
+      canViewCalendars: true,
+      canViewTimetables: true,
+      canViewTodos: true,
+      canViewShopping: true,
+      canViewMeals: true,
+      canViewTransit: true,
     };
   }
   return {
     canAccessAdmin: false,
     canExitKiosk: false,
     canManageProfiles: false,
+    canManageMembers: false,
+    canChangeOwnPin: false,
     canManageSmartHome: false,
     canEditMeals: false,
     canEditShopping: true,
     canEditTodos: true,
+    canViewCameras: false,
+    canManageSettings: false,
+    canUseMedia: true,
+    canViewServices: false,
+    canViewCalendars: true,
+    canViewTimetables: true,
+    canViewTodos: true,
+    canViewShopping: true,
+    canViewMeals: true,
+    canViewTransit: true,
   };
 }
 
@@ -65,9 +101,10 @@ export function verifyProfilePin(pin: string, pinHash?: string): boolean {
 }
 
 export function normalizeRole(raw: unknown): FamilyRole {
-  if (raw === 'admin' || raw === 'parent') return 'admin';
-  if (raw === 'member' || raw === 'guest') return 'member';
-  return 'child';
+  if (raw === 'admin') return 'admin';
+  if (raw === 'parent' || raw === 'adult') return 'parent';
+  // Migrate legacy 'child', 'user', 'guest' cleanly to unified 'member' role
+  return 'member';
 }
 
 export function normalizeProfile(raw: Partial<FamilyProfile> & { role?: unknown }): FamilyProfile {
@@ -101,15 +138,20 @@ export function normalizeProfile(raw: Partial<FamilyProfile> & { role?: unknown 
           : Boolean(p.canAccessAdmin ?? defaults.canAccessAdmin),
       ...(Array.isArray(p.allowedCameraIds) ? { allowedCameraIds: p.allowedCameraIds.map(String).filter(Boolean) } : {}),
       canUseMedia: typeof p.canUseMedia === 'boolean' ? p.canUseMedia : true,
-      canViewServices: typeof p.canViewServices === 'boolean' ? p.canViewServices : role !== 'child',
+      canViewServices: typeof p.canViewServices === 'boolean' ? p.canViewServices : role === 'admin',
       canViewCalendars: typeof p.canViewCalendars === 'boolean' ? p.canViewCalendars : true,
       canViewTimetables: typeof p.canViewTimetables === 'boolean' ? p.canViewTimetables : true,
       canViewTodos: typeof p.canViewTodos === 'boolean' ? p.canViewTodos : true,
       canViewShopping: typeof p.canViewShopping === 'boolean' ? p.canViewShopping : true,
       canViewMeals: typeof p.canViewMeals === 'boolean' ? p.canViewMeals : true,
       canViewTransit: typeof p.canViewTransit === 'boolean' ? p.canViewTransit : true,
+      canChangeOwnPin:
+        typeof p.canChangeOwnPin === 'boolean' ? p.canChangeOwnPin : defaults.canChangeOwnPin,
+      canManageMembers:
+        typeof p.canManageMembers === 'boolean' ? p.canManageMembers : defaults.canManageMembers,
     },
     ...(raw.adminOverrides ? { adminOverrides: raw.adminOverrides } : {}),
+    ...(raw.parentOverrides ? { parentOverrides: raw.parentOverrides } : {}),
     ...(raw.userPreferences ? { userPreferences: raw.userPreferences } : {}),
     assignedCalendarIds: Array.isArray(raw.assignedCalendarIds) ? raw.assignedCalendarIds.map(String) : [],
     assignedTimetableIds: Array.isArray(raw.assignedTimetableIds) ? raw.assignedTimetableIds.map(String) : [],
@@ -270,8 +312,8 @@ export const DEFAULT_HUB_DATA: HubData = {
       avatar: '🧒',
       initials: 'KI',
       color: '#f59e0b',
-      role: 'child',
-      permissions: defaultPermissionsForRole('child'),
+      role: 'member',
+      permissions: defaultPermissionsForRole('member'),
       assignedCalendarIds: [],
       assignedTimetableIds: [],
       assignedTodoListIds: ['todo-family'],

@@ -50,13 +50,15 @@ function cleanProfileRecord(raw: Partial<FamilyProfile>): FamilyProfile {
         ? { allowedCameraIds: norm.permissions.allowedCameraIds.filter(Boolean) }
         : {}),
       canUseMedia: norm.permissions.canUseMedia ?? true,
-      canViewServices: norm.permissions.canViewServices ?? norm.role !== 'child',
+      canViewServices: norm.permissions.canViewServices ?? norm.role === 'admin',
       canViewCalendars: norm.permissions.canViewCalendars ?? true,
       canViewTimetables: norm.permissions.canViewTimetables ?? true,
       canViewTodos: norm.permissions.canViewTodos ?? true,
       canViewShopping: norm.permissions.canViewShopping ?? true,
       canViewMeals: norm.permissions.canViewMeals ?? true,
       canViewTransit: norm.permissions.canViewTransit ?? true,
+      canChangeOwnPin: norm.permissions.canChangeOwnPin ?? (norm.role === 'admin' || norm.role === 'parent'),
+      canManageMembers: norm.permissions.canManageMembers ?? (norm.role === 'admin' || norm.role === 'parent'),
     },
     assignedCalendarIds: Array.from(new Set((norm.assignedCalendarIds ?? []).filter(Boolean))),
     assignedTimetableIds: Array.from(new Set((norm.assignedTimetableIds ?? []).filter(Boolean))),
@@ -90,10 +92,36 @@ function cleanProfileRecord(raw: Partial<FamilyProfile>): FamilyProfile {
           },
         }
       : {}),
+    ...(raw.parentOverrides && norm.role === 'member'
+      ? {
+          parentOverrides: {
+            lockedModules: Array.from(
+              new Set(
+                (raw.parentOverrides.lockedModules ?? []).filter((m): m is ProfileModuleKey =>
+                  ALL_PROFILE_MODULES.includes(m as ProfileModuleKey)
+                )
+              )
+            ),
+            enforcedModules: Array.from(
+              new Set(
+                (raw.parentOverrides.enforcedModules ?? []).filter((m): m is ProfileModuleKey =>
+                  ALL_PROFILE_MODULES.includes(m as ProfileModuleKey)
+                )
+              )
+            ),
+            enforcedCalendarIds: Array.from(
+              new Set((raw.parentOverrides.enforcedCalendarIds ?? []).filter(Boolean))
+            ),
+            enforcedTodoListIds: Array.from(
+              new Set((raw.parentOverrides.enforcedTodoListIds ?? []).filter(Boolean))
+            ),
+          },
+        }
+      : {}),
     ...(raw.userPreferences
       ? {
           userPreferences: clampUserPreferences(
-            { ...norm, adminOverrides: raw.adminOverrides },
+            { ...norm, adminOverrides: raw.adminOverrides, parentOverrides: raw.parentOverrides },
             raw.userPreferences
           ),
         }
@@ -116,8 +144,14 @@ export async function loadProfilesStore(legacyHubProfiles?: FamilyProfile[]): Pr
       : Array.isArray(parsed.profiles)
         ? parsed.profiles
         : [];
+    const hadLegacyRole = list.some(
+      (p) =>
+        p &&
+        typeof (p as { role?: unknown }).role === 'string' &&
+        !['admin', 'parent', 'member'].includes(String((p as { role?: unknown }).role))
+    );
     const cleaned = list.map(cleanProfileRecord);
-    if (!Array.isArray(parsed) && parsed.version === 2) {
+    if (!Array.isArray(parsed) && parsed.version === 2 && !hadLegacyRole) {
       return cleaned;
     }
     await saveProfilesStore(cleaned);

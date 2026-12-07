@@ -196,6 +196,8 @@ export interface CalendarSource {
   googleCalendarId?: string;
   accessToken?: string;
   refreshToken?: string;
+  createdByProfileId?: string;
+  createdByName?: string;
   clientId?: string;
   clientSecret?: string;
   tokenExpiry?: number;
@@ -635,7 +637,7 @@ export interface DashboardPrefs {
   };
 }
 
-export type FamilyRole = 'admin' | 'member' | 'adult' | 'child' | 'guest';
+export type FamilyRole = 'admin' | 'parent' | 'member';
 
 export type ProfileModuleKey =
   | 'calendars'
@@ -687,6 +689,10 @@ export interface FamilyPermissions {
   canViewShopping?: boolean;
   canViewMeals?: boolean;
   canViewTransit?: boolean;
+  /** Delegatable by Admin: allow profile owner to change their own 4-digit PIN */
+  canChangeOwnPin?: boolean;
+  /** Delegatable by Admin (default true for parent): manage member profiles */
+  canManageMembers?: boolean;
 }
 
 export interface FamilyProfilePersonalSettings {
@@ -718,9 +724,11 @@ export interface FamilyProfile {
   assignedTodoListIds: string[];
   mealWishes: string[];
   personalSettings?: FamilyProfilePersonalSettings;
-  /** Admin-enforced locks/requirements that always override userPreferences */
+  /** Admin-enforced locks/requirements that always override parentOverrides & userPreferences */
   adminOverrides?: ProfileAdminOverrides;
-  /** Profile owner's own visibility preferences (clamped within Admin-allowed modules) */
+  /** Parent-enforced locks/requirements on member profiles (cannot override adminOverrides) */
+  parentOverrides?: ProfileAdminOverrides;
+  /** Profile owner's own visibility preferences (clamped within Admin/Parent-allowed modules) */
   userPreferences?: ProfileUserPreferences;
   createdAt?: string;
   updatedAt?: string;
@@ -742,6 +750,7 @@ export interface FamilyProfilePayload {
   mealWishes: string[];
   personalSettings?: FamilyProfilePersonalSettings;
   adminOverrides?: ProfileAdminOverrides;
+  parentOverrides?: ProfileAdminOverrides;
   userPreferences?: ProfileUserPreferences;
 }
 
@@ -791,6 +800,8 @@ export interface BringSettings {
   authProvider?: BringAuthProvider;
   accessToken?: string;
   refreshToken?: string;
+  createdByProfileId?: string;
+  createdByName?: string;
   userUuid?: string;
   listUuid?: string;
   listName?: string;
@@ -814,6 +825,8 @@ export interface ShoppingItem {
   category: ShoppingCategory;
   checked: boolean;
   addedAt: string;
+  createdByProfileId?: string;
+  createdByName?: string;
 }
 
 export interface MediaPreset {
@@ -824,6 +837,8 @@ export interface MediaPreset {
   url: string;
   /** Optional owner profile ID; omitted/empty means shared family favorite. */
   profileId?: string;
+  createdByProfileId?: string;
+  createdByName?: string;
 }
 
 export interface TodoItem {
@@ -834,6 +849,8 @@ export interface TodoItem {
   dueDate?: string;
   notes?: string;
   createdAt: string;
+  createdByProfileId?: string;
+  createdByName?: string;
 }
 
 export interface TodoList {
@@ -905,6 +922,8 @@ export interface SpotifySettings {
   clientSecret: string;
   accessToken?: string;
   refreshToken?: string;
+  createdByProfileId?: string;
+  createdByName?: string;
   tokenExpiry?: number;
   displayName?: string;
 }
@@ -915,6 +934,8 @@ export interface YouTubeSettings {
   clientSecret: string;
   accessToken?: string;
   refreshToken?: string;
+  createdByProfileId?: string;
+  createdByName?: string;
   tokenExpiry?: number;
   channelTitle?: string;
 }

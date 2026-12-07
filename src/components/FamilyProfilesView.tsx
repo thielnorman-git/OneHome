@@ -26,7 +26,15 @@ import type {
   ProfileModuleKey,
   TodoList,
 } from '@shared/types';
-import { ALL_PROFILE_MODULES } from '@shared/profilePermissions';
+import {
+  ALL_PROFILE_MODULES,
+  ADMIN_EXCLUSIVE_MODULES,
+  canManageTargetProfile,
+} from '@shared/profilePermissions';
+import {
+  createGoogleCalendarSourceApi,
+  deleteGoogleCalendarSourceApi,
+} from '../api';
 import {
   createFamilyProfileApi,
   deleteFamilyProfileApi,
@@ -53,6 +61,8 @@ function rolePresetPermissions(role: FamilyRole): FamilyPermissions {
       canAccessAdmin: true,
       canExitKiosk: true,
       canManageProfiles: true,
+      canManageMembers: true,
+      canChangeOwnPin: true,
       canManageSmartHome: true,
       canEditMeals: true,
       canEditShopping: true,
@@ -61,22 +71,32 @@ function rolePresetPermissions(role: FamilyRole): FamilyPermissions {
       canUseMedia: true,
       canViewServices: true,
       canViewCalendars: true,
+      canViewTimetables: true,
+      canViewTodos: true,
+      canViewShopping: true,
+      canViewMeals: true,
       canViewTransit: true,
     };
   }
-  if (role === 'member') {
+  if (role === 'parent') {
     return {
       canAccessAdmin: false,
       canExitKiosk: true,
       canManageProfiles: false,
+      canManageMembers: true,
+      canChangeOwnPin: true,
       canManageSmartHome: true,
       canEditMeals: true,
       canEditShopping: true,
       canEditTodos: true,
       canViewCameras: false,
       canUseMedia: true,
-      canViewServices: true,
+      canViewServices: false,
       canViewCalendars: true,
+      canViewTimetables: true,
+      canViewTodos: true,
+      canViewShopping: true,
+      canViewMeals: true,
       canViewTransit: true,
     };
   }
@@ -84,6 +104,8 @@ function rolePresetPermissions(role: FamilyRole): FamilyPermissions {
     canAccessAdmin: false,
     canExitKiosk: false,
     canManageProfiles: false,
+    canManageMembers: false,
+    canChangeOwnPin: false,
     canManageSmartHome: false,
     canEditMeals: false,
     canEditShopping: true,
@@ -92,6 +114,10 @@ function rolePresetPermissions(role: FamilyRole): FamilyPermissions {
     canUseMedia: true,
     canViewServices: false,
     canViewCalendars: true,
+    canViewTimetables: true,
+    canViewTodos: true,
+    canViewShopping: true,
+    canViewMeals: true,
     canViewTransit: true,
   };
 }
@@ -142,6 +168,12 @@ export function FamilyProfilesView({
   const [formError, setFormError] = useState('');
   const [bannerError, setBannerError] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [gcalOpen, setGcalOpen] = useState(false);
+  const [gcalName, setGcalName] = useState('');
+  const [gcalIdOrUrl, setGcalIdOrUrl] = useState('');
+  const [gcalColor, setGcalColor] = useState('#06b6d4');
+  const [gcalSaving, setGcalSaving] = useState(false);
+  const [gcalError, setGcalError] = useState('');
 
   const regularCalendars = useMemo(
     () => calendarSources.filter((c) => c.type !== 'webuntis'),
@@ -152,7 +184,8 @@ export function FamilyProfilesView({
     [calendarSources]
   );
   const adminCount = useMemo(() => profiles.filter((p) => p.role === 'admin').length, [profiles]);
-  const canManage = !activeProfile || activeProfile.permissions.canManageProfiles;
+  const isGodAdmin = !activeProfile || activeProfile.role === 'admin' || Boolean(activeProfile.permissions.canAccessAdmin);
+  const canManage = isGodAdmin || Boolean(activeProfile?.permissions.canManageProfiles || (activeProfile?.role === 'parent' && activeProfile.permissions.canManageMembers !== false));
 
   const permissionDefs: Array<{
     key: keyof FamilyPermissions;
@@ -219,6 +252,24 @@ export function FamilyProfilesView({
       label: lang === 'de' ? 'To-Do-Listen bearbeiten' : 'Edit To-Do Lists',
       desc: lang === 'de' ? 'Aufgaben erstellen, abhaken & löschen' : 'Create, complete & delete tasks',
     },
+    {
+      key: 'canChangeOwnPin',
+      label: lang === 'de' ? 'Eigene PIN ändern (delegierbar)' : 'Change Own PIN (delegatable)',
+      desc:
+        lang === 'de'
+          ? 'Profilinhaber darf seine eigene 4-stellige PIN im Profilbereich ändern'
+          : 'Profile owner may change their own 4-digit PIN in My Profile',
+      sensitive: true,
+    },
+    {
+      key: 'canManageMembers',
+      label: lang === 'de' ? 'Mitglieder-/Kinder-Profile verwalten' : 'Manage Member / Child Profiles',
+      desc:
+        lang === 'de'
+          ? 'Für Eltern: darf Benutzer-/Kinder-Profile innerhalb der Admin-Vorgaben anpassen'
+          : 'For parents: may configure member/child profiles within Admin rules',
+      sensitive: true,
+    },
   ];
 
   const openCreate = () => {
@@ -256,6 +307,12 @@ export function FamilyProfilesView({
         enforcedCalendarIds: [...(profile.adminOverrides?.enforcedCalendarIds ?? [])],
         enforcedTodoListIds: [...(profile.adminOverrides?.enforcedTodoListIds ?? [])],
         lockCameraAccess: Boolean(profile.adminOverrides?.lockCameraAccess),
+      },
+      parentOverrides: {
+        lockedModules: [...(profile.parentOverrides?.lockedModules ?? [])],
+        enforcedModules: [...(profile.parentOverrides?.enforcedModules ?? [])],
+        enforcedCalendarIds: [...(profile.parentOverrides?.enforcedCalendarIds ?? [])],
+        enforcedTodoListIds: [...(profile.parentOverrides?.enforcedTodoListIds ?? [])],
       },
     });
   };
@@ -345,6 +402,7 @@ export function FamilyProfilesView({
       assignedTodoListIds: form.assignedTodoListIds,
       mealWishes: form.mealWishes,
       adminOverrides: form.adminOverrides,
+      parentOverrides: form.parentOverrides,
       ...(form.pinAction === 'set'
         ? { pin: (form.pin ?? '').trim() }
         : form.pinAction === 'clear'
@@ -780,26 +838,29 @@ export function FamilyProfilesView({
                         [
                           {
                             id: 'admin' as FamilyRole,
-                            title: lang === 'de' ? 'Admin / Elternteil' : 'Admin / Parent',
-                            sub: lang === 'de' ? 'Vollzugriff & Verwaltung' : 'Full access & management',
+                            title: lang === 'de' ? 'Admin (Verwaltung)' : 'Admin (God Mode)',
+                            sub: lang === 'de' ? 'Vollzugriff, Kameras & Delegation' : 'Full access, cameras & delegation',
+                          },
+                          {
+                            id: 'parent' as FamilyRole,
+                            title: lang === 'de' ? 'Eltern' : 'Parent',
+                            sub: lang === 'de' ? 'Alltag + Benutzer/Kinder verwalten' : 'Daily use + manage members',
                           },
                           {
                             id: 'member' as FamilyRole,
-                            title: lang === 'de' ? 'Mitglied / Jugendlicher' : 'Member / Teen',
-                            sub: lang === 'de' ? 'Alltag ohne Admin-Rechte' : 'Daily use, no admin',
-                          },
-                          {
-                            id: 'child' as FamilyRole,
-                            title: lang === 'de' ? 'Kind / Kiosk-Nutzer' : 'Child / Kiosk User',
-                            sub: lang === 'de' ? 'Geschützter Kiosk-Modus' : 'Kiosk-safe profile',
+                            title: lang === 'de' ? 'Benutzer / Kind' : 'Member / Child',
+                            sub: lang === 'de' ? 'Einheitliches Familienmitglied' : 'Unified family member',
                           },
                         ] as const
                       ).map((r) => (
                         <button
                           key={r.id}
                           type="button"
+                          disabled={!isGodAdmin}
                           onClick={() => handleRoleChange(r.id)}
                           className={`rounded-2xl border p-3 text-left transition ${
+                            !isGodAdmin ? 'cursor-not-allowed opacity-60' : ''
+                          } ${
                             form.role === r.id
                               ? 'border-cyan-500/60 bg-cyan-500/10 text-white'
                               : 'border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700'
@@ -979,7 +1040,9 @@ export function FamilyProfilesView({
                       </div>
                     </div>
                     <div className="mt-3 space-y-2">
-                      {ALL_PROFILE_MODULES.map((mod) => {
+                      {ALL_PROFILE_MODULES.filter(
+                        (mod) => isGodAdmin || !ADMIN_EXCLUSIVE_MODULES.includes(mod)
+                      ).map((mod) => {
                         const labels: Record<ProfileModuleKey, { de: string; en: string }> = {
                           calendars: { de: 'Kalender & Termine', en: 'Calendars & Events' },
                           timetables: { de: 'Stundenplan', en: 'Timetable' },
@@ -992,8 +1055,15 @@ export function FamilyProfilesView({
                           transit: { de: 'ÖPNV & Feeds', en: 'Transit & Feeds' },
                           services: { de: 'Dienste & LAN', en: 'Services & LAN' },
                         };
-                        const locked = new Set(form.adminOverrides?.lockedModules ?? []);
-                        const enforced = new Set(form.adminOverrides?.enforcedModules ?? []);
+                        const adminLocked = new Set(form.adminOverrides?.lockedModules ?? []);
+                        const adminEnforced = new Set(form.adminOverrides?.enforcedModules ?? []);
+                        const parentLocked = new Set(form.parentOverrides?.lockedModules ?? []);
+                        const parentEnforced = new Set(form.parentOverrides?.enforcedModules ?? []);
+                        const lockedByAdmin =
+                          adminLocked.has(mod) || (mod === 'cameras' && Boolean(form.adminOverrides?.lockCameraAccess));
+                        const enforcedByAdmin = adminEnforced.has(mod);
+                        const disabledForParent = !isGodAdmin && (lockedByAdmin || enforcedByAdmin);
+
                         const permAllowed =
                           mod === 'cameras'
                             ? Boolean(form.permissions.canAccessAdmin || form.permissions.canViewCameras === true) &&
@@ -1004,7 +1074,7 @@ export function FamilyProfilesView({
                                 ? form.permissions.canUseMedia !== false
                                 : mod === 'services'
                                   ? form.permissions.canViewServices !== false &&
-                                    (form.role !== 'child' || form.permissions.canViewServices === true)
+                                    (form.role !== 'member' || form.permissions.canViewServices === true)
                                   : mod === 'calendars'
                                     ? form.permissions.canViewCalendars !== false
                                     : mod === 'timetables'
@@ -1018,63 +1088,98 @@ export function FamilyProfilesView({
                                             : form.permissions.canViewTransit !== false;
 
                         const state: 'locked' | 'allowed' | 'enforced' =
-                          locked.has(mod) || !permAllowed
+                          lockedByAdmin || (!isGodAdmin && parentLocked.has(mod)) || !permAllowed
                             ? 'locked'
-                            : enforced.has(mod)
+                            : enforcedByAdmin || (!isGodAdmin && parentEnforced.has(mod))
                               ? 'enforced'
                               : 'allowed';
 
                         const applyModuleState = (next: 'locked' | 'allowed' | 'enforced') => {
-                          const nextLocked = new Set(form.adminOverrides?.lockedModules ?? []);
-                          const nextEnforced = new Set(form.adminOverrides?.enforcedModules ?? []);
-                          const nextPerms = { ...form.permissions };
+                          if (disabledForParent) return;
+                          if (isGodAdmin) {
+                            const nextLocked = new Set(form.adminOverrides?.lockedModules ?? []);
+                            const nextEnforced = new Set(form.adminOverrides?.enforcedModules ?? []);
+                            const nextPerms = { ...form.permissions };
+                            if (next === 'locked') {
+                              nextLocked.add(mod);
+                              nextEnforced.delete(mod);
+                            } else if (next === 'enforced') {
+                              nextLocked.delete(mod);
+                              nextEnforced.add(mod);
+                            } else {
+                              nextLocked.delete(mod);
+                              nextEnforced.delete(mod);
+                            }
+                            const isOn = next !== 'locked';
+                            if (mod === 'calendars') nextPerms.canViewCalendars = isOn;
+                            if (mod === 'timetables') nextPerms.canViewTimetables = isOn;
+                            if (mod === 'todos') nextPerms.canViewTodos = isOn;
+                            if (mod === 'shopping') nextPerms.canViewShopping = isOn;
+                            if (mod === 'meals') nextPerms.canViewMeals = isOn;
+                            if (mod === 'media') nextPerms.canUseMedia = isOn;
+                            if (mod === 'smarthome') nextPerms.canManageSmartHome = isOn;
+                            if (mod === 'cameras') nextPerms.canViewCameras = isOn;
+                            if (mod === 'transit') nextPerms.canViewTransit = isOn;
+                            if (mod === 'services') nextPerms.canViewServices = isOn;
 
-                          if (next === 'locked') {
-                            nextLocked.add(mod);
-                            nextEnforced.delete(mod);
-                          } else if (next === 'enforced') {
-                            nextLocked.delete(mod);
-                            nextEnforced.add(mod);
+                            setForm({
+                              ...form,
+                              permissions: nextPerms,
+                              adminOverrides: {
+                                ...(form.adminOverrides ?? {}),
+                                lockedModules: Array.from(nextLocked),
+                                enforcedModules: Array.from(nextEnforced),
+                                ...(mod === 'cameras' ? { lockCameraAccess: !isOn } : {}),
+                              },
+                            });
                           } else {
-                            nextLocked.delete(mod);
-                            nextEnforced.delete(mod);
+                            // Parent editing member: update parentOverrides only
+                            const nextLocked = new Set(form.parentOverrides?.lockedModules ?? []);
+                            const nextEnforced = new Set(form.parentOverrides?.enforcedModules ?? []);
+                            if (next === 'locked') {
+                              nextLocked.add(mod);
+                              nextEnforced.delete(mod);
+                            } else if (next === 'enforced') {
+                              nextLocked.delete(mod);
+                              nextEnforced.add(mod);
+                            } else {
+                              nextLocked.delete(mod);
+                              nextEnforced.delete(mod);
+                            }
+                            setForm({
+                              ...form,
+                              parentOverrides: {
+                                ...(form.parentOverrides ?? {}),
+                                lockedModules: Array.from(nextLocked),
+                                enforcedModules: Array.from(nextEnforced),
+                              },
+                            });
                           }
-
-                          const isOn = next !== 'locked';
-                          if (mod === 'calendars') nextPerms.canViewCalendars = isOn;
-                          if (mod === 'timetables') nextPerms.canViewTimetables = isOn;
-                          if (mod === 'todos') nextPerms.canViewTodos = isOn;
-                          if (mod === 'shopping') nextPerms.canViewShopping = isOn;
-                          if (mod === 'meals') nextPerms.canViewMeals = isOn;
-                          if (mod === 'media') nextPerms.canUseMedia = isOn;
-                          if (mod === 'smarthome') nextPerms.canManageSmartHome = isOn;
-                          if (mod === 'cameras') nextPerms.canViewCameras = isOn;
-                          if (mod === 'transit') nextPerms.canViewTransit = isOn;
-                          if (mod === 'services') nextPerms.canViewServices = isOn;
-
-                          setForm({
-                            ...form,
-                            permissions: nextPerms,
-                            adminOverrides: {
-                              ...(form.adminOverrides ?? {}),
-                              lockedModules: Array.from(nextLocked),
-                              enforcedModules: Array.from(nextEnforced),
-                              ...(mod === 'cameras' ? { lockCameraAccess: !isOn } : {}),
-                            },
-                          });
                         };
 
                         return (
                           <div
                             key={mod}
-                            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2"
+                            className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 ${
+                              disabledForParent ? 'opacity-60' : ''
+                            }`}
                           >
-                            <span className="text-xs font-medium text-slate-200">{labels[mod][lang]}</span>
+                            <span className="flex items-center gap-2 text-xs font-medium text-slate-200">
+                              <span>{labels[mod][lang]}</span>
+                              {disabledForParent && (
+                                <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-bold uppercase text-slate-400">
+                                  Admin
+                                </span>
+                              )}
+                            </span>
                             <div className="inline-flex overflow-hidden rounded-lg border border-slate-800 bg-slate-900 text-[11px]">
                               <button
                                 type="button"
+                                disabled={disabledForParent}
                                 onClick={() => applyModuleState('locked')}
                                 className={`px-2.5 py-1 font-medium transition ${
+                                  disabledForParent ? 'cursor-not-allowed' : ''
+                                } ${
                                   state === 'locked'
                                     ? 'bg-rose-500/25 text-rose-200'
                                     : 'text-slate-400 hover:text-slate-200'
@@ -1084,8 +1189,11 @@ export function FamilyProfilesView({
                               </button>
                               <button
                                 type="button"
+                                disabled={disabledForParent}
                                 onClick={() => applyModuleState('allowed')}
                                 className={`border-x border-slate-800 px-2.5 py-1 font-medium transition ${
+                                  disabledForParent ? 'cursor-not-allowed' : ''
+                                } ${
                                   state === 'allowed'
                                     ? 'bg-emerald-500/25 text-emerald-200'
                                     : 'text-slate-400 hover:text-slate-200'
@@ -1095,8 +1203,11 @@ export function FamilyProfilesView({
                               </button>
                               <button
                                 type="button"
+                                disabled={disabledForParent}
                                 onClick={() => applyModuleState('enforced')}
                                 className={`px-2.5 py-1 font-medium transition ${
+                                  disabledForParent ? 'cursor-not-allowed' : ''
+                                } ${
                                   state === 'enforced'
                                     ? 'bg-amber-500/25 text-amber-200'
                                     : 'text-slate-400 hover:text-slate-200'
@@ -1176,23 +1287,138 @@ export function FamilyProfilesView({
                         {regularCalendars.map((c) => {
                           const on = form.assignedCalendarIds.includes(c.id);
                           return (
-                            <button
-                              key={c.id}
-                              type="button"
-                              onClick={() => toggleId('assignedCalendarIds', c.id)}
-                              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
-                                on
-                                  ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
-                                  : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
-                              }`}
-                            >
-                              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: c.color }} />
-                              <span>{c.name}</span>
-                            </button>
+                            <span key={c.id} className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => toggleId('assignedCalendarIds', c.id)}
+                                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                                  on
+                                    ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                                    : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
+                                }`}
+                              >
+                                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: c.color }} />
+                                <span>{c.name}</span>
+                                {c.createdByName && (
+                                  <span className="text-[10px] text-slate-400">· {c.createdByName}</span>
+                                )}
+                              </button>
+                              {isGodAdmin && (
+                                <button
+                                  type="button"
+                                  title={lang === 'de' ? 'Kalender entfernen' : 'Delete calendar'}
+                                  onClick={async () => {
+                                    const res = await deleteGoogleCalendarSourceApi(c.id);
+                                    if (res.ok && res.profiles) onProfilesChanged(res.profiles);
+                                  }}
+                                  className="rounded-lg p-1 text-slate-500 hover:bg-rose-500/10 hover:text-rose-300"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                </button>
+                              )}
+                            </span>
                           );
                         })}
                       </div>
                     )}
+
+                    {/* Direct Google Calendar Entry Form */}
+                    <div className="mt-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setGcalOpen((v) => !v);
+                          setGcalError('');
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/35 bg-cyan-500/10 px-3 py-1.5 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/20"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>
+                          {lang === 'de'
+                            ? 'Google-Kalender direkt eintragen'
+                            : 'Add Google Calendar directly'}
+                        </span>
+                      </button>
+
+                      {gcalOpen && (
+                        <div className="mt-2.5 space-y-2.5 rounded-2xl border border-slate-800 bg-slate-950/80 p-3.5">
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            <input
+                              type="text"
+                              value={gcalName}
+                              onChange={(e) => setGcalName(e.target.value)}
+                              placeholder={lang === 'de' ? 'Kalendername (z. B. Familie)' : 'Calendar name (e.g. Family)'}
+                              className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                            />
+                            <input
+                              type="text"
+                              value={gcalIdOrUrl}
+                              onChange={(e) => setGcalIdOrUrl(e.target.value)}
+                              placeholder={
+                                lang === 'de'
+                                  ? 'Google-Kalender-ID (…@gmail.com) oder .ics-URL'
+                                  : 'Google Calendar ID (…@gmail.com) or .ics URL'
+                              }
+                              className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                            />
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <span className="text-[11px] text-slate-400">{lang === 'de' ? 'Farbe:' : 'Color:'}</span>
+                              <input
+                                type="color"
+                                value={gcalColor}
+                                onChange={(e) => setGcalColor(e.target.value)}
+                                className="h-7 w-7 cursor-pointer rounded border border-slate-700 bg-transparent"
+                              />
+                            </div>
+                            <button
+                              type="button"
+                              disabled={gcalSaving}
+                              onClick={async () => {
+                                const trimmedName = gcalName.trim();
+                                const trimmedTarget = gcalIdOrUrl.trim();
+                                if (!trimmedName || !trimmedTarget) {
+                                  setGcalError(
+                                    lang === 'de'
+                                      ? 'Bitte Name und Google-Kalender-ID oder .ics-URL angeben.'
+                                      : 'Please enter name and Google Calendar ID or .ics URL.'
+                                  );
+                                  return;
+                                }
+                                setGcalSaving(true);
+                                setGcalError('');
+                                try {
+                                  const isUrl = /^https?:\/\//i.test(trimmedTarget);
+                                  const res = await createGoogleCalendarSourceApi({
+                                    name: trimmedName,
+                                    ...(isUrl ? { url: trimmedTarget } : { googleCalendarId: trimmedTarget }),
+                                    color: gcalColor,
+                                    enabled: true,
+                                    visible: true,
+                                    ...(form.id ? { assignProfileIds: [form.id] } : {}),
+                                  });
+                                  if (!res.ok) {
+                                    setGcalError(res.error || (lang === 'de' ? 'Fehler beim Speichern' : 'Save failed'));
+                                  } else {
+                                    if (res.profiles) onProfilesChanged(res.profiles);
+                                    setGcalName('');
+                                    setGcalIdOrUrl('');
+                                    setGcalOpen(false);
+                                  }
+                                } finally {
+                                  setGcalSaving(false);
+                                }
+                              }}
+                              className="rounded-xl bg-cyan-500 px-3.5 py-1.5 text-xs font-bold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+                            >
+                              {lang === 'de' ? 'Kalender anlegen & zuweisen' : 'Create & Assign Calendar'}
+                            </button>
+                          </div>
+                          {gcalError && <p className="text-[11px] text-rose-400">{gcalError}</p>}
+                        </div>
+                      )}
+                    </div>
                   </div>
 
                   {/* WebUntis Timetables */}

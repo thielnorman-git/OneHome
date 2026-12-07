@@ -97,6 +97,8 @@ export function TodoListsView({ todoLists, activeProfile, onSaveTodoLists }: Tod
       priority: newTaskPriority,
       dueDate: newTaskDue || undefined,
       createdAt: new Date().toISOString(),
+      createdByProfileId: activeProfile?.id,
+      createdByName: activeProfile?.displayName || activeProfile?.name,
     };
     await updateActiveListItems((items) => [item, ...items]);
     setNewTaskTitle('');
@@ -407,6 +409,11 @@ export function TodoListsView({ todoLists, activeProfile, onSaveTodoLists }: Tod
                             >
                               {item.title}
                             </span>
+                            {item.createdByName && (
+                              <span className="shrink-0 text-[11px] text-slate-500">
+                                · {item.createdByName}
+                              </span>
+                            )}
                             {item.priority === 'high' && !item.done && (
                               <span className="rounded-md bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300">
                                 {lang === 'de' ? 'Wichtig' : 'High'}

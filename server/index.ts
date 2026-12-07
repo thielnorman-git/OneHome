@@ -110,7 +110,7 @@ import { evaluateAutomations } from './automations.js';
 import { attemptHuePairing, discoverHueBridges } from './hueDiscovery.js';
 import { applyCleanupPurge, buildCleanupAudit } from './cleanup.js';
 import { isHttpsEnabled, loadOrCreateHttpsCert } from './httpsCert.js';
-import { clampUserPreferences } from '../shared/profilePermissions.js';
+import { canManageTargetProfile, clampUserPreferences } from '../shared/profilePermissions.js';
 import {
   extractRequestSession,
   filterHubForProfile,
@@ -792,6 +792,216 @@ app.post('/api/scan', (_req, res) => {
   res.json({ started: true, scan: scanProgress });
 });
 
+// Direct Google / iCal Calendar Source CRUD (Admin & Parent) with profile assignment + creator stamping
+app.post('/api/calendars/sources', async (req, res) => {
+  const profiles = currentHubData.familyProfiles ?? [];
+  const session = extractRequestSession(req, profiles, !isAdminSessionExpired());
+  const allowed =
+    session.isAdmin ||
+    Boolean(session.profile && (session.profile.role === 'admin' || session.profile.role === 'parent'));
+  if (!allowed) {
+    res.status(403).json({ ok: false, error: 'Forbidden: only Admin or Parent may add calendars.' });
+    return;
+  }
+
+  const body = (req.body ?? {}) as {
+    name?: string;
+    googleCalendarId?: string;
+    url?: string;
+    color?: string;
+    enabled?: boolean;
+    visible?: boolean;
+    assignProfileIds?: string[];
+  };
+  const name = String(body.name ?? '').trim();
+  const googleCalendarId = String(body.googleCalendarId ?? '').trim();
+  let url = String(body.url ?? '').trim();
+  if (!name) {
+    res.status(400).json({ ok: false, error: 'Calendar name is required.' });
+    return;
+  }
+  if (!url && googleCalendarId) {
+    url = `https://calendar.google.com/calendar/ical/${encodeURIComponent(googleCalendarId)}/public/basic.ics`;
+  }
+  if (!url && !googleCalendarId) {
+    res.status(400).json({ ok: false, error: 'Google Calendar ID or .ics URL is required.' });
+    return;
+  }
+
+  const id = `gcal-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const newSource: import('../shared/types.js').CalendarSource = {
+    id,
+    name,
+    type: 'google_ics',
+    enabled: body.enabled !== false,
+    visible: body.visible !== false,
+    hidden: body.visible === false,
+    color: typeof body.color === 'string' && body.color.startsWith('#') ? body.color : '#06b6d4',
+    ...(googleCalendarId ? { googleCalendarId } : {}),
+    ...(url ? { url } : {}),
+    createdByProfileId: session.profile?.id ?? (session.isAdmin ? 'admin' : undefined),
+    createdByName:
+      session.profile?.displayName || session.profile?.name || (session.isAdmin ? 'Admin' : undefined),
+  };
+
+  currentSettings = await saveSettings({
+    ...currentSettings,
+    calendars: [...(currentSettings.calendars ?? []), newSource],
+  });
+
+  if (Array.isArray(body.assignProfileIds) && body.assignProfileIds.length > 0) {
+    const assignSet = new Set(body.assignProfileIds);
+    const updatedProfiles = profiles.map((p) =>
+      assignSet.has(p.id)
+        ? { ...p, assignedCalendarIds: Array.from(new Set([...(p.assignedCalendarIds ?? []), id])) }
+        : p
+    );
+    const persisted = await saveProfilesStore(updatedProfiles);
+    currentHubData = await saveHubData({ ...currentHubData, familyProfiles: persisted });
+  }
+
+  const cal = await syncAllCalendars(currentSettings.calendars);
+  const nextBase = {
+    ...snapshot,
+    calendarEvents: cal.events,
+    calendarSources: cal.updatedSources,
+    webUntisData: cal.webUntisData,
+  };
+  snapshot = { ...nextBase, stats: computeStats(nextBase) };
+  broadcastSnapshot();
+
+  res.status(201).json({
+    ok: true,
+    source: newSource,
+    sources: currentSettings.calendars,
+    profiles: (currentHubData.familyProfiles ?? []).map(sanitizeProfileForClient),
+  });
+});
+
+app.put('/api/calendars/sources/:id', async (req, res) => {
+  const { id } = req.params;
+  const profiles = currentHubData.familyProfiles ?? [];
+  const session = extractRequestSession(req, profiles, !isAdminSessionExpired());
+  const allowed =
+    session.isAdmin ||
+    Boolean(session.profile && (session.profile.role === 'admin' || session.profile.role === 'parent'));
+  if (!allowed) {
+    res.status(403).json({ ok: false, error: 'Forbidden.' });
+    return;
+  }
+
+  const existingSources = currentSettings.calendars ?? [];
+  const target = existingSources.find((s) => s.id === id);
+  if (!target) {
+    res.status(404).json({ ok: false, error: 'Calendar source not found.' });
+    return;
+  }
+
+  const body = (req.body ?? {}) as {
+    name?: string;
+    googleCalendarId?: string;
+    url?: string;
+    color?: string;
+    enabled?: boolean;
+    visible?: boolean;
+    assignProfileIds?: string[];
+  };
+  const nextGcalId =
+    body.googleCalendarId !== undefined ? String(body.googleCalendarId).trim() : target.googleCalendarId;
+  let nextUrl = body.url !== undefined ? String(body.url).trim() : target.url;
+  if (!nextUrl && nextGcalId) {
+    nextUrl = `https://calendar.google.com/calendar/ical/${encodeURIComponent(nextGcalId)}/public/basic.ics`;
+  }
+
+  const updatedSource: import('../shared/types.js').CalendarSource = {
+    ...target,
+    name: body.name !== undefined ? String(body.name).trim() || target.name : target.name,
+    color:
+      typeof body.color === 'string' && body.color.startsWith('#') ? body.color : target.color,
+    enabled: body.enabled !== undefined ? Boolean(body.enabled) : target.enabled,
+    visible: body.visible !== undefined ? Boolean(body.visible) : target.visible,
+    hidden: body.visible !== undefined ? !body.visible : target.hidden,
+    googleCalendarId: nextGcalId || undefined,
+    url: nextUrl || undefined,
+  };
+
+  currentSettings = await saveSettings({
+    ...currentSettings,
+    calendars: existingSources.map((s) => (s.id === id ? updatedSource : s)),
+  });
+
+  if (Array.isArray(body.assignProfileIds)) {
+    const assignSet = new Set(body.assignProfileIds);
+    const updatedProfiles = profiles.map((p) => {
+      const current = new Set(p.assignedCalendarIds ?? []);
+      if (assignSet.has(p.id)) current.add(id);
+      else current.delete(id);
+      return { ...p, assignedCalendarIds: Array.from(current) };
+    });
+    const persisted = await saveProfilesStore(updatedProfiles);
+    currentHubData = await saveHubData({ ...currentHubData, familyProfiles: persisted });
+  }
+
+  const cal = await syncAllCalendars(currentSettings.calendars);
+  const nextBase = {
+    ...snapshot,
+    calendarEvents: cal.events,
+    calendarSources: cal.updatedSources,
+    webUntisData: cal.webUntisData,
+  };
+  snapshot = { ...nextBase, stats: computeStats(nextBase) };
+  broadcastSnapshot();
+
+  res.json({
+    ok: true,
+    source: updatedSource,
+    sources: currentSettings.calendars,
+    profiles: (currentHubData.familyProfiles ?? []).map(sanitizeProfileForClient),
+  });
+});
+
+app.delete('/api/calendars/sources/:id', async (req, res) => {
+  const { id } = req.params;
+  const profiles = currentHubData.familyProfiles ?? [];
+  const session = extractRequestSession(req, profiles, !isAdminSessionExpired());
+  const allowed =
+    session.isAdmin ||
+    Boolean(session.profile && (session.profile.role === 'admin' || session.profile.role === 'parent'));
+  if (!allowed) {
+    res.status(403).json({ ok: false, error: 'Forbidden.' });
+    return;
+  }
+
+  const existingSources = currentSettings.calendars ?? [];
+  currentSettings = await saveSettings({
+    ...currentSettings,
+    calendars: existingSources.filter((s) => s.id !== id),
+  });
+
+  const updatedProfiles = profiles.map((p) => ({
+    ...p,
+    assignedCalendarIds: (p.assignedCalendarIds ?? []).filter((cid) => cid !== id),
+  }));
+  const persisted = await saveProfilesStore(updatedProfiles);
+  currentHubData = await saveHubData({ ...currentHubData, familyProfiles: persisted });
+
+  const cal = await syncAllCalendars(currentSettings.calendars);
+  const nextBase = {
+    ...snapshot,
+    calendarEvents: cal.events,
+    calendarSources: cal.updatedSources,
+    webUntisData: cal.webUntisData,
+  };
+  snapshot = { ...nextBase, stats: computeStats(nextBase) };
+  broadcastSnapshot();
+
+  res.json({
+    ok: true,
+    sources: currentSettings.calendars,
+    profiles: (currentHubData.familyProfiles ?? []).map(sanitizeProfileForClient),
+  });
+});
+
 app.post('/api/calendars/sync', async (_req, res) => {
   const cal = await syncAllCalendars(currentSettings.calendars);
   const nextBase = {
@@ -1336,6 +1546,16 @@ app.put('/api/profiles/:id', async (req, res) => {
     return;
   }
 
+  const session = extractRequestSession(req, existing, !isAdminSessionExpired());
+  const actorIsGodAdmin =
+    session.isAdmin ||
+    Boolean(session.profile && (session.profile.role === 'admin' || session.profile.permissions.canAccessAdmin));
+
+  if (!canManageTargetProfile(session.profile, actorIsGodAdmin, target)) {
+    res.status(403).json({ ok: false, error: 'Forbidden: insufficient permissions to edit this profile.' });
+    return;
+  }
+
   const name = String(payload.name ?? target.name).trim();
   const displayName = String(payload.displayName ?? target.displayName).trim() || name;
   if (!name) {
@@ -1348,10 +1568,11 @@ app.put('/api/profiles/:id', async (req, res) => {
     return;
   }
 
-  const nextRole = payload.role ?? target.role;
+  // Only Admin (God Mode) may change roles; Parent editing a member always keeps role='member'
+  const nextRole = actorIsGodAdmin ? (payload.role ?? target.role) : target.role;
   const adminCountAfter = existing.filter((p) => (p.id === id ? nextRole === 'admin' : p.role === 'admin')).length;
   if (adminCountAfter < 1) {
-    res.status(400).json({ ok: false, error: 'Cannot downgrade the last Admin/Parent profile.' });
+    res.status(400).json({ ok: false, error: 'Cannot downgrade the last Admin profile.' });
     return;
   }
 
@@ -1368,6 +1589,30 @@ app.put('/api/profiles/:id', async (req, res) => {
     }
   }
 
+  // Admin (God Mode) has full control; Parent editing a member can NEVER modify Admin-exclusive permissions or adminOverrides
+  const mergedPermissions = actorIsGodAdmin
+    ? (payload.permissions ?? target.permissions)
+    : {
+        ...(payload.permissions ?? target.permissions),
+        canAccessAdmin: target.permissions.canAccessAdmin,
+        canManageProfiles: target.permissions.canManageProfiles,
+        canManageSettings: target.permissions.canManageSettings,
+        canViewCameras: target.permissions.canViewCameras,
+        allowedCameraIds: target.permissions.allowedCameraIds,
+        canViewServices: target.permissions.canViewServices,
+        canChangeOwnPin: target.permissions.canChangeOwnPin,
+        canManageMembers: target.permissions.canManageMembers,
+      };
+
+  const enforcedAdminCals = target.adminOverrides?.enforcedCalendarIds ?? [];
+  const enforcedAdminTodos = target.adminOverrides?.enforcedTodoListIds ?? [];
+  const nextCals = actorIsGodAdmin
+    ? (payload.assignedCalendarIds ?? target.assignedCalendarIds)
+    : Array.from(new Set([...(payload.assignedCalendarIds ?? target.assignedCalendarIds), ...enforcedAdminCals]));
+  const nextTodos = actorIsGodAdmin
+    ? (payload.assignedTodoListIds ?? target.assignedTodoListIds)
+    : Array.from(new Set([...(payload.assignedTodoListIds ?? target.assignedTodoListIds), ...enforcedAdminTodos]));
+
   const updated = normalizeProfile({
     ...target,
     name,
@@ -1377,15 +1622,18 @@ app.put('/api/profiles/:id', async (req, res) => {
     color: payload.color ?? target.color,
     role: nextRole,
     pinHash: nextPinHash,
-    permissions: payload.permissions ?? target.permissions,
-    assignedCalendarIds: payload.assignedCalendarIds ?? target.assignedCalendarIds,
+    permissions: mergedPermissions,
+    assignedCalendarIds: nextCals,
     assignedTimetableIds: payload.assignedTimetableIds ?? target.assignedTimetableIds,
-    assignedTodoListIds: payload.assignedTodoListIds ?? target.assignedTodoListIds,
+    assignedTodoListIds: nextTodos,
     mealWishes: payload.mealWishes ?? target.mealWishes,
     personalSettings:
       payload.personalSettings !== undefined ? payload.personalSettings : target.personalSettings,
-    adminOverrides:
-      payload.adminOverrides !== undefined ? payload.adminOverrides : target.adminOverrides,
+    adminOverrides: actorIsGodAdmin
+      ? (payload.adminOverrides !== undefined ? payload.adminOverrides : target.adminOverrides)
+      : target.adminOverrides,
+    parentOverrides:
+      payload.parentOverrides !== undefined ? payload.parentOverrides : target.parentOverrides,
     userPreferences:
       payload.userPreferences !== undefined ? payload.userPreferences : target.userPreferences,
     createdAt: target.createdAt,
@@ -1416,6 +1664,7 @@ app.patch('/api/profiles/:id/personal', async (req, res) => {
     mealWishes?: string[];
     assignedTodoListIds?: string[];
     userPreferences?: FamilyProfile['userPreferences'];
+    pin?: string;
   };
   const existing = currentHubData.familyProfiles ?? [];
   const target = existing.find((p) => p.id === id);
@@ -1424,13 +1673,36 @@ app.patch('/api/profiles/:id/personal', async (req, res) => {
     return;
   }
 
-  // Always preserve Admin-enforced to-do lists
-  const enforcedTodos = target.adminOverrides?.enforcedTodoListIds ?? [];
+  const session = extractRequestSession(req, existing, !isAdminSessionExpired());
+
+  // Optional self-service PIN change — ONLY allowed if Admin delegated `canChangeOwnPin` or Admin session
+  let nextPinHash = target.pinHash;
+  if (body.pin !== undefined) {
+    if (!session.isAdmin && !target.permissions.canChangeOwnPin) {
+      res.status(403).json({ ok: false, error: 'PIN change is not delegated for this profile.' });
+      return;
+    }
+    const trimmedPin = String(body.pin).trim();
+    if (trimmedPin === '') {
+      nextPinHash = undefined;
+    } else if (!/^\d{4}$/.test(trimmedPin)) {
+      res.status(400).json({ ok: false, error: 'PIN must be exactly 4 digits (0-9).' });
+      return;
+    } else {
+      nextPinHash = hashProfilePin(trimmedPin);
+    }
+  }
+
+  // Always preserve Admin & Parent enforced to-do lists
+  const enforcedTodos = [
+    ...(target.adminOverrides?.enforcedTodoListIds ?? []),
+    ...(target.role === 'member' ? (target.parentOverrides?.enforcedTodoListIds ?? []) : []),
+  ];
   const nextTodoIds = Array.isArray(body.assignedTodoListIds)
     ? Array.from(new Set([...body.assignedTodoListIds, ...enforcedTodos].filter(Boolean)))
     : target.assignedTodoListIds;
 
-  // Clamp userPreferences strictly within Admin-allowed & non-enforced modules
+  // Clamp userPreferences strictly within Admin & Parent allowed, non-enforced modules
   const nextUserPreferences =
     body.userPreferences !== undefined
       ? clampUserPreferences(target, body.userPreferences)
@@ -1438,6 +1710,7 @@ app.patch('/api/profiles/:id/personal', async (req, res) => {
 
   const updated = normalizeProfile({
     ...target,
+    pinHash: nextPinHash,
     mealWishes: Array.isArray(body.mealWishes) ? body.mealWishes : target.mealWishes,
     assignedTodoListIds: nextTodoIds,
     personalSettings:
@@ -1448,6 +1721,7 @@ app.patch('/api/profiles/:id/personal', async (req, res) => {
           }
         : target.personalSettings,
     adminOverrides: target.adminOverrides,
+    parentOverrides: target.parentOverrides,
     userPreferences: nextUserPreferences,
     createdAt: target.createdAt,
     updatedAt: new Date().toISOString(),
