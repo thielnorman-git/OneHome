@@ -55,6 +55,7 @@ function cleanProfileRecord(raw: Partial<FamilyProfile>): FamilyProfile {
       canViewTimetables: norm.permissions.canViewTimetables ?? true,
       canViewTodos: norm.permissions.canViewTodos ?? true,
       canViewShopping: norm.permissions.canViewShopping ?? true,
+      canViewInventory: norm.permissions.canViewInventory ?? true,
       canViewMeals: norm.permissions.canViewMeals ?? true,
       canViewTransit: norm.permissions.canViewTransit ?? true,
       canChangeOwnPin: norm.permissions.canChangeOwnPin ?? (norm.role === 'admin' || norm.role === 'parent'),

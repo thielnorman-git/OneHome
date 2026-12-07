@@ -64,6 +64,7 @@ export type NavTab =
   | 'media'
   | 'meals'
   | 'shopping'
+  | 'inventory'
   | 'family'
   | 'profile'
   | 'admin'

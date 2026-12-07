@@ -30,6 +30,7 @@ import type {
   ShoppingItem,
 } from '@shared/types';
 import {
+  bookInventoryPurchaseApi,
   connectBringApi,
   disconnectBringApi,
   listBringListsApi,
@@ -53,6 +54,7 @@ interface ShoppingListViewProps {
   activeProfile?: FamilyProfile | null;
   onSaveHub: (next: Partial<HubData>) => Promise<void>;
   onBringSettingsChanged?: (nextBring: BringSettings) => void;
+  onPantryChanged?: (next: import('@shared/types').PantryItem[]) => void;
 }
 
 const PROVIDER_LABELS: Record<BringAuthProvider, string> = {
@@ -122,6 +124,7 @@ export function ShoppingListView({
   activeProfile,
   onSaveHub,
   onBringSettingsChanged,
+  onPantryChanged,
 }: ShoppingListViewProps) {
   const { t, lang, locale } = useI18n();
   const uiStyle = useUiStyle();
@@ -337,13 +340,22 @@ export function ShoppingListView({
     await onSaveHub({
       shoppingList: hub.shoppingList.map((i) => (i.id === id ? { ...i, checked: !i.checked } : i)),
     });
-    if (becomingChecked && bringConnected) {
-      const res = await reconcileBringApi();
-      if (res.ok && res.shoppingList) {
-        await onSaveHub({
-          shoppingList: res.shoppingList,
-          ...(res.inventory ? { inventory: res.inventory } : {}),
-        });
+    if (becomingChecked && target) {
+      if (bringConnected) {
+        const res = await reconcileBringApi();
+        if (res.ok && res.shoppingList) {
+          await onSaveHub({
+            shoppingList: res.shoppingList,
+            ...(res.inventory ? { inventory: res.inventory } : {}),
+          });
+          if (res.pantry) onPantryChanged?.(res.pantry);
+        }
+      } else {
+        // Offline / without Bring!: book directly into persistent `data/inventory.json`
+        const booked = await bookInventoryPurchaseApi([
+          { name: target.name, quantity: target.quantity },
+        ]);
+        if (booked.ok && booked.items) onPantryChanged?.(booked.items);
       }
     }
   };

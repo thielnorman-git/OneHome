@@ -111,7 +111,19 @@ import { evaluateAutomations } from './automations.js';
 import { attemptHuePairing, discoverHueBridges } from './hueDiscovery.js';
 import { applyCleanupPurge, buildCleanupAudit } from './cleanup.js';
 import { isHttpsEnabled, loadOrCreateHttpsCert } from './httpsCert.js';
-import { canManageTargetProfile, clampUserPreferences } from '../shared/profilePermissions.js';
+import {
+  canManageTargetProfile,
+  clampUserPreferences,
+  resolveEffectiveProfileModules,
+} from '../shared/profilePermissions.js';
+import {
+  bookPurchasesIntoPantry,
+  cleanPantryItem,
+  deductRecipeIngredientsFromPantry,
+  importKitchenBasicsIntoPantry,
+  loadInventoryStore,
+  saveInventoryStore,
+} from './inventoryStore.js';
 import {
   extractRequestSession,
   filterHubForProfile,
@@ -135,6 +147,7 @@ app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
 let currentSettings: IntegrationSettings = await loadSettings();
 let currentHubData: HubData = await loadHubData();
+let currentInventory = await loadInventoryStore();
 // Single Source of Truth: load/migrate profiles from data/profiles.json
 currentHubData = {
   ...currentHubData,
@@ -2017,6 +2030,19 @@ async function runBringAutoReconcile(overrideListUuid?: string): Promise<{
         shoppingList: result.nextList,
         inventory: result.nextInventory,
       });
+      // Book newly completed Bring! / OneHome purchases into persistent `data/inventory.json`
+      if (result.bookedCount > 0) {
+        const newlyBooked = result.nextInventory.slice(0, result.bookedCount);
+        const booked = bookPurchasesIntoPantry(
+          currentInventory,
+          newlyBooked.map((b) => ({
+            name: b.name,
+            quantity: b.quantity,
+            createdByName: b.purchasedByName || (b.source === 'bring' ? 'Bring!' : undefined),
+          }))
+        );
+        currentInventory = await saveInventoryStore(booked.nextItems);
+      }
       logEvent(
         'info',
         'bring',
@@ -2042,7 +2068,148 @@ async function runBringAutoReconcile(overrideListUuid?: string): Promise<{
 app.post('/api/bring/reconcile', async (req, res) => {
   const { listUuid } = (req.body ?? {}) as { listUuid?: string };
   const result = await runBringAutoReconcile(listUuid);
-  res.json(result);
+  res.json({ ...result, pantry: currentInventory });
+});
+
+// ── Household Pantry / Inventory API (`data/inventory.json`, 3-role protected, Guest denied) ──
+
+function requireInventoryAccess(req: express.Request, res: express.Response) {
+  const profiles = currentHubData.familyProfiles ?? [];
+  const session = extractRequestSession(req, profiles, !isAdminSessionExpired());
+  const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
+  if (!eff.visible.inventory) {
+    res.status(403).json({ ok: false, error: 'Forbidden: no access to household inventory.' });
+    return null;
+  }
+  return session;
+}
+
+app.get('/api/inventory', (req, res) => {
+  const session = requireInventoryAccess(req, res);
+  if (!session) return;
+  res.json({ ok: true, items: currentInventory });
+});
+
+app.post('/api/inventory', async (req, res) => {
+  const session = requireInventoryAccess(req, res);
+  if (!session) return;
+  const body = (req.body ?? {}) as Partial<import('../shared/types.js').PantryItem>;
+  const name = String(body.name ?? '').trim();
+  if (!name) {
+    res.status(400).json({ ok: false, error: 'Item name is required.' });
+    return;
+  }
+  const item = cleanPantryItem({
+    ...body,
+    name,
+    createdByProfileId: session.profile?.id ?? (session.isAdmin ? 'admin' : undefined),
+    createdByName:
+      session.profile?.displayName || session.profile?.name || (session.isAdmin ? 'Admin' : undefined),
+  });
+  currentInventory = await saveInventoryStore([item, ...currentInventory]);
+  res.status(201).json({ ok: true, item, items: currentInventory });
+});
+
+app.put('/api/inventory/:id', async (req, res) => {
+  const session = requireInventoryAccess(req, res);
+  if (!session) return;
+  const { id } = req.params;
+  const target = currentInventory.find((x) => x.id === id);
+  if (!target) {
+    res.status(404).json({ ok: false, error: 'Inventory item not found.' });
+    return;
+  }
+  const body = (req.body ?? {}) as Partial<import('../shared/types.js').PantryItem> & {
+    extendDays?: number;
+  };
+  let nextLastPurchasedAt = body.lastPurchasedAt ?? target.lastPurchasedAt;
+  if (typeof body.extendDays === 'number' && body.extendDays > 0) {
+    const redDays =
+      target.shelfLifeClass === 'fresh_5d'
+        ? 5
+        : target.shelfLifeClass === 'chilled_14d'
+          ? 14
+          : target.shelfLifeClass === 'eggs_28d'
+            ? 28
+            : 0;
+    const nowMs = Date.now();
+    const curMs = Date.parse(target.lastPurchasedAt) || nowMs;
+    const shifted = curMs + body.extendDays * 86_400_000;
+    const minFreshMs = redDays > 0 ? nowMs - Math.max(0, redDays - body.extendDays) * 86_400_000 : nowMs;
+    nextLastPurchasedAt = new Date(Math.min(nowMs, Math.max(shifted, minFreshMs))).toISOString();
+  }
+
+  const updated = cleanPantryItem({
+    ...target,
+    ...body,
+    id: target.id,
+    lastPurchasedAt: nextLastPurchasedAt,
+    updatedAt: new Date().toISOString(),
+  });
+  currentInventory = await saveInventoryStore(
+    currentInventory.map((x) => (x.id === id ? updated : x))
+  );
+  res.json({ ok: true, item: updated, items: currentInventory });
+});
+
+app.delete('/api/inventory/:id', async (req, res) => {
+  const session = requireInventoryAccess(req, res);
+  if (!session) return;
+  const { id } = req.params;
+  currentInventory = await saveInventoryStore(currentInventory.filter((x) => x.id !== id));
+  res.json({ ok: true, items: currentInventory });
+});
+
+app.post('/api/inventory/import-basics', async (req, res) => {
+  const session = requireInventoryAccess(req, res);
+  if (!session) return;
+  const { nextItems, addedCount } = importKitchenBasicsIntoPantry(
+    currentInventory,
+    session.profile?.displayName || session.profile?.name || (session.isAdmin ? 'Admin' : undefined),
+    session.profile?.id
+  );
+  currentInventory = await saveInventoryStore(nextItems);
+  res.json({ ok: true, addedCount, items: currentInventory });
+});
+
+app.post('/api/inventory/book', async (req, res) => {
+  const session = requireInventoryAccess(req, res);
+  if (!session) return;
+  const body = (req.body ?? {}) as {
+    items?: Array<{ name: string; quantity?: string }>;
+  };
+  const list = Array.isArray(body.items) ? body.items : [];
+  const creatorName =
+    session.profile?.displayName || session.profile?.name || (session.isAdmin ? 'Admin' : undefined);
+  const { nextItems, bookedCount } = bookPurchasesIntoPantry(
+    currentInventory,
+    list.map((i) => ({
+      name: i.name,
+      quantity: i.quantity,
+      createdByProfileId: session.profile?.id,
+      createdByName: creatorName,
+    }))
+  );
+  currentInventory = await saveInventoryStore(nextItems);
+  res.json({ ok: true, bookedCount, items: currentInventory });
+});
+
+app.post('/api/inventory/cook', async (req, res) => {
+  const session = requireInventoryAccess(req, res);
+  if (!session) return;
+  const body = (req.body ?? {}) as {
+    ingredients?: string[];
+    portionFactor?: number;
+  };
+  const ingredients = Array.isArray(body.ingredients) ? body.ingredients : [];
+  const portionFactor = Number(body.portionFactor ?? 1);
+  const { nextItems, deductedCount } = deductRecipeIngredientsFromPantry(
+    currentInventory,
+    ingredients,
+    portionFactor
+  );
+  currentInventory = await saveInventoryStore(nextItems);
+  res.json({ ok: true, deductedCount, items: currentInventory });
 });
 
 app.post('/api/bring/sync', async (req, res) => {

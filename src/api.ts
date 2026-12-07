@@ -574,6 +574,7 @@ export async function reconcileBringApi(listUuid?: string): Promise<{
   bookedCount: number;
   shoppingList?: HubData['shoppingList'];
   inventory?: HubData['inventory'];
+  pantry?: import('@shared/types').PantryItem[];
   error?: string;
 }> {
   const res = await fetch('/api/bring/reconcile', {
@@ -590,6 +591,91 @@ export async function reconcileBringApi(listUuid?: string): Promise<{
     bookedCount: number;
     shoppingList?: HubData['shoppingList'];
     inventory?: HubData['inventory'];
+    pantry?: import('@shared/types').PantryItem[];
+    error?: string;
+  };
+}
+
+export async function fetchInventoryApi(): Promise<import('@shared/types').PantryItem[]> {
+  try {
+    const res = await fetch('/api/inventory');
+    if (!res.ok) return [];
+    const data = (await res.json()) as { ok?: boolean; items?: import('@shared/types').PantryItem[] };
+    return Array.isArray(data.items) ? data.items : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function createInventoryItemApi(
+  payload: Partial<import('@shared/types').PantryItem>
+): Promise<{ ok: boolean; items?: import('@shared/types').PantryItem[]; error?: string }> {
+  const res = await fetch('/api/inventory', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return (await res.json()) as { ok: boolean; items?: import('@shared/types').PantryItem[]; error?: string };
+}
+
+export async function updateInventoryItemApi(
+  id: string,
+  payload: Partial<import('@shared/types').PantryItem> & { extendDays?: number }
+): Promise<{ ok: boolean; items?: import('@shared/types').PantryItem[]; error?: string }> {
+  const res = await fetch(`/api/inventory/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return (await res.json()) as { ok: boolean; items?: import('@shared/types').PantryItem[]; error?: string };
+}
+
+export async function deleteInventoryItemApi(
+  id: string
+): Promise<{ ok: boolean; items?: import('@shared/types').PantryItem[]; error?: string }> {
+  const res = await fetch(`/api/inventory/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  return (await res.json()) as { ok: boolean; items?: import('@shared/types').PantryItem[]; error?: string };
+}
+
+export async function importKitchenBasicsApi(): Promise<{
+  ok: boolean;
+  addedCount?: number;
+  items?: import('@shared/types').PantryItem[];
+  error?: string;
+}> {
+  const res = await fetch('/api/inventory/import-basics', { method: 'POST' });
+  return (await res.json()) as {
+    ok: boolean;
+    addedCount?: number;
+    items?: import('@shared/types').PantryItem[];
+    error?: string;
+  };
+}
+
+export async function bookInventoryPurchaseApi(
+  items: Array<{ name: string; quantity?: string }>
+): Promise<{ ok: boolean; bookedCount?: number; items?: import('@shared/types').PantryItem[] }> {
+  const res = await fetch('/api/inventory/book', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ items }),
+  });
+  return (await res.json()) as { ok: boolean; bookedCount?: number; items?: import('@shared/types').PantryItem[] };
+}
+
+export async function cookRecipeDeductInventoryApi(
+  ingredients: string[],
+  portionFactor: number
+): Promise<{ ok: boolean; deductedCount?: number; items?: import('@shared/types').PantryItem[]; error?: string }> {
+  const res = await fetch('/api/inventory/cook', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ingredients, portionFactor }),
+  });
+  return (await res.json()) as {
+    ok: boolean;
+    deductedCount?: number;
+    items?: import('@shared/types').PantryItem[];
     error?: string;
   };
 }

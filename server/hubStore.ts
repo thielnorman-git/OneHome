@@ -36,6 +36,7 @@ export function defaultPermissionsForRole(role: FamilyRole): FamilyPermissions {
       canViewTimetables: true,
       canViewTodos: true,
       canViewShopping: true,
+      canViewInventory: true,
       canViewMeals: true,
       canViewTransit: true,
     };
@@ -59,6 +60,7 @@ export function defaultPermissionsForRole(role: FamilyRole): FamilyPermissions {
       canViewTimetables: true,
       canViewTodos: true,
       canViewShopping: true,
+      canViewInventory: true,
       canViewMeals: true,
       canViewTransit: true,
     };
@@ -143,6 +145,7 @@ export function normalizeProfile(raw: Partial<FamilyProfile> & { role?: unknown 
       canViewTimetables: typeof p.canViewTimetables === 'boolean' ? p.canViewTimetables : true,
       canViewTodos: typeof p.canViewTodos === 'boolean' ? p.canViewTodos : true,
       canViewShopping: typeof p.canViewShopping === 'boolean' ? p.canViewShopping : true,
+      canViewInventory: typeof p.canViewInventory === 'boolean' ? p.canViewInventory : true,
       canViewMeals: typeof p.canViewMeals === 'boolean' ? p.canViewMeals : true,
       canViewTransit: typeof p.canViewTransit === 'boolean' ? p.canViewTransit : true,
       canChangeOwnPin:

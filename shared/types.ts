@@ -644,6 +644,7 @@ export type ProfileModuleKey =
   | 'timetables'
   | 'todos'
   | 'shopping'
+  | 'inventory'
   | 'meals'
   | 'media'
   | 'smarthome'
@@ -687,6 +688,7 @@ export interface FamilyPermissions {
   canViewTimetables?: boolean;
   canViewTodos?: boolean;
   canViewShopping?: boolean;
+  canViewInventory?: boolean;
   canViewMeals?: boolean;
   canViewTransit?: boolean;
   /** Delegatable by Admin: allow profile owner to change their own 4-digit PIN */
@@ -833,6 +835,35 @@ export interface ShoppingItem {
   bringSynced?: boolean;
   createdByProfileId?: string;
   createdByName?: string;
+}
+
+export type InventoryTrackingMode = 'quantity' | 'staple';
+
+export type InventoryUnit = 'g' | 'kg' | 'ml' | 'l' | 'Stück' | 'Packung';
+
+export type InventoryLocation =
+  | 'Kühlschrank'
+  | 'Gefrierfach'
+  | 'Vorratsschrank'
+  | 'Gewürze & Basics';
+
+export type InventoryShelfLifeClass = 'fresh_5d' | 'chilled_14d' | 'eggs_28d' | 'stable';
+
+export interface PantryItem {
+  id: string;
+  name: string;
+  normalizedKey: string;
+  trackingMode: InventoryTrackingMode;
+  quantity: number;
+  unit: InventoryUnit;
+  inStock: boolean;
+  location: InventoryLocation;
+  shelfLifeClass: InventoryShelfLifeClass;
+  lastPurchasedAt: string;
+  minQuantity?: number;
+  createdByProfileId?: string;
+  createdByName?: string;
+  updatedAt?: string;
 }
 
 export interface InventoryItem {

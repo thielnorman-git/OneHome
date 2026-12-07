@@ -1048,6 +1048,7 @@ export function FamilyProfilesView({
                           timetables: { de: 'Stundenplan', en: 'Timetable' },
                           todos: { de: 'To-Dos', en: 'To-Dos' },
                           shopping: { de: 'Einkaufsliste', en: 'Shopping List' },
+                          inventory: { de: 'Warenbestand', en: 'Pantry Stock' },
                           meals: { de: 'Essensplan', en: 'Meal Plan' },
                           media: { de: 'Mediaplayer', en: 'Media Player' },
                           smarthome: { de: 'Smart Home', en: 'Smart Home' },
@@ -1083,7 +1084,9 @@ export function FamilyProfilesView({
                                         ? form.permissions.canViewTodos !== false
                                         : mod === 'shopping'
                                           ? form.permissions.canViewShopping !== false
-                                          : mod === 'meals'
+                                          : mod === 'inventory'
+                                            ? form.permissions.canViewInventory !== false
+                                            : mod === 'meals'
                                             ? form.permissions.canViewMeals !== false
                                             : form.permissions.canViewTransit !== false;
 
@@ -1115,6 +1118,7 @@ export function FamilyProfilesView({
                             if (mod === 'timetables') nextPerms.canViewTimetables = isOn;
                             if (mod === 'todos') nextPerms.canViewTodos = isOn;
                             if (mod === 'shopping') nextPerms.canViewShopping = isOn;
+                            if (mod === 'inventory') nextPerms.canViewInventory = isOn;
                             if (mod === 'meals') nextPerms.canViewMeals = isOn;
                             if (mod === 'media') nextPerms.canUseMedia = isOn;
                             if (mod === 'smarthome') nextPerms.canManageSmartHome = isOn;

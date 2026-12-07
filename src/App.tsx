@@ -18,6 +18,7 @@ import {
   Monitor,
   Moon,
   Music,
+  Package,
   RefreshCw,
   Server,
   Settings,
@@ -122,6 +123,9 @@ import { ShoppingListView } from './components/ShoppingListView';
 import { MyProfileView } from './components/MyProfileView';
 import { PinPadModal, ProfileSwitcher } from './components/ProfileSwitcher';
 import { ProfileGateModal } from './components/ProfileGateModal';
+import { InventoryView } from './components/InventoryView';
+import { fetchInventoryApi } from './api';
+import type { PantryItem } from '@shared/types';
 import { AdminCenterView, type AdminSection } from './components/AdminCenterView';
 import { CommandPalette } from './components/CommandPalette';
 import { KioskView } from './components/KioskView';
@@ -138,6 +142,7 @@ const PRIMARY_NAV_ITEMS: Array<{
   { id: 'transit', labelKey: 'nav.transit', icon: TrainFront },
   { id: 'meals', labelKey: 'nav.meals', icon: UtensilsCrossed },
   { id: 'shopping', labelKey: 'nav.shopping', icon: ShoppingCart },
+  { id: 'inventory', labelKey: 'nav.inventory', icon: Package },
   { id: 'todos', labelKey: 'nav.todos', icon: CheckSquare },
   { id: 'media', labelKey: 'nav.media', icon: Music },
   { id: 'services', labelKey: 'nav.services', icon: Globe },
@@ -217,6 +222,7 @@ export default function App() {
   const [transitFeed, setTransitFeed] = useState<TransitFeedSnapshot | null>(null);
   const [transitRefreshing, setTransitRefreshing] = useState(false);
   const [hub, setHub] = useState<HubData>(EMPTY_HUB);
+  const [pantryItems, setPantryItems] = useState<PantryItem[]>([]);
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -1208,6 +1214,14 @@ export default function App() {
     [activeProfile, isAdmin]
   );
 
+  useEffect(() => {
+    if (!effectiveModules.visible.inventory) {
+      setPantryItems([]);
+      return;
+    }
+    void fetchInventoryApi().then(setPantryItems);
+  }, [effectiveModules.visible.inventory, activeProfile?.id, isAdmin]);
+
   const canAccessAdmin = isAdmin || Boolean(activeProfile?.permissions.canAccessAdmin);
   const canViewCameras = effectiveModules.visible.cameras;
 
@@ -1222,6 +1236,7 @@ export default function App() {
       if (item.id === 'timetables') return v.timetables;
       if (item.id === 'todos') return v.todos;
       if (item.id === 'shopping') return v.shopping;
+      if (item.id === 'inventory') return v.inventory;
       if (item.id === 'meals') return v.meals;
       if (item.id === 'transit') return v.transit;
       if (item.id === 'profile') return Boolean(activeProfile);
@@ -2267,6 +2282,39 @@ export default function App() {
                     onBringSettingsChanged={(nextBring) =>
                       setSettings((prev) => (prev ? { ...prev, bring: nextBring } : prev))
                     }
+                    onPantryChanged={setPantryItems}
+                  />
+                )}
+                {tab === 'inventory' && effectiveModules.visible.inventory && (
+                  <InventoryView
+                    items={pantryItems}
+                    savedRecipes={hub.savedRecipes}
+                    onItemsChanged={setPantryItems}
+                    onAddMissingToShopping={async (missing) => {
+                      const existingNames = new Set(
+                        hub.shoppingList.map((i) => i.name.trim().toLowerCase())
+                      );
+                      const nowIso = new Date().toISOString();
+                      const additions = missing
+                        .filter((m) => m.name.trim() && !existingNames.has(m.name.trim().toLowerCase()))
+                        .map((m, idx) => ({
+                          id: `shop-${Date.now()}-${idx}`,
+                          name: m.name.trim(),
+                          quantity: m.quantity,
+                          category: 'Other' as const,
+                          checked: false,
+                          addedAt: nowIso,
+                          syncedWithBring: false,
+                          bringItemKey: `${m.name.trim().toLowerCase()}${m.quantity ? `::${m.quantity.trim().toLowerCase()}` : ''}`,
+                          createdByProfileId: activeProfile?.id,
+                          createdByName: activeProfile?.displayName || activeProfile?.name,
+                        }));
+                      if (additions.length > 0) {
+                        await handleSaveHub({
+                          shoppingList: [...hub.shoppingList, ...additions],
+                        });
+                      }
+                    }}
                   />
                 )}
                 {tab === 'admin' && (
