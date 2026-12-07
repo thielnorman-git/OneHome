@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Clock,
+  Edit3,
   Minus,
   Package,
   Plus,
@@ -21,6 +22,7 @@ import type {
 } from '@shared/types';
 import {
   createInventoryItemApi,
+  createProductCatalogEntryApi,
   deleteInventoryItemApi,
   deleteProductCatalogEntryApi,
   fetchProductCatalogApi,
@@ -247,13 +249,100 @@ export function InventoryView({
   const [shelfLifeClass, setShelfLifeClass] = useState<InventoryShelfLifeClass>('chilled_14d');
   const [minQuantity, setMinQuantity] = useState('');
 
-  // Self-learning Product Catalog state (calm collapsible section)
+  // Self-learning Product Catalog state (calm collapsible section + explicit Save/Cancel modal)
   const [catalogEntries, setCatalogEntries] = useState<ProductCatalogEntry[]>([]);
   const [showCatalog, setShowCatalog] = useState(false);
+  const [catModalOpen, setCatModalOpen] = useState(false);
+  const [catEditId, setCatEditId] = useState<string | null>(null);
+  const [catName, setCatName] = useState('');
+  const [catTrackingMode, setCatTrackingMode] = useState<InventoryTrackingMode>('quantity');
+  const [catUnit, setCatUnit] = useState<InventoryUnit>('Stk.');
+  const [catContentAmount, setCatContentAmount] = useState('');
+  const [catContentUnit, setCatContentUnit] = useState<InventoryBaseUnit>('Stk.');
+  const [catVariantsText, setCatVariantsText] = useState('');
+  const [catLocation, setCatLocation] = useState<InventoryLocation>('Vorratsschrank');
+  const [catShelfLife, setCatShelfLife] = useState<InventoryShelfLifeClass>('stable');
+  const [catSaving, setCatSaving] = useState(false);
 
   useEffect(() => {
     void fetchProductCatalogApi().then(setCatalogEntries);
   }, [items.length]);
+
+  const openCatalogCreate = () => {
+    setCatEditId(null);
+    setCatName('');
+    setCatTrackingMode('quantity');
+    setCatUnit('Packung');
+    setCatContentAmount('');
+    setCatContentUnit('Stk.');
+    setCatVariantsText('');
+    setCatLocation('Vorratsschrank');
+    setCatShelfLife('stable');
+    setCatModalOpen(true);
+  };
+
+  const openCatalogEdit = (entry: ProductCatalogEntry) => {
+    setCatEditId(entry.id);
+    setCatName(entry.name);
+    setCatTrackingMode(entry.trackingMode);
+    setCatUnit(entry.defaultUnit === 'Stück' ? 'Stk.' : entry.defaultUnit);
+    setCatContentAmount(entry.packageContentAmount !== undefined ? String(entry.packageContentAmount) : '');
+    setCatContentUnit(entry.packageContentUnit ?? 'Stk.');
+    setCatVariantsText(
+      (entry.packageVariants ?? []).map((v) => v.packageContentAmount).join(', ')
+    );
+    setCatLocation(entry.defaultLocation);
+    setCatShelfLife(entry.defaultShelfLifeClass);
+    setCatModalOpen(true);
+  };
+
+  const handleSaveCatalogModal = async () => {
+    const trimmed = catName.trim();
+    if (!trimmed) return;
+    setCatSaving(true);
+    try {
+      const parsedContent = parseFloat(catContentAmount.replace(',', '.'));
+      const parsedVariants = catVariantsText
+        .split(/[,;]+/)
+        .map((x) => parseFloat(x.trim().replace(',', '.')))
+        .filter((n) => Number.isFinite(n) && n > 0)
+        .map((n) => ({
+          packageContentAmount: n,
+          packageContentUnit: catContentUnit,
+        }));
+
+      const payload: Partial<ProductCatalogEntry> = {
+        name: trimmed,
+        trackingMode: catTrackingMode,
+        defaultUnit: catUnit,
+        defaultLocation: catLocation,
+        defaultShelfLifeClass: catShelfLife,
+        ...(isPkgUnit(catUnit)
+          ? {
+              packageContentAmount: Number.isFinite(parsedContent) && parsedContent > 0 ? parsedContent : undefined,
+              packageContentUnit: catContentUnit,
+              packageVariants: parsedVariants,
+            }
+          : {
+              packageContentAmount: undefined,
+              packageContentUnit: undefined,
+              packageVariants: [],
+            }),
+      };
+
+      const res = catEditId
+        ? await updateProductCatalogEntryApi(catEditId, payload)
+        : await createProductCatalogEntryApi(payload);
+      if (res.ok) {
+        const fresh = await fetchProductCatalogApi();
+        setCatalogEntries(fresh);
+        setCatModalOpen(false);
+        showToast(lang === 'de' ? 'Gespeichert.' : 'Saved.');
+      }
+    } finally {
+      setCatSaving(false);
+    }
+  };
 
   const enriched = useMemo(
     () => items.map((item) => ({ item, freshness: computeFreshness(item) })),
@@ -342,6 +431,7 @@ export function InventoryView({
     if (res.ok && res.items) {
       onItemsChanged(res.items);
       setEditorOpen(false);
+      showToast(lang === 'de' ? 'Gespeichert.' : 'Saved.');
     }
   };
 
@@ -681,19 +771,31 @@ export function InventoryView({
                 : 'New products from shopping list & Bring! are learned automatically and booked with these defaults.'}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowCatalog((v) => !v)}
-            className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800"
-          >
-            {showCatalog
-              ? lang === 'de'
-                ? 'Ausblenden'
-                : 'Hide'
-              : lang === 'de'
-                ? 'Stammdaten bearbeiten'
-                : 'Edit Defaults'}
-          </button>
+          <div className="flex items-center gap-2">
+            {showCatalog && (
+              <button
+                type="button"
+                onClick={openCatalogCreate}
+                className="inline-flex items-center gap-1 rounded-xl bg-cyan-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-cyan-400"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>{lang === 'de' ? 'Produkt' : 'Product'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowCatalog((v) => !v)}
+              className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+            >
+              {showCatalog
+                ? lang === 'de'
+                  ? 'Ausblenden'
+                  : 'Hide'
+                : lang === 'de'
+                  ? 'Stammdaten bearbeiten'
+                  : 'Edit Defaults'}
+            </button>
+          </div>
         </div>
 
         {showCatalog && (
@@ -705,40 +807,156 @@ export function InventoryView({
                   : 'No learned products yet.'}
               </p>
             ) : (
-              catalogEntries.map((entry) => (
-                <div
-                  key={entry.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-950/70 px-3 py-2"
-                >
-                  <div className="min-w-0">
-                    <span className="text-xs font-semibold text-white">{entry.name}</span>
-                    {entry.createdByName && (
-                      <span className="ml-1.5 text-[11px] text-slate-500">· {entry.createdByName}</span>
-                    )}
+              catalogEntries.map((entry) => {
+                const shelfLabel =
+                  SHELF_CLASSES.find((c) => c.id === entry.defaultShelfLifeClass)?.[lang] ??
+                  entry.defaultShelfLifeClass;
+                const pkgSummary =
+                  isPkgUnit(entry.defaultUnit) && entry.packageContentAmount && entry.packageContentUnit
+                    ? `${entry.defaultUnit} (${entry.packageContentAmount} ${entry.packageContentUnit}${
+                        entry.packageVariants && entry.packageVariants.length > 1
+                          ? ` · ${entry.packageVariants.map((v) => v.packageContentAmount).join('/')}`
+                          : ''
+                      })`
+                    : entry.defaultUnit === 'Stück'
+                      ? 'Stk.'
+                      : entry.defaultUnit;
+                return (
+                  <div
+                    key={entry.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-950/70 px-3.5 py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs font-semibold text-white">{entry.name}</span>
+                        {entry.createdByName && (
+                          <span className="text-[11px] text-slate-500">· {entry.createdByName}</span>
+                        )}
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+                        <span>
+                          {entry.trackingMode === 'staple'
+                            ? lang === 'de'
+                              ? 'Basisvorrat'
+                              : 'Staple'
+                            : pkgSummary}
+                        </span>
+                        <span>· {entry.defaultLocation}</span>
+                        <span>· {shelfLabel}</span>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => openCatalogEdit(entry)}
+                        title={lang === 'de' ? 'Bearbeiten' : 'Edit'}
+                        className="rounded-lg border border-slate-800 bg-slate-900 p-1.5 text-slate-300 hover:border-cyan-500/40 hover:text-cyan-200"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const ok = window.confirm(
+                            lang === 'de'
+                              ? `„${entry.name}“ dauerhaft aus dem Produktkatalog löschen?`
+                              : `Delete "${entry.name}" from product catalog?`
+                          );
+                          if (!ok) return;
+                          const res = await deleteProductCatalogEntryApi(entry.id);
+                          if (res.ok) {
+                            const fresh = await fetchProductCatalogApi();
+                            setCatalogEntries(fresh);
+                            showToast(lang === 'de' ? 'Aus Katalog gelöscht.' : 'Deleted from catalog.');
+                          }
+                        }}
+                        title={lang === 'de' ? 'Löschen' : 'Delete'}
+                        className="rounded-lg p-1.5 text-slate-500 hover:bg-rose-500/10 hover:text-rose-400"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
+                );
+              })
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Explicit Save / Cancel Product Catalog Modal */}
+      {catModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          onClick={() => setCatModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md space-y-4 rounded-3xl border border-slate-800 bg-slate-950 p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-white">
+                {catEditId
+                  ? lang === 'de'
+                    ? 'Produkt-Stammdaten bearbeiten'
+                    : 'Edit Product Defaults'
+                  : lang === 'de'
+                    ? 'Neues Produkt im Katalog'
+                    : 'New Catalog Product'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setCatModalOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <input
+                type="text"
+                value={catName}
+                onChange={(e) => setCatName(e.target.value)}
+                placeholder={lang === 'de' ? 'Produktname (z. B. Eier, Kartoffeln)' : 'Product name'}
+                className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+              />
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCatTrackingMode('quantity')}
+                  className={`rounded-xl border px-3 py-2 text-xs font-semibold ${
+                    catTrackingMode === 'quantity'
+                      ? 'border-cyan-500/60 bg-cyan-500/15 text-cyan-200'
+                      : 'border-slate-800 bg-slate-900 text-slate-400'
+                  }`}
+                >
+                  {lang === 'de' ? 'Zählware (Menge)' : 'Quantity'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCatTrackingMode('staple')}
+                  className={`rounded-xl border px-3 py-2 text-xs font-semibold ${
+                    catTrackingMode === 'staple'
+                      ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-200'
+                      : 'border-slate-800 bg-slate-900 text-slate-400'
+                  }`}
+                >
+                  {lang === 'de' ? 'Basisvorrat (Vorhanden/Leer)' : 'Staple (In Stock/Empty)'}
+                </button>
+              </div>
+
+              {catTrackingMode === 'quantity' && (
+                <>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-slate-400">
+                      {lang === 'de' ? 'Standard-Einheit / Gebinde' : 'Default Unit / Package'}
+                    </label>
                     <select
-                      value={entry.trackingMode}
-                      onChange={async (e) => {
-                        const res = await updateProductCatalogEntryApi(entry.id, {
-                          trackingMode: e.target.value as InventoryTrackingMode,
-                        });
-                        if (res.ok && res.entries) setCatalogEntries(res.entries);
-                      }}
-                      className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200"
-                    >
-                      <option value="quantity">{lang === 'de' ? 'Menge' : 'Qty'}</option>
-                      <option value="staple">{lang === 'de' ? 'Basis' : 'Staple'}</option>
-                    </select>
-                    <select
-                      value={entry.defaultUnit === 'Stück' ? 'Stk.' : entry.defaultUnit}
-                      onChange={async (e) => {
-                        const res = await updateProductCatalogEntryApi(entry.id, {
-                          defaultUnit: e.target.value as InventoryUnit,
-                        });
-                        if (res.ok && res.entries) setCatalogEntries(res.entries);
-                      }}
-                      className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200"
+                      value={catUnit}
+                      onChange={(e) => setCatUnit(e.target.value as InventoryUnit)}
+                      className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
                     >
                       {UNITS.map((u) => (
                         <option key={u} value={u}>
@@ -746,44 +964,29 @@ export function InventoryView({
                         </option>
                       ))}
                     </select>
-                    {isPkgUnit(entry.defaultUnit) && (
-                      <>
+                  </div>
+
+                  {isPkgUnit(catUnit) && (
+                    <div className="space-y-2 rounded-2xl border border-slate-800 bg-slate-900/60 p-3">
+                      <div className="text-[11px] font-semibold text-slate-300">
+                        {lang === 'de'
+                          ? 'Packungsgröße & Varianten (für Basiseinheiten-Buchung)'
+                          : 'Package Size & Variants (for base-unit booking)'}
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
                         <input
                           type="number"
                           step="any"
                           min="0.01"
-                          defaultValue={entry.packageContentAmount ?? ''}
-                          placeholder={lang === 'de' ? 'Inhalt' : 'Size'}
-                          title={lang === 'de' ? 'Standard-Packungsinhalt' : 'Default package content'}
-                          onBlur={async (e) => {
-                            const val = parseFloat(e.target.value.replace(',', '.'));
-                            if (!Number.isFinite(val) || val <= 0) return;
-                            const res = await updateProductCatalogEntryApi(entry.id, {
-                              packageContentAmount: val,
-                              packageContentUnit: entry.packageContentUnit ?? 'Stk.',
-                            });
-                            if (res.ok && res.entries) setCatalogEntries(res.entries);
-                          }}
-                          className="w-16 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200"
+                          value={catContentAmount}
+                          onChange={(e) => setCatContentAmount(e.target.value)}
+                          placeholder={lang === 'de' ? 'Standard-Inhalt (z.B. 10)' : 'Default content'}
+                          className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
                         />
                         <select
-                          value={entry.packageContentUnit ?? 'Stk.'}
-                          onChange={async (e) => {
-                            const nextBase = e.target.value as InventoryBaseUnit;
-                            const res = await updateProductCatalogEntryApi(entry.id, {
-                              packageContentUnit: nextBase,
-                              ...(entry.packageVariants?.length
-                                ? {
-                                    packageVariants: entry.packageVariants.map((v) => ({
-                                      ...v,
-                                      packageContentUnit: nextBase,
-                                    })),
-                                  }
-                                : {}),
-                            });
-                            if (res.ok && res.entries) setCatalogEntries(res.entries);
-                          }}
-                          className="rounded-lg border border-slate-700 bg-slate-900 px-1.5 py-1 text-[11px] text-slate-200"
+                          value={catContentUnit}
+                          onChange={(e) => setCatContentUnit(e.target.value as InventoryBaseUnit)}
+                          className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
                         >
                           {BASE_UNITS.map((bu) => (
                             <option key={bu} value={bu}>
@@ -791,85 +994,69 @@ export function InventoryView({
                             </option>
                           ))}
                         </select>
-                        <input
-                          type="text"
-                          defaultValue={(entry.packageVariants ?? [])
-                            .map((v) => v.packageContentAmount)
-                            .join(', ')}
-                          placeholder={lang === 'de' ? 'Varianten (z.B. 10, 18)' : 'Variants (e.g. 10, 18)'}
-                          title={
-                            lang === 'de'
-                              ? 'Frei editierbare Packungsgrößen-Varianten (kommagetrennt)'
-                              : 'Freely editable package size variants (comma-separated)'
-                          }
-                          onBlur={async (e) => {
-                            const nums = e.target.value
-                              .split(/[,;]+/)
-                              .map((x) => parseFloat(x.trim().replace(',', '.')))
-                              .filter((n) => Number.isFinite(n) && n > 0);
-                            const baseUnit = entry.packageContentUnit ?? 'Stk.';
-                            const res = await updateProductCatalogEntryApi(entry.id, {
-                              packageVariants: nums.map((n) => ({
-                                packageContentAmount: n,
-                                packageContentUnit: baseUnit,
-                              })),
-                            });
-                            if (res.ok && res.entries) setCatalogEntries(res.entries);
-                          }}
-                          className="w-28 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200"
-                        />
-                      </>
-                    )}
-                    <select
-                      value={entry.defaultLocation}
-                      onChange={async (e) => {
-                        const res = await updateProductCatalogEntryApi(entry.id, {
-                          defaultLocation: e.target.value as InventoryLocation,
-                        });
-                        if (res.ok && res.entries) setCatalogEntries(res.entries);
-                      }}
-                      className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200"
-                    >
-                      {LOCATIONS.map((loc) => (
-                        <option key={loc} value={loc}>
-                          {loc}
-                        </option>
-                      ))}
-                    </select>
-                    <select
-                      value={entry.defaultShelfLifeClass}
-                      onChange={async (e) => {
-                        const res = await updateProductCatalogEntryApi(entry.id, {
-                          defaultShelfLifeClass: e.target.value as InventoryShelfLifeClass,
-                        });
-                        if (res.ok && res.entries) setCatalogEntries(res.entries);
-                      }}
-                      className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200"
-                    >
-                      {SHELF_CLASSES.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c[lang]}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const res = await deleteProductCatalogEntryApi(entry.id);
-                        if (res.ok && res.entries) setCatalogEntries(res.entries);
-                      }}
-                      className="rounded-lg p-1 text-slate-500 hover:bg-rose-500/10 hover:text-rose-400"
-                      aria-label={lang === 'de' ? 'Entfernen' : 'Delete'}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-              ))
-            )}
+                      </div>
+                      <input
+                        type="text"
+                        value={catVariantsText}
+                        onChange={(e) => setCatVariantsText(e.target.value)}
+                        placeholder={
+                          lang === 'de'
+                            ? 'Weitere Varianten kommagetrennt (z.B. 6, 10, 18 oder 2.5, 5)'
+                            : 'Variants comma-separated (e.g. 6, 10, 18)'
+                        }
+                        className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                  )}
+                </>
+              )}
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <select
+                  value={catLocation}
+                  onChange={(e) => setCatLocation(e.target.value as InventoryLocation)}
+                  className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                >
+                  {LOCATIONS.map((loc) => (
+                    <option key={loc} value={loc}>
+                      {loc}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={catShelfLife}
+                  onChange={(e) => setCatShelfLife(e.target.value as InventoryShelfLifeClass)}
+                  className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                >
+                  {SHELF_CLASSES.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c[lang]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setCatModalOpen(false)}
+                className="min-h-[40px] rounded-xl border border-slate-800 bg-slate-900 px-4 py-2 text-xs font-medium text-slate-300 hover:text-white"
+              >
+                {lang === 'de' ? 'Abbrechen' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={catSaving || !catName.trim()}
+                onClick={() => void handleSaveCatalogModal()}
+                className="min-h-[40px] rounded-xl bg-cyan-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+              >
+                {lang === 'de' ? 'Speichern' : 'Save'}
+              </button>
+            </div>
           </div>
-        )}
-      </section>
+        </div>
+      )}
 
       {/* Add / Edit Pantry Item Modal */}
       {editorOpen && (

@@ -2348,6 +2348,32 @@ app.get('/api/catalog', (req, res) => {
   res.json({ ok: true, entries: currentProductCatalog });
 });
 
+app.post('/api/catalog', async (req, res) => {
+  const session = requireInventoryAccess(req, res);
+  if (!session) return;
+  const body = (req.body ?? {}) as Partial<import('../shared/types.js').ProductCatalogEntry>;
+  const rawName = String(body.name ?? '').trim();
+  if (!rawName) {
+    res.status(400).json({ ok: false, error: 'Product name is required.' });
+    return;
+  }
+  const creatorName =
+    session.profile?.displayName || session.profile?.name || (session.isAdmin ? 'Admin' : undefined);
+  const created = cleanCatalogEntry({
+    ...body,
+    name: rawName,
+    createdByProfileId: session.profile?.id,
+    createdByName: creatorName,
+    updatedAt: new Date().toISOString(),
+  });
+  const exists = currentProductCatalog.find((e) => e.normalizedKey === created.normalizedKey);
+  const nextList = exists
+    ? currentProductCatalog.map((e) => (e.id === exists.id ? { ...created, id: exists.id } : e))
+    : [created, ...currentProductCatalog];
+  currentProductCatalog = await saveProductCatalogStore(nextList);
+  res.status(201).json({ ok: true, entry: created, entries: currentProductCatalog });
+});
+
 app.put('/api/catalog/:id', async (req, res) => {
   const session = requireInventoryAccess(req, res);
   if (!session) return;

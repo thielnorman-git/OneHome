@@ -783,6 +783,21 @@ export async function fetchProductCatalogApi(): Promise<import('@shared/types').
   }
 }
 
+export async function createProductCatalogEntryApi(
+  payload: Partial<import('@shared/types').ProductCatalogEntry>
+): Promise<{ ok: boolean; entries?: import('@shared/types').ProductCatalogEntry[]; error?: string }> {
+  const res = await fetch('/api/catalog', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return (await res.json()) as {
+    ok: boolean;
+    entries?: import('@shared/types').ProductCatalogEntry[];
+    error?: string;
+  };
+}
+
 export async function updateProductCatalogEntryApi(
   id: string,
   payload: Partial<import('@shared/types').ProductCatalogEntry>
