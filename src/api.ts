@@ -388,19 +388,6 @@ export async function fetchSpotifyLibraryApi(): Promise<MediaLibraryResponse> {
   return (await res.json()) as MediaLibraryResponse;
 }
 
-export async function getYouTubeAuthUrlApi(payload: {
-  clientId?: string;
-  clientSecret?: string;
-  redirectUri: string;
-}): Promise<{ ok: boolean; authUrl?: string; error?: string }> {
-  const res = await fetch('/api/youtube/auth-url', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  return (await res.json()) as { ok: boolean; authUrl?: string; error?: string };
-}
-
 export async function fetchYouTubeLibraryApi(): Promise<MediaLibraryResponse> {
   const res = await fetch(`/api/youtube/library?t=${Date.now()}`, { cache: 'no-store' });
   if (!res.ok) return { ok: false, connected: false, sections: [], error: `HTTP ${res.status}` };
@@ -554,27 +541,6 @@ export async function disconnectBringApi(): Promise<{
 }> {
   const res = await fetch('/api/bring/disconnect', { method: 'POST' });
   return (await res.json()) as { ok: boolean; bring?: IntegrationSettings['bring'] };
-}
-
-export async function pullBringItemsApi(listUuid?: string): Promise<{
-  ok: boolean;
-  purchase: Array<{ name: string; specification: string }>;
-  recently: Array<{ name: string; specification: string }>;
-  listUuid?: string;
-  error?: string;
-}> {
-  const res = await fetch('/api/bring/pull', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ listUuid }),
-  });
-  return (await res.json()) as {
-    ok: boolean;
-    purchase: Array<{ name: string; specification: string }>;
-    recently: Array<{ name: string; specification: string }>;
-    listUuid?: string;
-    error?: string;
-  };
 }
 
 export async function reconcileBringApi(listUuid?: string): Promise<{
@@ -957,26 +923,6 @@ export async function createGoogleCalendarSourceApi(payload: {
 }): Promise<{ ok: boolean; profiles?: FamilyProfile[]; error?: string }> {
   const res = await fetch('/api/calendars/sources', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  return (await res.json()) as { ok: boolean; profiles?: FamilyProfile[]; error?: string };
-}
-
-export async function updateGoogleCalendarSourceApi(
-  id: string,
-  payload: {
-    name?: string;
-    googleCalendarId?: string;
-    url?: string;
-    color?: string;
-    enabled?: boolean;
-    visible?: boolean;
-    assignProfileIds?: string[];
-  }
-): Promise<{ ok: boolean; profiles?: FamilyProfile[]; error?: string }> {
-  const res = await fetch(`/api/calendars/sources/${encodeURIComponent(id)}`, {
-    method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });

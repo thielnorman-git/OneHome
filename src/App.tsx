@@ -2115,7 +2115,6 @@ export default function App() {
                   activeProfile={activeProfile}
                   guestRadioOnly={effectiveModules.isGuest}
                   externalPlayRequest={externalMediaPlay}
-                  spotify={settings?.spotify}
                   youtube={settings?.youtube}
                   mediaAccounts={settings?.dashboardPrefs?.mediaAccounts}
                   backgroundMode={mediaBackgroundMode}

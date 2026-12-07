@@ -31,7 +31,6 @@ import type {
   MediaLibraryResponse,
   MediaPreset,
   MediaSearchResult,
-  SpotifySettings,
   YouTubeSettings,
 } from '@shared/types';
 import {
@@ -69,7 +68,6 @@ interface MediaPlayerViewProps {
   activeProfile?: FamilyProfile | null;
   guestRadioOnly?: boolean;
   externalPlayRequest?: { kind: 'spotify' | 'youtube'; title: string; url: string; nonce: number } | null;
-  spotify?: SpotifySettings;
   youtube?: YouTubeSettings;
   mediaAccounts?: DashboardPrefs['mediaAccounts'];
   backgroundMode?: MediaBackgroundMode;
@@ -305,7 +303,6 @@ export function MediaPlayerView({
   activeProfile,
   guestRadioOnly = false,
   externalPlayRequest,
-  spotify,
   backgroundMode = 'mini_player',
   isViewVisible = true,
   controllerRef,

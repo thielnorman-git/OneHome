@@ -2449,25 +2449,6 @@ app.delete('/api/catalog/:id', async (req, res) => {
   res.json({ ok: true, entries: currentProductCatalog });
 });
 
-app.post('/api/inventory/cook', async (req, res) => {
-  const session = requireInventoryAccess(req, res);
-  if (!session) return;
-  const body = (req.body ?? {}) as {
-    ingredients?: string[];
-    portionFactor?: number;
-  };
-  const ingredients = Array.isArray(body.ingredients) ? body.ingredients : [];
-  const portionFactor = Number(body.portionFactor ?? 1);
-  const { nextItems, deductedCount, deductedDetails } = deductRecipeIngredientsFromPantry(
-    currentInventory,
-    ingredients,
-    portionFactor,
-    currentProductCatalog
-  );
-  currentInventory = await saveInventoryStore(nextItems);
-  res.json({ ok: true, deductedCount, deductedDetails, items: currentInventory });
-});
-
 app.post('/api/inventory/consume-recipe', async (req, res) => {
   const session = requireInventoryAccess(req, res);
   if (!session) return;
@@ -2848,12 +2829,6 @@ app.post('/api/session/profile', (req, res) => {
   if (!keepAdmin) adminSessionLastActivityMs = 0;
   setSessionCookies(res, cleanId, keepAdmin, HTTPS_ENABLED || req.secure);
   res.json({ ok: true, profileId: cleanId, isAdmin: keepAdmin });
-});
-
-app.post('/api/session/logout', (req, res) => {
-  adminSessionLastActivityMs = 0;
-  setSessionCookies(res, '', false, HTTPS_ENABLED || req.secure);
-  res.json({ ok: true });
 });
 
 app.post('/api/admin/auth/logout', (req, res) => {
