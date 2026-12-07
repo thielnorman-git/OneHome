@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowLeft, Lock, Shield, Unlock } from 'lucide-react';
+import { ArrowLeft, Home, Lock, Shield, Unlock } from 'lucide-react';
 import type { FamilyProfile } from '@shared/types';
 import { useI18n } from '../i18n';
 
@@ -10,6 +10,7 @@ interface ProfileGateModalProps {
   notice?: string | null;
   onSelectProfile: (profileId: string) => void;
   onUnlockAdmin: (password: string) => Promise<{ ok: boolean; error?: string }>;
+  onContinueAsGuest?: () => void;
   onClose?: () => void;
 }
 
@@ -20,6 +21,7 @@ export function ProfileGateModal({
   notice,
   onSelectProfile,
   onUnlockAdmin,
+  onContinueAsGuest,
   onClose,
 }: ProfileGateModalProps) {
   const { lang } = useI18n();
@@ -149,6 +151,32 @@ export function ProfileGateModal({
                 <Lock className="h-4 w-4 shrink-0 text-amber-400" />
               </button>
             </div>
+
+            {onContinueAsGuest && (
+              <div className="border-t border-slate-800/80 pt-4">
+                <button
+                  type="button"
+                  onClick={onContinueAsGuest}
+                  className="flex min-h-[52px] w-full items-center justify-between gap-3 rounded-2xl border border-slate-700/80 bg-slate-900/60 px-4 py-3 text-left transition hover:border-slate-500 hover:bg-slate-900 active:scale-[0.99]"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-800 text-slate-300">
+                      <Home className="h-4 w-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-semibold text-slate-100">
+                        {lang === 'de' ? 'Als Gast / Familie fortfahren' : 'Continue as Guest / Family'}
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        {lang === 'de'
+                          ? 'Öffentliche Basis-Ansicht (Wetter, ÖPNV, Uhr — ohne Kameras & private Daten)'
+                          : 'Public basic view (weather, transit, clock — no cameras or private data)'}
+                      </div>
+                    </div>
+                  </div>
+                </button>
+              </div>
+            )}
           </div>
         ) : (
           <div className="space-y-4">

@@ -23,8 +23,10 @@ import type {
   FamilyProfile,
   FamilyProfilePayload,
   FamilyRole,
+  ProfileModuleKey,
   TodoList,
 } from '@shared/types';
+import { ALL_PROFILE_MODULES } from '@shared/profilePermissions';
 import {
   createFamilyProfileApi,
   deleteFamilyProfileApi,
@@ -115,6 +117,12 @@ function createBlankForm(): ProfileFormState {
     assignedTimetableIds: [],
     assignedTodoListIds: [],
     mealWishes: [],
+    adminOverrides: {
+      lockedModules: [],
+      enforcedModules: [],
+      enforcedCalendarIds: [],
+      enforcedTodoListIds: [],
+    },
   };
 }
 
@@ -242,6 +250,13 @@ export function FamilyProfilesView({
       assignedTimetableIds: [...profile.assignedTimetableIds],
       assignedTodoListIds: [...profile.assignedTodoListIds],
       mealWishes: [...profile.mealWishes],
+      adminOverrides: {
+        lockedModules: [...(profile.adminOverrides?.lockedModules ?? [])],
+        enforcedModules: [...(profile.adminOverrides?.enforcedModules ?? [])],
+        enforcedCalendarIds: [...(profile.adminOverrides?.enforcedCalendarIds ?? [])],
+        enforcedTodoListIds: [...(profile.adminOverrides?.enforcedTodoListIds ?? [])],
+        lockCameraAccess: Boolean(profile.adminOverrides?.lockCameraAccess),
+      },
     });
   };
 
@@ -329,6 +344,7 @@ export function FamilyProfilesView({
       assignedTimetableIds: form.assignedTimetableIds,
       assignedTodoListIds: form.assignedTodoListIds,
       mealWishes: form.mealWishes,
+      adminOverrides: form.adminOverrides,
       ...(form.pinAction === 'set'
         ? { pin: (form.pin ?? '').trim() }
         : form.pinAction === 'clear'
@@ -945,8 +961,158 @@ export function FamilyProfilesView({
               )}
 
               {editorTab === 'permissions' && (
-                <div className="space-y-2.5">
-                  {permissionDefs.map((perm) => {
+                <div className="space-y-4">
+                  {/* Hierarchical Module Visibility (Admin Precedence) */}
+                  <div className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-bold text-amber-200">
+                          {lang === 'de'
+                            ? 'Modul-Sichtbarkeit & Admin-Vorrang'
+                            : 'Module Visibility & Admin Precedence'}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-400">
+                          {lang === 'de'
+                            ? 'Gesperrte Module sind komplett unsichtbar. Verpflichtende Module können vom Profilinhaber nicht ausgeblendet werden.'
+                            : 'Locked modules are completely invisible. Enforced modules cannot be hidden by the profile owner.'}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="mt-3 space-y-2">
+                      {ALL_PROFILE_MODULES.map((mod) => {
+                        const labels: Record<ProfileModuleKey, { de: string; en: string }> = {
+                          calendars: { de: 'Kalender & Termine', en: 'Calendars & Events' },
+                          timetables: { de: 'Stundenplan', en: 'Timetable' },
+                          todos: { de: 'To-Dos', en: 'To-Dos' },
+                          shopping: { de: 'Einkaufsliste', en: 'Shopping List' },
+                          meals: { de: 'Essensplan', en: 'Meal Plan' },
+                          media: { de: 'Mediaplayer', en: 'Media Player' },
+                          smarthome: { de: 'Smart Home', en: 'Smart Home' },
+                          cameras: { de: 'Kameras', en: 'Cameras' },
+                          transit: { de: 'ÖPNV & Feeds', en: 'Transit & Feeds' },
+                          services: { de: 'Dienste & LAN', en: 'Services & LAN' },
+                        };
+                        const locked = new Set(form.adminOverrides?.lockedModules ?? []);
+                        const enforced = new Set(form.adminOverrides?.enforcedModules ?? []);
+                        const permAllowed =
+                          mod === 'cameras'
+                            ? Boolean(form.permissions.canAccessAdmin || form.permissions.canViewCameras === true) &&
+                              !form.adminOverrides?.lockCameraAccess
+                            : mod === 'smarthome'
+                              ? Boolean(form.permissions.canManageSmartHome)
+                              : mod === 'media'
+                                ? form.permissions.canUseMedia !== false
+                                : mod === 'services'
+                                  ? form.permissions.canViewServices !== false &&
+                                    (form.role !== 'child' || form.permissions.canViewServices === true)
+                                  : mod === 'calendars'
+                                    ? form.permissions.canViewCalendars !== false
+                                    : mod === 'timetables'
+                                      ? form.permissions.canViewTimetables !== false
+                                      : mod === 'todos'
+                                        ? form.permissions.canViewTodos !== false
+                                        : mod === 'shopping'
+                                          ? form.permissions.canViewShopping !== false
+                                          : mod === 'meals'
+                                            ? form.permissions.canViewMeals !== false
+                                            : form.permissions.canViewTransit !== false;
+
+                        const state: 'locked' | 'allowed' | 'enforced' =
+                          locked.has(mod) || !permAllowed
+                            ? 'locked'
+                            : enforced.has(mod)
+                              ? 'enforced'
+                              : 'allowed';
+
+                        const applyModuleState = (next: 'locked' | 'allowed' | 'enforced') => {
+                          const nextLocked = new Set(form.adminOverrides?.lockedModules ?? []);
+                          const nextEnforced = new Set(form.adminOverrides?.enforcedModules ?? []);
+                          const nextPerms = { ...form.permissions };
+
+                          if (next === 'locked') {
+                            nextLocked.add(mod);
+                            nextEnforced.delete(mod);
+                          } else if (next === 'enforced') {
+                            nextLocked.delete(mod);
+                            nextEnforced.add(mod);
+                          } else {
+                            nextLocked.delete(mod);
+                            nextEnforced.delete(mod);
+                          }
+
+                          const isOn = next !== 'locked';
+                          if (mod === 'calendars') nextPerms.canViewCalendars = isOn;
+                          if (mod === 'timetables') nextPerms.canViewTimetables = isOn;
+                          if (mod === 'todos') nextPerms.canViewTodos = isOn;
+                          if (mod === 'shopping') nextPerms.canViewShopping = isOn;
+                          if (mod === 'meals') nextPerms.canViewMeals = isOn;
+                          if (mod === 'media') nextPerms.canUseMedia = isOn;
+                          if (mod === 'smarthome') nextPerms.canManageSmartHome = isOn;
+                          if (mod === 'cameras') nextPerms.canViewCameras = isOn;
+                          if (mod === 'transit') nextPerms.canViewTransit = isOn;
+                          if (mod === 'services') nextPerms.canViewServices = isOn;
+
+                          setForm({
+                            ...form,
+                            permissions: nextPerms,
+                            adminOverrides: {
+                              ...(form.adminOverrides ?? {}),
+                              lockedModules: Array.from(nextLocked),
+                              enforcedModules: Array.from(nextEnforced),
+                              ...(mod === 'cameras' ? { lockCameraAccess: !isOn } : {}),
+                            },
+                          });
+                        };
+
+                        return (
+                          <div
+                            key={mod}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2"
+                          >
+                            <span className="text-xs font-medium text-slate-200">{labels[mod][lang]}</span>
+                            <div className="inline-flex overflow-hidden rounded-lg border border-slate-800 bg-slate-900 text-[11px]">
+                              <button
+                                type="button"
+                                onClick={() => applyModuleState('locked')}
+                                className={`px-2.5 py-1 font-medium transition ${
+                                  state === 'locked'
+                                    ? 'bg-rose-500/25 text-rose-200'
+                                    : 'text-slate-400 hover:text-slate-200'
+                                }`}
+                              >
+                                {lang === 'de' ? 'Gesperrt' : 'Locked'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => applyModuleState('allowed')}
+                                className={`border-x border-slate-800 px-2.5 py-1 font-medium transition ${
+                                  state === 'allowed'
+                                    ? 'bg-emerald-500/25 text-emerald-200'
+                                    : 'text-slate-400 hover:text-slate-200'
+                                }`}
+                              >
+                                {lang === 'de' ? 'Freigegeben' : 'Allowed'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => applyModuleState('enforced')}
+                                className={`px-2.5 py-1 font-medium transition ${
+                                  state === 'enforced'
+                                    ? 'bg-amber-500/25 text-amber-200'
+                                    : 'text-slate-400 hover:text-slate-200'
+                                }`}
+                              >
+                                {lang === 'de' ? 'Verpflichtend' : 'Enforced'}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {permissionDefs.map((perm) => {
                     const enabled = form.permissions[perm.key];
                     return (
                       <button
@@ -985,6 +1151,7 @@ export function FamilyProfilesView({
                       </button>
                     );
                   })}
+                  </div>
                 </div>
               )}
 

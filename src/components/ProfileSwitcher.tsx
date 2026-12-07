@@ -297,7 +297,7 @@ function ProfileSwitcherSwiss({
             <span className="flex h-5 w-5 items-center justify-center rounded-[2px] border border-zinc-700 bg-zinc-950 text-zinc-400">
               <User className="h-3 w-3" />
             </span>
-            <span>{lang === 'de' ? 'Profil wählen' : 'Select Profile'}</span>
+            <span>{lang === 'de' ? 'Gast / Familie' : 'Guest / Family'}</span>
           </>
         )}
         <ChevronDown className="h-3.5 w-3.5 text-zinc-500" />

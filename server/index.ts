@@ -110,6 +110,7 @@ import { evaluateAutomations } from './automations.js';
 import { attemptHuePairing, discoverHueBridges } from './hueDiscovery.js';
 import { applyCleanupPurge, buildCleanupAudit } from './cleanup.js';
 import { isHttpsEnabled, loadOrCreateHttpsCert } from './httpsCert.js';
+import { clampUserPreferences } from '../shared/profilePermissions.js';
 import {
   extractRequestSession,
   filterHubForProfile,
@@ -1383,6 +1384,10 @@ app.put('/api/profiles/:id', async (req, res) => {
     mealWishes: payload.mealWishes ?? target.mealWishes,
     personalSettings:
       payload.personalSettings !== undefined ? payload.personalSettings : target.personalSettings,
+    adminOverrides:
+      payload.adminOverrides !== undefined ? payload.adminOverrides : target.adminOverrides,
+    userPreferences:
+      payload.userPreferences !== undefined ? payload.userPreferences : target.userPreferences,
     createdAt: target.createdAt,
     updatedAt: new Date().toISOString(),
   });
@@ -1402,13 +1407,15 @@ app.put('/api/profiles/:id', async (req, res) => {
   });
 });
 
-// Self-service personal settings update (Spotify, YouTube, start transit stop, meal wishes, to-do lists)
+// Self-service personal settings update (Spotify, YouTube, start transit stop, meal wishes, to-do lists, userPreferences)
+// Strictly enforces Admin precedence: cannot modify permissions, adminOverrides, or disable Admin-enforced modules/lists.
 app.patch('/api/profiles/:id/personal', async (req, res) => {
   const { id } = req.params;
   const body = (req.body ?? {}) as {
     personalSettings?: FamilyProfile['personalSettings'];
     mealWishes?: string[];
     assignedTodoListIds?: string[];
+    userPreferences?: FamilyProfile['userPreferences'];
   };
   const existing = currentHubData.familyProfiles ?? [];
   const target = existing.find((p) => p.id === id);
@@ -1417,12 +1424,22 @@ app.patch('/api/profiles/:id/personal', async (req, res) => {
     return;
   }
 
+  // Always preserve Admin-enforced to-do lists
+  const enforcedTodos = target.adminOverrides?.enforcedTodoListIds ?? [];
+  const nextTodoIds = Array.isArray(body.assignedTodoListIds)
+    ? Array.from(new Set([...body.assignedTodoListIds, ...enforcedTodos].filter(Boolean)))
+    : target.assignedTodoListIds;
+
+  // Clamp userPreferences strictly within Admin-allowed & non-enforced modules
+  const nextUserPreferences =
+    body.userPreferences !== undefined
+      ? clampUserPreferences(target, body.userPreferences)
+      : target.userPreferences;
+
   const updated = normalizeProfile({
     ...target,
     mealWishes: Array.isArray(body.mealWishes) ? body.mealWishes : target.mealWishes,
-    assignedTodoListIds: Array.isArray(body.assignedTodoListIds)
-      ? body.assignedTodoListIds
-      : target.assignedTodoListIds,
+    assignedTodoListIds: nextTodoIds,
     personalSettings:
       body.personalSettings !== undefined
         ? {
@@ -1430,6 +1447,8 @@ app.patch('/api/profiles/:id/personal', async (req, res) => {
             ...body.personalSettings,
           }
         : target.personalSettings,
+    adminOverrides: target.adminOverrides,
+    userPreferences: nextUserPreferences,
     createdAt: target.createdAt,
     updatedAt: new Date().toISOString(),
   });

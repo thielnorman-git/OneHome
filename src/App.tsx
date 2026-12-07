@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { resolveEffectiveProfileModules } from '@shared/profilePermissions';
 import {
   Activity,
   AlertTriangle,
@@ -1202,25 +1203,31 @@ export default function App() {
     }`;
   };
 
-  const canAccessAdmin = !activeProfile || Boolean(activeProfile.permissions.canAccessAdmin);
-  const canViewCameras = !activeProfile
-    ? isAdmin
-    : Boolean(activeProfile.permissions.canAccessAdmin || activeProfile.permissions.canViewCameras === true);
+  const effectiveModules = useMemo(
+    () => resolveEffectiveProfileModules(activeProfile, isAdmin),
+    [activeProfile, isAdmin]
+  );
+
+  const canAccessAdmin = isAdmin || Boolean(activeProfile?.permissions.canAccessAdmin);
+  const canViewCameras = effectiveModules.visible.cameras;
 
   const visibleNavItems = useMemo(() => {
-    if (!activeProfile) return PRIMARY_NAV_ITEMS;
-    const p = activeProfile.permissions;
+    const v = effectiveModules.visible;
     return PRIMARY_NAV_ITEMS.filter((item) => {
-      if (item.id === 'smarthome' && !p.canManageSmartHome) return false;
-      if (item.id === 'services' && (p.canViewServices === false || (activeProfile.role === 'child' && p.canViewServices !== true))) {
-        return false;
-      }
-      if (item.id === 'media' && p.canUseMedia === false) return false;
-      if (item.id === 'calendars' && p.canViewCalendars === false) return false;
-      if (item.id === 'transit' && p.canViewTransit === false) return false;
+      if (item.id === 'overview') return true;
+      if (item.id === 'smarthome') return v.smarthome;
+      if (item.id === 'services') return v.services;
+      if (item.id === 'media') return v.media;
+      if (item.id === 'calendars') return v.calendars;
+      if (item.id === 'timetables') return v.timetables;
+      if (item.id === 'todos') return v.todos;
+      if (item.id === 'shopping') return v.shopping;
+      if (item.id === 'meals') return v.meals;
+      if (item.id === 'transit') return v.transit;
+      if (item.id === 'profile') return Boolean(activeProfile);
       return true;
     });
-  }, [activeProfile]);
+  }, [effectiveModules, activeProfile]);
 
   const renderPrimaryTabItemsClassic = (orientation: 'horizontal' | 'vertical') => (
     <>
@@ -2559,8 +2566,8 @@ export default function App() {
                         ? 'Verwaltung'
                         : 'Administration'
                       : lang === 'de'
-                        ? 'Profil wählen'
-                        : 'Select Profile'}
+                        ? 'Gast / Familie'
+                        : 'Guest / Family'}
                 </div>
               </div>
             </div>
@@ -2784,6 +2791,19 @@ export default function App() {
             }
             return res;
           }}
+          onContinueAsGuest={
+            !profileGateAdminOnly
+              ? () => {
+                  setApiSessionContext({ profileId: '', isAdmin: false, chosen: true });
+                  setCachedProfileId('');
+                  setProfileGateOpen(false);
+                  setProfileGateAdminOnly(false);
+                  setProfileGateNotice(null);
+                  setTab('overview');
+                  void reloadProfileScopedData();
+                }
+              : undefined
+          }
           onClose={
             profileGateAdminOnly
               ? () => {

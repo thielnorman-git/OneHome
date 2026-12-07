@@ -39,6 +39,7 @@ import type {
   WeatherForecastData,
   WidgetSize,
 } from '@shared/types';
+import { resolveEffectiveProfileModules } from '@shared/profilePermissions';
 import { WeatherWidget } from './WeatherWidget';
 import { TransitAlertsCompactWidget } from './TransitAlertsView';
 import { CamerasView } from './CamerasView';
@@ -303,20 +304,41 @@ export function OverviewView({
     return map;
   }, [overviewLayout?.sizes]);
 
-  const canViewCameras =
-    isAdmin ||
-    Boolean(
-      activeProfile &&
-        (activeProfile.permissions.canAccessAdmin || activeProfile.permissions.canViewCameras === true)
-    );
+  const effectiveModules = useMemo(
+    () => resolveEffectiveProfileModules(activeProfile ?? null, Boolean(isAdmin)),
+    [activeProfile, isAdmin]
+  );
+
+  const canViewCameras = effectiveModules.visible.cameras;
+
+  const isWidgetAllowed = (id: OverviewWidgetId): boolean => {
+    const v = effectiveModules.visible;
+    if (id === 'weather') return true;
+    if (id === 'stats') return !effectiveModules.isGuest;
+    if (id === 'transit') return v.transit;
+    if (id === 'rooms') return v.smarthome;
+    if (id === 'calendars') return v.calendars;
+    if (id === 'timetables') return v.timetables;
+    if (id === 'meals') return v.meals;
+    if (id === 'shopping') return v.shopping;
+    if (id === 'todos') return v.todos;
+    if (id === 'dashboards') return v.services;
+    if (id === 'cameras') return v.cameras;
+    return false;
+  };
+
+  const allowedWidgetIds = useMemo(
+    () => ALL_WIDGET_IDS.filter((id) => isWidgetAllowed(id)),
+    [effectiveModules]
+  );
 
   const visibleOrderedIds = useMemo(
     () =>
       orderedIds.filter((id) => {
-        if (id === 'cameras' && !canViewCameras) return false;
+        if (!isWidgetAllowed(id)) return false;
         return !hiddenSet.has(id);
       }),
-    [orderedIds, hiddenSet, canViewCameras]
+    [orderedIds, hiddenSet, effectiveModules]
   );
 
   const saveLayout = (order: OverviewWidgetId[], hidden: OverviewWidgetId[], sizes: Record<string, WidgetSize>) => {
@@ -1355,41 +1377,47 @@ export function OverviewView({
           <span className="text-[11px] font-medium tracking-wider uppercase">
             {activeProfile
               ? `${lang === 'de' ? 'Dashboard' : 'Dashboard'} · ${activeProfile.displayName || activeProfile.name}`
-              : lang === 'de'
-                ? 'Familien-Dashboard'
-                : 'Family Dashboard'}
+              : isAdmin
+                ? lang === 'de'
+                  ? 'Dashboard · Verwaltung'
+                  : 'Dashboard · Administration'
+                : lang === 'de'
+                  ? 'Gast / Familie · Basis-Ansicht'
+                  : 'Guest / Family · Public View'}
           </span>
           <span className="font-mono text-[10px] text-zinc-600 tabular-nums">
-            · {visibleOrderedIds.length}/{ALL_WIDGET_IDS.length} {lang === 'de' ? 'Widgets' : 'widgets'}
+            · {visibleOrderedIds.length}/{allowedWidgetIds.length} {lang === 'de' ? 'Widgets' : 'widgets'}
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setCustomizeMode((v) => !v)}
-          className={`inline-flex items-center gap-1.5 border px-3 py-1.5 text-xs font-medium transition-colors ${
-            isSwiss ? 'rounded-[2px]' : 'rounded-xl'
-          } ${
-            customizeMode
-              ? 'border-amber-400 bg-amber-400/15 text-amber-400'
-              : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-700 hover:text-zinc-100'
-          }`}
-        >
-          <SlidersHorizontal className="h-3.5 w-3.5" />
-          <span>
-            {customizeMode
-              ? lang === 'de'
-                ? 'Layout fertig'
-                : 'Done'
-              : lang === 'de'
-                ? 'Layout & Widgets anpassen'
-                : 'Customize Layout & Widgets'}
-          </span>
-        </button>
+        {!effectiveModules.isGuest && (
+          <button
+            type="button"
+            onClick={() => setCustomizeMode((v) => !v)}
+            className={`inline-flex items-center gap-1.5 border px-3 py-1.5 text-xs font-medium transition-colors ${
+              isSwiss ? 'rounded-[2px]' : 'rounded-xl'
+            } ${
+              customizeMode
+                ? 'border-amber-400 bg-amber-400/15 text-amber-400'
+                : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-700 hover:text-zinc-100'
+            }`}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <span>
+              {customizeMode
+                ? lang === 'de'
+                  ? 'Layout fertig'
+                  : 'Done'
+                : lang === 'de'
+                  ? 'Layout & Widgets anpassen'
+                  : 'Customize Layout & Widgets'}
+            </span>
+          </button>
+        )}
       </div>
 
       {/* Expanded Layout Editor: Presets + Add/Remove Widget Catalog */}
-      {customizeMode && (
+      {customizeMode && !effectiveModules.isGuest && (
         <div
           className={`space-y-4 border p-4 ${
             isSwiss
@@ -1437,7 +1465,7 @@ export function OverviewView({
               </span>
             </div>
             <div className="flex flex-wrap gap-1.5">
-              {ALL_WIDGET_IDS.map((id) => {
+              {allowedWidgetIds.map((id) => {
                 const visible = !hiddenSet.has(id);
                 const sz = sizesMap[id] ?? DEFAULT_WIDGET_SIZES[id];
                 return (

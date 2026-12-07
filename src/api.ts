@@ -669,6 +669,7 @@ export async function updateProfilePersonalSettingsApi(
     personalSettings?: FamilyProfile['personalSettings'];
     mealWishes?: string[];
     assignedTodoListIds?: string[];
+    userPreferences?: FamilyProfile['userPreferences'];
   }
 ): Promise<{ ok: boolean; profile?: FamilyProfile; profiles?: FamilyProfile[]; error?: string }> {
   const res = await fetch(`/api/profiles/${encodeURIComponent(id)}/personal`, {

@@ -93,7 +93,24 @@ export function normalizeProfile(raw: Partial<FamilyProfile> & { role?: unknown 
       canEditMeals: typeof p.canEditMeals === 'boolean' ? p.canEditMeals : defaults.canEditMeals,
       canEditShopping: typeof p.canEditShopping === 'boolean' ? p.canEditShopping : defaults.canEditShopping,
       canEditTodos: typeof p.canEditTodos === 'boolean' ? p.canEditTodos : defaults.canEditTodos,
+      canViewCameras:
+        typeof p.canViewCameras === 'boolean' ? p.canViewCameras : Boolean(p.canAccessAdmin ?? defaults.canAccessAdmin),
+      canManageSettings:
+        typeof p.canManageSettings === 'boolean'
+          ? p.canManageSettings
+          : Boolean(p.canAccessAdmin ?? defaults.canAccessAdmin),
+      ...(Array.isArray(p.allowedCameraIds) ? { allowedCameraIds: p.allowedCameraIds.map(String).filter(Boolean) } : {}),
+      canUseMedia: typeof p.canUseMedia === 'boolean' ? p.canUseMedia : true,
+      canViewServices: typeof p.canViewServices === 'boolean' ? p.canViewServices : role !== 'child',
+      canViewCalendars: typeof p.canViewCalendars === 'boolean' ? p.canViewCalendars : true,
+      canViewTimetables: typeof p.canViewTimetables === 'boolean' ? p.canViewTimetables : true,
+      canViewTodos: typeof p.canViewTodos === 'boolean' ? p.canViewTodos : true,
+      canViewShopping: typeof p.canViewShopping === 'boolean' ? p.canViewShopping : true,
+      canViewMeals: typeof p.canViewMeals === 'boolean' ? p.canViewMeals : true,
+      canViewTransit: typeof p.canViewTransit === 'boolean' ? p.canViewTransit : true,
     },
+    ...(raw.adminOverrides ? { adminOverrides: raw.adminOverrides } : {}),
+    ...(raw.userPreferences ? { userPreferences: raw.userPreferences } : {}),
     assignedCalendarIds: Array.isArray(raw.assignedCalendarIds) ? raw.assignedCalendarIds.map(String) : [],
     assignedTimetableIds: Array.isArray(raw.assignedTimetableIds) ? raw.assignedTimetableIds.map(String) : [],
     assignedTodoListIds: Array.isArray(raw.assignedTodoListIds) ? raw.assignedTodoListIds.map(String) : [],

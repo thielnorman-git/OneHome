@@ -1,7 +1,14 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type express from 'express';
-import type { FamilyProfile, HubData, NetworkSnapshot } from '../shared/types.js';
+import type { FamilyProfile, HubData, NetworkSnapshot, ProfileModuleKey } from '../shared/types.js';
+import {
+  ALL_PROFILE_MODULES,
+  clampUserPreferences,
+  getEffectiveCalendarIds,
+  getEffectiveTodoListIds,
+  resolveEffectiveProfileModules,
+} from '../shared/profilePermissions.js';
 import { normalizeProfile } from './hubStore.js';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -45,6 +52,10 @@ function cleanProfileRecord(raw: Partial<FamilyProfile>): FamilyProfile {
       canUseMedia: norm.permissions.canUseMedia ?? true,
       canViewServices: norm.permissions.canViewServices ?? norm.role !== 'child',
       canViewCalendars: norm.permissions.canViewCalendars ?? true,
+      canViewTimetables: norm.permissions.canViewTimetables ?? true,
+      canViewTodos: norm.permissions.canViewTodos ?? true,
+      canViewShopping: norm.permissions.canViewShopping ?? true,
+      canViewMeals: norm.permissions.canViewMeals ?? true,
       canViewTransit: norm.permissions.canViewTransit ?? true,
     },
     assignedCalendarIds: Array.from(new Set((norm.assignedCalendarIds ?? []).filter(Boolean))),
@@ -52,6 +63,41 @@ function cleanProfileRecord(raw: Partial<FamilyProfile>): FamilyProfile {
     assignedTodoListIds: Array.from(new Set((norm.assignedTodoListIds ?? []).filter(Boolean))),
     mealWishes: norm.mealWishes ?? [],
     ...(norm.personalSettings ? { personalSettings: norm.personalSettings } : {}),
+    ...(raw.adminOverrides
+      ? {
+          adminOverrides: {
+            lockedModules: Array.from(
+              new Set(
+                (raw.adminOverrides.lockedModules ?? []).filter((m): m is ProfileModuleKey =>
+                  ALL_PROFILE_MODULES.includes(m as ProfileModuleKey)
+                )
+              )
+            ),
+            enforcedModules: Array.from(
+              new Set(
+                (raw.adminOverrides.enforcedModules ?? []).filter((m): m is ProfileModuleKey =>
+                  ALL_PROFILE_MODULES.includes(m as ProfileModuleKey)
+                )
+              )
+            ),
+            enforcedCalendarIds: Array.from(
+              new Set((raw.adminOverrides.enforcedCalendarIds ?? []).filter(Boolean))
+            ),
+            enforcedTodoListIds: Array.from(
+              new Set((raw.adminOverrides.enforcedTodoListIds ?? []).filter(Boolean))
+            ),
+            ...(raw.adminOverrides.lockCameraAccess ? { lockCameraAccess: true } : {}),
+          },
+        }
+      : {}),
+    ...(raw.userPreferences
+      ? {
+          userPreferences: clampUserPreferences(
+            { ...norm, adminOverrides: raw.adminOverrides },
+            raw.userPreferences
+          ),
+        }
+      : {}),
     createdAt: norm.createdAt,
     updatedAt: norm.updatedAt,
   };
@@ -171,42 +217,53 @@ export function filterSnapshotForProfile(
 ): NetworkSnapshot {
   if (isAdmin) return snap;
 
-  // Strict Default-Deny: without an authenticated profile, expose NO cameras, private calendars, or timetables
+  const eff = resolveEffectiveProfileModules(profile, false);
+
+  // Guest / Family Mode: strictly public basic data only (no cameras, smartHome, calendars, timetables, services, devices)
   if (!profile) {
     return {
       ...snap,
-      smartHome: snap.smartHome.filter((e) => e.domain !== 'camera'),
+      devices: [],
+      services: [],
+      smartHome: [],
+      hueScenes: [],
       calendarSources: [],
       calendarEvents: [],
       webUntisData: [],
     };
   }
 
-  const p = profile.permissions;
-  const canViewCameras = Boolean(p.canAccessAdmin || p.canViewCameras === true);
-  const smartHome = canViewCameras
-    ? snap.smartHome
-    : snap.smartHome.filter((e) => e.domain !== 'camera');
+  let smartHome = eff.visible.smarthome ? snap.smartHome : [];
+  if (!eff.visible.cameras) {
+    smartHome = smartHome.filter((e) => e.domain !== 'camera');
+  }
 
-  const assignedCals = new Set(profile.assignedCalendarIds ?? []);
+  const effectiveCals = new Set(getEffectiveCalendarIds(profile));
   const assignedTimetables = new Set(profile.assignedTimetableIds ?? []);
 
   const calendarSources = (snap.calendarSources ?? []).filter((s) => {
     if (!s.enabled || s.visible === false || s.hidden) return false;
     if (s.type === 'webuntis') {
+      if (!eff.visible.timetables) return false;
       return assignedTimetables.size === 0 || assignedTimetables.has(s.id);
     }
-    if (p.canViewCalendars === false) return false;
-    return assignedCals.size === 0 || assignedCals.has(s.id);
+    if (!eff.visible.calendars) return false;
+    return effectiveCals.size === 0 || effectiveCals.has(s.id);
   });
   const allowedSourceIds = new Set(calendarSources.map((s) => s.id));
 
-  const calendarEvents = (snap.calendarEvents ?? []).filter((ev) => allowedSourceIds.has(ev.sourceId));
-  const webUntisData = (snap.webUntisData ?? []).filter((d) => allowedSourceIds.has(d.sourceId));
+  const calendarEvents = eff.visible.calendars
+    ? (snap.calendarEvents ?? []).filter((ev) => allowedSourceIds.has(ev.sourceId))
+    : [];
+  const webUntisData = eff.visible.timetables
+    ? (snap.webUntisData ?? []).filter((d) => allowedSourceIds.has(d.sourceId))
+    : [];
 
   return {
     ...snap,
+    services: eff.visible.services ? snap.services : [],
     smartHome,
+    hueScenes: eff.visible.smarthome ? snap.hueScenes : [],
     calendarSources,
     calendarEvents,
     webUntisData,
@@ -219,7 +276,10 @@ export function filterHubForProfile(
   isAdmin: boolean
 ): HubData {
   if (isAdmin) return hub;
-  // Strict Default-Deny: without an active profile, keep only familyProfiles list for Startup Modal
+
+  const eff = resolveEffectiveProfileModules(profile, false);
+
+  // Guest / Family Mode: keep only familyProfiles list for Startup Modal
   if (!profile) {
     return {
       ...hub,
@@ -228,10 +288,18 @@ export function filterHubForProfile(
       shoppingList: [],
     };
   }
-  const assignedTodos = new Set(profile.assignedTodoListIds ?? []);
-  if (assignedTodos.size === 0) return hub;
+
+  const effectiveTodos = new Set(getEffectiveTodoListIds(profile));
+  const todoLists = !eff.visible.todos
+    ? []
+    : effectiveTodos.size === 0
+      ? hub.todoLists ?? []
+      : (hub.todoLists ?? []).filter((t) => effectiveTodos.has(t.id));
+
   return {
     ...hub,
-    todoLists: (hub.todoLists ?? []).filter((t) => assignedTodos.has(t.id)),
+    todoLists,
+    mealPlan: eff.visible.meals ? hub.mealPlan : [],
+    shoppingList: eff.visible.shopping ? hub.shoppingList : [],
   };
 }

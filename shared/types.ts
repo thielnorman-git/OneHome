@@ -637,6 +637,36 @@ export interface DashboardPrefs {
 
 export type FamilyRole = 'admin' | 'member' | 'adult' | 'child' | 'guest';
 
+export type ProfileModuleKey =
+  | 'calendars'
+  | 'timetables'
+  | 'todos'
+  | 'shopping'
+  | 'meals'
+  | 'media'
+  | 'smarthome'
+  | 'cameras'
+  | 'transit'
+  | 'services';
+
+export interface ProfileAdminOverrides {
+  /** Modules explicitly locked/disabled by Admin (cannot be enabled by profile owner) */
+  lockedModules?: ProfileModuleKey[];
+  /** Modules explicitly required/enforced by Admin (cannot be hidden by profile owner) */
+  enforcedModules?: ProfileModuleKey[];
+  /** Calendar IDs enforced by Admin (always included, cannot be removed by profile owner) */
+  enforcedCalendarIds?: string[];
+  /** To-Do list IDs enforced by Admin (always included, cannot be removed by profile owner) */
+  enforcedTodoListIds?: string[];
+  /** Explicitly lock camera access regardless of any other preference */
+  lockCameraAccess?: boolean;
+}
+
+export interface ProfileUserPreferences {
+  /** Modules the profile owner chose to hide (only applies to Admin-allowed, non-enforced modules) */
+  hiddenModules?: ProfileModuleKey[];
+}
+
 export interface FamilyPermissions {
   canAccessAdmin: boolean;
   canExitKiosk: boolean;
@@ -645,13 +675,17 @@ export interface FamilyPermissions {
   canEditMeals: boolean;
   canEditShopping: boolean;
   canEditTodos: boolean;
-  /** Optional fine-grained module visibility flags (strictly hidden when false) */
+  /** Fine-grained module visibility flags (strictly hidden when false) */
   canViewCameras?: boolean;
   canManageSettings?: boolean;
   allowedCameraIds?: string[];
   canUseMedia?: boolean;
   canViewServices?: boolean;
   canViewCalendars?: boolean;
+  canViewTimetables?: boolean;
+  canViewTodos?: boolean;
+  canViewShopping?: boolean;
+  canViewMeals?: boolean;
   canViewTransit?: boolean;
 }
 
@@ -684,6 +718,10 @@ export interface FamilyProfile {
   assignedTodoListIds: string[];
   mealWishes: string[];
   personalSettings?: FamilyProfilePersonalSettings;
+  /** Admin-enforced locks/requirements that always override userPreferences */
+  adminOverrides?: ProfileAdminOverrides;
+  /** Profile owner's own visibility preferences (clamped within Admin-allowed modules) */
+  userPreferences?: ProfileUserPreferences;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -703,6 +741,8 @@ export interface FamilyProfilePayload {
   assignedTodoListIds: string[];
   mealWishes: string[];
   personalSettings?: FamilyProfilePersonalSettings;
+  adminOverrides?: ProfileAdminOverrides;
+  userPreferences?: ProfileUserPreferences;
 }
 
 export interface MealRecipe {

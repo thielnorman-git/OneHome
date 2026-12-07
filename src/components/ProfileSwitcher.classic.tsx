@@ -295,7 +295,7 @@ export function ProfileSwitcherClassic({
             <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-slate-800 text-slate-400">
               <User className="h-3.5 w-3.5" />
             </span>
-            <span>{lang === 'de' ? 'Profil wählen' : 'Select Profile'}</span>
+            <span>{lang === 'de' ? 'Gast / Familie' : 'Guest / Family'}</span>
           </>
         )}
         <ChevronDown className="h-3.5 w-3.5 text-slate-400" />

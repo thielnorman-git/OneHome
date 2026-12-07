@@ -25,10 +25,12 @@ import {
 import type {
   CalendarSource,
   FamilyProfile,
+  ProfileModuleKey,
   TodoList,
   TransitDeparture,
   TransitStopConfig,
 } from '@shared/types';
+import { ALL_PROFILE_MODULES, resolveEffectiveProfileModules } from '@shared/profilePermissions';
 import {
   fetchStopDeparturesApi,
   searchBvgStopsApi,
@@ -92,6 +94,7 @@ export function MyProfileView({
   const [mealWishes, setMealWishes] = useState<string[]>([]);
   const [mealInput, setMealInput] = useState('');
   const [assignedTodoIds, setAssignedTodoIds] = useState<string[]>([]);
+  const [hiddenModules, setHiddenModules] = useState<ProfileModuleKey[]>([]);
   const [newTodoListName, setNewTodoListName] = useState('');
 
   const [stopQuery, setStopQuery] = useState('');
@@ -117,6 +120,7 @@ export function MyProfileView({
     setHomeStop(activeProfile.personalSettings?.homeTransitStop ?? null);
     setMealWishes(activeProfile.mealWishes ?? []);
     setAssignedTodoIds(activeProfile.assignedTodoListIds ?? []);
+    setHiddenModules(activeProfile.userPreferences?.hiddenModules ?? []);
     setSavedBanner(false);
     setErrorMsg(null);
   }, [activeProfile?.id, activeProfile?.updatedAt]);
@@ -193,6 +197,7 @@ export function MyProfileView({
     homeStop?: TransitStopConfig | null;
     mealWishes?: string[];
     assignedTodoIds?: string[];
+    hiddenModules?: ProfileModuleKey[];
   }) => {
     setSaving(true);
     setErrorMsg(null);
@@ -213,6 +218,9 @@ export function MyProfileView({
         },
         mealWishes: overrides?.mealWishes ?? mealWishes,
         assignedTodoListIds: overrides?.assignedTodoIds ?? assignedTodoIds,
+        userPreferences: {
+          hiddenModules: overrides?.hiddenModules ?? hiddenModules,
+        },
       });
       if (!res.ok) {
         setErrorMsg(res.error || (lang === 'de' ? 'Speichern fehlgeschlagen' : 'Failed to save'));
@@ -287,7 +295,22 @@ export function MyProfileView({
     void persistPersonal({ mealWishes: next });
   };
 
+  const effectiveModules = resolveEffectiveProfileModules(activeProfile, false);
+  const adminAllowedModules = ALL_PROFILE_MODULES.filter((m) => effectiveModules.allowed[m]);
+
+  const togglePersonalModuleVisibility = (mod: ProfileModuleKey) => {
+    // Admin-enforced or Admin-locked modules cannot be toggled by the profile owner
+    if (!effectiveModules.allowed[mod] || effectiveModules.enforcedByAdmin[mod]) return;
+    const next = hiddenModules.includes(mod)
+      ? hiddenModules.filter((m) => m !== mod)
+      : [...hiddenModules, mod];
+    setHiddenModules(next);
+    void persistPersonal({ hiddenModules: next });
+  };
+
   const toggleTodoListAssignment = (listId: string) => {
+    const enforcedTodos = activeProfile.adminOverrides?.enforcedTodoListIds ?? [];
+    if (enforcedTodos.includes(listId)) return;
     const next = assignedTodoIds.includes(listId)
       ? assignedTodoIds.filter((id) => id !== listId)
       : [...assignedTodoIds, listId];
@@ -386,6 +409,65 @@ export function MyProfileView({
         <div className="rounded-2xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
           {errorMsg}
         </div>
+      )}
+
+      {/* Personal Module Visibility (strictly within Admin-allowed modules; Admin-locked modules are never shown) */}
+      {adminAllowedModules.length > 0 && (
+        <section className="np-card rounded-3xl border border-slate-800 p-5">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-white">
+                {lang === 'de' ? 'Meine sichtbaren Bereiche' : 'My Visible Modules'}
+              </h3>
+              <p className="mt-0.5 text-xs text-slate-400">
+                {lang === 'de'
+                  ? 'Passe deine Ansicht innerhalb der für dich freigegebenen Bereiche an. Vom Admin festgelegte Bereiche bleiben immer aktiv.'
+                  : 'Customize your view within your permitted modules. Admin-enforced modules remain active.'}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {adminAllowedModules.map((mod) => {
+              const labels: Record<ProfileModuleKey, { de: string; en: string }> = {
+                calendars: { de: 'Kalender & Termine', en: 'Calendars & Events' },
+                timetables: { de: 'Stundenplan', en: 'Timetable' },
+                todos: { de: 'To-Dos', en: 'To-Dos' },
+                shopping: { de: 'Einkaufsliste', en: 'Shopping List' },
+                meals: { de: 'Essensplan', en: 'Meal Plan' },
+                media: { de: 'Mediaplayer', en: 'Media Player' },
+                smarthome: { de: 'Smart Home', en: 'Smart Home' },
+                cameras: { de: 'Kameras', en: 'Cameras' },
+                transit: { de: 'ÖPNV & Feeds', en: 'Transit & Feeds' },
+                services: { de: 'Dienste & LAN', en: 'Services & LAN' },
+              };
+              const enforced = effectiveModules.enforcedByAdmin[mod];
+              const isVisible = enforced || !hiddenModules.includes(mod);
+              return (
+                <button
+                  key={mod}
+                  type="button"
+                  disabled={enforced}
+                  onClick={() => togglePersonalModuleVisibility(mod)}
+                  className={`inline-flex min-h-[38px] items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                    enforced
+                      ? 'cursor-default border-amber-500/40 bg-amber-500/10 text-amber-200'
+                      : isVisible
+                        ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/20'
+                        : 'border-slate-800 bg-slate-950/70 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                  }`}
+                >
+                  <Check className={`h-3.5 w-3.5 ${isVisible ? 'opacity-100' : 'opacity-20'}`} />
+                  <span>{labels[mod][lang]}</span>
+                  {enforced && (
+                    <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-300">
+                      {lang === 'de' ? 'Admin' : 'Admin'}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </section>
       )}
 
       {/* Connected Accounts (per user profile: Google, Apple-ID, Facebook or Email) */}
