@@ -3163,7 +3163,7 @@ app.get('/api/spotify/library', async (req, res) => {
       spotifyClientId: config.clientId,
       spotifyClientSecret: config.clientSecret,
       spotifyAccessToken: refreshed.accessToken ?? config.accessToken,
-      spotifyRefreshToken: config.refreshToken,
+      spotifyRefreshToken: refreshed.refreshToken ?? config.refreshToken,
       spotifyTokenExpiry: refreshed.tokenExpiry ?? config.tokenExpiry,
       spotifyDisplayName: config.displayName,
       spotifyConnected: true,

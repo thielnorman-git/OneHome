@@ -2284,24 +2284,7 @@ export function MediaPlayerView({
                     {lang === 'de' ? 'Spotify im Profil einrichten' : 'Set up Spotify in Profile'}
                   </button>
                 )}
-                {activeTab === 'spotify' &&
-                  profileHasSpotifyCreds &&
-                  (!spotifyLib?.sections?.length || spotifyLib?.insufficientScope) && (
-                    <button
-                      type="button"
-                      onClick={() => void handleReconnectSpotify()}
-                      className="rounded-lg border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-1 text-[10px] font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
-                    >
-                      {spotifyLib?.insufficientScope
-                        ? lang === 'de'
-                          ? 'Spotify Berechtigungen aktualisieren (Neu verbinden)'
-                          : 'Update Spotify Permissions (Reconnect)'
-                        : lang === 'de'
-                          ? 'Mit Spotify verbinden'
-                          : 'Connect Spotify'}
-                    </button>
-                  )}
-                {(activeLibrary?.connected || activeLibrary?.error) && (
+                {activeTab === 'youtube' && (activeLibrary?.connected || activeLibrary?.error) && (
                   <button
                     type="button"
                     onClick={() => void handleDisconnectActiveService()}
@@ -2310,17 +2293,15 @@ export function MediaPlayerView({
                     {lang === 'de' ? 'Trennen' : 'Disconnect'}
                   </button>
                 )}
-                {activeProfile &&
-                  onOpenMyProfile &&
-                  !(activeTab === 'spotify' && !spotifyConfigured) && (
-                    <button
-                      type="button"
-                      onClick={onOpenMyProfile}
-                      className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-semibold text-slate-300 hover:text-white"
-                    >
-                      {lang === 'de' ? 'Profil' : 'Profile'}
-                    </button>
-                  )}
+                {activeTab === 'youtube' && activeProfile && onOpenMyProfile && (
+                  <button
+                    type="button"
+                    onClick={onOpenMyProfile}
+                    className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-semibold text-slate-300 hover:text-white"
+                  >
+                    {lang === 'de' ? 'Profil' : 'Profile'}
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -2333,33 +2314,6 @@ export function MediaPlayerView({
                     <AlertCircle className="h-4 w-4 shrink-0 text-amber-400" />
                     <span>{activeLibrary.error}</span>
                   </div>
-                  {activeTab === 'spotify' && (
-                    <button
-                      type="button"
-                      onClick={() => void handleReconnectSpotify()}
-                      className="shrink-0 rounded-lg bg-emerald-500 px-3 py-1.5 text-[11px] font-semibold text-slate-950 hover:bg-emerald-400"
-                    >
-                      {lang === 'de'
-                        ? 'Spotify Berechtigungen aktualisieren (Neu verbinden)'
-                        : 'Update Spotify Permissions (Reconnect)'}
-                    </button>
-                  )}
-                </div>
-              )}
-              {activeTab === 'spotify' && profileHasSpotifyCreds && spotifyLib?.connected && spotifyLib.sections.length === 0 && !spotifyLib.error && !loadingLib && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-3 text-xs text-slate-300">
-                  <span>
-                    {lang === 'de'
-                      ? 'Keine Spotify-Bibliothekseinträge gefunden. Klicke auf „Aktualisieren“ oder verbinde dein Konto neu.'
-                      : 'No Spotify library items found. Click Refresh or reconnect your account.'}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => void handleReconnectSpotify()}
-                    className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
-                  >
-                    {lang === 'de' ? 'Neu verbinden' : 'Reconnect'}
-                  </button>
                 </div>
               )}
               {/* Live Library Filter Input */}

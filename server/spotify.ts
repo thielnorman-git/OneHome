@@ -685,11 +685,14 @@ async function searchYouTubePublic(query: string): Promise<MediaSearchResult[]> 
 /** Fetch authenticated Spotify user's playlists, saved tracks, and saved albums. */
 export async function fetchSpotifyLibrary(
   cfg: SpotifySettings
-): Promise<{ response: MediaLibraryResponse; refreshed?: { accessToken: string; tokenExpiry?: number } }> {
+): Promise<{
+  response: MediaLibraryResponse;
+  refreshed?: { accessToken: string; refreshToken?: string; tokenExpiry?: number };
+}> {
   let token = cfg.accessToken && (!cfg.tokenExpiry || cfg.tokenExpiry > Date.now() + 60_000)
     ? cfg.accessToken
     : null;
-  let refreshed: { accessToken: string; tokenExpiry?: number } | undefined;
+  let refreshed: { accessToken: string; refreshToken?: string; tokenExpiry?: number } | undefined;
 
   if (!token && cfg.refreshToken && cfg.clientId?.trim() && cfg.clientSecret?.trim()) {
     try {
@@ -707,11 +710,16 @@ export async function fetchSpotifyLibrary(
         signal: AbortSignal.timeout(5000),
       });
       if (res.ok) {
-        const json = (await res.json()) as { access_token?: string; expires_in?: number };
+        const json = (await res.json()) as {
+          access_token?: string;
+          refresh_token?: string;
+          expires_in?: number;
+        };
         if (json.access_token) {
           token = json.access_token;
           refreshed = {
             accessToken: json.access_token,
+            ...(json.refresh_token ? { refreshToken: json.refresh_token } : {}),
             tokenExpiry: json.expires_in ? Date.now() + json.expires_in * 1000 : undefined,
           };
         }
@@ -766,7 +774,7 @@ export async function fetchSpotifyLibrary(
                 title: pl.name || 'Spotify Playlist',
                 subtitle: pl.tracks?.total ? `${pl.tracks.total} Tracks` : 'Spotify Playlist',
                 url: pl.external_urls?.spotify || `https://open.spotify.com/playlist/${pl.id}`,
-                artwork: pl.images?.[0]?.url,
+                artwork: (Array.isArray(pl.images) ? pl.images[0]?.url : '') || '',
               }));
             if (items.length > 0) {
               sections.push({
@@ -838,11 +846,16 @@ export async function fetchSpotifyLibrary(
           signal: AbortSignal.timeout(5000),
         });
         if (refreshRes.ok) {
-          const json = (await refreshRes.json()) as { access_token?: string; expires_in?: number };
+          const json = (await refreshRes.json()) as {
+            access_token?: string;
+            refresh_token?: string;
+            expires_in?: number;
+          };
           if (json.access_token) {
             token = json.access_token;
             refreshed = {
               accessToken: json.access_token,
+              ...(json.refresh_token ? { refreshToken: json.refresh_token } : {}),
               tokenExpiry: json.expires_in ? Date.now() + json.expires_in * 1000 : undefined,
             };
             [meRes, plRes, tracksRes, albumsRes, recentRes] = await loadSpotifyEndpoints({
@@ -855,6 +868,15 @@ export async function fetchSpotifyLibrary(
       }
     }
 
+    const safeJson = async <T,>(res: Response | null): Promise<T | null> => {
+      if (!res?.ok) return null;
+      try {
+        return (await res.json()) as T;
+      } catch {
+        return null;
+      }
+    };
+
     const allResponses = [meRes, plRes, tracksRes, albumsRes, recentRes];
     const stillUnauthorized =
       allResponses.every((r) => !r || r.status === 401) &&
@@ -866,124 +888,167 @@ export async function fetchSpotifyLibrary(
           connected: false,
           accountName: cfg.displayName,
           sections: [],
-          error: 'Spotify-Sitzung abgelaufen (401). Bitte Konto erneut verbinden.',
+          error: 'Spotify-Sitzung abgelaufen (401). Bitte Konto im Profil erneut verbinden.',
         },
       };
     }
 
     let accountName = cfg.displayName;
     let accountAvatar: string | undefined;
-    if (meRes?.ok) {
-      const meData = (await meRes.json()) as {
-        display_name?: string;
-        email?: string;
-        images?: Array<{ url?: string }>;
-      };
+    const meData = await safeJson<{
+      display_name?: string;
+      email?: string;
+      images?: Array<{ url?: string }> | null;
+    }>(meRes);
+    if (meData) {
       accountName = meData.display_name || meData.email || accountName;
-      accountAvatar = meData.images?.[0]?.url;
+      accountAvatar = Array.isArray(meData.images) ? meData.images[0]?.url : undefined;
     }
 
     const got403 = [plRes, tracksRes, albumsRes, recentRes].some((r) => r?.status === 403);
 
-    if (plRes?.ok) {
-      const data = (await plRes.json()) as {
-        items?: Array<{
-          id: string;
-          name: string;
-          owner?: { display_name?: string };
-          tracks?: { total?: number };
-          external_urls?: { spotify?: string };
-          images?: Array<{ url?: string }>;
-        }>;
-      };
-      const items: MediaSearchResult[] = (data.items ?? [])
-        .filter((p) => p?.external_urls?.spotify)
-        .map((p) => ({
-          id: `sp-lib-pl-${p.id}`,
-          kind: 'spotify',
-          title: p.name,
-          subtitle: `${p.tracks?.total ?? 0} Tracks · ${p.owner?.display_name ?? 'Spotify'}`,
-          url: p.external_urls!.spotify!,
-          artwork: p.images?.[0]?.url,
-        }));
+    // Playlists: GET /v1/me/playlists -> data.items[] (null-safe images & uri/external_urls fallback)
+    const plData = await safeJson<{
+      items?: Array<{
+        id?: string;
+        name?: string;
+        uri?: string;
+        type?: string;
+        owner?: { display_name?: string } | null;
+        tracks?: { total?: number } | null;
+        external_urls?: { spotify?: string } | null;
+        images?: Array<{ url?: string }> | null;
+      } | null>;
+    }>(plRes);
+    if (plData && Array.isArray(plData.items)) {
+      const items: MediaSearchResult[] = plData.items
+        .filter((p): p is NonNullable<typeof p> => Boolean(p?.id && p?.name))
+        .map((p) => {
+          const url = p.external_urls?.spotify || `https://open.spotify.com/playlist/${p.id}`;
+          const artwork = (Array.isArray(p.images) ? p.images[0]?.url : '') || '';
+          const total = typeof p.tracks?.total === 'number' ? p.tracks.total : 0;
+          const owner = p.owner?.display_name || 'Spotify';
+          return {
+            id: `sp-lib-pl-${p.id}`,
+            kind: 'spotify',
+            title: p.name!,
+            subtitle: `${total} Tracks · ${owner}`,
+            url,
+            artwork,
+          };
+        });
       if (items.length > 0) sections.push({ id: 'sp-playlists', title: 'Deine Playlists', items });
     }
 
-    if (tracksRes?.ok) {
-      const data = (await tracksRes.json()) as {
-        items?: Array<{
-          track?: {
-            id: string;
-            name: string;
-            artists?: Array<{ name: string }>;
-            external_urls?: { spotify?: string };
-            album?: { images?: Array<{ url?: string }> };
+    // Saved Tracks: GET /v1/me/tracks -> data.items[].track
+    const tracksData = await safeJson<{
+      items?: Array<{
+        track?: {
+          id?: string;
+          name?: string;
+          uri?: string;
+          artists?: Array<{ name?: string }> | null;
+          external_urls?: { spotify?: string } | null;
+          album?: { images?: Array<{ url?: string }> | null } | null;
+        } | null;
+      } | null>;
+    }>(tracksRes);
+    if (tracksData && Array.isArray(tracksData.items)) {
+      const items: MediaSearchResult[] = tracksData.items
+        .filter((x): x is { track: NonNullable<NonNullable<typeof x>['track']> } =>
+          Boolean(x?.track?.id && x?.track?.name)
+        )
+        .map((x) => {
+          const tr = x.track;
+          const url = tr.external_urls?.spotify || `https://open.spotify.com/track/${tr.id}`;
+          const artwork = (Array.isArray(tr.album?.images) ? tr.album!.images![0]?.url : '') || '';
+          const artists = (Array.isArray(tr.artists) ? tr.artists : [])
+            .map((a) => a?.name)
+            .filter(Boolean)
+            .join(', ');
+          return {
+            id: `sp-lib-tr-${tr.id}`,
+            kind: 'spotify',
+            title: tr.name!,
+            subtitle: artists || 'Spotify',
+            url,
+            artwork,
           };
-        }>;
-      };
-      const items: MediaSearchResult[] = (data.items ?? [])
-        .filter((x) => x.track?.external_urls?.spotify)
-        .map((x) => ({
-          id: `sp-lib-tr-${x.track!.id}`,
-          kind: 'spotify',
-          title: x.track!.name,
-          subtitle: (x.track!.artists ?? []).map((a) => a.name).join(', '),
-          url: x.track!.external_urls!.spotify!,
-          artwork: x.track!.album?.images?.[0]?.url,
-        }));
+        });
       if (items.length > 0) sections.push({ id: 'sp-liked', title: 'Lieblingssongs', items });
     }
 
-    if (albumsRes?.ok) {
-      const data = (await albumsRes.json()) as {
-        items?: Array<{
-          album?: {
-            id: string;
-            name: string;
-            artists?: Array<{ name: string }>;
-            external_urls?: { spotify?: string };
-            images?: Array<{ url?: string }>;
+    // Saved Albums: GET /v1/me/albums -> data.items[].album
+    const albumsData = await safeJson<{
+      items?: Array<{
+        album?: {
+          id?: string;
+          name?: string;
+          uri?: string;
+          artists?: Array<{ name?: string }> | null;
+          external_urls?: { spotify?: string } | null;
+          images?: Array<{ url?: string }> | null;
+        } | null;
+      } | null>;
+    }>(albumsRes);
+    if (albumsData && Array.isArray(albumsData.items)) {
+      const items: MediaSearchResult[] = albumsData.items
+        .filter((x): x is { album: NonNullable<NonNullable<typeof x>['album']> } =>
+          Boolean(x?.album?.id && x?.album?.name)
+        )
+        .map((x) => {
+          const alb = x.album;
+          const url = alb.external_urls?.spotify || `https://open.spotify.com/album/${alb.id}`;
+          const artwork = (Array.isArray(alb.images) ? alb.images[0]?.url : '') || '';
+          const artists = (Array.isArray(alb.artists) ? alb.artists : [])
+            .map((a) => a?.name)
+            .filter(Boolean)
+            .join(', ');
+          return {
+            id: `sp-lib-alb-${alb.id}`,
+            kind: 'spotify',
+            title: alb.name!,
+            subtitle: artists ? `Album · ${artists}` : 'Album',
+            url,
+            artwork,
           };
-        }>;
-      };
-      const items: MediaSearchResult[] = (data.items ?? [])
-        .filter((x) => x.album?.external_urls?.spotify)
-        .map((x) => ({
-          id: `sp-lib-alb-${x.album!.id}`,
-          kind: 'spotify',
-          title: x.album!.name,
-          subtitle: `Album · ${(x.album!.artists ?? []).map((a) => a.name).join(', ')}`,
-          url: x.album!.external_urls!.spotify!,
-          artwork: x.album!.images?.[0]?.url,
-        }));
+        });
       if (items.length > 0) sections.push({ id: 'sp-albums', title: 'Gespeicherte Alben', items });
     }
 
-    if (recentRes?.ok) {
-      const data = (await recentRes.json()) as {
-        items?: Array<{
-          track?: {
-            id: string;
-            name: string;
-            artists?: Array<{ name: string }>;
-            external_urls?: { spotify?: string };
-            album?: { images?: Array<{ url?: string }> };
-          };
-        }>;
-      };
+    // Recently Played: GET /v1/me/player/recently-played -> data.items[].track
+    const recentData = await safeJson<{
+      items?: Array<{
+        track?: {
+          id?: string;
+          name?: string;
+          uri?: string;
+          artists?: Array<{ name?: string }> | null;
+          external_urls?: { spotify?: string } | null;
+          album?: { images?: Array<{ url?: string }> | null } | null;
+        } | null;
+      } | null>;
+    }>(recentRes);
+    if (recentData && Array.isArray(recentData.items)) {
       const seenRecent = new Set<string>();
       const items: MediaSearchResult[] = [];
-      for (const x of data.items ?? []) {
-        const tr = x.track;
-        if (!tr?.external_urls?.spotify || seenRecent.has(tr.id)) continue;
+      for (const x of recentData.items) {
+        const tr = x?.track;
+        if (!tr?.id || !tr?.name || seenRecent.has(tr.id)) continue;
         seenRecent.add(tr.id);
+        const url = tr.external_urls?.spotify || `https://open.spotify.com/track/${tr.id}`;
+        const artwork = (Array.isArray(tr.album?.images) ? tr.album!.images![0]?.url : '') || '';
+        const artists = (Array.isArray(tr.artists) ? tr.artists : [])
+          .map((a) => a?.name)
+          .filter(Boolean)
+          .join(', ');
         items.push({
           id: `sp-lib-rec-${tr.id}`,
           kind: 'spotify',
           title: tr.name,
-          subtitle: (tr.artists ?? []).map((a) => a.name).join(', '),
-          url: tr.external_urls.spotify,
-          artwork: tr.album?.images?.[0]?.url,
+          subtitle: artists || 'Spotify',
+          url,
+          artwork,
         });
       }
       if (items.length > 0) sections.push({ id: 'sp-recent', title: 'Zuletzt gehört', items });
