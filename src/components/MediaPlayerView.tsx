@@ -79,6 +79,7 @@ interface MediaPlayerViewProps {
   onSavePresets: (next: MediaPreset[]) => Promise<void>;
   onUpdateMediaAccounts?: (next: NonNullable<DashboardPrefs['mediaAccounts']>) => Promise<void>;
   onOpenMyProfile?: () => void;
+  onOpenMediaSettings?: () => void;
 }
 
 const STARTER_PRESETS: Record<'spotify' | 'youtube', MediaPreset[]> = {
@@ -305,12 +306,14 @@ export function MediaPlayerView({
   activeProfile,
   guestRadioOnly = false,
   externalPlayRequest,
+  spotify,
   backgroundMode = 'mini_player',
   isViewVisible = true,
   controllerRef,
   onPlaybackStateChange,
   onSavePresets,
   onOpenMyProfile,
+  onOpenMediaSettings,
 }: MediaPlayerViewProps) {
   const { t, lang } = useI18n();
   const [activeTab, setActiveTab] = useState<'radio' | 'spotify' | 'youtube'>(
@@ -636,12 +639,22 @@ export function MediaPlayerView({
     }
   }, [isViewVisible, loadLibraries]);
 
-  const spotifyAccountConnected = Boolean(spotifyLib?.connected || spotifyProfileConnected);
+  const spotifyConfigured = Boolean(
+    spotifyLib?.connected || (spotify?.clientId?.trim() && spotify?.clientSecret?.trim())
+  );
+  // True ONLY when backend actually has a valid active Spotify OAuth session (never fake green from stale profile flag!)
+  const spotifyAccountConnected = Boolean(spotifyLib?.connected);
   const youtubeAccountConnected = Boolean(youtubeLib?.connected || youtubeProfileConnected);
-  const spotifyAccountLabel =
-    spotifyLib?.accountName || (spotifyProfileConnected ? activeProfileName : '');
+  const spotifyAccountLabel = spotifyLib?.connected ? (spotifyLib.accountName || '') : '';
   const youtubeAccountLabel =
     youtubeLib?.accountName || (youtubeProfileConnected ? activeProfileName : '');
+
+  // Clear stale Spotify error banner automatically once connected
+  useEffect(() => {
+    if (spotifyLib?.connected && playerError && /spotify/i.test(playerError)) {
+      setPlayerError(null);
+    }
+  }, [spotifyLib?.connected, playerError]);
 
   const personalPresetsForTab = useMemo(
     () =>
@@ -2059,11 +2072,11 @@ export function MediaPlayerView({
             )}
 
             {activeTab !== 'radio' && (
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => setRightPanelTab('library')}
-                  className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-2.5 py-1 text-xs font-semibold ${
+                  className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-1 text-xs font-semibold ${
                     rightPanelTab === 'library' ? 'bg-slate-800 text-cyan-200' : 'text-slate-400 hover:text-white'
                   }`}
                 >
@@ -2073,11 +2086,11 @@ export function MediaPlayerView({
                 <button
                   type="button"
                   onClick={() => setRightPanelTab('presets')}
-                  className={`min-h-[36px] rounded-xl px-2.5 py-1 text-xs font-semibold ${
+                  className={`min-h-[36px] shrink-0 whitespace-nowrap rounded-xl px-2.5 py-1 text-xs font-semibold ${
                     rightPanelTab === 'presets' ? 'bg-slate-800 text-cyan-200' : 'text-slate-400 hover:text-white'
                   }`}
                 >
-                  {t('media.presets')} ({savedForTab.length})
+                  {t('media.presets')} ({quickFavoriteItems.length})
                 </button>
               </div>
             )}
@@ -2221,36 +2234,41 @@ export function MediaPlayerView({
                   {activeTab === 'spotify' ? 'Spotify' : 'YouTube'}:{' '}
                   {activeConnected
                     ? `${lang === 'de' ? 'Angemeldet' : 'Signed in'}${activeAccountLabel ? ` · ${activeAccountLabel}` : ''}`
-                    : lang === 'de'
-                      ? 'Nicht verbunden'
-                      : 'Not connected'}
+                    : activeTab === 'spotify' && !spotifyConfigured
+                      ? lang === 'de'
+                        ? 'Nicht eingerichtet (Client ID/Secret in Einstellungen hinterlegen)'
+                        : 'Not configured (set Client ID/Secret in Settings)'
+                      : lang === 'de'
+                        ? 'Nicht verbunden'
+                        : 'Not connected'}
                 </span>
                 {libRefreshMessage && (
                   <span className="text-[10px] text-cyan-300">· {libRefreshMessage}</span>
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
-                {activeTab === 'spotify' && (
+                {activeTab === 'spotify' && !spotifyConfigured && onOpenMediaSettings && (
+                  <button
+                    type="button"
+                    onClick={onOpenMediaSettings}
+                    className="rounded-lg border border-amber-500/45 bg-amber-500/15 px-2.5 py-1 text-[10px] font-semibold text-amber-200 transition hover:bg-amber-500/25"
+                  >
+                    {lang === 'de' ? 'Mediaplayer-Einstellungen' : 'Media Settings'}
+                  </button>
+                )}
+                {activeTab === 'spotify' && spotifyConfigured && (!spotifyLib?.connected || spotifyLib?.insufficientScope) && (
                   <button
                     type="button"
                     onClick={() => void handleReconnectSpotify()}
-                    className={`rounded-lg border px-2.5 py-1 text-[10px] font-semibold transition ${
-                      spotifyLib?.insufficientScope || spotifyLib?.error || !spotifyLib?.connected
-                        ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
-                        : 'border-slate-700 bg-slate-900 text-slate-300 hover:text-white'
-                    }`}
+                    className="rounded-lg border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-1 text-[10px] font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
                   >
                     {spotifyLib?.insufficientScope
                       ? lang === 'de'
                         ? 'Spotify Berechtigungen aktualisieren (Neu verbinden)'
                         : 'Update Spotify Permissions (Reconnect)'
-                      : !spotifyLib?.connected
-                        ? lang === 'de'
-                          ? 'Mit Spotify verbinden'
-                          : 'Connect Spotify'
-                        : lang === 'de'
-                          ? 'Neu verbinden'
-                          : 'Reconnect'}
+                      : lang === 'de'
+                        ? 'Mit Spotify verbinden'
+                        : 'Connect Spotify'}
                   </button>
                 )}
                 {(activeLibrary?.connected || activeLibrary?.error) && (

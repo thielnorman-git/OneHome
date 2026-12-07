@@ -2125,6 +2125,7 @@ export default function App() {
                   onSavePresets={(mediaPresets) => handleSaveHub({ mediaPresets })}
                   onUpdateMediaAccounts={handleUpdateMediaAccounts}
                   onOpenMyProfile={() => selectTab('profile')}
+                  onOpenMediaSettings={canAccessAdmin ? () => openAdminArea('settings') : undefined}
                 />
               </div>
             )}
