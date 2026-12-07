@@ -294,13 +294,6 @@ export function AdminCenterView({
                         </span>
                       </button>
                     ))}
-                    <button
-                      type="button"
-                      onClick={() => onSwitchToProfile('')}
-                      className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
-                    >
-                      {lang === 'de' ? 'Gesamtansicht (Alle)' : 'Unified Family View'}
-                    </button>
                   </div>
                 </div>
               </div>

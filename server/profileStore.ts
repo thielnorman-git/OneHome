@@ -169,7 +169,18 @@ export function filterSnapshotForProfile(
   profile: FamilyProfile | null,
   isAdmin: boolean
 ): NetworkSnapshot {
-  if (isAdmin || !profile) return snap;
+  if (isAdmin) return snap;
+
+  // Strict Default-Deny: without an authenticated profile, expose NO cameras, private calendars, or timetables
+  if (!profile) {
+    return {
+      ...snap,
+      smartHome: snap.smartHome.filter((e) => e.domain !== 'camera'),
+      calendarSources: [],
+      calendarEvents: [],
+      webUntisData: [],
+    };
+  }
 
   const p = profile.permissions;
   const canViewCameras = Boolean(p.canAccessAdmin || p.canViewCameras === true);
@@ -207,7 +218,16 @@ export function filterHubForProfile(
   profile: FamilyProfile | null,
   isAdmin: boolean
 ): HubData {
-  if (isAdmin || !profile) return hub;
+  if (isAdmin) return hub;
+  // Strict Default-Deny: without an active profile, keep only familyProfiles list for Startup Modal
+  if (!profile) {
+    return {
+      ...hub,
+      todoLists: [],
+      mealPlan: [],
+      shoppingList: [],
+    };
+  }
   const assignedTodos = new Set(profile.assignedTodoListIds ?? []);
   if (assignedTodos.size === 0) return hub;
   return {

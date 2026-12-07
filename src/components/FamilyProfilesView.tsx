@@ -404,15 +404,6 @@ export function FamilyProfilesView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {activeProfile && (
-            <button
-              type="button"
-              onClick={() => onRequestSelectProfile('')}
-              className="rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
-            >
-              {lang === 'de' ? 'Gesamtansicht (Alle)' : 'Unified View (All)'}
-            </button>
-          )}
           {canManage && (
             <button
               type="button"

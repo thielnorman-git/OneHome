@@ -989,8 +989,8 @@ export default function App() {
             profile: pinAdmin,
             reason:
               lang === 'de'
-                ? 'Admin-PIN zum Wechseln auf Gesamtansicht'
-                : 'Admin PIN required for Unified View',
+                ? 'Admin-PIN zum Abmelden des Profils'
+                : 'Admin PIN required to sign out profile',
             onVerified: () => {
               setPendingPinPrompt(null);
               void handleSelectActiveProfile('');
@@ -1523,7 +1523,6 @@ export default function App() {
                   onRequestSelectProfile={requestSelectProfile}
                   onSelectAdmin={handleOpenAdminProfilePrompt}
                   onOpenMyProfile={() => selectTab('profile')}
-                  onOpenManage={canAccessAdmin ? () => selectTab('family') : undefined}
                   onLogout={() => handleLogout()}
                 />
               )}
@@ -1749,7 +1748,6 @@ export default function App() {
                   onRequestSelectProfile={requestSelectProfile}
                   onSelectAdmin={handleOpenAdminProfilePrompt}
                   onOpenMyProfile={() => selectTab('profile')}
-                  onOpenManage={canAccessAdmin ? () => selectTab('family') : undefined}
                   onLogout={() => handleLogout()}
                 />
               )}
@@ -2556,9 +2554,13 @@ export default function App() {
                 <div className="text-[10px] text-slate-400">
                   {activeProfile
                     ? activeProfile.displayName || activeProfile.name
-                    : lang === 'de'
-                      ? 'Familien-Hub'
-                      : 'Family Hub'}
+                    : isAdmin
+                      ? lang === 'de'
+                        ? 'Verwaltung'
+                        : 'Administration'
+                      : lang === 'de'
+                        ? 'Profil wählen'
+                        : 'Select Profile'}
                 </div>
               </div>
             </div>

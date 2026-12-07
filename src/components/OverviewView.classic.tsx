@@ -698,8 +698,8 @@ export function OverviewViewClassic({
   const activeOwnerLabel = activeProfile
     ? activeProfile.displayName || activeProfile.name
     : lang === 'de'
-      ? 'Alle / Familie'
-      : 'All / Family';
+      ? 'Verwaltung'
+      : 'Administration';
 
   return (
     <div className="space-y-5">

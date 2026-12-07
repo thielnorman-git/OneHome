@@ -283,12 +283,19 @@ export function ProfileSwitcherClassic({
             <ProfileAvatarClassic profile={activeProfile} size="xs" />
             <span className="max-w-[110px] truncate">{activeProfile.displayName || activeProfile.name}</span>
           </>
+        ) : isAdmin ? (
+          <>
+            <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-amber-500/20 text-amber-300">
+              <Shield className="h-3.5 w-3.5" />
+            </span>
+            <span className="text-amber-200">{lang === 'de' ? 'Verwaltung' : 'Administration'}</span>
+          </>
         ) : (
           <>
-            <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-cyan-500/15 text-cyan-300">
-              <Users className="h-3.5 w-3.5" />
+            <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-slate-800 text-slate-400">
+              <User className="h-3.5 w-3.5" />
             </span>
-            <span>{lang === 'de' ? 'Alle / Familie' : 'All / Family'}</span>
+            <span>{lang === 'de' ? 'Profil wählen' : 'Select Profile'}</span>
           </>
         )}
         <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
@@ -301,31 +308,6 @@ export function ProfileSwitcherClassic({
             <div className="px-2.5 py-1.5 text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
               {lang === 'de' ? 'Profil wechseln' : 'Switch Profile'}
             </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                setOpen(false);
-                onRequestSelectProfile('');
-              }}
-              className={`flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs transition ${
-                !activeProfile ? 'bg-cyan-500/15 text-cyan-200' : 'text-slate-300 hover:bg-slate-800'
-              }`}
-            >
-              <span className="flex items-center gap-2.5">
-                <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-cyan-500/15 text-cyan-300">
-                  <Users className="h-3.5 w-3.5" />
-                </span>
-                <span>
-                  <div className="font-semibold">{lang === 'de' ? 'Alle / Familie' : 'All / Family'}</div>
-                  <div className="text-[10px] text-slate-400">
-                    {lang === 'de' ? 'Gesamtansicht ohne Filter' : 'Unified view'}
-                  </div>
-                </span>
-              </span>
-            </button>
-
-            <div className="my-1 border-t border-slate-800" />
 
             <div className="max-h-64 space-y-0.5 overflow-y-auto">
               {profiles.map((p) => {
@@ -385,41 +367,24 @@ export function ProfileSwitcherClassic({
               </button>
             )}
 
-            {(onOpenMyProfile || onOpenManage) && (
+            {(onOpenMyProfile || (onLogout && (activeProfile || isAdmin))) && (
               <>
                 <div className="my-1 border-t border-slate-800" />
-                {onOpenMyProfile && (
+                {onOpenMyProfile && activeProfile && (
                   <button
                     type="button"
                     onClick={() => {
                       setOpen(false);
                       onOpenMyProfile();
                     }}
-                    className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-cyan-500/10 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/20"
+                    className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl bg-cyan-500/10 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/20"
                   >
                     <User className="h-3.5 w-3.5" />
                     <span>
-                      {activeProfile
-                        ? lang === 'de'
-                          ? `Mein Profil (${activeProfile.displayName || activeProfile.name})`
-                          : `My Profile (${activeProfile.displayName || activeProfile.name})`
-                        : lang === 'de'
-                          ? 'Meine Profilseite'
-                          : 'My Profile Page'}
+                      {lang === 'de'
+                        ? `Mein Profil (${activeProfile.displayName || activeProfile.name})`
+                        : `My Profile (${activeProfile.displayName || activeProfile.name})`}
                     </span>
-                  </button>
-                )}
-                {onOpenManage && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOpen(false);
-                      onOpenManage();
-                    }}
-                    className="mt-0.5 flex w-full items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-medium text-slate-400 hover:bg-slate-800 hover:text-amber-200"
-                  >
-                    <Users className="h-3.5 w-3.5" />
-                    <span>{lang === 'de' ? 'Profile verwalten (Admin)' : 'Manage Profiles (Admin)'}</span>
                   </button>
                 )}
                 {onLogout && (activeProfile || isAdmin) && (
@@ -429,7 +394,7 @@ export function ProfileSwitcherClassic({
                       setOpen(false);
                       onLogout();
                     }}
-                    className="mt-0.5 flex w-full items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold text-rose-300 hover:bg-rose-500/15 hover:text-rose-200"
+                    className="mt-0.5 flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold text-rose-300 hover:bg-rose-500/15 hover:text-rose-200"
                   >
                     <LogOut className="h-3.5 w-3.5" />
                     <span>{lang === 'de' ? 'Abmelden' : 'Logout'}</span>
