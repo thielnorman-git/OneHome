@@ -709,6 +709,8 @@ export interface FamilyProfilePersonalSettings {
   spotifyClientSecret?: string;
   /** Safe client flag indicating a per-profile Spotify Client Secret is stored */
   hasSpotifyClientSecret?: boolean;
+  /** Safe client flag indicating Spotify OAuth library authorization (refresh/access token) is stored */
+  hasSpotifyLibraryAuth?: boolean;
   /** Stored server-side only; stripped by sanitizeProfileForClient */
   spotifyAccessToken?: string;
   /** Stored server-side only; stripped by sanitizeProfileForClient */

@@ -3070,7 +3070,7 @@ app.post('/api/spotify/auth-url', (req, res) => {
   res.json({ ok: true, authUrl, state, redirectUri: resolvedRedirectUri });
 });
 
-app.get('/api/spotify/oauth/callback', async (req, res) => {
+app.get(['/api/spotify/callback', '/api/spotify/oauth/callback'], async (req, res) => {
   const code = typeof req.query.code === 'string' ? req.query.code : '';
   const state = typeof req.query.state === 'string' ? req.query.state : '';
   const errParam = typeof req.query.error === 'string' ? req.query.error : '';
@@ -3079,11 +3079,15 @@ app.get('/api/spotify/oauth/callback', async (req, res) => {
     const json = JSON.stringify({ type: 'np-spotify-oauth', ...payload });
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.send(`<!doctype html><html><body style="background:#020617;color:#e2e8f0;font-family:sans-serif;padding:24px">
-      <h3>${payload.ok ? 'Spotify Account Linked' : 'Spotify Authorization Failed'}</h3>
-      <p>${payload.ok ? 'You can close this window.' : String(payload.error || 'Error')}</p>
+      <h3>${payload.ok ? 'Spotify-Bibliothek freigegeben' : 'Spotify-Autorisierung fehlgeschlagen'}</h3>
+      <p>${payload.ok ? 'Du kannst dieses Fenster schließen oder wirst automatisch zurückgeleitet.' : String(payload.error || 'Error')}</p>
       <script>
-        if (window.opener) window.opener.postMessage(${json}, '*');
-        setTimeout(() => window.close(), 900);
+        if (window.opener) {
+          window.opener.postMessage(${json}, '*');
+          setTimeout(() => window.close(), 700);
+        } else {
+          setTimeout(() => { window.location.href = '/?tab=media'; }, 900);
+        }
       </script>
     </body></html>`);
   };

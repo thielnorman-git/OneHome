@@ -222,6 +222,7 @@ export function sanitizeProfileForClient(profile: FamilyProfile): FamilyProfile 
     safePersonalSettings = {
       ...publicPersonal,
       hasSpotifyClientSecret: Boolean(spotifyClientSecret?.trim()),
+      hasSpotifyLibraryAuth: Boolean(spotifyRefreshToken?.trim() || spotifyAccessToken?.trim()),
     };
   }
   return {
