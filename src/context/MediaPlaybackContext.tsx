@@ -1,0 +1,152 @@
+import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { MediaPreset } from '@shared/types';
+import type { MediaControllerHandle, MediaPlaybackSnapshot } from '../components/MediaPlayerView';
+
+export type ActiveMediaSource = 'radio' | 'spotify' | 'youtube' | 'none';
+
+export interface GlobalMediaPlaybackState extends MediaPlaybackSnapshot {
+  activeSource: ActiveMediaSource;
+  isPlaying: boolean;
+  currentItem: MediaPreset | null;
+  isPlayerPageActive: boolean;
+}
+
+interface MediaPlaybackContextValue {
+  state: GlobalMediaPlaybackState;
+  setPlayerPageActive: (active: boolean) => void;
+  syncPlaybackState: (snapshot: MediaPlaybackSnapshot) => void;
+  registerController: (controller: MediaControllerHandle | null) => void;
+  registerOpenMediaView: (fn: (() => void) | null) => void;
+  togglePlay: () => void;
+  toggleMute: () => void;
+  setVolume: (v: number) => void;
+  stopAll: () => void;
+  openMediaView: () => void;
+}
+
+const INITIAL_STATE: GlobalMediaPlaybackState = {
+  activeSource: 'none',
+  isPlaying: false,
+  currentItem: null,
+  isPlayerPageActive: false,
+  sessionActive: false,
+  media: null,
+  playingRadio: false,
+  playingYouTube: false,
+  playingSpotify: false,
+  spotifyControlReady: false,
+  muted: false,
+  volume: 0.85,
+};
+
+const MediaPlaybackContext = createContext<MediaPlaybackContextValue | null>(null);
+
+export function MediaPlaybackProvider({ children }: { children: ReactNode }) {
+  const [state, setState] = useState<GlobalMediaPlaybackState>(INITIAL_STATE);
+  const controllerRef = useRef<MediaControllerHandle | null>(null);
+  const openMediaViewRef = useRef<(() => void) | null>(null);
+
+  const setPlayerPageActive = useCallback((active: boolean) => {
+    setState((prev) => (prev.isPlayerPageActive === active ? prev : { ...prev, isPlayerPageActive: active }));
+  }, []);
+
+  const syncPlaybackState = useCallback((snapshot: MediaPlaybackSnapshot) => {
+    const activeSource: ActiveMediaSource =
+      snapshot.sessionActive && snapshot.media ? snapshot.media.kind : 'none';
+    const isPlaying =
+      activeSource === 'radio'
+        ? Boolean(snapshot.playingRadio)
+        : activeSource === 'youtube'
+          ? Boolean(snapshot.playingYouTube)
+          : activeSource === 'spotify'
+            ? snapshot.spotifyControlReady
+              ? Boolean(snapshot.playingSpotify)
+              : true
+            : false;
+
+    setState((prev) => ({
+      ...prev,
+      ...snapshot,
+      activeSource,
+      isPlaying,
+      currentItem: snapshot.sessionActive ? snapshot.media : null,
+    }));
+  }, []);
+
+  const registerController = useCallback((controller: MediaControllerHandle | null) => {
+    controllerRef.current = controller;
+  }, []);
+
+  const registerOpenMediaView = useCallback((fn: (() => void) | null) => {
+    openMediaViewRef.current = fn;
+  }, []);
+
+  const togglePlay = useCallback(() => {
+    controllerRef.current?.togglePlay();
+  }, []);
+
+  const toggleMute = useCallback(() => {
+    controllerRef.current?.toggleMute();
+  }, []);
+
+  const setVolume = useCallback((v: number) => {
+    controllerRef.current?.setVolume(v);
+  }, []);
+
+  const stopAll = useCallback(() => {
+    controllerRef.current?.stopAll();
+    // Immediately clear global playback state so the Mini-Player hides without waiting for an extra render tick
+    setState((prev) => ({
+      ...prev,
+      activeSource: 'none',
+      isPlaying: false,
+      currentItem: null,
+      sessionActive: false,
+      media: null,
+      playingRadio: false,
+      playingYouTube: false,
+      playingSpotify: false,
+    }));
+  }, []);
+
+  const openMediaView = useCallback(() => {
+    openMediaViewRef.current?.();
+  }, []);
+
+  const value = useMemo<MediaPlaybackContextValue>(
+    () => ({
+      state,
+      setPlayerPageActive,
+      syncPlaybackState,
+      registerController,
+      registerOpenMediaView,
+      togglePlay,
+      toggleMute,
+      setVolume,
+      stopAll,
+      openMediaView,
+    }),
+    [
+      state,
+      setPlayerPageActive,
+      syncPlaybackState,
+      registerController,
+      registerOpenMediaView,
+      togglePlay,
+      toggleMute,
+      setVolume,
+      stopAll,
+      openMediaView,
+    ]
+  );
+
+  return <MediaPlaybackContext.Provider value={value}>{children}</MediaPlaybackContext.Provider>;
+}
+
+export function useMediaPlayback(): MediaPlaybackContextValue {
+  const ctx = useContext(MediaPlaybackContext);
+  if (!ctx) {
+    throw new Error('useMediaPlayback must be used inside MediaPlaybackProvider');
+  }
+  return ctx;
+}

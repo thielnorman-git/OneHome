@@ -44,6 +44,7 @@ import {
   searchMediaApi,
 } from '../api';
 import { useI18n } from '../i18n';
+import { useMediaPlayback } from '../context/MediaPlaybackContext';
 
 export interface MediaPlaybackSnapshot {
   sessionActive: boolean;
@@ -311,6 +312,7 @@ export function MediaPlayerView({
   onOpenMyProfile,
 }: MediaPlayerViewProps) {
   const { t, lang } = useI18n();
+  const { syncPlaybackState, registerController } = useMediaPlayback();
   const [activeTab, setActiveTab] = useState<'radio' | 'spotify' | 'youtube'>(
     guestRadioOnly ? 'radio' : 'spotify'
   );
@@ -884,19 +886,98 @@ export function MediaPlayerView({
     };
   }, [scheduleRadioReconnect, clearRadioTimers]);
 
+  const stopRadioCompletely = useCallback(() => {
+    userPausedRadioRef.current = true;
+    clearRadioTimers();
+    const el = audioRef.current;
+    if (el) {
+      try {
+        el.pause();
+        el.currentTime = 0;
+        el.removeAttribute('src');
+        el.load();
+      } catch {
+        // ignore audio teardown errors
+      }
+    }
+    setPlayingRadio(false);
+    setRadioSessionActive(false);
+  }, [clearRadioTimers]);
+
+  const stopSpotifyCompletely = useCallback(() => {
+    // Pause Spotify Web Playback SDK if active
+    if (spotifySdkPlayerRef.current) {
+      try {
+        if (!spotifySdkPaused) {
+          void spotifySdkPlayerRef.current.togglePlay();
+        }
+      } catch {
+        // ignore
+      }
+      setSpotifySdkPaused(true);
+    }
+    if (spotifySdkTokenRef.current && spotifySdkDeviceId) {
+      void fetch(
+        `https://api.spotify.com/v1/me/player/pause?device_id=${encodeURIComponent(spotifySdkDeviceId)}`,
+        {
+          method: 'PUT',
+          headers: { Authorization: `Bearer ${spotifySdkTokenRef.current}` },
+        }
+      ).catch(() => {});
+    }
+    // Destroy Spotify IFrame API controller & remove iframe from DOM immediately
+    if (spotifyControllerRef.current) {
+      try {
+        spotifyControllerRef.current.pause?.();
+        spotifyControllerRef.current.destroy?.();
+      } catch {
+        // ignore
+      }
+      spotifyControllerRef.current = null;
+      spotifyLoadedUriRef.current = null;
+    }
+    if (spotifyHostRef.current) {
+      spotifyHostRef.current.innerHTML = '';
+    }
+    if (spotifyIframeRef.current) {
+      try {
+        spotifyIframeRef.current.src = 'about:blank';
+      } catch {
+        // ignore
+      }
+    }
+    setPlayingSpotify(false);
+    setSpotifyControlReady(false);
+  }, [spotifySdkDeviceId, spotifySdkPaused]);
+
+  const stopYouTubeCompletely = useCallback(() => {
+    sendYouTubeCmd('stopVideo');
+    if (youtubeIframeRef.current) {
+      try {
+        youtubeIframeRef.current.src = 'about:blank';
+      } catch {
+        // ignore
+      }
+    }
+    setPlayingYouTube(false);
+  }, [sendYouTubeCmd]);
+
   const playPreset = (preset: MediaPreset) => {
     clearRadioTimers();
     radioReconnectAttemptsRef.current = 0;
-    setActiveTab(preset.kind);
-    setActivePreset(preset);
     setPlayerError(null);
-    setEmbedStopped(false);
     if (preset.kind === 'radio') {
-      userPausedRadioRef.current = false;
+      stopSpotifyCompletely();
+      stopYouTubeCompletely();
+      setActiveTab('radio');
+      setActivePreset(preset);
+      setEmbedStopped(true);
       setEmbedSessionActive(false);
+      userPausedRadioRef.current = false;
       setRadioSessionActive(true);
       setTimeout(() => {
         if (audioRef.current) {
+          audioRef.current.src = preset.url;
           audioRef.current.volume = volume;
           audioRef.current.muted = muted;
           void audioRef.current
@@ -912,15 +993,21 @@ export function MediaPlayerView({
             });
         }
       }, 40);
-    } else {
-      userPausedRadioRef.current = true;
-      if (audioRef.current && playingRadio) {
-        audioRef.current.pause();
-        setPlayingRadio(false);
-      }
-      setRadioSessionActive(false);
+    } else if (preset.kind === 'spotify') {
+      stopRadioCompletely();
+      stopYouTubeCompletely();
+      setActiveTab('spotify');
+      setActivePreset(preset);
+      setEmbedStopped(false);
       setEmbedSessionActive(true);
-      if (preset.kind === 'youtube') setPlayingYouTube(true);
+    } else {
+      stopRadioCompletely();
+      stopSpotifyCompletely();
+      setActiveTab('youtube');
+      setActivePreset(preset);
+      setEmbedStopped(false);
+      setEmbedSessionActive(true);
+      setPlayingYouTube(true);
     }
   };
 
@@ -932,12 +1019,18 @@ export function MediaPlayerView({
       audioRef.current.pause();
       setPlayingRadio(false);
     } else {
+      stopSpotifyCompletely();
+      stopYouTubeCompletely();
       userPausedRadioRef.current = false;
       clearRadioTimers();
       radioReconnectAttemptsRef.current = 0;
       setPlayerError(null);
+      setEmbedStopped(true);
       setEmbedSessionActive(false);
       setRadioSessionActive(true);
+      if (currentMedia?.url && !audioRef.current.getAttribute('src')) {
+        audioRef.current.src = currentMedia.url;
+      }
       void audioRef.current
         .play()
         .then(() => setPlayingRadio(true))
@@ -947,7 +1040,7 @@ export function MediaPlayerView({
           )
         );
     }
-  }, [playingRadio, lang, clearRadioTimers]);
+  }, [playingRadio, lang, clearRadioTimers, stopSpotifyCompletely, stopYouTubeCompletely, currentMedia?.url]);
 
   const togglePlayActive = useCallback(() => {
     if (activeTab === 'radio') {
@@ -962,19 +1055,26 @@ export function MediaPlayerView({
       });
       return;
     }
-    if (activeTab === 'spotify' && spotifyControllerRef.current) {
-      spotifyControllerRef.current.togglePlay();
+    if (activeTab === 'spotify') {
+      if (spotifySdkReady && spotifySdkPlayerRef.current) {
+        void spotifySdkPlayerRef.current.togglePlay();
+      } else if (spotifyControllerRef.current) {
+        spotifyControllerRef.current.togglePlay();
+      }
     }
-  }, [activeTab, togglePlayRadio, sendYouTubeCmd]);
+  }, [activeTab, togglePlayRadio, sendYouTubeCmd, spotifySdkReady]);
 
   const toggleMuteActive = useCallback(() => {
     setMuted((prev) => {
       const next = !prev;
       if (audioRef.current) audioRef.current.muted = next;
       if (activeTab === 'youtube') sendYouTubeCmd(next ? 'mute' : 'unMute');
+      if (activeTab === 'spotify' && spotifySdkReady && spotifySdkPlayerRef.current) {
+        void spotifySdkPlayerRef.current.setVolume(next ? 0 : volume);
+      }
       return next;
     });
-  }, [activeTab, sendYouTubeCmd]);
+  }, [activeTab, sendYouTubeCmd, spotifySdkReady, volume]);
 
   const changeVolumeActive = useCallback(
     (v: number) => {
@@ -988,40 +1088,36 @@ export function MediaPlayerView({
         sendYouTubeCmd(v === 0 ? 'mute' : 'unMute');
         sendYouTubeCmd('setVolume', [Math.round(v * 100)]);
       }
+      if (activeTab === 'spotify' && spotifySdkReady && spotifySdkPlayerRef.current) {
+        void spotifySdkPlayerRef.current.setVolume(v);
+      }
     },
-    [activeTab, sendYouTubeCmd]
+    [activeTab, sendYouTubeCmd, spotifySdkReady]
   );
 
   const stopAllPlayback = useCallback(() => {
-    userPausedRadioRef.current = true;
-    clearRadioTimers();
-    if (audioRef.current) {
-      audioRef.current.pause();
-    }
-    sendYouTubeCmd('stopVideo');
-    try {
-      spotifyControllerRef.current?.pause();
-    } catch {
-      // ignore
-    }
-    setPlayingRadio(false);
-    setRadioSessionActive(false);
-    setPlayingYouTube(false);
-    setPlayingSpotify(false);
+    stopRadioCompletely();
+    stopSpotifyCompletely();
+    stopYouTubeCompletely();
     setEmbedSessionActive(false);
     setEmbedStopped(true);
-  }, [sendYouTubeCmd, clearRadioTimers]);
+  }, [stopRadioCompletely, stopSpotifyCompletely, stopYouTubeCompletely]);
 
   useEffect(() => {
+    const ctrl: MediaControllerHandle = {
+      togglePlay: togglePlayActive,
+      toggleMute: toggleMuteActive,
+      setVolume: changeVolumeActive,
+      stopAll: stopAllPlayback,
+    };
+    registerController(ctrl);
     if (controllerRef) {
-      controllerRef.current = {
-        togglePlay: togglePlayActive,
-        toggleMute: toggleMuteActive,
-        setVolume: changeVolumeActive,
-        stopAll: stopAllPlayback,
-      };
+      controllerRef.current = ctrl;
     }
-  }, [controllerRef, togglePlayActive, toggleMuteActive, changeVolumeActive, stopAllPlayback]);
+    return () => {
+      registerController(null);
+    };
+  }, [controllerRef, registerController, togglePlayActive, toggleMuteActive, changeVolumeActive, stopAllPlayback]);
 
   // Detect clicks inside cross-origin Spotify/YouTube iframes (parent mousedown/focus do not fire for cross-origin iframes)
   useEffect(() => {
@@ -1056,16 +1152,18 @@ export function MediaPlayerView({
       activeTab === 'radio'
         ? Boolean((radioSessionActive || playingRadio) && currentMedia)
         : Boolean(embedSessionActive && !embedStopped && currentMedia);
-    onPlaybackStateChange?.({
+    const snapshot: MediaPlaybackSnapshot = {
       sessionActive,
       media: currentMedia,
       playingRadio,
       playingYouTube,
-      playingSpotify,
-      spotifyControlReady,
+      playingSpotify: spotifySdkReady ? !spotifySdkPaused : playingSpotify,
+      spotifyControlReady: spotifyControlReady || spotifySdkReady,
       muted,
       volume,
-    });
+    };
+    syncPlaybackState(snapshot);
+    onPlaybackStateChange?.(snapshot);
 
     // Register MediaSession metadata & playback state so browsers/OS do not suspend or throttle background playback
     if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
@@ -1288,7 +1386,12 @@ export function MediaPlayerView({
       if (spotifyHostRef.current) spotifyHostRef.current.innerHTML = '';
     }
 
-    const shouldMount = activeTab === 'spotify' && !embedStopped && Boolean(spotifyUri) && !spotifyApiFallback;
+    const shouldMount =
+      activeTab === 'spotify' &&
+      !embedStopped &&
+      Boolean(spotifyUri) &&
+      !spotifyApiFallback &&
+      !(spotifySdkReady && spotifySdkDeviceId);
     if (!shouldMount || !spotifyUri) {
       if (spotifyControllerRef.current) {
         try {
@@ -1364,7 +1467,7 @@ export function MediaPlayerView({
     return () => {
       cancelled = true;
     };
-  }, [activeTab, embedStopped, spotifyUri, spotifyApiFallback, spotifyReloadNonce]);
+  }, [activeTab, embedStopped, spotifyUri, spotifyApiFallback, spotifyReloadNonce, spotifySdkReady, spotifySdkDeviceId]);
 
   useEffect(() => {
     return () => {
@@ -1689,7 +1792,9 @@ export function MediaPlayerView({
           className={
             isViewVisible
               ? 'np-card flex flex-col justify-between space-y-4 rounded-3xl p-4 sm:p-5 xl:sticky xl:top-4'
-              : 'hidden'
+              : radioSessionActive || (embedSessionActive && !embedStopped)
+                ? 'block'
+                : 'hidden'
           }
         >
           {activeTab === 'radio' && (
@@ -2076,6 +2181,22 @@ export function MediaPlayerView({
                   role="tab"
                   aria-selected={activeTab === id}
                   onClick={() => {
+                    if (id !== activeTab) {
+                      if (id === 'radio') {
+                        stopSpotifyCompletely();
+                        stopYouTubeCompletely();
+                        setEmbedStopped(true);
+                        setEmbedSessionActive(false);
+                      } else if (id === 'spotify') {
+                        stopRadioCompletely();
+                        stopYouTubeCompletely();
+                        setEmbedStopped(false);
+                      } else {
+                        stopRadioCompletely();
+                        stopSpotifyCompletely();
+                        setEmbedStopped(false);
+                      }
+                    }
                     setActiveTab(id);
                     setSearchScope(id);
                     setPlayerError(null);

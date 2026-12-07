@@ -115,9 +115,9 @@ import { EmbeddedWebViewer } from './components/EmbeddedWebViewer';
 import {
   MediaPlayerView,
   type MediaControllerHandle,
-  type MediaPlaybackSnapshot,
 } from './components/MediaPlayerView';
 import { MediaMiniPlayer } from './components/MediaMiniPlayer';
+import { useMediaPlayback } from './context/MediaPlaybackContext';
 import { MealsRecipesView } from './components/MealsRecipesView';
 import { ShoppingListView } from './components/ShoppingListView';
 import { MyProfileView } from './components/MyProfileView';
@@ -238,14 +238,16 @@ export default function App() {
     nonce: number;
   } | null>(null);
   const mediaControllerRef = useRef<MediaControllerHandle | null>(null);
-  const [mediaPlayback, setMediaPlayback] = useState<MediaPlaybackSnapshot>({
-    sessionActive: false,
-    media: null,
-    playingRadio: false,
-    playingYouTube: false,
-    muted: false,
-    volume: 0.75,
-  });
+  const {
+    state: mediaPlayback,
+    setPlayerPageActive,
+    registerOpenMediaView,
+    togglePlay: mediaTogglePlay,
+    toggleMute: mediaToggleMute,
+    setVolume: mediaSetVolume,
+    stopAll: mediaStopAll,
+    openMediaView: mediaOpenView,
+  } = useMediaPlayback();
 
   // Active profile local cache for instant session hydration + PIN verification modal
   const [cachedProfileId, setCachedProfileId] = useState<string>(() => initialSession.profileId);
@@ -1099,7 +1101,22 @@ export default function App() {
           : t('nav.hub');
   const isMediaViewVisible = !kioskMode && !embeddedTarget && tab === 'media';
   const showMiniPlayer =
-    mediaBackgroundMode === 'mini_player' && mediaPlayback.sessionActive && !isMediaViewVisible;
+    mediaBackgroundMode === 'mini_player' &&
+    mediaPlayback.activeSource !== 'none' &&
+    mediaPlayback.sessionActive &&
+    !isMediaViewVisible;
+
+  useEffect(() => {
+    setPlayerPageActive(isMediaViewVisible);
+  }, [isMediaViewVisible, setPlayerPageActive]);
+
+  useEffect(() => {
+    registerOpenMediaView(() => {
+      if (kioskMode) setKioskMode(false);
+      selectTab('media');
+    });
+    return () => registerOpenMediaView(null);
+  }, [kioskMode, registerOpenMediaView]);
 
   const getTabBadge = (id: NavTab): number | undefined => {
     if (id === 'smarthome') return snapshot?.stats.smartHomeCount;
@@ -1441,10 +1458,10 @@ export default function App() {
           kioskLayout={settings?.dashboardPrefs?.kioskLayout}
           kioskHiddenRooms={settings?.dashboardPrefs?.kioskHiddenRooms}
           mediaPlayback={mediaPlayback}
-          onMediaTogglePlay={() => mediaControllerRef.current?.togglePlay()}
-          onMediaToggleMute={() => mediaControllerRef.current?.toggleMute()}
-          onMediaChangeVolume={(v) => mediaControllerRef.current?.setVolume(v)}
-          onMediaStop={() => mediaControllerRef.current?.stopAll()}
+          onMediaTogglePlay={mediaTogglePlay}
+          onMediaToggleMute={mediaToggleMute}
+          onMediaChangeVolume={mediaSetVolume}
+          onMediaStop={mediaStopAll}
           onOpenMediaFromKiosk={() => {
             setKioskMode(false);
             selectTab('media');
@@ -2120,7 +2137,6 @@ export default function App() {
                   backgroundMode={mediaBackgroundMode}
                   isViewVisible={isMediaViewVisible}
                   controllerRef={mediaControllerRef}
-                  onPlaybackStateChange={setMediaPlayback}
                   onSavePresets={(mediaPresets) => handleSaveHub({ mediaPresets })}
                   onUpdateMediaAccounts={handleUpdateMediaAccounts}
                   onOpenMyProfile={() => selectTab('profile')}
@@ -2534,14 +2550,11 @@ export default function App() {
       {effectiveShowMiniPlayer && (
         <MediaMiniPlayer
           state={mediaPlayback}
-          onTogglePlay={() => mediaControllerRef.current?.togglePlay()}
-          onToggleMute={() => mediaControllerRef.current?.toggleMute()}
-          onChangeVolume={(v) => mediaControllerRef.current?.setVolume(v)}
-          onStop={() => mediaControllerRef.current?.stopAll()}
-          onOpenMediaView={() => {
-            if (kioskMode) setKioskMode(false);
-            selectTab('media');
-          }}
+          onTogglePlay={mediaTogglePlay}
+          onToggleMute={mediaToggleMute}
+          onChangeVolume={mediaSetVolume}
+          onStop={mediaStopAll}
+          onOpenMediaView={mediaOpenView}
         />
       )}
 
