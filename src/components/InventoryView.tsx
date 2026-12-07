@@ -29,6 +29,10 @@ import {
   updateProductCatalogEntryApi,
 } from '../api';
 import { useI18n } from '../i18n';
+import {
+  convertIngredientQuantity,
+  normalizeIngredientKey,
+} from '@shared/ingredientMatching';
 
 interface InventoryViewProps {
   items: PantryItem[];
@@ -88,30 +92,16 @@ export function computeFreshness(item: PantryItem): { status: FreshnessStatus; a
 }
 
 function normalizeKey(name: string): string {
-  return name
-    .trim()
-    .toLowerCase()
-    .replace(/[ä]/g, 'ae')
-    .replace(/[ö]/g, 'oe')
-    .replace(/[ü]/g, 'ue')
-    .replace(/[ß]/g, 'ss')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim();
+  return normalizeIngredientKey(name);
 }
 
-function normUnit(u: InventoryUnit): InventoryUnit {
-  return u === 'Stück' ? 'Stk.' : u;
-}
-
-function convertUnits(qty: number, from: InventoryUnit, to: InventoryUnit): number | null {
-  const f = normUnit(from);
-  const t = normUnit(to);
-  if (f === t) return qty;
-  if (f === 'g' && t === 'kg') return qty / 1000;
-  if (f === 'kg' && t === 'g') return qty * 1000;
-  if (f === 'ml' && t === 'l') return qty / 1000;
-  if (f === 'l' && t === 'ml') return qty * 1000;
-  return null;
+function convertUnits(
+  qty: number,
+  from: InventoryUnit,
+  to: InventoryUnit,
+  normalizedKey?: string
+): number | null {
+  return convertIngredientQuantity(qty, from, to, normalizedKey);
 }
 
 function parseIngredient(line: string): {
@@ -199,7 +189,7 @@ export function evaluateRecipeMatch(
     }
     const needQty = (parsed.qty ?? 1) * portionFactor;
     const needUnit = parsed.unit ?? hit.unit;
-    const conv = convertUnits(needQty, needUnit, hit.unit);
+    const conv = convertUnits(needQty, needUnit, hit.unit, hit.normalizedKey);
     const required = conv !== null ? conv : needQty;
     const displayUnit = hit.unit === 'Stück' ? 'Stk.' : hit.unit;
     if (hit.quantity >= required - 0.001) {

@@ -3,6 +3,7 @@ import {
   BookOpen,
   Calendar,
   CalendarDays,
+  Check,
   ChefHat,
   ChevronLeft,
   ChevronRight,
@@ -48,6 +49,7 @@ import { useUiStyle } from '../uiStyle';
 import { evaluateRecipeMatch } from './InventoryView';
 import {
   addMissingRecipeIngredientsApi,
+  bookInventoryPurchaseApi,
   cookRecipeDeductInventoryApi,
   deleteRecipeApi,
   fetchInventoryApi,
@@ -2487,7 +2489,7 @@ export function MealsRecipesView({
                     modalFactor
                   );
                   const selectedPayload = modalMatch.perIngredient
-                    .filter((x) => recipeSelectedIngs.has(x.raw))
+                    .filter((x) => x.status !== 'available' && recipeSelectedIngs.has(x.raw))
                     .map((x) => ({ name: x.name, quantity: x.missingQty }));
                   const isSlotCooked = Boolean(
                     activeRecipeModal.mode === 'calendar' &&
@@ -2592,54 +2594,117 @@ export function MealsRecipesView({
                         </div>
                       )}
 
+                      {modalMatch.perIngredient.some((r) => r.status !== 'available') && (
+                        <p className="text-[11px] text-zinc-500">
+                          {lang === 'de'
+                            ? 'Checkboxen wählen fehlende Zutaten für die Einkaufsliste aus (Rezept-Änderungen über „Bearbeiten“).'
+                            : 'Checkboxes select missing ingredients for the shopping list (edit recipe via "Edit").'}
+                        </p>
+                      )}
+
                       {modalMatch.perIngredient.length === 0 ? (
                         <p className="text-xs text-zinc-500">—</p>
                       ) : (
                         <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                          {modalMatch.perIngredient.map((row) => (
-                            <label
-                              key={row.raw}
-                              className="flex cursor-pointer items-center justify-between gap-2 rounded-[2px] bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-200"
-                            >
-                              <span className="flex min-w-0 items-center gap-2">
-                                <input
-                                  type="checkbox"
-                                  checked={recipeSelectedIngs.has(row.raw)}
-                                  onChange={() =>
-                                    setRecipeSelectedIngs((prev) => {
-                                      const next = new Set(prev);
-                                      if (next.has(row.raw)) next.delete(row.raw);
-                                      else next.add(row.raw);
-                                      return next;
-                                    })
-                                  }
-                                  className="h-3.5 w-3.5 shrink-0 accent-emerald-500"
-                                />
-                                <span className="truncate">{row.raw}</span>
-                              </span>
-                              <span
-                                className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                                  row.status === 'available'
-                                    ? 'bg-emerald-500/20 text-emerald-300'
-                                    : row.status === 'partial'
-                                      ? 'bg-amber-500/20 text-amber-300'
-                                      : 'bg-rose-500/20 text-rose-300'
-                                }`}
+                          {modalMatch.perIngredient.map((row) => {
+                            const isAvailable = row.status === 'available';
+                            return (
+                              <div
+                                key={row.raw}
+                                className="flex items-center justify-between gap-2 rounded-[2px] bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-200"
                               >
-                                {row.status === 'available'
-                                  ? row.stockLabel
-                                    ? `${lang === 'de' ? 'Da' : 'In stock'} · ${row.stockLabel}`
-                                    : lang === 'de'
-                                      ? 'Da'
-                                      : 'In stock'
-                                  : row.status === 'partial'
-                                    ? `${lang === 'de' ? 'Rest' : 'Left'} ${row.stockLabel}`
-                                    : lang === 'de'
-                                      ? 'Fehlt'
-                                      : 'Missing'}
-                              </span>
-                            </label>
-                          ))}
+                                <label
+                                  title={
+                                    isAvailable
+                                      ? lang === 'de'
+                                        ? 'Im Warenbestand vorhanden'
+                                        : 'Available in pantry'
+                                      : lang === 'de'
+                                        ? 'Für Einkaufsliste auswählen'
+                                        : 'Select for shopping list'
+                                  }
+                                  className={`flex min-w-0 flex-1 items-center gap-2 ${
+                                    isAvailable ? 'cursor-default' : 'cursor-pointer'
+                                  }`}
+                                >
+                                  {isAvailable ? (
+                                    <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                                  ) : (
+                                    <input
+                                      type="checkbox"
+                                      checked={recipeSelectedIngs.has(row.raw)}
+                                      onChange={() =>
+                                        setRecipeSelectedIngs((prev) => {
+                                          const next = new Set(prev);
+                                          if (next.has(row.raw)) next.delete(row.raw);
+                                          else next.add(row.raw);
+                                          return next;
+                                        })
+                                      }
+                                      className="h-3.5 w-3.5 shrink-0 accent-emerald-500"
+                                    />
+                                  )}
+                                  <span className="truncate">{row.raw}</span>
+                                </label>
+                                <div className="flex shrink-0 items-center gap-1">
+                                  <span
+                                    className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                      row.status === 'available'
+                                        ? 'bg-emerald-500/20 text-emerald-300'
+                                        : row.status === 'partial'
+                                          ? 'bg-amber-500/20 text-amber-300'
+                                          : 'bg-rose-500/20 text-rose-300'
+                                    }`}
+                                  >
+                                    {row.status === 'available'
+                                      ? row.stockLabel
+                                        ? `${lang === 'de' ? 'Vorhanden' : 'In stock'} (${row.stockLabel})`
+                                        : lang === 'de'
+                                          ? 'Vorhanden'
+                                          : 'In stock'
+                                      : row.status === 'partial'
+                                        ? `${lang === 'de' ? 'Rest' : 'Left'} ${row.stockLabel}`
+                                        : lang === 'de'
+                                          ? 'Fehlt'
+                                          : 'Missing'}
+                                  </span>
+                                  {row.status === 'missing' && (
+                                    <button
+                                      type="button"
+                                      title={
+                                        lang === 'de'
+                                          ? 'Direkt in den Warenbestand übernehmen'
+                                          : 'Add directly to pantry stock'
+                                      }
+                                      onClick={async () => {
+                                        const booked = await bookInventoryPurchaseApi([
+                                          { name: row.name, quantity: row.missingQty },
+                                        ]);
+                                        if (booked.ok && booked.items) {
+                                          onPantryChanged?.(booked.items);
+                                          setRecipeSelectedIngs((prev) => {
+                                            const next = new Set(prev);
+                                            next.delete(row.raw);
+                                            return next;
+                                          });
+                                          setRecipeActionMsg({
+                                            ok: true,
+                                            text:
+                                              lang === 'de'
+                                                ? `„${row.name}“ in den Warenbestand übernommen.`
+                                                : `Added "${row.name}" to pantry stock.`,
+                                          });
+                                        }
+                                      }}
+                                      className="rounded border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300 hover:bg-emerald-500/20"
+                                    >
+                                      + {lang === 'de' ? 'Im Bestand' : 'In Stock'}
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
                         </div>
                       )}
                     </div>

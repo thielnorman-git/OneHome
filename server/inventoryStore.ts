@@ -52,6 +52,10 @@ export function normalizeInventoryUnit(raw?: string): InventoryUnit {
   return 'Stk.';
 }
 
+import {
+  convertIngredientQuantity,
+  normalizeIngredientKey,
+} from '../shared/ingredientMatching.js';
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 export const INVENTORY_FILE = path.join(DATA_DIR, 'inventory.json');
 export const PRODUCT_CATALOG_FILE = path.join(DATA_DIR, 'productCatalog.json');
@@ -69,15 +73,7 @@ interface ProductCatalogDiskFile {
 }
 
 export function normalizeInventoryKey(name: string): string {
-  return name
-    .trim()
-    .toLowerCase()
-    .replace(/[ä]/g, 'ae')
-    .replace(/[ö]/g, 'oe')
-    .replace(/[ü]/g, 'ue')
-    .replace(/[ß]/g, 'ss')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim();
+  return normalizeIngredientKey(name);
 }
 
 export function parseQuantityAndUnit(raw?: string): {
@@ -273,15 +269,18 @@ export function inferPantryDefaults(name: string): {
  * Converts a quantity between compatible units (`g <-> kg`, `ml <-> l`).
  * Returns null if units are incompatible.
  */
-export function convertUnit(qty: number, from: InventoryUnit, to: InventoryUnit): number | null {
-  const f = normalizeInventoryUnit(from);
-  const t = normalizeInventoryUnit(to);
-  if (f === t) return qty;
-  if (f === 'g' && t === 'kg') return qty / 1000;
-  if (f === 'kg' && t === 'g') return qty * 1000;
-  if (f === 'ml' && t === 'l') return qty / 1000;
-  if (f === 'l' && t === 'ml') return qty * 1000;
-  return null;
+export function convertUnit(
+  qty: number,
+  from: InventoryUnit,
+  to: InventoryUnit,
+  normalizedKey?: string
+): number | null {
+  return convertIngredientQuantity(
+    qty,
+    normalizeInventoryUnit(from),
+    normalizeInventoryUnit(to),
+    normalizedKey
+  );
 }
 
 export function cleanPantryItem(raw: Partial<PantryItem>): PantryItem {
@@ -740,7 +739,7 @@ export function evaluateRecipeAgainstPantry(
 
     const reqQty = (parsed.quantity ?? 1) * factor;
     const reqUnit = parsed.unit ?? hit.unit;
-    const conv = convertUnit(reqQty, reqUnit, hit.unit);
+    const conv = convertUnit(reqQty, reqUnit, hit.unit, hit.normalizedKey);
     const needed = conv !== null ? conv : reqQty;
     if (hit.quantity >= needed - 0.001) {
       matchedCount += 1;
@@ -818,7 +817,7 @@ export function deductRecipeIngredientsFromPantry(
       }
     }
 
-    const converted = convertUnit(reqQty, reqUnit, target.unit);
+    const converted = convertUnit(reqQty, reqUnit, target.unit, target.normalizedKey);
     const deductAmt = converted !== null ? converted : reqQty;
     const prevQty = Math.max(0, target.quantity);
     const remaining = Math.max(0, Math.round((prevQty - deductAmt) * 100) / 100);
