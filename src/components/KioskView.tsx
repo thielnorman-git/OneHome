@@ -194,7 +194,7 @@ export function getKioskModuleLabel(id: KioskModuleId, lang: 'de' | 'en'): strin
     shopping: ['Einkaufsliste', 'Shopping List'],
     transit: ['ÖPNV-Abfahrten & Störungen', 'Transit & Disruptions'],
     media: ['Kiosk Mini-Player', 'Kiosk Mini-Player'],
-    todos: ['To-Do-Listen', 'To-Do Lists'],
+    todos: ['Aufgaben', 'Tasks'],
     dashboards: ['Dienste & Dashboards', 'Services & Dashboards'],
     smarthome: ['Raum-Lichter (Kacheln)', 'Room Lighting Tiles'],
   };

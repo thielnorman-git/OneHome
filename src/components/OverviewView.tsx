@@ -124,7 +124,7 @@ const WIDGET_META: Record<OverviewWidgetId, { de: string; en: string }> = {
   timetables: { de: 'Stundenplan heute', en: 'Today’s Timetable' },
   meals: { de: 'Essensplan heute', en: 'Today’s Meals' },
   shopping: { de: 'Einkaufsliste', en: 'Shopping List' },
-  todos: { de: 'To-Do-Listen', en: 'To-Do Lists' },
+  todos: { de: 'Aufgaben', en: 'Tasks' },
   dashboards: { de: 'Dienste & Dashboards', en: 'Services & Dashboards' },
   cameras: { de: 'Kameras', en: 'Cameras' },
 };

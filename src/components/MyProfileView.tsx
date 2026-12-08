@@ -197,8 +197,8 @@ export function MyProfileView({
               </h2>
               <p className="text-xs text-slate-400">
                 {lang === 'de'
-                  ? 'Wähle dein Familienprofil aus, um persönliche Spotify-/YouTube-Favoriten, deine Start-Haltestelle, Lieblingsessen und To-Do-Listen einzustellen.'
-                  : 'Select your family profile to customize personal Spotify/YouTube favorites, your start transit stop, favorite meals, and to-do lists.'}
+                  ? 'Wähle dein Familienprofil aus, um persönliche Spotify-/YouTube-Favoriten, deine Start-Haltestelle, Lieblingsessen und Aufgaben einzustellen.'
+                  : 'Select your family profile to customize personal Spotify/YouTube favorites, your start transit stop, favorite meals, and tasks.'}
               </p>
             </div>
           </div>
@@ -504,8 +504,8 @@ export function MyProfileView({
             </div>
             <p className="mt-0.5 text-xs text-slate-400">
               {lang === 'de'
-                ? 'Deine persönlichen Einstellungen für Spotify, YouTube, Start-Haltestelle, Lieblingsessen & To-Do-Listen.'
-                : 'Your personal settings for Spotify, YouTube, start transit stop, favorite meals & to-do lists.'}
+                ? 'Deine persönlichen Einstellungen für Spotify, YouTube, Start-Haltestelle, Lieblingsessen & Aufgaben.'
+                : 'Your personal settings for Spotify, YouTube, start transit stop, favorite meals & tasks.'}
             </p>
             {linkedCalendars.length > 0 && (
               <div className="mt-2 flex flex-wrap gap-1.5">
@@ -568,7 +568,7 @@ export function MyProfileView({
               const labels: Record<ProfileModuleKey, { de: string; en: string }> = {
                 calendars: { de: 'Kalender & Termine', en: 'Calendars & Events' },
                 timetables: { de: 'Stundenplan', en: 'Timetable' },
-                todos: { de: 'To-Dos', en: 'To-Dos' },
+                todos: { de: 'Aufgaben', en: 'Tasks' },
                 shopping: { de: 'Einkaufsliste', en: 'Shopping List' },
                 inventory: { de: 'Warenbestand', en: 'Pantry Stock' },
                 meals: { de: 'Essensplan', en: 'Meal Plan' },
@@ -1248,7 +1248,7 @@ export function MyProfileView({
               </div>
               <div>
                 <h3 className="text-sm font-bold text-white">
-                  {lang === 'de' ? 'Meine To-Do-Listen' : 'My To-Do Lists'}
+                  {lang === 'de' ? 'Meine Aufgaben' : 'My Tasks'}
                 </h3>
                 <p className="text-[11px] text-slate-400">
                   {lang === 'de'
@@ -1262,14 +1262,14 @@ export function MyProfileView({
               onClick={onOpenTodos}
               className="rounded-xl border border-slate-800 bg-slate-950 px-2.5 py-1 text-[11px] text-slate-300 hover:text-white"
             >
-              {lang === 'de' ? 'To-Dos →' : 'To-Dos →'}
+              {lang === 'de' ? 'Aufgaben →' : 'Tasks →'}
             </button>
           </div>
 
           <div className="space-y-2">
             {todoLists.length === 0 ? (
               <p className="text-xs text-slate-500">
-                {lang === 'de' ? 'Noch keine To-Do-Listen vorhanden.' : 'No to-do lists yet.'}
+                {lang === 'de' ? 'Noch keine Aufgaben-Listen vorhanden.' : 'No task lists yet.'}
               </p>
             ) : (
               todoLists.map((list) => {
@@ -1317,7 +1317,7 @@ export function MyProfileView({
                   void handleCreatePersonalTodoList();
                 }
               }}
-              placeholder={lang === 'de' ? 'Neue persönliche To-Do-Liste anlegen…' : 'Create new personal to-do list…'}
+              placeholder={lang === 'de' ? 'Neue persönliche Aufgaben-Liste anlegen…' : 'Create new personal task list…'}
               className="flex-1 rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
             />
             <button

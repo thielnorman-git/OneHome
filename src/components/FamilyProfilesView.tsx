@@ -249,7 +249,7 @@ export function FamilyProfilesView({
     },
     {
       key: 'canEditTodos',
-      label: lang === 'de' ? 'To-Do-Listen bearbeiten' : 'Edit To-Do Lists',
+      label: lang === 'de' ? 'Aufgaben bearbeiten' : 'Edit Tasks',
       desc: lang === 'de' ? 'Aufgaben erstellen, abhaken & löschen' : 'Create, complete & delete tasks',
     },
     {
@@ -471,8 +471,8 @@ export function FamilyProfilesView({
             </h2>
             <p className="text-xs text-slate-400">
               {lang === 'de'
-                ? 'Profile, Rollen, 4-stelliger PIN-Schutz, Berechtigungsmatrix sowie Kalender-, Stundenplan-, To-Do- & Essens-Zuweisungen.'
-                : 'Profiles, roles, 4-digit PIN protection, permission matrix, and calendar, timetable, to-do & meal assignments.'}
+                ? 'Profile, Rollen, 4-stelliger PIN-Schutz, Berechtigungsmatrix sowie Kalender-, Stundenplan-, Aufgaben- & Essens-Zuweisungen.'
+                : 'Profiles, roles, 4-digit PIN protection, permission matrix, and calendar, timetable, task & meal assignments.'}
             </p>
           </div>
         </div>
@@ -597,7 +597,7 @@ export function FamilyProfilesView({
                         ['canUseMedia', lang === 'de' ? 'Medien' : 'Media'],
                         ['canEditMeals', lang === 'de' ? 'Essen' : 'Meals'],
                         ['canEditShopping', lang === 'de' ? 'Einkauf' : 'Shopping'],
-                        ['canEditTodos', 'To-Dos'],
+                        ['canEditTodos', lang === 'de' ? 'Aufgaben' : 'Tasks'],
                       ] as Array<[keyof FamilyPermissions, string]>
                     ).map(([key, label]) => {
                       const allowed = profile.permissions[key];
@@ -645,7 +645,7 @@ export function FamilyProfilesView({
                         {todoCount || (lang === 'de' ? 'Alle' : 'All')}
                       </span>
                     </div>
-                    <div className="text-[10px] text-slate-500">To-Dos</div>
+                    <div className="text-[10px] text-slate-500">{lang === 'de' ? 'Aufgaben' : 'Tasks'}</div>
                   </div>
                 </div>
 
@@ -1045,7 +1045,7 @@ export function FamilyProfilesView({
                         const labels: Record<ProfileModuleKey, { de: string; en: string }> = {
                           calendars: { de: 'Kalender & Termine', en: 'Calendars & Events' },
                           timetables: { de: 'Stundenplan', en: 'Timetable' },
-                          todos: { de: 'To-Dos', en: 'To-Dos' },
+                          todos: { de: 'Aufgaben', en: 'Tasks' },
                           shopping: { de: 'Einkaufsliste', en: 'Shopping List' },
                           inventory: { de: 'Warenbestand', en: 'Pantry Stock' },
                           meals: { de: 'Essensplan', en: 'Meal Plan' },
@@ -1466,7 +1466,7 @@ export function FamilyProfilesView({
                   <div>
                     <label className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold text-slate-400 uppercase">
                       <CheckSquare className="h-3.5 w-3.5 text-emerald-400" />
-                      <span>{lang === 'de' ? 'Zugeordnete To-Do-Listen' : 'Assigned To-Do Lists'}</span>
+                      <span>{lang === 'de' ? 'Zugeordnete Aufgaben-Listen' : 'Assigned Task Lists'}</span>
                     </label>
                     <div className="flex flex-wrap gap-2">
                       {todoLists.map((l) => {

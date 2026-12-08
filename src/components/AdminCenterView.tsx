@@ -178,8 +178,8 @@ export function AdminCenterView({
       title: lang === 'de' ? 'Familienprofile & Rollen' : 'Family Profiles & Roles',
       desc:
         lang === 'de'
-          ? 'Profile anlegen, Rollen & Berechtigungen, 4-stellige PINs, Kalender, Stundenpläne & To-Do-Listen verknüpfen'
-          : 'Manage profiles, roles & permissions, 4-digit PINs, calendars, timetables & to-do lists',
+          ? 'Profile anlegen, Rollen & Berechtigungen, 4-stellige PINs, Kalender, Stundenpläne & Aufgaben verknüpfen'
+          : 'Manage profiles, roles & permissions, 4-digit PINs, calendars, timetables & tasks',
       icon: Users,
       badge: profiles.length,
       accent: 'text-pink-400 bg-pink-500/15 border-pink-500/30',
