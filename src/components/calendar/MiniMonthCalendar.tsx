@@ -1,7 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { CalendarEvent } from '@shared/types';
-import { addMonths, getMonthGridDays, toLocalDateKey } from './calendarUtils';
+import {
+  WEEKDAYS_COMPACT_DE,
+  WEEKDAYS_COMPACT_EN,
+  addMonths,
+  getMonthGridDays,
+  toLocalDateKey,
+} from './calendarUtils';
+import { useI18n } from '../../i18n';
 
 interface MiniMonthCalendarProps {
   selectedDate: Date;
@@ -9,9 +16,9 @@ interface MiniMonthCalendarProps {
   onSelectDate: (d: Date) => void;
 }
 
-const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
-
 export function MiniMonthCalendar({ selectedDate, events, onSelectDate }: MiniMonthCalendarProps) {
+  const { lang } = useI18n();
+  const weekdays = lang === 'de' ? WEEKDAYS_COMPACT_DE : WEEKDAYS_COMPACT_EN;
   const [viewMonth, setViewMonth] = useState(
     () => new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1, 12, 0, 0, 0)
   );
@@ -71,7 +78,7 @@ export function MiniMonthCalendar({ selectedDate, events, onSelectDate }: MiniMo
       </div>
 
       <div className="mb-1.5 grid grid-cols-7 text-center">
-        {WEEKDAYS.map((wd) => (
+        {weekdays.map((wd) => (
           <div key={wd} className="text-[10px] font-medium text-slate-500">
             {wd}
           </div>

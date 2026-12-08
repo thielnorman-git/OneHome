@@ -1,6 +1,13 @@
 import { useMemo } from 'react';
 import type { CalendarEvent } from '@shared/types';
-import { formatTimeShort, getMonthGridDays, toLocalDateKey } from './calendarUtils';
+import {
+  WEEKDAYS_SHORT_DE,
+  WEEKDAYS_SHORT_EN,
+  formatTimeShort,
+  getMonthGridDays,
+  toLocalDateKey,
+} from './calendarUtils';
+import { useI18n } from '../../i18n';
 
 interface MonthGridViewProps {
   anchorDate: Date;
@@ -10,8 +17,6 @@ interface MonthGridViewProps {
   onSelectDay: (d: Date) => void;
 }
 
-const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-
 export function MonthGridView({
   anchorDate,
   selectedDate,
@@ -19,6 +24,8 @@ export function MonthGridView({
   onSelectEvent,
   onSelectDay,
 }: MonthGridViewProps) {
+  const { lang } = useI18n();
+  const weekdays = lang === 'de' ? WEEKDAYS_SHORT_DE : WEEKDAYS_SHORT_EN;
   const gridDays = useMemo(() => getMonthGridDays(anchorDate), [anchorDate]);
   const todayKey = toLocalDateKey(new Date());
   const selectedKey = toLocalDateKey(selectedDate);
@@ -41,7 +48,7 @@ export function MonthGridView({
     <div className="np-card overflow-hidden rounded-2xl">
       {/* Weekday Header */}
       <div className="grid grid-cols-7 border-b border-slate-800/90 bg-slate-950/80">
-        {WEEKDAYS.map((day, idx) => (
+        {weekdays.map((day, idx) => (
           <div
             key={day}
             className={`py-2.5 text-center text-[11px] font-semibold tracking-wider uppercase ${

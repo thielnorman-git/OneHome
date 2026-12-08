@@ -217,9 +217,11 @@ export function CalendarsView({
     setAnchorDate(atLocalNoon(new Date()));
   };
 
-  // Agenda grouping (uses local YYYY-MM-DD keys, anchored at selected week/today or full sorted when searching)
+  // Agenda grouping (uses local YYYY-MM-DD keys, anchored at Monday 00:00 of selected ISO week or full sorted when searching)
   const agendaGroups = useMemo(() => {
-    const startCutoff = searchQuery.trim() ? 0 : startOfIsoWeek(anchorDate).getTime() - 24 * 60 * 60 * 1000;
+    const monday = startOfIsoWeek(anchorDate);
+    const mondayMidnight = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate(), 0, 0, 0, 0).getTime();
+    const startCutoff = searchQuery.trim() ? 0 : mondayMidnight;
     const filtered = visibleEvents
       .filter((ev) => new Date(ev.end).getTime() >= startCutoff)
       .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime());

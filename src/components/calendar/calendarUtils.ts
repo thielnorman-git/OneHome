@@ -2,6 +2,23 @@ import type { CalendarEvent } from '@shared/types';
 
 export type CalendarLayoutMode = 'week' | 'month' | 'day' | 'agenda';
 
+/** ISO-8601 Monday-first weekday labels (weekStartsOn: 1, Mon–Sun). */
+export const WEEKDAYS_SHORT_DE = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'] as const;
+export const WEEKDAYS_SHORT_EN = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
+export const WEEKDAYS_COMPACT_DE = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'] as const;
+export const WEEKDAYS_COMPACT_EN = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'] as const;
+
+/** Monday-first weekday descriptors mapping ISO order (Mo..So) to JS Date.getDay() values (1..6, 0). */
+export const MONDAY_FIRST_WEEKDAYS: ReadonlyArray<{ jsDay: number; de: string; en: string }> = [
+  { jsDay: 1, de: 'Mo', en: 'Mon' },
+  { jsDay: 2, de: 'Di', en: 'Tue' },
+  { jsDay: 3, de: 'Mi', en: 'Wed' },
+  { jsDay: 4, de: 'Do', en: 'Thu' },
+  { jsDay: 5, de: 'Fr', en: 'Fri' },
+  { jsDay: 6, de: 'Sa', en: 'Sat' },
+  { jsDay: 0, de: 'So', en: 'Sun' },
+];
+
 /** Local YYYY-MM-DD key without UTC midnight drift. */
 export function toLocalDateKey(input: Date | string): string {
   const d = typeof input === 'string' ? new Date(input) : input;

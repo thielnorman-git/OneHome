@@ -262,11 +262,30 @@ export function todayDateIso(now = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
-function dayDiff(fromIso: string, toIso: string): number {
-  const a = new Date(`${fromIso}T00:00:00Z`).getTime();
-  const b = new Date(`${toIso}T00:00:00Z`).getTime();
-  if (!Number.isFinite(a) || !Number.isFinite(b)) return 999;
-  return Math.round((b - a) / 86_400_000);
+/** Monday (YYYY-MM-DD) of the ISO-8601 week (Monday–Sunday, weekStartsOn: 1) containing `date`. */
+export function startOfIsoWeekIso(date: Date | string = new Date()): string {
+  const d =
+    typeof date === 'string'
+      ? new Date(`${date.slice(0, 10)}T12:00:00`)
+      : new Date(date.getFullYear(), date.getMonth(), date.getDate(), 12, 0, 0, 0);
+  const day = d.getDay(); // 0=Sun..6=Sat
+  const diff = day === 0 ? -6 : 1 - day;
+  d.setDate(d.getDate() + diff);
+  return todayDateIso(d);
+}
+
+/** ISO-8601 calendar week key e.g. '2026-W50' (Monday–Sunday). */
+export function getIsoWeekKey(date: Date | string = new Date()): string {
+  const d =
+    typeof date === 'string'
+      ? new Date(`${date.slice(0, 10)}T12:00:00`)
+      : new Date(date.getFullYear(), date.getMonth(), date.getDate(), 12, 0, 0, 0);
+  const target = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  const dayNum = target.getUTCDay() || 7; // Mon=1 .. Sun=7
+  target.setUTCDate(target.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(target.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil(((target.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+  return `${target.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
 }
 
 export function createDefaultRewardsStore(): RewardsStoreData {
@@ -424,6 +443,7 @@ export function resetRecurringTasksForToday(
   now = new Date()
 ): { lists: TodoList[]; changed: boolean } {
   const today = todayDateIso(now);
+  const currentWeekStart = startOfIsoWeekIso(now);
   const weekday = now.getDay();
   let changed = false;
 
@@ -459,8 +479,12 @@ export function resetRecurringTasksForToday(
           };
         }
       } else if (it.recurrence === 'weekly') {
+        // Weekly reset triggers on Monday 00:00 (new ISO week Mon–Sun) AND on configured additional weekdays
         const days = Array.isArray(it.recurrenceDays) && it.recurrenceDays.length > 0 ? it.recurrenceDays : [6];
-        if (days.includes(weekday) && last && last < today) {
+        const lastWeekStart = last ? startOfIsoWeekIso(last) : '';
+        const enteredNewIsoWeek = Boolean(lastWeekStart && lastWeekStart < currentWeekStart);
+        const matchedScheduledDay = Boolean(days.includes(weekday) && last && last < today);
+        if (enteredNewIsoWeek || matchedScheduledDay) {
           changed = true;
           return {
             ...it,
@@ -572,27 +596,38 @@ export function evaluateMemberStreak(params: {
     return { streakUpdated: false, account };
   }
 
-  const gap = account.lastCompletedDate ? dayDiff(account.lastCompletedDate, today) : 999;
-  // Consecutive day (gap === 1) OR Mon after Fri (gap <= 3 when today is Monday and last was Friday)
-  const fridayToMonday = gap <= 3 && weekday === 1 && account.lastCompletedDate
-    ? new Date(`${account.lastCompletedDate}T00:00:00Z`).getUTCDay() === 5
-    : false;
-  account.currentStreak = gap === 1 || fridayToMonday ? account.currentStreak + 1 : 1;
+  // ISO-8601 Monday–Sunday week alignment for weekly streak evaluation
+  const currentWeekStart = startOfIsoWeekIso(now);
+  const currentWeekKey = getIsoWeekKey(now);
+  const historySet = new Set(account.completedDaysHistory ?? []);
+  historySet.add(today);
+  account.completedDaysHistory = Array.from(historySet).sort().slice(-60);
+
+  // Count consecutive completed days ending on `today` strictly within the current Monday–Sunday ISO week
+  let weekConsecutive = 0;
+  const cursor = new Date(`${today}T12:00:00`);
+  for (let i = 0; i < 7; i++) {
+    const key = todayDateIso(cursor);
+    if (key < currentWeekStart) break;
+    if (historySet.has(key)) {
+      weekConsecutive += 1;
+      cursor.setDate(cursor.getDate() - 1);
+    } else {
+      break;
+    }
+  }
+
+  account.currentStreak = Math.max(1, weekConsecutive);
   account.longestStreak = Math.max(account.longestStreak, account.currentStreak);
   account.lastCompletedDate = today;
-  if (!account.completedDaysHistory.includes(today)) {
-    account.completedDaysHistory = [...account.completedDaysHistory, today].slice(-60);
-  }
 
   let bonusChestGranted: MemberBonusChest | undefined;
   const reqDays = Math.max(1, store.streakRule.requiredDays || 5);
-  const cycleKey = `${today}:${account.currentStreak}`;
   if (
-    account.currentStreak > 0 &&
-    account.currentStreak % reqDays === 0 &&
-    account.lastStreakBonusCycleKey !== cycleKey
+    account.currentStreak >= reqDays &&
+    account.lastStreakBonusCycleKey !== currentWeekKey
   ) {
-    account.lastStreakBonusCycleKey = cycleKey;
+    account.lastStreakBonusCycleKey = currentWeekKey;
     const bonusChestCfg =
       store.chests.find((c) => c.id === store.streakRule.bonusChestId && c.active) ??
       store.chests.find((c) => c.tier === 'streak' && c.active) ??
@@ -605,7 +640,7 @@ export function evaluateMemberStreak(params: {
         profileId,
         chestId: bonusChestCfg.id,
         chestName: bonusChestCfg.name,
-        reason: `${reqDays}-Tage-Streak-Bonus (${account.currentStreak} Tage in Folge)`,
+        reason: `${reqDays}-Tage-Wochen-Streak (${currentWeekKey})`,
         grantedAt: new Date().toISOString(),
         opened: false,
       };
@@ -615,7 +650,7 @@ export function evaluateMemberStreak(params: {
         {
           profileId,
           delta: 0,
-          reason: `🔥 ${reqDays}-Tage-Streak erreicht → Bonus-Truhe „${bonusChestCfg.name}“ erhalten`,
+          reason: `🔥 ${reqDays}-Tage-Wochen-Streak (${currentWeekKey}) → Bonus-Truhe „${bonusChestCfg.name}“ erhalten`,
           source: 'streak_bonus',
           chestId: bonusChestCfg.id,
         },

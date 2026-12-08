@@ -35,6 +35,8 @@ import type {
 } from '@shared/types';
 import { importChefkochApi, searchChefkochApi, syncBringItemsApi } from '../api';
 import {
+  WEEKDAYS_SHORT_DE,
+  WEEKDAYS_SHORT_EN,
   addDays,
   addMonths,
   atLocalNoon,
@@ -218,10 +220,7 @@ export function MealsRecipesView({
   const canEditMeals = !activeProfile || activeProfile.permissions.canEditMeals;
 
   const weekdayHeaders = useMemo(
-    () =>
-      lang === 'de'
-        ? ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So']
-        : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+    () => (lang === 'de' ? [...WEEKDAYS_SHORT_DE] : [...WEEKDAYS_SHORT_EN]),
     [lang]
   );
 

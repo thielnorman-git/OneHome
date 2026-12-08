@@ -120,13 +120,16 @@ function expandRRuleOccurrences(
     if (cursor.getTime() > hardEnd || generated >= maxCount) break;
 
     if (freq === 'WEEKLY' && byDays.length > 0) {
-      // Iterate Mon..Sun (or Sun..Sat) within the cursor's week
+      // ISO-8601 Monday-first week (Mon..Sun, WKST=MO)
       const weekBase = new Date(cursor);
-      weekBase.setDate(weekBase.getDate() - weekBase.getDay());
-      const sortedDays = [...byDays].sort((a, b) => a - b);
-      for (const wd of sortedDays) {
+      const day = weekBase.getDay(); // 0=Sun..6=Sat
+      const mondayOffset = day === 0 ? -6 : 1 - day;
+      weekBase.setDate(weekBase.getDate() + mondayOffset);
+      const toIsoOffset = (wd: number) => (wd === 0 ? 6 : wd - 1); // 0=Mon..6=Sun
+      const sortedOffsets = [...byDays].map(toIsoOffset).sort((a, b) => a - b);
+      for (const offset of sortedOffsets) {
         const candidate = new Date(weekBase);
-        candidate.setDate(weekBase.getDate() + wd);
+        candidate.setDate(weekBase.getDate() + offset);
         candidate.setHours(
           startDate.getHours(),
           startDate.getMinutes(),

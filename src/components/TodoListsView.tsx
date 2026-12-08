@@ -43,6 +43,11 @@ import {
   reopenTodoItemApi,
 } from '../api';
 import { useI18n } from '../i18n';
+import {
+  MONDAY_FIRST_WEEKDAYS,
+  startOfIsoWeek,
+  toLocalDateKey,
+} from './calendar/calendarUtils';
 
 interface TodoListsViewProps {
   todoLists: TodoList[];
@@ -67,9 +72,6 @@ const RECURRENCE_META: Record<TodoRecurrence, { de: string; en: string }> = {
   weekly: { de: 'Wöchentlich', en: 'Weekly' },
   bonus: { de: 'Bei Bedarf / Bonus', en: 'On demand / Bonus' },
 };
-
-const WEEKDAYS_DE = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
-const WEEKDAYS_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 const RARITY_STYLES: Record<RewardRarity, { de: string; en: string; cls: string }> = {
   common: { de: 'Gewöhnlich', en: 'Common', cls: 'border-slate-600 bg-slate-800 text-slate-200' },
@@ -721,12 +723,18 @@ export function TodoListsView({
   };
 
   const reqStreakDays = rewardsData?.streakRule.requiredDays ?? 5;
-  const streakProgressInCycle =
-    currentAccount.currentStreak > 0
-      ? currentAccount.currentStreak % reqStreakDays === 0
-        ? reqStreakDays
-        : currentAccount.currentStreak % reqStreakDays
-      : 0;
+  const currentIsoWeekStart = useMemo(() => toLocalDateKey(startOfIsoWeek(new Date())), []);
+
+  const getIsoWeekStreak = useCallback(
+    (acc?: { currentStreak?: number; lastCompletedDate?: string }) => {
+      if (!acc || !acc.currentStreak || acc.currentStreak <= 0) return 0;
+      if (acc.lastCompletedDate && acc.lastCompletedDate < currentIsoWeekStart) return 0;
+      return Math.min(reqStreakDays, acc.currentStreak);
+    },
+    [currentIsoWeekStart, reqStreakDays]
+  );
+
+  const streakProgressInCycle = getIsoWeekStreak(currentAccount);
 
   const memberVouchers = useMemo(
     () =>
@@ -758,8 +766,6 @@ export function TodoListsView({
       ),
     [rewardsData?.rewards]
   );
-
-  const weekdays = lang === 'de' ? WEEKDAYS_DE : WEEKDAYS_EN;
 
   return (
     <div className="space-y-5">
@@ -1024,8 +1030,7 @@ export function TodoListsView({
                   {profiles.map((p) => {
                     const acc = rewardsData?.accounts[p.id];
                     const pts = acc?.points ?? 0;
-                    const st = acc?.currentStreak ?? 0;
-                    const streakCycle = st > 0 ? (st % reqStreakDays === 0 ? reqStreakDays : st % reqStreakDays) : 0;
+                    const streakCycle = getIsoWeekStreak(acc);
                     const bonusCnt = (rewardsData?.bonusChests ?? []).filter(
                       (b) => b.profileId === p.id && !b.opened
                     ).length;
@@ -2082,18 +2087,18 @@ export function TodoListsView({
                         {lang === 'de' ? 'Wochentage' : 'Weekdays'}
                       </label>
                       <div className="flex flex-wrap gap-1.5">
-                        {weekdays.map((label, dayIdx) => {
-                          const active = taskModal.recurrenceDays.includes(dayIdx);
+                        {MONDAY_FIRST_WEEKDAYS.map(({ jsDay, de, en }) => {
+                          const active = taskModal.recurrenceDays.includes(jsDay);
                           return (
                             <button
-                              key={dayIdx}
+                              key={jsDay}
                               type="button"
                               onClick={() =>
                                 setTaskModal({
                                   ...taskModal,
                                   recurrenceDays: active
-                                    ? taskModal.recurrenceDays.filter((d) => d !== dayIdx)
-                                    : [...taskModal.recurrenceDays, dayIdx],
+                                    ? taskModal.recurrenceDays.filter((d) => d !== jsDay)
+                                    : [...taskModal.recurrenceDays, jsDay],
                                 })
                               }
                               className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
@@ -2102,7 +2107,7 @@ export function TodoListsView({
                                   : 'border-slate-800 bg-slate-950 text-slate-400'
                               }`}
                             >
-                              {label}
+                              {lang === 'de' ? de : en}
                             </button>
                           );
                         })}
