@@ -7,6 +7,7 @@ import {
   Edit3,
   GraduationCap,
   Heart,
+  ImagePlus,
   KeyRound,
   Lock,
   Plus,
@@ -40,9 +41,11 @@ import {
 import {
   createFamilyProfileApi,
   deleteFamilyProfileApi,
+  deleteProfileBackgroundApi,
   fetchAdminTodoListsApi,
   fetchHubDataApi,
   updateFamilyProfileApi,
+  uploadProfileBackgroundApi,
 } from '../api';
 import { getProfileInitials, getRoleLabel, ProfileAvatar } from './ProfileSwitcher';
 import { useI18n } from '../i18n';
@@ -387,6 +390,7 @@ export function FamilyProfilesView({
       avatar: profile.avatar ?? '',
       initials: profile.initials ?? getProfileInitials(profile),
       color: profile.color,
+      backgroundImageUrl: profile.backgroundImageUrl,
       role: profile.role,
       hasPin: Boolean(profile.hasPin),
       pin: '',
@@ -721,11 +725,22 @@ export function FamilyProfilesView({
           return (
             <div
               key={profile.id}
-              className={`np-card flex flex-col justify-between rounded-3xl p-5 transition ${
+              className={`np-card oh-profile-bg-wrap flex flex-col justify-between rounded-3xl p-5 transition ${
                 isActive ? 'ring-2 ring-cyan-400/70' : 'hover:border-slate-700'
               }`}
               style={{ borderTop: `3px solid ${profile.color}` }}
             >
+              {profile.backgroundImageUrl && (
+                <>
+                  <img
+                    src={profile.backgroundImageUrl}
+                    alt=""
+                    aria-hidden="true"
+                    className="oh-profile-bg-img"
+                  />
+                  <div className="oh-profile-bg-scrim" aria-hidden="true" />
+                </>
+              )}
               <div className="space-y-4">
                 {/* Identity Row */}
                 <div className="flex items-start justify-between gap-3">
@@ -1115,6 +1130,131 @@ export function FamilyProfilesView({
                         />
                       </div>
                     </div>
+                  </div>
+
+                  {/* Profile Background Photo */}
+                  <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <ImagePlus className="h-4 w-4 text-cyan-400" />
+                        <div>
+                          <div className="text-xs font-semibold text-white">
+                            {lang === 'de' ? 'Profil-Hintergrundfoto' : 'Profile Background Photo'}
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            {lang === 'de'
+                              ? 'Optionales Hintergrundbild (JPG, PNG oder WebP, max. 3 MB) hinter Profil-Kopfzeile, Aufgaben & Schätzen.'
+                              : 'Optional background photo (JPG, PNG, or WebP, max 3 MB) behind profile headers, tasks & rewards.'}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {form.id ? (
+                      <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center">
+                        <div className="oh-profile-bg-wrap relative flex h-16 w-full items-center justify-center rounded-xl border border-slate-800 bg-slate-900/70 sm:w-44">
+                          {form.backgroundImageUrl ? (
+                            <>
+                              <img
+                                src={form.backgroundImageUrl}
+                                alt=""
+                                className="oh-profile-bg-img"
+                              />
+                              <div className="oh-profile-bg-scrim" />
+                              <span className="text-[11px] font-semibold text-white">
+                                {form.displayName || form.name}
+                              </span>
+                            </>
+                          ) : (
+                            <span className="text-[11px] text-slate-500">
+                              {lang === 'de' ? 'Kein Foto hinterlegt' : 'No photo set'}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-500/25">
+                            <ImagePlus className="h-3.5 w-3.5" />
+                            <span>{lang === 'de' ? 'Foto hochladen' : 'Upload Photo'}</span>
+                            <input
+                              type="file"
+                              accept="image/jpeg,image/png,image/webp"
+                              className="hidden"
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                e.target.value = '';
+                                if (!file || !form.id) return;
+                                if (file.size > 3 * 1024 * 1024) {
+                                  setFormError(
+                                    lang === 'de'
+                                      ? 'Das Bild darf maximal 3 MB groß sein.'
+                                      : 'Image must be 3 MB or smaller.'
+                                  );
+                                  return;
+                                }
+                                setFormError('');
+                                const reader = new FileReader();
+                                reader.onload = async () => {
+                                  const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+                                  if (!dataUrl || !form.id) return;
+                                  const res = await uploadProfileBackgroundApi(form.id, dataUrl);
+                                  if (!res.ok) {
+                                    setFormError(
+                                      res.error ||
+                                        (lang === 'de' ? 'Upload fehlgeschlagen.' : 'Upload failed.')
+                                    );
+                                    return;
+                                  }
+                                  if (res.profile) {
+                                    setForm((prev) =>
+                                      prev
+                                        ? { ...prev, backgroundImageUrl: res.profile?.backgroundImageUrl }
+                                        : prev
+                                    );
+                                  }
+                                  if (res.profiles) onProfilesChanged(res.profiles);
+                                };
+                                reader.readAsDataURL(file);
+                              }}
+                            />
+                          </label>
+
+                          {form.backgroundImageUrl && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (!form.id) return;
+                                setFormError('');
+                                const res = await deleteProfileBackgroundApi(form.id);
+                                if (!res.ok) {
+                                  setFormError(
+                                    res.error ||
+                                      (lang === 'de'
+                                        ? 'Foto konnte nicht entfernt werden.'
+                                        : 'Could not remove photo.')
+                                  );
+                                  return;
+                                }
+                                setForm((prev) =>
+                                  prev ? { ...prev, backgroundImageUrl: undefined } : prev
+                                );
+                                if (res.profiles) onProfilesChanged(res.profiles);
+                              }}
+                              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-1.5 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/20"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              <span>{lang === 'de' ? 'Foto entfernen' : 'Remove Photo'}</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="mt-2 text-[11px] text-slate-500">
+                        {lang === 'de'
+                          ? 'Speichere das neue Profil zuerst, um ein Hintergrundfoto hochzuladen.'
+                          : 'Save the new profile first to upload a background photo.'}
+                      </p>
+                    )}
                   </div>
 
                   {/* Optional 4-Digit PIN Protection */}

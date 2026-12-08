@@ -741,6 +741,8 @@ export interface FamilyProfile {
   avatar?: string;
   initials?: string;
   color: string;
+  /** Optional relative URL to a per-profile background photo stored under data/profile-backgrounds/ */
+  backgroundImageUrl?: string;
   role: FamilyRole;
   /** Stored only server-side as SHA-256 hash; never returned to clients. */
   pinHash?: string;
@@ -768,6 +770,8 @@ export interface FamilyProfilePayload {
   avatar?: string;
   initials?: string;
   color: string;
+  /** Optional relative URL to a per-profile background photo stored under data/profile-backgrounds/ */
+  backgroundImageUrl?: string;
   role: FamilyRole;
   /** Optional 4-digit PIN to set/update; pass '' to remove existing PIN, omit to keep unchanged. */
   pin?: string;

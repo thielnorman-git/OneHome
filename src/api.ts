@@ -894,6 +894,37 @@ export async function deleteFamilyProfileApi(
   return (await res.json()) as { ok: boolean; profiles?: FamilyProfile[]; error?: string };
 }
 
+export async function uploadProfileBackgroundApi(
+  id: string,
+  dataUrl: string
+): Promise<{ ok: boolean; profile?: FamilyProfile; profiles?: FamilyProfile[]; error?: string }> {
+  const res = await fetch(`/api/profiles/${encodeURIComponent(id)}/background`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ dataUrl }),
+  });
+  return (await res.json()) as {
+    ok: boolean;
+    profile?: FamilyProfile;
+    profiles?: FamilyProfile[];
+    error?: string;
+  };
+}
+
+export async function deleteProfileBackgroundApi(
+  id: string
+): Promise<{ ok: boolean; profile?: FamilyProfile; profiles?: FamilyProfile[]; error?: string }> {
+  const res = await fetch(`/api/profiles/${encodeURIComponent(id)}/background`, {
+    method: 'DELETE',
+  });
+  return (await res.json()) as {
+    ok: boolean;
+    profile?: FamilyProfile;
+    profiles?: FamilyProfile[];
+    error?: string;
+  };
+}
+
 export async function verifyFamilyProfilePinApi(
   id: string,
   pin: string

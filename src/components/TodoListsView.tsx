@@ -767,10 +767,26 @@ export function TodoListsView({
     [rewardsData?.rewards]
   );
 
+  const currentAccountProfile = useMemo(
+    () => profiles.find((p) => p.id === currentAccountProfileId) ?? activeProfile ?? null,
+    [profiles, currentAccountProfileId, activeProfile]
+  );
+
   return (
     <div className="space-y-5">
       {/* ── Calm Top Summary Strip: Points, 5-Day Streak, Chest Progress & Mode Switch ── */}
-      <div className="np-card flex flex-col gap-3 rounded-3xl p-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="np-card oh-profile-bg-wrap flex flex-col gap-3 rounded-3xl p-4 sm:flex-row sm:items-center sm:justify-between">
+        {currentAccountProfile?.backgroundImageUrl && (
+          <>
+            <img
+              src={currentAccountProfile.backgroundImageUrl}
+              alt=""
+              aria-hidden="true"
+              className="oh-profile-bg-img"
+            />
+            <div className="oh-profile-bg-scrim" aria-hidden="true" />
+          </>
+        )}
         <div className="flex flex-wrap items-center gap-3">
           {/* Points Pill */}
           <div className="flex items-center gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-3 py-2">

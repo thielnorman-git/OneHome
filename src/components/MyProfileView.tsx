@@ -481,9 +481,20 @@ export function MyProfileView({
     <div className="space-y-5">
       {/* Profile Header */}
       <div
-        className="np-card flex flex-wrap items-center justify-between gap-4 rounded-3xl border p-5"
+        className="np-card oh-profile-bg-wrap flex flex-wrap items-center justify-between gap-4 rounded-3xl border p-5"
         style={{ borderColor: `${activeProfile.color}55` }}
       >
+        {activeProfile.backgroundImageUrl && (
+          <>
+            <img
+              src={activeProfile.backgroundImageUrl}
+              alt=""
+              aria-hidden="true"
+              className="oh-profile-bg-img"
+            />
+            <div className="oh-profile-bg-scrim" aria-hidden="true" />
+          </>
+        )}
         <div className="flex items-center gap-4">
           <ProfileAvatar profile={activeProfile} size="lg" />
           <div>

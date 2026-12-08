@@ -95,8 +95,19 @@ export function ProfileGateModal({
                   key={prof.id}
                   type="button"
                   onClick={() => onSelectProfile(prof.id)}
-                  className="flex min-h-[60px] items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/80 px-4 py-3 text-left transition hover:border-cyan-500/50 hover:bg-slate-900 active:scale-[0.99]"
+                  className="oh-profile-bg-wrap flex min-h-[60px] items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/80 px-4 py-3 text-left transition hover:border-cyan-500/50 hover:bg-slate-900 active:scale-[0.99]"
                 >
+                  {prof.backgroundImageUrl && (
+                    <>
+                      <img
+                        src={prof.backgroundImageUrl}
+                        alt=""
+                        aria-hidden="true"
+                        className="oh-profile-bg-img"
+                      />
+                      <div className="oh-profile-bg-scrim" aria-hidden="true" />
+                    </>
+                  )}
                   <div className="flex min-w-0 items-center gap-3">
                     <span
                       className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-bold text-white"

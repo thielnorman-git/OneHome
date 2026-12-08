@@ -2901,6 +2901,8 @@ app.put('/api/profiles/:id', async (req, res) => {
     avatar: payload.avatar !== undefined ? payload.avatar : target.avatar,
     initials: payload.initials !== undefined ? payload.initials : deriveInitials(displayName),
     color: payload.color ?? target.color,
+    backgroundImageUrl:
+      payload.backgroundImageUrl !== undefined ? payload.backgroundImageUrl : target.backgroundImageUrl,
     role: nextRole,
     pinHash: nextPinHash,
     permissions: mergedPermissions,
@@ -3092,6 +3094,7 @@ app.delete('/api/profiles/:id', async (req, res) => {
     ...currentHubData,
     familyProfiles: persistedRemaining,
   });
+  await removeProfileBackgroundFiles(id);
   if (currentSettings.dashboardPrefs?.activeProfileId === id) {
     currentSettings = await saveSettings({
       ...currentSettings,
@@ -3104,6 +3107,195 @@ app.delete('/api/profiles/:id', async (req, res) => {
   logEvent('info', 'profiles', `Deleted family profile "${target.displayName}"`);
   res.json({
     ok: true,
+    profiles: (currentHubData.familyProfiles ?? []).map(sanitizeProfileForClient),
+  });
+});
+
+// ── Per-Profile Background Photo Storage & RBAC Endpoints ───────────────────
+const PROFILE_BG_DIR = path.resolve(process.cwd(), 'data', 'profile-backgrounds');
+const MAX_PROFILE_BG_BYTES = 3 * 1024 * 1024; // 3 MB
+
+function safeProfileBgKey(profileId: string): string {
+  return `bg-${profileId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64)}`;
+}
+
+async function removeProfileBackgroundFiles(profileId: string): Promise<void> {
+  const prefix = safeProfileBgKey(profileId);
+  for (const ext of ['jpg', 'png', 'webp']) {
+    const filePath = path.join(PROFILE_BG_DIR, `${prefix}.${ext}`);
+    try {
+      await fs.promises.unlink(filePath);
+    } catch {
+      // ignore missing file
+    }
+  }
+}
+
+function detectImageExtension(mime: string, buf: Buffer): { ext: 'jpg' | 'png' | 'webp'; contentType: string } | null {
+  if (
+    (mime === 'image/jpeg' || mime === 'image/jpg') &&
+    buf.length >= 3 &&
+    buf[0] === 0xff &&
+    buf[1] === 0xd8 &&
+    buf[2] === 0xff
+  ) {
+    return { ext: 'jpg', contentType: 'image/jpeg' };
+  }
+  if (
+    mime === 'image/png' &&
+    buf.length >= 8 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47
+  ) {
+    return { ext: 'png', contentType: 'image/png' };
+  }
+  if (
+    mime === 'image/webp' &&
+    buf.length >= 12 &&
+    buf.toString('ascii', 0, 4) === 'RIFF' &&
+    buf.toString('ascii', 8, 12) === 'WEBP'
+  ) {
+    return { ext: 'webp', contentType: 'image/webp' };
+  }
+  return null;
+}
+
+app.get('/api/profile-backgrounds/:filename', async (req, res) => {
+  const filename = String(req.params.filename ?? '');
+  if (!/^bg-[a-zA-Z0-9_-]+\.(jpg|png|webp)$/.test(filename)) {
+    res.status(400).json({ ok: false, error: 'Invalid filename.' });
+    return;
+  }
+  const fullPath = path.resolve(PROFILE_BG_DIR, filename);
+  if (!fullPath.startsWith(PROFILE_BG_DIR + path.sep)) {
+    res.status(403).json({ ok: false, error: 'Forbidden.' });
+    return;
+  }
+  try {
+    await fs.promises.access(fullPath, fs.constants.R_OK);
+    const ext = path.extname(filename).toLowerCase();
+    const contentType =
+      ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.sendFile(fullPath);
+  } catch {
+    res.status(404).json({ ok: false, error: 'Background photo not found.' });
+  }
+});
+
+app.post('/api/profiles/:id/background', express.json({ limit: '5mb' }), async (req, res) => {
+  const { id } = req.params;
+  const existing = currentHubData.familyProfiles ?? [];
+  const target = existing.find((p) => p.id === id);
+  if (!target) {
+    res.status(404).json({ ok: false, error: 'Profile not found.' });
+    return;
+  }
+
+  const session = extractRequestSession(req, existing, !isAdminSessionExpired());
+  const actorIsGodAdmin =
+    session.isAdmin ||
+    Boolean(session.profile && (session.profile.role === 'admin' || session.profile.permissions.canAccessAdmin));
+  const actorIsSelf = Boolean(session.profile && session.profile.id === target.id);
+  if (!actorIsGodAdmin && !actorIsSelf) {
+    res.status(403).json({
+      ok: false,
+      error: 'Forbidden: Nur Admins oder das eigene Profil dürfen das Hintergrundfoto ändern.',
+    });
+    return;
+  }
+
+  const rawDataUrl = typeof req.body?.dataUrl === 'string' ? req.body.dataUrl.trim() : '';
+  const match = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(rawDataUrl);
+  if (!match) {
+    res.status(400).json({ ok: false, error: 'Ungültiges Bildformat. Erlaubt sind JPG, PNG oder WebP.' });
+    return;
+  }
+
+  const mime = match[1].toLowerCase();
+  const buf = Buffer.from(match[2], 'base64');
+  if (!buf.length || buf.length > MAX_PROFILE_BG_BYTES) {
+    res.status(400).json({ ok: false, error: 'Bild ist zu groß (maximal 3 MB).' });
+    return;
+  }
+
+  const verified = detectImageExtension(mime, buf);
+  if (!verified) {
+    res.status(400).json({ ok: false, error: 'Bilddatei ist beschädigt oder entspricht nicht JPG/PNG/WebP.' });
+    return;
+  }
+
+  await fs.promises.mkdir(PROFILE_BG_DIR, { recursive: true });
+  await removeProfileBackgroundFiles(id);
+  const filename = `${safeProfileBgKey(id)}.${verified.ext}`;
+  const fullPath = path.join(PROFILE_BG_DIR, filename);
+  await fs.promises.writeFile(fullPath, buf);
+
+  const backgroundImageUrl = `/api/profile-backgrounds/${filename}?v=${Date.now()}`;
+  const updated = normalizeProfile({
+    ...target,
+    backgroundImageUrl,
+    updatedAt: new Date().toISOString(),
+  });
+  const persistedProfiles = await saveProfilesStore(
+    existing.map((p) => (p.id === id ? updated : p))
+  );
+  currentHubData = await saveHubData({
+    ...currentHubData,
+    familyProfiles: persistedProfiles,
+  });
+
+  logEvent('info', 'profiles', `Updated background photo for profile "${updated.displayName}"`);
+  res.json({
+    ok: true,
+    profile: sanitizeProfileForClient(updated),
+    profiles: (currentHubData.familyProfiles ?? []).map(sanitizeProfileForClient),
+  });
+});
+
+app.delete('/api/profiles/:id/background', async (req, res) => {
+  const { id } = req.params;
+  const existing = currentHubData.familyProfiles ?? [];
+  const target = existing.find((p) => p.id === id);
+  if (!target) {
+    res.status(404).json({ ok: false, error: 'Profile not found.' });
+    return;
+  }
+
+  const session = extractRequestSession(req, existing, !isAdminSessionExpired());
+  const actorIsGodAdmin =
+    session.isAdmin ||
+    Boolean(session.profile && (session.profile.role === 'admin' || session.profile.permissions.canAccessAdmin));
+  const actorIsSelf = Boolean(session.profile && session.profile.id === target.id);
+  if (!actorIsGodAdmin && !actorIsSelf) {
+    res.status(403).json({
+      ok: false,
+      error: 'Forbidden: Nur Admins oder das eigene Profil dürfen das Hintergrundfoto entfernen.',
+    });
+    return;
+  }
+
+  await removeProfileBackgroundFiles(id);
+  const updated = normalizeProfile({
+    ...target,
+    backgroundImageUrl: undefined,
+    updatedAt: new Date().toISOString(),
+  });
+  const persistedProfiles = await saveProfilesStore(
+    existing.map((p) => (p.id === id ? updated : p))
+  );
+  currentHubData = await saveHubData({
+    ...currentHubData,
+    familyProfiles: persistedProfiles,
+  });
+
+  logEvent('info', 'profiles', `Removed background photo for profile "${updated.displayName}"`);
+  res.json({
+    ok: true,
+    profile: sanitizeProfileForClient(updated),
     profiles: (currentHubData.familyProfiles ?? []).map(sanitizeProfileForClient),
   });
 });
