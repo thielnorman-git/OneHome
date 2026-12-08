@@ -207,6 +207,12 @@ export function extractRequestSession(
   profile: FamilyProfile | null;
   isAdmin: boolean;
 } {
+  const explicitGuest =
+    req.query.guest === '1' || req.headers['x-onehome-guest'] === '1';
+  if (explicitGuest) {
+    return { profileId: undefined, profile: null, isAdmin: false };
+  }
+
   const cookies = parseCookies(req.headers.cookie);
   const headerProfile =
     (typeof req.headers['x-active-profile-id'] === 'string' && req.headers['x-active-profile-id']) ||
@@ -310,22 +316,51 @@ export function filterSnapshotForProfile(
   };
 }
 
+/**
+ * Strictly isolates mediaPresets per profile:
+ * - Spotify favorites/presets are ALWAYS private to their owning profileId (never visible to other profiles or Guest).
+ * - Non-Spotify (radio/youtube) presets are visible if shared (!profileId) or owned by the active profile.
+ */
+export function filterMediaPresetsForProfile(
+  presets: HubData['mediaPresets'],
+  profile: FamilyProfile | null
+): HubData['mediaPresets'] {
+  const list = Array.isArray(presets) ? presets : [];
+  if (!profile) {
+    // Guest mode: never expose any Spotify favorites or any profile-owned presets
+    return list.filter((p) => p.kind !== 'spotify' && !p.profileId);
+  }
+  return list.filter((p) => {
+    if (p.kind === 'spotify') {
+      return Boolean(p.profileId && p.profileId === profile.id);
+    }
+    return !p.profileId || p.profileId === profile.id;
+  });
+}
+
 export function filterHubForProfile(
   hub: HubData,
   profile: FamilyProfile | null,
   isAdmin: boolean
 ): HubData {
-  if (isAdmin) return hub;
+  const isolatedPresets = filterMediaPresetsForProfile(hub.mediaPresets, profile);
+  if (isAdmin) {
+    return {
+      ...hub,
+      mediaPresets: isolatedPresets,
+    };
+  }
 
   const eff = resolveEffectiveProfileModules(profile, false);
 
-  // Guest / Family Mode: keep only familyProfiles list for Startup Modal
+  // Guest / Family Mode: keep only familyProfiles list for Startup Modal (and zero Spotify presets)
   if (!profile) {
     return {
       ...hub,
       todoLists: [],
       mealPlan: [],
       shoppingList: [],
+      mediaPresets: isolatedPresets,
     };
   }
 
@@ -341,5 +376,6 @@ export function filterHubForProfile(
     todoLists,
     mealPlan: eff.visible.meals ? hub.mealPlan : [],
     shoppingList: eff.visible.shopping ? hub.shoppingList : [],
+    mediaPresets: isolatedPresets,
   };
 }

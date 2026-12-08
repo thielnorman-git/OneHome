@@ -158,6 +158,7 @@ import {
 import {
   extractRequestSession,
   filterHubForProfile,
+  filterMediaPresetsForProfile,
   filterSnapshotForProfile,
   loadProfilesStore,
   saveProfilesStore,
@@ -198,6 +199,23 @@ currentHubData = {
   ...currentHubData,
   familyProfiles: await loadProfilesStore(currentHubData.familyProfiles),
 };
+
+// One-time privacy migration: assign any legacy untagged Spotify favorites to the primary Spotify-linked/admin profile
+{
+  const profiles = currentHubData.familyProfiles ?? [];
+  const legacyOwner =
+    profiles.find((p) => p.personalSettings?.spotifyConnected || p.personalSettings?.spotifyAccessToken) ??
+    profiles.find((p) => p.role === 'admin');
+  if (legacyOwner && currentHubData.mediaPresets.some((p) => p.kind === 'spotify' && !p.profileId)) {
+    const migratedPresets = currentHubData.mediaPresets.map((p) =>
+      p.kind === 'spotify' && !p.profileId ? { ...p, profileId: legacyOwner.id } : p
+    );
+    currentHubData = await saveHubData({
+      ...currentHubData,
+      mediaPresets: migratedPresets,
+    });
+  }
+}
 
 // One-time migration: promote any per-profile Spotify App Client ID/Secret (e.g. from "Papa") into central system settings
 {
@@ -1581,6 +1599,41 @@ app.put('/api/hub', async (req, res) => {
     nextTodoLists = validated.todoLists;
   }
 
+  let nextMediaPresets = currentHubData.mediaPresets;
+  if (Array.isArray(body.mediaPresets)) {
+    const activeProfileId = session.profile?.id;
+    // Preserve all presets owned by OTHER profiles (and any Spotify presets not belonging to active profile)
+    const untouchedOtherPresets = currentHubData.mediaPresets.filter((p) => {
+      if (p.kind === 'spotify') {
+        return !activeProfileId || p.profileId !== activeProfileId;
+      }
+      return Boolean(p.profileId && p.profileId !== activeProfileId);
+    });
+    // Strictly tag all incoming Spotify presets with the active profileId (never allow shared/untagged Spotify presets!)
+    const sanitizedIncoming: HubData['mediaPresets'] = [];
+    for (const raw of body.mediaPresets) {
+      if (!raw || !raw.url) continue;
+      if (raw.kind === 'spotify') {
+        if (!activeProfileId) continue;
+        // Ignore any Spotify preset belonging to a different profile
+        if (raw.profileId && raw.profileId !== activeProfileId) continue;
+        sanitizedIncoming.push({
+          ...raw,
+          profileId: activeProfileId,
+        });
+      } else {
+        if (raw.profileId && raw.profileId !== activeProfileId) continue;
+        sanitizedIncoming.push(raw);
+      }
+    }
+    const seenIds = new Set<string>();
+    nextMediaPresets = [...untouchedOtherPresets, ...sanitizedIncoming].filter((p) => {
+      if (seenIds.has(p.id)) return false;
+      seenIds.add(p.id);
+      return true;
+    });
+  }
+
   currentHubData = await saveHubData({
     mealPlan: Array.isArray(body.mealPlan) ? body.mealPlan : currentHubData.mealPlan,
     mealCalendar:
@@ -1589,11 +1642,14 @@ app.put('/api/hub', async (req, res) => {
         : currentHubData.mealCalendar ?? {},
     savedRecipes: Array.isArray(body.savedRecipes) ? body.savedRecipes : currentHubData.savedRecipes ?? [],
     shoppingList: Array.isArray(body.shoppingList) ? body.shoppingList : currentHubData.shoppingList,
-    mediaPresets: Array.isArray(body.mediaPresets) ? body.mediaPresets : currentHubData.mediaPresets,
+    mediaPresets: nextMediaPresets,
     todoLists: nextTodoLists,
     familyProfiles: nextProfiles,
   });
-  res.json({ ok: true, hub: sanitizeHubForClient(currentHubData) });
+  res.json({
+    ok: true,
+    hub: sanitizeHubForClient(filterHubForProfile(currentHubData, session.profile, session.isAdmin)),
+  });
 });
 
 // ── To-Do Workflow, Four-Eyes Approval, Points, 5-Day Streaks & Treasure Chests ──
@@ -4014,12 +4070,8 @@ function resolveSpotifyConfigForRequest(req: express.Request): {
 } {
   const profiles = currentHubData.familyProfiles ?? [];
   const session = extractRequestSession(req, profiles, !isAdminSessionExpired());
-  const bodyProfileId =
-    typeof (req.body as { profileId?: unknown } | undefined)?.profileId === 'string'
-      ? ((req.body as { profileId: string }).profileId || '').trim()
-      : '';
-  const profile =
-    session.profile ?? (bodyProfileId ? profiles.find((p) => p.id === bodyProfileId) ?? null : null);
+  // Strictly resolve ONLY from the authenticated/active session profile (never fall back to admin/default/other profile!)
+  const profile = session.profile;
 
   // App credentials (clientId / clientSecret) are ALWAYS read from central system settings
   const centralClientId = (currentSettings.spotify.clientId || '').trim();
@@ -4203,14 +4255,13 @@ app.get('/api/spotify/library', async (req, res) => {
   const ps = profile.personalSettings ?? {};
   const profileMarkedConnected = Boolean(ps.spotifyConnected);
 
-  // Strictly isolated per profile: if THIS profile has no own OAuth tokens yet, never leak another profile's tokens
+  // Strictly isolated per profile: if THIS profile has no own OAuth tokens, return empty library & connected: false
   if (!hasUserTokens) {
     res.json({
       ok: true,
-      connected: profileMarkedConnected,
-      configured: Boolean(appConfigured || profileMarkedConnected),
+      connected: false,
+      configured: Boolean(appConfigured),
       needsUserAuth: true,
-      accountName: profileMarkedConnected ? (ps.spotifyDisplayName || profile.displayName) : undefined,
       sections: [],
       items: [],
     });
@@ -4428,17 +4479,27 @@ app.get('/api/youtube/library', async (_req, res) => {
 });
 
 app.get('/api/media/search', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const q = typeof req.query.q === 'string' ? req.query.q : '';
   const srcRaw = typeof req.query.source === 'string' ? req.query.source : 'all';
   const source = ['all', 'radio', 'spotify', 'youtube'].includes(srcRaw)
     ? (srcRaw as 'all' | 'radio' | 'spotify' | 'youtube')
     : 'all';
+  const { profile, config, appConfigured, hasUserTokens } = resolveSpotifyConfigForRequest(req);
+  const isolatedPresets = filterMediaPresetsForProfile(currentHubData.mediaPresets, profile);
+  const spotifySearchCfg: SpotifySettings = hasUserTokens
+    ? config
+    : {
+        enabled: appConfigured,
+        clientId: currentSettings.spotify.clientId,
+        clientSecret: currentSettings.spotify.clientSecret,
+      };
   const out = await searchAllMedia({
     query: q,
     source,
-    spotify: currentSettings.spotify,
+    spotify: spotifySearchCfg,
     youtube: currentSettings.youtube,
-    savedPresets: currentHubData.mediaPresets,
+    savedPresets: isolatedPresets,
   });
   res.json(out);
 });

@@ -735,110 +735,15 @@ export async function fetchSpotifyLibrary(
     }
   }
 
-  if (!token && cfg.clientId?.trim() && cfg.clientSecret?.trim()) {
-    // Fallback to Spotify Client Credentials flow so playlists load immediately once Client ID & Secret are saved in profile
-    try {
-      const basic = Buffer.from(`${cfg.clientId.trim()}:${cfg.clientSecret.trim()}`).toString('base64');
-      const ccRes = await fetch(SPOTIFY_TOKEN_URL, {
-        method: 'POST',
-        headers: {
-          Authorization: `Basic ${basic}`,
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-        body: new URLSearchParams({ grant_type: 'client_credentials' }).toString(),
-        signal: AbortSignal.timeout(5000),
-      });
-      if (ccRes.ok) {
-        const ccJson = (await ccRes.json()) as { access_token?: string };
-        if (ccJson.access_token) {
-          const searchRes = await fetch(
-            `${SPOTIFY_API}/search?q=${encodeURIComponent('Top Hits Chill')}&type=playlist&limit=8&market=DE`,
-            {
-              headers: { Authorization: `Bearer ${ccJson.access_token}` },
-              signal: AbortSignal.timeout(5000),
-            }
-          );
-          const sections: MediaLibrarySection[] = [];
-          if (searchRes.ok) {
-            const searchJson = (await searchRes.json()) as {
-              playlists?: {
-                items?: Array<{
-                  id?: string;
-                  name?: string;
-                  description?: string;
-                  external_urls?: { spotify?: string };
-                  images?: Array<{ url?: string }>;
-                  tracks?: { total?: number };
-                } | null>;
-              };
-            };
-            const normalizedItems: MediaLibraryNormalizedItem[] = (searchJson.playlists?.items ?? [])
-              .filter((pl): pl is NonNullable<typeof pl> => Boolean(pl?.id && pl?.name))
-              .map((pl) => ({
-                id: pl.id!,
-                name: pl.name || 'Spotify Playlist',
-                uri: `spotify:playlist:${pl.id}`,
-                type: 'playlist',
-                subtitle: pl.tracks?.total ? `${pl.tracks.total} Tracks` : 'Spotify Playlist',
-                imageUrl: (Array.isArray(pl.images) ? pl.images[0]?.url : '') || '',
-                url: pl.external_urls?.spotify || `https://open.spotify.com/playlist/${pl.id}`,
-              }));
-            const items: MediaSearchResult[] = normalizedItems.map((pl) => ({
-              id: `sp-pl-${pl.id}`,
-              kind: 'spotify' as const,
-              title: pl.name,
-              subtitle: pl.subtitle,
-              url: pl.url,
-              artwork: pl.imageUrl,
-            }));
-            if (items.length > 0) {
-              sections.push({
-                id: 'sp-profile-discover',
-                title: 'Spotify Playlists',
-                items,
-              });
-            }
-            return {
-              response: {
-                ok: true,
-                connected: true,
-                configured: true,
-                needsUserAuth: true,
-                accountName: cfg.displayName,
-                sections,
-                items: normalizedItems,
-              },
-            };
-          }
-          return {
-            response: {
-              ok: true,
-              connected: true,
-              configured: true,
-              needsUserAuth: true,
-              accountName: cfg.displayName,
-              sections,
-              items: [],
-            },
-          };
-        }
-      }
-    } catch {
-      // fall through cleanly
-    }
-  }
-
   if (!token) {
+    // Strictly isolated per profile: never fall back to Client Credentials or global playlists
     return {
       response: {
         ok: true,
         connected: false,
         needsUserAuth: true,
-        accountName: cfg.displayName,
         sections: [],
         items: [],
-        notice:
-          'Verbinde dein Spotify-Konto per OAuth im Profil, um deine persönlichen Playlists und Alben direkt hier anzuzeigen.',
       },
     };
   }

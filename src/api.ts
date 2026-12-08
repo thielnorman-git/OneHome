@@ -81,6 +81,8 @@ if (typeof window !== 'undefined' && !(window as unknown as { __ohFetchWrapped?:
       const headers = new Headers(initOpts?.headers ?? (input instanceof Request ? input.headers : undefined));
       if (currentApiProfileId && !headers.has('X-Active-Profile-Id')) {
         headers.set('X-Active-Profile-Id', currentApiProfileId);
+      } else if (!currentApiProfileId && !currentApiIsAdmin && !headers.has('X-Active-Profile-Id')) {
+        headers.set('X-OneHome-Guest', '1');
       }
       if (currentApiIsAdmin && !headers.has('x-onehome-admin')) {
         headers.set('x-onehome-admin', '1');
@@ -386,11 +388,12 @@ export async function getSpotifyAuthUrlApi(payload: {
 }
 
 export async function fetchSpotifyLibraryApi(profileId?: string): Promise<MediaLibraryResponse> {
-  const qs = profileId
-    ? `profileId=${encodeURIComponent(profileId)}&t=${Date.now()}`
-    : `t=${Date.now()}`;
-  const headers: Record<string, string> = {};
-  if (profileId) headers['X-Active-Profile-Id'] = profileId;
+  // Guest mode (no active profile) must never query or inherit any profile's Spotify library
+  if (!profileId) {
+    return { ok: true, connected: false, configured: false, sections: [] };
+  }
+  const qs = `profileId=${encodeURIComponent(profileId)}&t=${Date.now()}`;
+  const headers: Record<string, string> = { 'X-Active-Profile-Id': profileId };
   const res = await fetch(`/api/spotify/library?${qs}`, { cache: 'no-store', headers });
   if (!res.ok) return { ok: false, connected: false, sections: [], error: `HTTP ${res.status}` };
   return (await res.json()) as MediaLibraryResponse;
@@ -406,8 +409,15 @@ export async function searchMediaApi(
   query: string,
   source: 'all' | 'radio' | 'spotify' | 'youtube' = 'all'
 ): Promise<{ results: MediaSearchResult[]; warnings: string[] }> {
+  const guestParam = currentApiProfileId ? '' : '&guest=1';
   const res = await fetch(
-    `/api/media/search?q=${encodeURIComponent(query)}&source=${encodeURIComponent(source)}`
+    `/api/media/search?q=${encodeURIComponent(query)}&source=${encodeURIComponent(source)}${guestParam}`,
+    {
+      cache: 'no-store',
+      headers: currentApiProfileId
+        ? { 'X-Active-Profile-Id': currentApiProfileId }
+        : { 'X-OneHome-Guest': '1' },
+    }
   );
   if (!res.ok) return { results: [], warnings: [`HTTP ${res.status}`] };
   return (await res.json()) as { results: MediaSearchResult[]; warnings: string[] };
@@ -1159,11 +1169,11 @@ export async function fetchSpotifyTokenApi(profileId?: string): Promise<{
   accessToken?: string;
   accountName?: string;
 }> {
-  const qs = profileId
-    ? `profileId=${encodeURIComponent(profileId)}&t=${Date.now()}`
-    : `t=${Date.now()}`;
-  const headers: Record<string, string> = {};
-  if (profileId) headers['X-Active-Profile-Id'] = profileId;
+  if (!profileId) {
+    return { ok: true, connected: false };
+  }
+  const qs = `profileId=${encodeURIComponent(profileId)}&t=${Date.now()}`;
+  const headers: Record<string, string> = { 'X-Active-Profile-Id': profileId };
   const res = await fetch(`/api/spotify/token?${qs}`, { cache: 'no-store', headers });
   if (!res.ok) return { ok: false, connected: false };
   return (await res.json()) as {

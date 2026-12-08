@@ -510,17 +510,25 @@ export function MediaPlayerView({
   const [newSubtitle, setNewSubtitle] = useState('');
 
   const loadLibraries = useCallback(async (forceEmbedReload = false) => {
+    const pid = activeProfile?.id;
     setLoadingLib(true);
     try {
-      const pid = activeProfile?.id;
       const [sp, yt, tok] = await Promise.all([
-        fetchSpotifyLibraryApi(pid).catch(() => null),
+        pid
+          ? fetchSpotifyLibraryApi(pid).catch(() => null)
+          : Promise.resolve<MediaLibraryResponse>({ ok: true, connected: false, configured: false, sections: [] }),
         fetchYouTubeLibraryApi().catch(() => null),
-        fetchSpotifyTokenApi(pid).catch(() => null),
+        pid
+          ? fetchSpotifyTokenApi(pid).catch(() => null)
+          : Promise.resolve<{ ok: boolean; connected: boolean; accessToken?: string }>({ ok: true, connected: false }),
       ]);
+      // Guard against stale async responses after switching profile or entering Guest mode
+      if (activeProfileIdRef.current !== pid) return;
       if (sp) {
         setSpotifyLib(sp);
         if (sp.connected) setSpotifyDisconnectedLocally(false);
+      } else {
+        setSpotifyLib({ ok: true, connected: false, configured: false, sections: [] });
       }
       if (yt) setYoutubeLib(yt);
       if (tok?.connected && tok.accessToken) {
@@ -870,7 +878,13 @@ export function MediaPlayerView({
   };
 
   useEffect(() => {
-    // Reset per-profile Spotify SDK state cleanly on profile switch
+    // Strictly clear ALL cached per-profile Spotify library, search, and SDK state immediately on profile switch or Guest mode
+    spotifySdkTokenRef.current = null;
+    setSpotifyLib(null);
+    setSearchResults([]);
+    setSearchWarnings([]);
+    setLibraryFilter('');
+    setActivePreset((prev) => (prev?.kind === 'spotify' ? null : prev));
     setSpotifyDisconnectedLocally(false);
     setHasSpotifyAccessToken(false);
     setSpotifySdkPaused(true);
@@ -933,7 +947,10 @@ export function MediaPlayerView({
   );
 
   const familyPresetsForTab = useMemo(
-    () => presets.filter((p) => p.kind === activeTab && !p.profileId),
+    () =>
+      activeTab === 'spotify'
+        ? []
+        : presets.filter((p) => p.kind === activeTab && !p.profileId),
     [presets, activeTab]
   );
 
@@ -1524,7 +1541,14 @@ export function MediaPlayerView({
   };
 
   const handleSaveSearchItem = async (item: Pick<MediaPreset, 'kind' | 'title' | 'subtitle' | 'url'>) => {
-    const targetProfileId = activeProfile && saveAsPersonal ? activeProfile.id : undefined;
+    // Spotify favorites are strictly private to the active profile (never global/guest)
+    if (item.kind === 'spotify' && !activeProfile) return;
+    const targetProfileId =
+      item.kind === 'spotify'
+        ? activeProfile?.id
+        : activeProfile && saveAsPersonal
+          ? activeProfile.id
+          : undefined;
     if (presets.some((p) => p.url === item.url && (p.profileId ?? '') === (targetProfileId ?? ''))) return;
     await onSavePresets([
       ...presets,
@@ -1559,7 +1583,13 @@ export function MediaPlayerView({
       }
     }
 
-    const targetProfileId = activeProfile && saveAsPersonal ? activeProfile.id : undefined;
+    if (kind === 'spotify' && !activeProfile) return;
+    const targetProfileId =
+      kind === 'spotify'
+        ? activeProfile?.id
+        : activeProfile && saveAsPersonal
+          ? activeProfile.id
+          : undefined;
     const item: MediaPreset = {
       id: `${kind}-${Date.now()}`,
       kind,
@@ -1580,12 +1610,22 @@ export function MediaPlayerView({
   };
 
   const isUrlFavorited = useCallback(
-    (url: string) => presets.some((p) => p.url === url),
-    [presets]
+    (url: string) =>
+      presets.some((p) => {
+        if (p.url !== url) return false;
+        if (p.kind === 'spotify') return Boolean(activeProfile && p.profileId === activeProfile.id);
+        return !p.profileId || p.profileId === activeProfile?.id;
+      }),
+    [presets, activeProfile]
   );
 
   const toggleFavorite = async (item: Pick<MediaPreset, 'kind' | 'title' | 'subtitle' | 'url'>) => {
-    const existing = presets.find((p) => p.url === item.url);
+    if (item.kind === 'spotify' && !activeProfile) return;
+    const existing = presets.find((p) => {
+      if (p.url !== item.url) return false;
+      if (p.kind === 'spotify') return Boolean(activeProfile && p.profileId === activeProfile.id);
+      return !p.profileId || p.profileId === activeProfile?.id;
+    });
     if (existing) {
       await onSavePresets(presets.filter((p) => p.id !== existing.id));
     } else {
@@ -1766,7 +1806,14 @@ export function MediaPlayerView({
         url: personalYoutubeUrl,
       });
     }
-    for (const p of presets) add(p);
+    // Strictly isolate favorites per active profile: Spotify favorites are ONLY shown for their owning profile
+    for (const p of presets) {
+      if (p.kind === 'spotify') {
+        if (activeProfile && p.profileId === activeProfile.id) add(p);
+      } else if (!p.profileId || (activeProfile && p.profileId === activeProfile.id)) {
+        add(p);
+      }
+    }
     if (items.length === 0 && !spotifyAccountConnected) {
       for (const p of STARTER_PRESETS.youtube.slice(0, 2)) add(p);
     }
@@ -2855,6 +2902,43 @@ export function MediaPlayerView({
                   className="w-full rounded-xl border border-slate-800 bg-slate-950 py-1.5 pr-3 pl-8 text-xs text-slate-200 placeholder-slate-500"
                 />
               </div>
+
+              {activeTab === 'spotify' && !spotifyAccountConnected && !loadingLib && (
+                <div className="flex flex-col gap-2 rounded-2xl border border-slate-800 bg-slate-950/60 p-4 text-xs text-slate-400">
+                  <div className="flex items-center gap-2 font-medium text-slate-200">
+                    <Disc3 className="h-4 w-4 shrink-0 text-emerald-400" />
+                    <span>
+                      {activeProfile
+                        ? lang === 'de'
+                          ? `${activeProfileName} hat noch kein eigenes Spotify-Konto verknüpft.`
+                          : `${activeProfileName} has not linked a personal Spotify account yet.`
+                        : lang === 'de'
+                          ? 'Im Gastmodus ist kein Spotify-Konto verknüpft.'
+                          : 'No Spotify account is linked in Guest mode.'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    {activeProfile
+                      ? lang === 'de'
+                        ? 'Verknüpfe dein eigenes Spotify-Konto in den Profileinstellungen, um deine persönlichen Playlists, Alben und Lieblingssongs anzuzeigen.'
+                        : 'Link your own Spotify account in your profile settings to see your personal playlists, albums, and liked songs.'
+                      : lang === 'de'
+                        ? 'Wähle dein Benutzerprofil aus, um auf deine persönliche Spotify-Bibliothek zuzugreifen.'
+                        : 'Select your user profile to access your personal Spotify library.'}
+                  </p>
+                  {activeProfile && onOpenMyProfile && (
+                    <div>
+                      <button
+                        type="button"
+                        onClick={onOpenMyProfile}
+                        className="rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-[11px] font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
+                      >
+                        {lang === 'de' ? 'Spotify im Profil verknüpfen' : 'Link Spotify in Profile'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {activeTab === 'spotify' &&
                 spotifyAccountConnected &&
