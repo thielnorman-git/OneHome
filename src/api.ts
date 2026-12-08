@@ -966,6 +966,8 @@ export interface SystemUpdateStatus {
   updateAvailable?: boolean;
   latestMessage?: string;
   canUpdate?: boolean;
+  executionMode?: 'script' | 'host_trigger';
+  updateCommand?: string;
   checkedAt?: string;
   error?: string;
 }
@@ -978,11 +980,20 @@ export async function fetchSystemUpdateStatusApi(): Promise<SystemUpdateStatus> 
 export async function triggerSystemUpdateApi(): Promise<{
   ok: boolean;
   started?: boolean;
+  mode?: 'script' | 'host_trigger';
+  updateCommand?: string;
   message?: string;
   error?: string;
 }> {
   const res = await fetch('/api/system/update', { method: 'POST' });
-  return (await res.json()) as { ok: boolean; started?: boolean; message?: string; error?: string };
+  return (await res.json()) as {
+    ok: boolean;
+    started?: boolean;
+    mode?: 'script' | 'host_trigger';
+    updateCommand?: string;
+    message?: string;
+    error?: string;
+  };
 }
 
 export async function verifyFamilyProfilePinApi(

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, CheckCircle2, DownloadCloud, Lock, RefreshCw, Shield, X } from 'lucide-react';
+import { Activity, Check, CheckCircle2, Copy, DownloadCloud, Lock, RefreshCw, Shield, X } from 'lucide-react';
 import {
   fetchSystemUpdateStatusApi,
   triggerSystemUpdateApi,
@@ -25,6 +25,8 @@ export function SystemUpdateModal({
   const [loading, setLoading] = useState(false);
   const [updating, setUpdating] = useState(false);
   const [restarting, setRestarting] = useState(false);
+  const [hostTriggerMsg, setHostTriggerMsg] = useState<string | null>(null);
+  const [copiedCmd, setCopiedCmd] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const pollTimerRef = useRef<number | null>(null);
 
@@ -75,10 +77,21 @@ export function SystemUpdateModal({
     if (!isAdmin || updating || restarting) return;
     setUpdating(true);
     setErrorMsg(null);
+    setHostTriggerMsg(null);
     try {
       const res = await triggerSystemUpdateApi();
       if (!res.ok) {
         setErrorMsg(res.error || (lang === 'de' ? 'Update konnte nicht gestartet werden.' : 'Could not start update.'));
+        setUpdating(false);
+        return;
+      }
+      if (res.mode === 'host_trigger' && !res.started) {
+        setHostTriggerMsg(
+          res.message ||
+            (lang === 'de'
+              ? 'Update-Anforderung gespeichert. Führe auf dem Raspberry Pi den folgenden Befehl aus:'
+              : 'Update request saved. Run the following command on your Raspberry Pi:')
+        );
         setUpdating(false);
         return;
       }
@@ -161,6 +174,35 @@ export function SystemUpdateModal({
               {errorMsg && (
                 <div className="rounded-2xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200">
                   {errorMsg}
+                </div>
+              )}
+
+              {(hostTriggerMsg || (isAdmin && status?.executionMode === 'host_trigger')) && (
+                <div className="space-y-2 rounded-2xl border border-cyan-500/35 bg-cyan-500/10 p-3.5 text-xs text-cyan-100">
+                  <div>
+                    {hostTriggerMsg ||
+                      (lang === 'de'
+                        ? 'Docker-Betrieb erkannt: Für direkte Updates auf dem Raspberry Pi kannst du diesen Befehl ausführen (HTTPS=true ist voreingestellt):'
+                        : 'Docker runtime detected: Run this command on your Raspberry Pi to rebuild & restart with HTTPS=true:')}
+                  </div>
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/80 px-3 py-2 font-mono text-[11px] text-cyan-200">
+                    <span className="truncate">
+                      {status?.updateCommand || 'cd ~/OneHome && ./scripts/update-rpi.sh --prune'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cmd = status?.updateCommand || 'cd ~/OneHome && ./scripts/update-rpi.sh --prune';
+                        void navigator.clipboard?.writeText(cmd);
+                        setCopiedCmd(true);
+                        window.setTimeout(() => setCopiedCmd(false), 2000);
+                      }}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-semibold text-slate-200 hover:text-white"
+                    >
+                      {copiedCmd ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                      <span>{copiedCmd ? (lang === 'de' ? 'Kopiert' : 'Copied') : lang === 'de' ? 'Kopieren' : 'Copy'}</span>
+                    </button>
+                  </div>
                 </div>
               )}
 

@@ -921,8 +921,17 @@ app.get('/api/system/update-status', async (req, res) => {
   );
   const canUpdate = isStrictAdminSession(session);
   const checkedAt = new Date().toISOString();
+  const isInsideDocker = fs.existsSync('/.dockerenv');
+  const scriptExists = fs.existsSync(path.resolve(process.cwd(), 'scripts', 'update-rpi.sh'));
+  const executionMode: 'script' | 'host_trigger' =
+    !isInsideDocker && scriptExists ? 'script' : 'host_trigger';
 
-  let currentCommit = (await runGitCmd(['rev-parse', '--short', 'HEAD'], 4000)) ?? undefined;
+  const envBuildCommit =
+    process.env.BUILD_COMMIT && process.env.BUILD_COMMIT !== 'unknown'
+      ? process.env.BUILD_COMMIT.trim().slice(0, 7)
+      : undefined;
+  let currentCommit =
+    (await runGitCmd(['rev-parse', '--short', 'HEAD'], 4000)) ?? envBuildCommit;
   let currentFull = (await runGitCmd(['rev-parse', 'HEAD'], 4000)) ?? undefined;
   let branch = (await runGitCmd(['rev-parse', '--abbrev-ref', 'HEAD'], 4000)) ?? 'main';
   let remoteCommit: string | undefined;
@@ -930,14 +939,14 @@ app.get('/api/system/update-status', async (req, res) => {
   let latestMessage: string | undefined;
   let error: string | undefined;
 
-  const fetched = await runGitCmd(['fetch', 'origin', 'main', '--quiet'], 8000);
+  const fetched = !isInsideDocker ? await runGitCmd(['fetch', 'origin', 'main', '--quiet'], 8000) : null;
   if (fetched !== null) {
     remoteCommit = (await runGitCmd(['rev-parse', '--short', 'origin/main'], 4000)) ?? undefined;
     const countRaw = await runGitCmd(['rev-list', '--count', 'HEAD..origin/main'], 4000);
     behindCount = countRaw ? Math.max(0, Number(countRaw) || 0) : 0;
     latestMessage = (await runGitCmd(['log', '-1', '--pretty=%s', 'origin/main'], 4000)) ?? undefined;
   } else {
-    // Fallback: query GitHub public commits API for thielnorman-git/OneHome
+    // GitHub public commits API (works cleanly inside Docker without .git directory)
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 7000);
@@ -952,6 +961,8 @@ app.get('/api/system/update-status', async (req, res) => {
           remoteCommit = ghJson.sha.slice(0, 7);
           latestMessage = ghJson.commit?.message?.split('\n')[0];
           if (currentFull && !ghJson.sha.startsWith(currentFull) && currentCommit !== remoteCommit) {
+            behindCount = 1;
+          } else if (currentCommit && remoteCommit && currentCommit !== remoteCommit) {
             behindCount = 1;
           }
         }
@@ -977,12 +988,14 @@ app.get('/api/system/update-status', async (req, res) => {
     updateAvailable,
     latestMessage,
     canUpdate,
+    executionMode,
+    updateCommand: 'cd ~/OneHome && ./scripts/update-rpi.sh --prune',
     checkedAt,
     ...(error ? { error } : {}),
   });
 });
 
-app.post('/api/system/update', (req, res) => {
+app.post('/api/system/update', async (req, res) => {
   const session = extractRequestSession(
     req,
     currentHubData.familyProfiles ?? [],
@@ -996,15 +1009,51 @@ app.post('/api/system/update', (req, res) => {
     return;
   }
 
+  const isInsideDocker = fs.existsSync('/.dockerenv');
   const scriptPath = path.resolve(process.cwd(), 'scripts', 'update-rpi.sh');
-  if (!fs.existsSync(scriptPath)) {
-    res.status(404).json({ ok: false, error: 'Update-Skript ./scripts/update-rpi.sh nicht gefunden.' });
+  const updateCommand = 'cd ~/OneHome && ./scripts/update-rpi.sh --prune';
+
+  if (isInsideDocker || !fs.existsSync(scriptPath)) {
+    // Inside Docker, write a persistent host trigger file in data/.update-requested
+    // so an optional Raspberry Pi host watcher/systemd unit can run update-rpi.sh safely outside the container.
+    try {
+      const triggerPath = path.resolve(process.cwd(), 'data', '.update-requested');
+      await fs.promises.mkdir(path.dirname(triggerPath), { recursive: true });
+      await fs.promises.writeFile(
+        triggerPath,
+        JSON.stringify(
+          {
+            requestedAt: new Date().toISOString(),
+            requestedBy: session.profile?.displayName || 'Admin',
+            command: updateCommand,
+          },
+          null,
+          2
+        ),
+        'utf8'
+      );
+      logEvent('info', 'system', 'Admin wrote Docker host update trigger (data/.update-requested)');
+      res.json({
+        ok: true,
+        started: false,
+        mode: 'host_trigger',
+        updateCommand,
+        message:
+          'Update-Anforderung in data/.update-requested gespeichert. Falls auf dem Raspberry Pi kein Host-Watcher aktiv ist, führe den Befehl im Terminal aus.',
+      });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Update-Trigger konnte nicht geschrieben werden.',
+      });
+    }
     return;
   }
 
   try {
     const child = spawn('bash', [scriptPath, '--prune'], {
       cwd: process.cwd(),
+      env: { ...process.env, HTTPS: process.env.HTTPS || 'true' },
       detached: true,
       stdio: 'ignore',
     });
@@ -1013,6 +1062,8 @@ app.post('/api/system/update', (req, res) => {
     res.json({
       ok: true,
       started: true,
+      mode: 'script',
+      updateCommand,
       message: 'System-Update gestartet. OneHome wird neu gebaut und startet automatisch neu.',
     });
   } catch (err) {

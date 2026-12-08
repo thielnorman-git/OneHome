@@ -17,9 +17,11 @@ RUN npm run build
 FROM node:22-alpine AS runner
 WORKDIR /app
 
+ARG BUILD_COMMIT=unknown
 ENV NODE_ENV=production
 ENV PORT=3100
 ENV TZ=Europe/Berlin
+ENV BUILD_COMMIT=${BUILD_COMMIT}
 
 # Network utilities for LAN discovery + ffmpeg for RTSP camera streams, snapshots & recordings
 RUN apk add --no-cache ffmpeg iputils tzdata
@@ -30,7 +32,7 @@ RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/dist-server ./dist-server
 
-RUN mkdir -p /app/data/recordings /app/data/motion
+RUN mkdir -p /app/data/recordings /app/data/motion /app/data/profile-backgrounds /app/data/profile-avatars
 VOLUME ["/app/data"]
 
 EXPOSE 3100

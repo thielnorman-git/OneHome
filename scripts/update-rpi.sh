@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # OneHome Raspberry Pi Update Script (Docker & Node.js/systemd)
 # Usage:
-#   ./scripts/update-rpi.sh           # Standard update (git pull + rebuild + restart)
+#   ./scripts/update-rpi.sh           # Standard update (git pull + rebuild + restart with HTTPS=true)
 #   ./scripts/update-rpi.sh --backup  # Create data backup before updating
 #   ./scripts/update-rpi.sh --prune   # Also remove old unused Docker images after update
 
@@ -11,6 +11,17 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "${REPO_DIR}"
 
+# Load optional .env file and default to HTTPS=true on Raspberry Pi
+if [ -f "${REPO_DIR}/.env" ]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "${REPO_DIR}/.env"
+  set +a
+fi
+
+export HTTPS="${HTTPS:-true}"
+export PORT="${PORT:-3100}"
+
 DO_BACKUP=0
 DO_PRUNE=0
 for arg in "$@"; do
@@ -19,6 +30,7 @@ for arg in "$@"; do
     --prune) DO_PRUNE=1 ;;
     -h|--help)
       echo "Usage: $0 [--backup] [--prune]"
+      echo "Environment: HTTPS=true (default), PORT=3100 (default)"
       exit 0
       ;;
   esac
@@ -36,6 +48,8 @@ else
   echo "    Aktualisiert: ${LOCAL_REV:0:7} -> $(git rev-parse --short HEAD)"
 fi
 
+export BUILD_COMMIT="$(git rev-parse --short HEAD)"
+
 if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
   if [ "${DO_BACKUP}" -eq 1 ]; then
     echo "==> [Backup] Sichere Docker-Volume nach ./backups/..."
@@ -51,8 +65,9 @@ if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; 
     fi
   fi
 
-  echo "==> [2/4] Baue & starte OneHome Container (Linux Host-Netzwerk)..."
-  docker compose -f docker-compose.yml -f docker-compose.linux-host.yml up -d --build
+  echo "==> [2/4] Baue & starte OneHome Container (Linux Host-Netzwerk, HTTPS=${HTTPS}, Commit=${BUILD_COMMIT})..."
+  HTTPS="${HTTPS}" PORT="${PORT}" BUILD_COMMIT="${BUILD_COMMIT}" \
+    docker compose -f docker-compose.yml -f docker-compose.linux-host.yml up -d --build
 
   if [ "${DO_PRUNE}" -eq 1 ]; then
     echo "==> [3/4] Bereinige alte ungenutzte Docker-Images..."
@@ -75,18 +90,29 @@ else
   if systemctl list-unit-files | grep -q '^onehome\.service'; then
     sudo systemctl restart onehome
   else
-    echo "    Hinweis: Kein systemd-Dienst 'onehome' gefunden – starte manuell mit 'npm start'."
+    echo "    Hinweis: Kein systemd-Dienst 'onehome' gefunden – starte manuell mit 'HTTPS=${HTTPS} npm start'."
   fi
 fi
 
-echo "==> [4/4] Prüfe Erreichbarkeit (http://127.0.0.1:3100)..."
-for i in $(seq 1 20); do
-  if curl -fsS http://127.0.0.1:3100/api/admin/auth/status >/dev/null 2>&1; then
-    echo "✅ OneHome läuft & ist erreichbar! (Commit $(git rev-parse --short HEAD))"
+# Clean up optional in-app host trigger file if present
+rm -f "${REPO_DIR}/data/.update-requested" 2>/dev/null || true
+
+if [ "${HTTPS}" = "true" ]; then
+  HEALTH_URL="https://127.0.0.1:${PORT}/api/health"
+  CURL_FLAGS="-kfsS"
+else
+  HEALTH_URL="http://127.0.0.1:${PORT}/api/health"
+  CURL_FLAGS="-fsS"
+fi
+
+echo "==> [4/4] Prüfe Erreichbarkeit (${HEALTH_URL})..."
+for i in $(seq 1 25); do
+  if curl ${CURL_FLAGS} "${HEALTH_URL}" >/dev/null 2>&1; then
+    echo "✅ OneHome läuft & ist erreichbar! (${HEALTH_URL} · Commit ${BUILD_COMMIT})"
     exit 0
   fi
   sleep 1
 done
 
-echo "⚠️  OneHome antwortet noch nicht auf Port 3100. Prüfe Logs mit: docker compose logs -f onehome"
+echo "⚠️  OneHome antwortet noch nicht auf ${HEALTH_URL}. Prüfe Logs mit: docker compose logs -f onehome"
 exit 1
