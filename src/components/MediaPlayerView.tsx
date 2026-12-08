@@ -419,12 +419,15 @@ export function MediaPlayerView({
   const [loadingLib, setLoadingLib] = useState(false);
 
   // Spotify Web Playback SDK (Full-Track playback when OAuth token + HTTPS/localhost is active)
+  const [hasSpotifyAccessToken, setHasSpotifyAccessToken] = useState(false);
   const [spotifySdkReady, setSpotifySdkReady] = useState(false);
+  const [spotifySdkConnecting, setSpotifySdkConnecting] = useState(false);
   const [spotifySdkDeviceId, setSpotifySdkDeviceId] = useState<string | null>(null);
   const [spotifySdkPaused, setSpotifySdkPaused] = useState(true);
   const [spotifySdkPositionMs, setSpotifySdkPositionMs] = useState(0);
   const [spotifySdkDurationMs, setSpotifySdkDurationMs] = useState(0);
   const [spotifySdkError, setSpotifySdkError] = useState<string | null>(null);
+  const [spotifySdkAuthError, setSpotifySdkAuthError] = useState(false);
   const [spotifySdkTrack, setSpotifySdkTrack] = useState<{
     uri?: string;
     name: string;
@@ -522,8 +525,10 @@ export function MediaPlayerView({
       if (yt) setYoutubeLib(yt);
       if (tok?.connected && tok.accessToken) {
         spotifySdkTokenRef.current = tok.accessToken;
+        setHasSpotifyAccessToken(true);
       } else {
         spotifySdkTokenRef.current = null;
+        setHasSpotifyAccessToken(false);
       }
       if (forceEmbedReload) {
         setSpotifyPreviewOnly(false);
@@ -540,17 +545,48 @@ export function MediaPlayerView({
     }
   }, [lang, activeProfile?.id]);
 
-  const hasSpotifyProfileAuth = Boolean(activeProfile?.personalSettings?.hasSpotifyLibraryAuth);
+  const hasSpotifyProfileAuth = Boolean(
+    activeProfile?.personalSettings?.hasSpotifyLibraryAuth || hasSpotifyAccessToken
+  );
+  const activeProfileIdRef = useRef<string | undefined>(activeProfile?.id);
+  activeProfileIdRef.current = activeProfile?.id;
+  const langRef = useRef(lang);
+  langRef.current = lang;
 
-  // Initialize Spotify Web Playback SDK when active profile has Spotify OAuth & secure context (never auto-plays on load)
+  // Initialize Spotify Web Playback SDK reliably once per authorized profile (never cancelled by library refreshes, never auto-plays on load)
   useEffect(() => {
-    if (typeof window === 'undefined' || !window.isSecureContext) return;
-    if (!hasSpotifyProfileAuth && !spotifySdkTokenRef.current) return;
-    if (spotifySdkPlayerRef.current) return;
+    if (typeof window === 'undefined') return;
+    if (!hasSpotifyProfileAuth) {
+      setSpotifySdkConnecting(false);
+      return;
+    }
+    if (!window.isSecureContext) {
+      setSpotifySdkConnecting(false);
+      setSpotifySdkReady(false);
+      setSpotifySdkAuthError(false);
+      setSpotifySdkError(
+        langRef.current === 'de'
+          ? 'Spotify Web Playback SDK erfordert HTTPS (OneHome über https:// öffnen).'
+          : 'Spotify Web Playback SDK requires HTTPS (open OneHome via https://).'
+      );
+      return;
+    }
 
-    let cancelled = false;
+    let disposed = false;
+    setSpotifySdkConnecting(true);
+    setSpotifySdkError(null);
+    setSpotifySdkAuthError(false);
+
     const initPlayer = () => {
-      if (cancelled || spotifySdkPlayerRef.current) return;
+      if (disposed) return;
+      if (spotifySdkPlayerRef.current) {
+        try {
+          spotifySdkPlayerRef.current.disconnect();
+        } catch {
+          // ignore
+        }
+        spotifySdkPlayerRef.current = null;
+      }
       const SpotifyGlobal = (window as unknown as {
         Spotify?: {
           Player: new (opts: {
@@ -577,12 +613,21 @@ export function MediaPlayerView({
       const player = new SpotifyGlobal.Player({
         name: 'OneHome Hub',
         getOAuthToken: (cb) => {
-          void fetchSpotifyTokenApi(activeProfile?.id).then((r) => {
+          void fetchSpotifyTokenApi(activeProfileIdRef.current).then((r) => {
             if (r.connected && r.accessToken) {
               spotifySdkTokenRef.current = r.accessToken;
               cb(r.accessToken);
             } else if (spotifySdkTokenRef.current) {
               cb(spotifySdkTokenRef.current);
+            } else if (!disposed) {
+              setSpotifySdkConnecting(false);
+              setSpotifySdkReady(false);
+              setSpotifySdkAuthError(true);
+              setSpotifySdkError(
+                langRef.current === 'de'
+                  ? 'Spotify-Freigabe im Profil erneuern (kein aktiver Token).'
+                  : 'Renew Spotify authorization in your profile (no active token).'
+              );
             }
           });
         },
@@ -591,38 +636,70 @@ export function MediaPlayerView({
 
       player.addListener('ready', (data) => {
         const devId = (data as { device_id?: string })?.device_id;
-        if (devId && !cancelled) {
+        if (devId && !disposed) {
           setSpotifySdkDeviceId(devId);
           setSpotifySdkReady(true);
+          setSpotifySdkConnecting(false);
           setSpotifySdkError(null);
+          setSpotifySdkAuthError(false);
           setSpotifyPreviewOnly(false);
         }
       });
       player.addListener('not_ready', () => {
-        if (!cancelled) setSpotifySdkReady(false);
+        if (!disposed) {
+          setSpotifySdkReady(false);
+          setSpotifySdkConnecting(false);
+        }
+      });
+      player.addListener('initialization_error', (data) => {
+        if (!disposed) {
+          const msg = (data as { message?: string })?.message;
+          setSpotifySdkReady(false);
+          setSpotifySdkConnecting(false);
+          setSpotifySdkAuthError(false);
+          setSpotifySdkError(
+            langRef.current === 'de'
+              ? `Spotify SDK konnte nicht initialisiert werden (${msg || 'Browser/DRM nicht unterstützt'}).`
+              : `Spotify SDK failed to initialize (${msg || 'Browser/DRM unsupported'}).`
+          );
+        }
       });
       player.addListener('authentication_error', () => {
-        if (!cancelled) {
+        if (!disposed) {
           setSpotifySdkReady(false);
+          setSpotifySdkConnecting(false);
+          setSpotifySdkAuthError(true);
           setSpotifySdkError(
-            lang === 'de'
-              ? 'Für volle Premium-Wiedergabe Spotify-Freigabe einmalig im Profil erneuern.'
-              : 'Renew Spotify authorization once in your profile for full Premium playback.'
+            langRef.current === 'de'
+              ? 'Spotify-Freigabe im Profil erneuern (Streaming-Berechtigung erforderlich).'
+              : 'Renew Spotify authorization in your profile (streaming scope required).'
           );
         }
       });
       player.addListener('account_error', () => {
-        if (!cancelled) {
+        if (!disposed) {
           setSpotifySdkReady(false);
+          setSpotifySdkConnecting(false);
+          setSpotifySdkAuthError(false);
           setSpotifySdkError(
-            lang === 'de'
-              ? 'Spotify Web Playback SDK erfordert Spotify Premium (Embed-Fallback aktiv).'
-              : 'Spotify Web Playback SDK requires Spotify Premium (using embed fallback).'
+            langRef.current === 'de'
+              ? 'Spotify Web Playback SDK erfordert ein Spotify-Premium-Konto.'
+              : 'Spotify Web Playback SDK requires a Spotify Premium account.'
+          );
+        }
+      });
+      player.addListener('playback_error', (data) => {
+        if (!disposed) {
+          const msg = (data as { message?: string })?.message;
+          setSpotifySdkError(
+            langRef.current === 'de'
+              ? `Spotify-Wiedergabefehler${msg ? `: ${msg}` : ''}`
+              : `Spotify playback error${msg ? `: ${msg}` : ''}`
           );
         }
       });
       player.addListener('player_state_changed', (state) => {
-        if (cancelled || !state) return;
+        if (disposed || !state) return;
         const st = state as {
           paused?: boolean;
           position?: number;
@@ -655,7 +732,16 @@ export function MediaPlayerView({
       });
 
       spotifySdkPlayerRef.current = player;
-      void player.connect();
+      void player.connect().then((ok) => {
+        if (!ok && !disposed) {
+          setSpotifySdkConnecting(false);
+          setSpotifySdkError(
+            langRef.current === 'de'
+              ? 'Verbindung zum Spotify Web Playback SDK fehlgeschlagen.'
+              : 'Failed to connect to Spotify Web Playback SDK.'
+          );
+        }
+      });
     };
 
     const existing = document.getElementById('oh-spotify-web-sdk');
@@ -669,14 +755,35 @@ export function MediaPlayerView({
         script.id = 'oh-spotify-web-sdk';
         script.src = 'https://sdk.scdn.co/spotify-player.js';
         script.async = true;
+        script.onerror = () => {
+          if (!disposed) {
+            setSpotifySdkConnecting(false);
+            setSpotifySdkError(
+              langRef.current === 'de'
+                ? 'Spotify Web Playback SDK Skript konnte nicht geladen werden.'
+                : 'Could not load Spotify Web Playback SDK script.'
+            );
+          }
+        };
         document.body.appendChild(script);
       }
     }
 
     return () => {
-      cancelled = true;
+      disposed = true;
+      if (spotifySdkPlayerRef.current) {
+        try {
+          spotifySdkPlayerRef.current.disconnect();
+        } catch {
+          // ignore
+        }
+        spotifySdkPlayerRef.current = null;
+      }
+      setSpotifySdkReady(false);
+      setSpotifySdkDeviceId(null);
+      setSpotifySdkConnecting(false);
     };
-  }, [hasSpotifyProfileAuth, spotifyLib?.connected, activeProfile?.id, lang]);
+  }, [hasSpotifyProfileAuth, activeProfile?.id]);
 
   // Smooth 1s progress ticker while Spotify Web Playback SDK is actively playing
   useEffect(() => {
@@ -734,10 +841,11 @@ export function MediaPlayerView({
           }
         }
         if (res.status === 403) {
+          setSpotifySdkAuthError(true);
           setSpotifySdkError(
             lang === 'de'
-              ? 'Für volle Premium-Wiedergabe Spotify-Freigabe einmalig im Profil erneuern.'
-              : 'Renew Spotify authorization once in your profile for full Premium playback.'
+              ? 'Spotify-Freigabe im Profil erneuern (Streaming-Berechtigung erforderlich).'
+              : 'Renew Spotify authorization in your profile (streaming scope required).'
           );
           return false;
         }
@@ -764,16 +872,13 @@ export function MediaPlayerView({
   useEffect(() => {
     // Reset per-profile Spotify SDK state cleanly on profile switch
     setSpotifyDisconnectedLocally(false);
-    spotifySdkPlayerRef.current?.disconnect();
-    spotifySdkPlayerRef.current = null;
-    spotifySdkTokenRef.current = null;
-    setSpotifySdkReady(false);
-    setSpotifySdkDeviceId(null);
+    setHasSpotifyAccessToken(false);
     setSpotifySdkPaused(true);
     setSpotifySdkPositionMs(0);
     setSpotifySdkDurationMs(0);
     setSpotifySdkTrack(null);
     setSpotifySdkError(null);
+    setSpotifySdkAuthError(false);
     setSpotifyContext(null);
     void loadLibraries(false);
   }, [loadLibraries, activeProfile?.id]);
@@ -2079,8 +2184,40 @@ export function MediaPlayerView({
                   </span>
                 </div>
               </div>
-              {hasSpotifyProfileAuth && spotifySdkReady && spotifySdkDeviceId && currentMedia && !embedStopped ? (
+              {hasSpotifyProfileAuth && currentMedia && !embedStopped ? (
                 <div className="space-y-3 rounded-2xl border border-emerald-500/25 bg-slate-950/80 p-4">
+                  {/* Concrete SDK Status / Error Line (never silently swaps to 30s preview iframe) */}
+                  {spotifySdkError ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                        <span>{spotifySdkError}</span>
+                      </span>
+                      {spotifySdkAuthError && onOpenMyProfile && (
+                        <button
+                          type="button"
+                          onClick={onOpenMyProfile}
+                          className="shrink-0 font-semibold text-emerald-300 underline decoration-emerald-500/40 underline-offset-2 hover:text-emerald-200"
+                        >
+                          {lang === 'de' ? 'Im Profil erneuern' : 'Renew in Profile'}
+                        </button>
+                      )}
+                    </div>
+                  ) : !spotifySdkReady ? (
+                    <div className="flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-2 text-[11px] text-slate-300">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+                      <span>
+                        {spotifySdkConnecting
+                          ? lang === 'de'
+                            ? 'Spotify Web Playback SDK wird verbunden…'
+                            : 'Connecting Spotify Web Playback SDK…'
+                          : lang === 'de'
+                            ? 'Spotify Player wird vorbereitet…'
+                            : 'Preparing Spotify Player…'}
+                      </span>
+                    </div>
+                  ) : null}
+
                   {/* Large Cover + Track Info */}
                   <div className="flex items-center gap-4">
                     {spotifySdkTrack?.artwork || spotifyContext?.artwork ? (
@@ -2255,35 +2392,19 @@ export function MediaPlayerView({
                     </div>
                   ) : null}
                 </div>
-              ) : spotifyEmbed && !embedStopped ? (
-                <>
-                  {spotifySdkError && hasSpotifyProfileAuth && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
-                      <span>{spotifySdkError}</span>
-                      {onOpenMyProfile && (
-                        <button
-                          type="button"
-                          onClick={onOpenMyProfile}
-                          className="shrink-0 font-semibold text-emerald-300 underline decoration-emerald-500/40 underline-offset-2 hover:text-emerald-200"
-                        >
-                          {lang === 'de' ? 'Im Profil erneuern' : 'Renew in Profile'}
-                        </button>
-                      )}
-                    </div>
-                  )}
-                  <iframe
-                    ref={spotifyIframeRef}
-                    key={`${spotifyEmbed}-${spotifyReloadNonce}`}
-                    title={currentMedia?.title ?? 'Spotify'}
-                    src={spotifyEmbed}
-                    width="100%"
-                    height="420"
-                    frameBorder="0"
-                    allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
-                    loading="eager"
-                    className="w-full rounded-2xl border border-slate-800 bg-slate-950"
-                  />
-                </>
+              ) : !hasSpotifyProfileAuth && spotifyEmbed && !embedStopped ? (
+                <iframe
+                  ref={spotifyIframeRef}
+                  key={`${spotifyEmbed}-${spotifyReloadNonce}`}
+                  title={currentMedia?.title ?? 'Spotify'}
+                  src={spotifyEmbed}
+                  width="100%"
+                  height="420"
+                  frameBorder="0"
+                  allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
+                  loading="eager"
+                  className="w-full rounded-2xl border border-slate-800 bg-slate-950"
+                />
               ) : (
                 <div className="flex min-h-[260px] flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-slate-800 bg-slate-950/50 p-6 text-center">
                   <Disc3 className="h-8 w-8 text-slate-600" />
