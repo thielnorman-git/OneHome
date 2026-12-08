@@ -35,6 +35,8 @@ import { useI18n } from '../i18n';
 
 interface NetworkDevicesViewProps {
   devices: NetworkDevice[];
+  scanSubnet?: string;
+  scanLocalIp?: string;
   hiddenCategories?: DeviceCategory[];
   onWakeOnLan: (id: string) => void;
   onToggleTrust: (id: string) => void;
@@ -113,6 +115,8 @@ function CategoryIcon({ category }: { category: DeviceCategory }) {
 
 export function NetworkDevicesView({
   devices,
+  scanSubnet,
+  scanLocalIp,
   hiddenCategories = [],
   onWakeOnLan,
   onToggleTrust,
@@ -261,6 +265,25 @@ export function NetworkDevicesView({
     <div className="space-y-5">
       {/* Toolbar */}
       <div className="np-card space-y-3 rounded-2xl p-4">
+        {scanSubnet && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-0.5 font-mono font-medium text-cyan-200">
+                <Wifi className="h-3.5 w-3.5 text-cyan-400" />
+                {lang === 'de' ? 'Gescanntes Subnetz:' : 'Scanned subnet:'} {scanSubnet}
+              </span>
+              {scanLocalIp && (
+                <span className="font-mono text-[11px] text-slate-400">
+                  Host: {scanLocalIp}
+                </span>
+              )}
+            </div>
+            <span className="text-[11px] text-slate-400">
+              {devices.filter((d) => d.status === 'online').length} / {devices.length}{' '}
+              {lang === 'de' ? 'online im Subnetz' : 'online in subnet'}
+            </span>
+          </div>
+        )}
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-500" />

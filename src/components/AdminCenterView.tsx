@@ -723,6 +723,8 @@ export function AdminCenterView({
       {section === 'devices' && (
         <NetworkDevicesView
           devices={snapshot.devices}
+          scanSubnet={snapshot.scan.subnet}
+          scanLocalIp={snapshot.scan.localIp}
           hiddenCategories={settings?.dashboardPrefs?.hiddenDeviceCategories ?? []}
           onWakeOnLan={onWakeOnLan}
           onToggleTrust={onToggleTrust}

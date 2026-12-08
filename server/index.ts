@@ -79,7 +79,7 @@ import {
   searchChefkochRecipes,
   sendItemsToBring,
 } from './recipesBring.js';
-import { runLanDiscovery } from './discovery.js';
+import { isIpInCidr, parseCidr, runLanDiscovery } from './discovery.js';
 import {
   extractProxyOriginFromCookie,
   extractProxyOriginFromReferer,
@@ -113,6 +113,7 @@ import {
   fetchHomeAssistantEntities,
   fetchHueEntities,
   fetchHueLightsStateOnly,
+  isHomeAssistantConfigured,
   probeConfiguredServices,
   startHueEventStream,
 } from './integrations.js';
@@ -686,7 +687,16 @@ async function performFullRefresh(force = false): Promise<void> {
     }
     logEvent('info', 'discovery', `Scan complete: ${lan.devices.length} devices, ${ha.entities.length + hue.entities.length + bosch.entities.length + lan.smartHomeFromLan.length} entities, ${cal.events.length} calendar events`);
 
-    const smartHome: SmartHomeEntity[] = [...ha.entities, ...hue.entities, ...bosch.entities, ...lan.smartHomeFromLan];
+    const haConfigured = isHomeAssistantConfigured(currentSettings);
+    const smartHomeFromLan = haConfigured
+      ? lan.smartHomeFromLan
+      : lan.smartHomeFromLan.filter((e) => e.source !== 'home_assistant');
+    const smartHome: SmartHomeEntity[] = [
+      ...(haConfigured ? ha.entities : []),
+      ...hue.entities,
+      ...bosch.entities,
+      ...smartHomeFromLan,
+    ];
 
     // Ensure every configured / active Smart Home controller (Hue Bridge, Bosch SHC, Home Assistant) is listed under Bridges / Hubs
     const nowIso = new Date().toISOString();
@@ -760,11 +770,7 @@ async function performFullRefresh(force = false): Promise<void> {
       }
     }
 
-    if (
-      currentSettings.homeAssistant.enabled ||
-      currentSettings.homeAssistant.url ||
-      ha.entities.length > 0
-    ) {
+    if (haConfigured) {
       let haHost: string | undefined;
       try {
         if (currentSettings.homeAssistant.url) {
@@ -801,7 +807,7 @@ async function performFullRefresh(force = false): Promise<void> {
     }
 
     const services = mergeServices(lan.services, cfgServices);
-    const devices = await mergeAndTrackDevices(applyTrustedFlags(lan.devices));
+    const devices = await mergeAndTrackDevices(applyTrustedFlags(lan.devices), lan.subnet);
 
     scanProgress = {
       running: false,
@@ -5188,7 +5194,9 @@ function getAllowedProxyOrigins(): Set<string> {
     ...snapshot.services.map((s) => s.url),
     ...currentSettings.customServices.map((s) => s.url),
   ];
-  if (currentSettings.homeAssistant?.url) rawUrls.push(currentSettings.homeAssistant.url);
+  if (isHomeAssistantConfigured(currentSettings)) {
+    rawUrls.push(currentSettings.homeAssistant.url.trim());
+  }
   if (currentSettings.fritzBox?.url) rawUrls.push(currentSettings.fritzBox.url);
   for (const raw of rawUrls) {
     try {
@@ -5226,12 +5234,16 @@ app.use((req, res, next) => {
 const distDir = path.resolve(process.cwd(), 'dist');
 const OFFLINE_PRUNE_THRESHOLD_MS = 14 * 24 * 60 * 60 * 1000;
 
-async function mergeAndTrackDevices(discovered: NetworkDevice[]): Promise<NetworkDevice[]> {
+async function mergeAndTrackDevices(
+  discovered: NetworkDevice[],
+  activeSubnetCidr?: string
+): Promise<NetworkDevice[]> {
   const nowIso = new Date().toISOString();
   const known = { ...(currentHubData.knownDevices ?? {}) };
   const manualList = currentHubData.manualDevices ?? [];
   const ignoredSet = new Set(currentHubData.ignoredDeviceIds ?? []);
   const byIp = new Map<string, NetworkDevice>();
+  const activeCidr = parseCidr(activeSubnetCidr);
   let hubDirty = false;
 
   // Clear legacy deletedDeviceIds so previously deleted active devices are cleanly re-discovered
@@ -5239,6 +5251,9 @@ async function mergeAndTrackDevices(discovered: NetworkDevice[]): Promise<Networ
   if (hadLegacyDeleted) hubDirty = true;
 
   for (const dev of discovered) {
+    if (activeCidr && !isIpInCidr(dev.ip, activeCidr)) {
+      continue;
+    }
     const macKey = dev.mac?.toUpperCase();
     if (ignoredSet.has(dev.id) || ignoredSet.has(dev.ip) || (macKey && ignoredSet.has(macKey))) {
       continue;
@@ -5261,6 +5276,9 @@ async function mergeAndTrackDevices(discovered: NetworkDevice[]): Promise<Networ
 
   // Merge manual devices (enrich online ones or include offline ones)
   for (const m of manualList) {
+    if (activeCidr && !isIpInCidr(m.ip, activeCidr)) {
+      continue;
+    }
     const existing = byIp.get(m.ip);
     if (existing) {
       existing.hostname = existing.hostname || m.name;
@@ -5284,6 +5302,12 @@ async function mergeAndTrackDevices(discovered: NetworkDevice[]): Promise<Networ
 
   // Include previously seen devices as offline until offline threshold expires or user cleans them up
   for (const [ip, rec] of Object.entries(known)) {
+    if (activeCidr && !isIpInCidr(ip, activeCidr)) {
+      // Purge stale scan entries from other/foreign subnets
+      delete known[ip];
+      hubDirty = true;
+      continue;
+    }
     const macKey = rec.mac?.toUpperCase();
     if (
       byIp.has(ip) ||
@@ -5361,7 +5385,10 @@ app.post('/api/devices/manual', async (req, res) => {
     ignoredDeviceIds: nextIgnored,
   });
 
-  const merged = await mergeAndTrackDevices(snapshot.devices.filter((d) => d.status === 'online'));
+  const merged = await mergeAndTrackDevices(
+    snapshot.devices.filter((d) => d.status === 'online'),
+    snapshot.scan.subnet
+  );
   snapshot = { ...snapshot, devices: merged, stats: computeStats({ ...snapshot, devices: merged }) };
   broadcastSnapshot();
   res.json({ ok: true, device: entry, devices: merged });

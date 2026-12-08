@@ -93,21 +93,35 @@ function mapHaDomain(entityId: string): SmartHomeDomain {
   }
 }
 
+export function isHomeAssistantConfigured(settings: IntegrationSettings): boolean {
+  if (!settings.homeAssistant?.enabled) return false;
+  const rawUrl = settings.homeAssistant.url?.trim() ?? '';
+  const token = settings.homeAssistant.token?.trim() ?? '';
+  if (!rawUrl || !token) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 export async function fetchHomeAssistantEntities(settings: IntegrationSettings): Promise<{
   entities: SmartHomeEntity[];
   warning?: string;
 }> {
-  if (!settings.homeAssistant.enabled || !settings.homeAssistant.url || !settings.homeAssistant.token) {
+  if (!isHomeAssistantConfigured(settings)) {
     return { entities: [] };
   }
 
-  const baseUrl = settings.homeAssistant.url.replace(/\/+$/, '');
+  const baseUrl = settings.homeAssistant.url.trim().replace(/\/+$/, '');
+  const token = settings.homeAssistant.token.trim();
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 3500);
     const res = await fetch(`${baseUrl}/api/states`, {
       headers: {
-        Authorization: `Bearer ${settings.homeAssistant.token}`,
+        Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
       },
       signal: controller.signal,
@@ -549,11 +563,11 @@ export async function probeConfiguredServices(settings: IntegrationSettings): Pr
     ...settings.customServices,
   ];
 
-  if (settings.homeAssistant.enabled && settings.homeAssistant.url) {
+  if (isHomeAssistantConfigured(settings)) {
     candidates.push({
       id: 'cfg-ha',
       name: 'Home Assistant',
-      url: settings.homeAssistant.url,
+      url: settings.homeAssistant.url.trim(),
       kind: 'dashboard',
       tags: ['smarthome', 'configured'],
     });

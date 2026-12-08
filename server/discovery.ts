@@ -90,7 +90,115 @@ const QUICK_SWEEP_PORTS = [80, 443, 22, 8123, 8080, 445];
 const HTTP_PORTS = new Set([80, 443, 3000, 3001, 5000, 5001, 5232, 6052, 8006, 8080, 8096, 8123, 8443, 8888, 9000, 9090, 9443, 32400]);
 const HTTPS_PORTS = new Set([443, 5001, 8006, 8443, 9443]);
 
+export interface ParsedCidr {
+  cidr: string;
+  networkInt: number;
+  maskInt: number;
+  prefixLen: number;
+  broadcastInt: number;
+}
+
+export function ipv4ToInt(ip: string): number | null {
+  const parts = ip.trim().split('.');
+  if (parts.length !== 4) return null;
+  let value = 0;
+  for (const part of parts) {
+    if (!/^\d{1,3}$/.test(part)) return null;
+    const octet = Number(part);
+    if (!Number.isInteger(octet) || octet < 0 || octet > 255) return null;
+    value = ((value << 8) | octet) >>> 0;
+  }
+  return value >>> 0;
+}
+
+export function intToIpv4(num: number): string {
+  const n = num >>> 0;
+  return `${(n >>> 24) & 255}.${(n >>> 16) & 255}.${(n >>> 8) & 255}.${n & 255}`;
+}
+
+function prefixToMaskInt(prefixLen: number): number {
+  if (prefixLen <= 0) return 0;
+  if (prefixLen >= 32) return 0xffffffff;
+  return (0xffffffff << (32 - prefixLen)) >>> 0;
+}
+
+export function netmaskToPrefix(netmask: string): number | null {
+  const maskInt = ipv4ToInt(netmask);
+  if (maskInt === null) return null;
+  let prefix = 0;
+  let seenZero = false;
+  for (let bit = 31; bit >= 0; bit--) {
+    const isOne = ((maskInt >>> bit) & 1) === 1;
+    if (isOne) {
+      if (seenZero) return null; // non-contiguous mask
+      prefix += 1;
+    } else {
+      seenZero = true;
+    }
+  }
+  return prefix;
+}
+
+export function parseCidr(raw: string | undefined | null): ParsedCidr | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  const match = /^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/.exec(trimmed);
+  if (!match) return null;
+  const ipInt = ipv4ToInt(match[1]);
+  const prefixLen = Number(match[2]);
+  if (ipInt === null || !Number.isInteger(prefixLen) || prefixLen < 8 || prefixLen > 32) {
+    return null;
+  }
+  const maskInt = prefixToMaskInt(prefixLen);
+  const networkInt = (ipInt & maskInt) >>> 0;
+  const broadcastInt = (networkInt | (~maskInt >>> 0)) >>> 0;
+  return {
+    cidr: `${intToIpv4(networkInt)}/${prefixLen}`,
+    networkInt,
+    maskInt,
+    prefixLen,
+    broadcastInt,
+  };
+}
+
+export function isIpInCidr(ip: string, cidr: string | ParsedCidr | undefined | null): boolean {
+  if (!cidr) return false;
+  const parsed = typeof cidr === 'string' ? parseCidr(cidr) : cidr;
+  if (!parsed) return false;
+  const ipInt = ipv4ToInt(ip);
+  if (ipInt === null) return false;
+  return ((ipInt & parsed.maskInt) >>> 0) === parsed.networkInt;
+}
+
+function enumerateSweepIps(parsed: ParsedCidr, localIp?: string): string[] {
+  // For /24 or smaller subnets, sweep every usable host IP in the CIDR.
+  if (parsed.prefixLen >= 24) {
+    if (parsed.prefixLen === 32) return [intToIpv4(parsed.networkInt)];
+    if (parsed.prefixLen === 31) {
+      return [intToIpv4(parsed.networkInt), intToIpv4(parsed.broadcastInt)];
+    }
+    const ips: string[] = [];
+    for (let addr = parsed.networkInt + 1; addr < parsed.broadcastInt; addr++) {
+      ips.push(intToIpv4(addr));
+    }
+    return ips;
+  }
+  // For larger subnets (e.g. /16, /22), sweep the /24 block around localIp (if inside CIDR)
+  // so ICMP/TCP sweeps stay fast while ARP/mDNS/SSDP still accept all hosts in the full CIDR.
+  const anchorInt = localIp && isIpInCidr(localIp, parsed) ? ipv4ToInt(localIp) : parsed.networkInt;
+  const base24 = ((anchorInt ?? parsed.networkInt) & 0xffffff00) >>> 0;
+  const ips: string[] = [];
+  for (let host = 1; host <= 254; host++) {
+    const addr = (base24 | host) >>> 0;
+    if (addr > parsed.networkInt && addr < parsed.broadcastInt) {
+      ips.push(intToIpv4(addr));
+    }
+  }
+  return ips;
+}
+
 function isPrivateIpv4(ip: string): boolean {
+  if (ip.startsWith('169.254.') || ip.startsWith('127.')) return false;
   if (ip.startsWith('10.') || ip.startsWith('192.168.')) return true;
   if (ip.startsWith('172.')) {
     const second = Number(ip.split('.')[1]);
@@ -99,26 +207,106 @@ function isPrivateIpv4(ip: string): boolean {
   return false;
 }
 
-export function detectLocalNetwork(): { localIp?: string; subnetPrefix?: string; subnetCidr?: string } {
+const VIRTUAL_INTERFACE_PATTERNS = [
+  /^lo\d*$/i,
+  /^docker/i,
+  /^br-/i,
+  /^veth/i,
+  /^virbr/i,
+  /^tun\d*/i,
+  /^tap\d*/i,
+  /^wg\d*/i,
+  /^utun\d*/i,
+  /^tailscale/i,
+  /^zt[a-z0-9]*/i,
+  /^cni\d*/i,
+  /^flannel/i,
+  /^podman/i,
+  /^cilium/i,
+  /^cali/i,
+  /^kube/i,
+  /vethernet/i,
+  /\bwsl\b/i,
+  /vmware/i,
+  /vmnet/i,
+  /vbox/i,
+  /virtual/i,
+  /hyper-v/i,
+  /loopback/i,
+  /wireguard/i,
+  /zerotier/i,
+  /nordlynx/i,
+  /mullvad/i,
+  /hamachi/i,
+];
+
+function isVirtualOrTunnelInterface(name: string): boolean {
+  const lower = name.trim().toLowerCase();
+  return VIRTUAL_INTERFACE_PATTERNS.some((pattern) => pattern.test(lower));
+}
+
+function isPreferredPhysicalInterface(name: string): boolean {
+  const lower = name.trim().toLowerCase();
+  return (
+    /^(eth|en|enp|eno|ens|wlan|wlp|wlo)\d*/i.test(lower) ||
+    lower.includes('wi-fi') ||
+    lower.includes('wifi') ||
+    lower.includes('ethernet') ||
+    lower.includes('lan')
+  );
+}
+
+export function detectLocalNetwork(gatewayIp?: string): {
+  localIp?: string;
+  subnetPrefix?: string;
+  subnetCidr?: string;
+  parsedCidr?: ParsedCidr;
+  interfaceName?: string;
+} {
   const ifaces = os.networkInterfaces();
-  const candidates: Array<{ ip: string; name: string }> = [];
+  const candidates: Array<{
+    ip: string;
+    name: string;
+    parsedCidr: ParsedCidr;
+    score: number;
+  }> = [];
 
   for (const [name, list] of Object.entries(ifaces)) {
-    if (!list) continue;
+    if (!list || isVirtualOrTunnelInterface(name)) continue;
     for (const entry of list) {
-      if (entry.family === 'IPv4' && !entry.internal && isPrivateIpv4(entry.address)) {
-        // Prefer Wi-Fi / Ethernet over virtual Docker/WSL/VPN interfaces
-        const lower = name.toLowerCase();
-        const score = lower.includes('vethernet') || lower.includes('wsl') || lower.includes('docker') || lower.includes('vmware') || lower.includes('virtual') ? 1 : 0;
-        if (score === 0) {
-          candidates.unshift({ ip: entry.address, name });
-        } else {
-          candidates.push({ ip: entry.address, name });
-        }
+      if (entry.family !== 'IPv4' || entry.internal || !isPrivateIpv4(entry.address)) {
+        continue;
       }
+      const parsedFromEntry =
+        parseCidr(entry.cidr) ??
+        (() => {
+          const prefixLen = entry.netmask ? netmaskToPrefix(entry.netmask) : null;
+          return parseCidr(`${entry.address}/${prefixLen ?? 24}`);
+        })();
+      if (!parsedFromEntry) continue;
+
+      let score = 0;
+      if (gatewayIp && isIpInCidr(gatewayIp, parsedFromEntry)) {
+        score += 1000;
+      }
+      if (isPreferredPhysicalInterface(name)) {
+        score += 200;
+      }
+      if (entry.address.startsWith('192.168.')) {
+        score += 50;
+      } else if (entry.address.startsWith('10.')) {
+        score += 30;
+      }
+      candidates.push({
+        ip: entry.address,
+        name,
+        parsedCidr: parsedFromEntry,
+        score,
+      });
     }
   }
 
+  candidates.sort((a, b) => b.score - a.score);
   const chosen = candidates[0];
   if (!chosen) return {};
   const parts = chosen.ip.split('.');
@@ -126,7 +314,9 @@ export function detectLocalNetwork(): { localIp?: string; subnetPrefix?: string;
   return {
     localIp: chosen.ip,
     subnetPrefix,
-    subnetCidr: `${subnetPrefix}.0/24`,
+    subnetCidr: chosen.parsedCidr.cidr,
+    parsedCidr: chosen.parsedCidr,
+    interfaceName: chosen.name,
   };
 }
 
@@ -471,16 +661,12 @@ export async function runLanDiscovery(
   onProgress: (partial: Partial<ScanProgress>) => void
 ): Promise<DiscoveryOutput> {
   const warnings: string[] = [];
-  const netInfo = detectLocalNetwork();
   const gatewayIp = await detectGatewayIp();
+  const netInfo = detectLocalNetwork(gatewayIp);
 
-  let subnetPrefix = netInfo.subnetPrefix;
-  let subnetCidr = netInfo.subnetCidr;
-  if (settings.customSubnet && /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\/\d{1,2}$/.test(settings.customSubnet.trim())) {
-    const base = settings.customSubnet.trim().split('/')[0].split('.');
-    subnetPrefix = `${base[0]}.${base[1]}.${base[2]}`;
-    subnetCidr = settings.customSubnet.trim();
-  }
+  const customParsed = parseCidr(settings.customSubnet);
+  const targetCidr = customParsed ?? netInfo.parsedCidr;
+  const subnetCidr = targetCidr?.cidr;
 
   onProgress({
     phase: 'Querying mDNS, SSDP, and ARP table',
@@ -500,6 +686,9 @@ export async function runLanDiscovery(
   const activeHosts = new Map<string, { latencyMs?: number; openPorts: Set<number>; methods: Set<DiscoveryMethod> }>();
 
   const ensureHost = (ip: string, method: DiscoveryMethod) => {
+    if (targetCidr && !isIpInCidr(ip, targetCidr)) {
+      return undefined;
+    }
     let entry = activeHosts.get(ip);
     if (!entry) {
       entry = { openPorts: new Set<number>(), methods: new Set<DiscoveryMethod>() };
@@ -515,16 +704,16 @@ export async function runLanDiscovery(
   if (netInfo.localIp) ensureHost(netInfo.localIp, 'arp');
   if (gatewayIp) ensureHost(gatewayIp, 'arp');
 
-  if (subnetPrefix) {
-    onProgress({ phase: `Sweeping ${subnetCidr} via ICMP ping & TCP probes`, percent: 35 });
-    const subnetIps = Array.from({ length: 254 }, (_, i) => `${subnetPrefix}.${i + 1}`);
+  if (targetCidr) {
+    onProgress({ phase: `Sweeping ${targetCidr.cidr} via ICMP ping & TCP probes`, percent: 35 });
+    const subnetIps = enumerateSweepIps(targetCidr, netInfo.localIp);
 
     // Fast ICMP ping sweep wakes silent mobile/IoT hosts and populates kernel ARP cache
     await mapWithConcurrency(subnetIps, 48, async (ip) => {
       const ping = await pingHost(ip);
       if (ping.alive) {
         const h = ensureHost(ip, 'arp');
-        if (ping.latencyMs !== undefined) {
+        if (h && ping.latencyMs !== undefined) {
           h.latencyMs = h.latencyMs ? Math.min(h.latencyMs, ping.latencyMs) : ping.latencyMs;
         }
       }
@@ -540,12 +729,14 @@ export async function runLanDiscovery(
       const res = await checkTcpPort(ip, port, 240);
       if (res.open) {
         const h = ensureHost(ip, 'portscan');
-        h.openPorts.add(port);
-        h.latencyMs = h.latencyMs ? Math.min(h.latencyMs, res.latencyMs) : res.latencyMs;
+        if (h) {
+          h.openPorts.add(port);
+          h.latencyMs = h.latencyMs ? Math.min(h.latencyMs, res.latencyMs) : res.latencyMs;
+        }
       }
     });
   } else {
-    warnings.push('Could not auto-detect a private IPv4 subnet; scanned ARP/mDNS/SSDP only.');
+    warnings.push('Could not auto-detect a physical private IPv4 LAN subnet; scanned ARP/mDNS/SSDP only.');
   }
 
   // Re-read ARP after sweep
