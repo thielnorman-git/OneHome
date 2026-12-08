@@ -1716,14 +1716,6 @@ export default function App() {
                 </div>
                 <div className="flex items-center gap-2 text-[11px] text-slate-400">
                   <span className="font-medium text-slate-300">{activeTitle}</span>
-                  <span className="hidden sm:inline">·</span>
-                  <span className="hidden sm:inline">
-                    {snapshot?.scan.running
-                      ? `${snapshot.scan.phase} (${snapshot.scan.percent}%)`
-                      : snapshot?.scan.completedAt
-                        ? `Live · ${new Date(snapshot.scan.completedAt).toLocaleTimeString(i18nValue.locale)}`
-                        : 'Initializing…'}
-                  </span>
                 </div>
               </button>
             </div>
@@ -1825,14 +1817,6 @@ export default function App() {
             </div>
           </div>
 
-          {snapshot?.scan.running && (
-            <div className="h-1 w-full overflow-hidden bg-slate-800">
-              <div
-                className="h-full bg-cyan-400 transition-all duration-300"
-                style={{ width: `${snapshot.scan.percent}%` }}
-              />
-            </div>
-          )}
         </header>
         ) : (
 <header className="oh-header sticky top-0 z-40 border-b border-zinc-800">
@@ -1870,26 +1854,10 @@ export default function App() {
                     {activeTitle}
                   </span>
                 </div>
-                <div className="mt-0.5 flex items-center gap-2 font-mono text-[10px] text-zinc-400 tabular-nums">
-                  <span className="inline-flex items-center gap-1.5">
-                    <span
-                      className={`h-1.5 w-1.5 rounded-full ${
-                        snapshot?.scan.running
-                          ? 'animate-pulse bg-cyan-400'
-                          : snapshot?.scan.completedAt
-                            ? 'bg-emerald-400'
-                            : 'bg-zinc-600'
-                      }`}
-                    />
-                    <span className={snapshot?.scan.running ? 'text-cyan-400' : 'text-zinc-400'}>
-                      {snapshot?.scan.running
-                        ? `${snapshot.scan.phase.toUpperCase()} ${snapshot.scan.percent}%`
-                        : snapshot?.scan.completedAt
-                          ? `LIVE ${new Date(snapshot.scan.completedAt).toLocaleTimeString(i18nValue.locale)}`
-                          : 'INIT'}
-                    </span>
+                <div className="mt-0.5 flex items-center gap-2 text-[11px] text-zinc-400">
+                  <span className="truncate font-medium text-zinc-400">
+                    ... just another Family Hub
                   </span>
-                  <span className="hidden text-zinc-500 xl:inline">· ... just another Family Hub</span>
                 </div>
               </button>
             </div>
@@ -1986,15 +1954,6 @@ export default function App() {
               </div>
             </div>
           </div>
-
-          {snapshot?.scan.running && (
-            <div className="h-[2px] w-full overflow-hidden bg-zinc-900">
-              <div
-                className="h-full bg-cyan-400 transition-all duration-300"
-                style={{ width: `${snapshot.scan.percent}%` }}
-              />
-            </div>
-          )}
         </header>
         )}
 

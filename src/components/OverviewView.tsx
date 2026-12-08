@@ -1346,14 +1346,14 @@ export function OverviewView({
                     key={ev.id}
                     type="button"
                     onClick={() => setSelectedEvent(ev)}
-                    className="flex w-full items-center justify-between gap-3 bg-zinc-900 px-4 py-2.5 text-left transition hover:bg-zinc-950"
+                    className="flex w-full items-center justify-between gap-3 bg-slate-900 px-4 py-2.5 text-left transition hover:bg-slate-950"
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <span className="h-6 w-0.5 shrink-0" style={{ backgroundColor: ev.color }} />
+                      <span className="h-7 w-1 shrink-0 rounded-full" style={{ backgroundColor: ev.color }} />
                       <div className="min-w-0">
                         <div
                           className={`truncate text-xs font-semibold ${
-                            cancelled ? 'text-rose-400 line-through' : 'text-zinc-100'
+                            cancelled ? 'text-rose-400 line-through' : 'text-slate-100'
                           }`}
                         >
                           {ev.meta?.subject || ev.title}
