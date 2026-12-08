@@ -624,6 +624,10 @@ export interface DashboardPrefs {
   profileOverviewLayouts?: Record<string, ProfileOverviewLayout>;
   kioskLayout?: KioskModuleConfig[];
   kioskHiddenRooms?: string[];
+  /** Optional raw-room names hidden from the Dashboard Rooms widget */
+  hiddenDashboardRooms?: string[];
+  /** Optional raw-room -> display-name/merge-target overrides for Dashboard Rooms */
+  roomNameAliases?: Record<string, string>;
   mediaBackgroundMode?: MediaBackgroundMode;
   designPreset?: DesignPreset;
   colorMode?: ColorMode;

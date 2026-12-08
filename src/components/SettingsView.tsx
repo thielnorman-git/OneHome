@@ -48,6 +48,7 @@ import {
 
 interface SettingsViewProps {
   smartHomeRooms?: Array<{ room: string; count: number }>;
+  allSmartHomeRooms?: Array<{ room: string; count: number }>;
   profiles?: FamilyProfile[];
   onSaveSettings: (next: IntegrationSettings) => Promise<void>;
   onUpdateAppearance?: (patch: {
@@ -72,6 +73,7 @@ const HOMELAB_PRESETS: Array<{ name: string; url: string; kind: ServiceKind }> =
 
 export function SettingsView({
   smartHomeRooms = [],
+  allSmartHomeRooms = [],
   profiles = [],
   onSaveSettings,
   onUpdateAppearance,
@@ -902,6 +904,103 @@ export function SettingsView({
             />
           </div>
         </div>
+
+        {/* Optional Dashboard Room Overrides: Hide or Rename/Merge Rooms without modifying Home Assistant */}
+        {allSmartHomeRooms.length > 0 && (() => {
+          const hiddenRooms = form.dashboardPrefs?.hiddenDashboardRooms ?? [];
+          const hiddenSet = new Set(hiddenRooms);
+          const aliases = form.dashboardPrefs?.roomNameAliases ?? {};
+          const toggleHideRoom = (roomName: string) => {
+            const next = new Set(hiddenRooms);
+            if (next.has(roomName)) next.delete(roomName);
+            else next.add(roomName);
+            setForm({
+              ...form,
+              dashboardPrefs: {
+                ...form.dashboardPrefs,
+                hiddenDashboardRooms: Array.from(next),
+              },
+            });
+          };
+          const updateAlias = (roomName: string, alias: string) => {
+            const nextAliases = { ...aliases };
+            if (alias.trim()) nextAliases[roomName] = alias;
+            else delete nextAliases[roomName];
+            setForm({
+              ...form,
+              dashboardPrefs: {
+                ...form.dashboardPrefs,
+                roomNameAliases: nextAliases,
+              },
+            });
+          };
+          return (
+            <div className="space-y-3 border-t border-slate-800/80 pt-4">
+              <div>
+                <h3 className="text-sm font-semibold text-white">
+                  {lang === 'de'
+                    ? 'Dashboard-Räume (Ausblenden & Zusammenlegen)'
+                    : 'Dashboard Rooms (Hide & Rename / Merge)'}
+                </h3>
+                <p className="text-xs text-slate-400">
+                  {lang === 'de'
+                    ? 'Blende einzelne Gruppen aus oder gib zwei Räumen denselben Zielnamen, um sie im Dashboard zusammenzuführen.'
+                    : 'Hide specific groups or assign the same display name to two rooms to merge them on the dashboard.'}
+                </p>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {allSmartHomeRooms.map((rm) => {
+                  const isHidden = hiddenSet.has(rm.room);
+                  return (
+                    <div
+                      key={rm.room}
+                      className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs ${
+                        isHidden
+                          ? 'border-slate-800/60 bg-slate-950/40 opacity-60'
+                          : 'border-slate-800 bg-slate-950/70'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => toggleHideRoom(rm.room)}
+                        className={`shrink-0 rounded-lg border px-2 py-1 text-[10px] font-semibold transition ${
+                          isHidden
+                            ? 'border-slate-700 bg-slate-900 text-slate-400 hover:text-white'
+                            : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
+                        }`}
+                      >
+                        {isHidden
+                          ? lang === 'de'
+                            ? 'Ausgeblendet'
+                            : 'Hidden'
+                          : lang === 'de'
+                            ? 'Sichtbar'
+                            : 'Visible'}
+                      </button>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-medium text-slate-200">
+                          {rm.room}{' '}
+                          <span className="font-mono text-[10px] text-slate-500">({rm.count})</span>
+                        </div>
+                        <input
+                          type="text"
+                          value={aliases[rm.room] ?? ''}
+                          onChange={(e) => updateAlias(rm.room, e.target.value)}
+                          placeholder={
+                            lang === 'de'
+                              ? 'Optionaler Zielname zum Umbenennen/Zusammenlegen…'
+                              : 'Optional target name to rename/merge…'
+                          }
+                          className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-slate-200 placeholder-slate-500 focus:border-cyan-500/50 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })()}
       </section>
       )}
 

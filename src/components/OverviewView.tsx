@@ -224,6 +224,80 @@ function colSpanClass(size: WidgetSize): string {
   return 'xl:col-span-12 md:col-span-12 col-span-1';
 }
 
+const ROOM_SHORT_FORM_MAP: Record<string, string> = {
+  flo: 'florian',
+  maxi: 'max',
+  kizi: 'kinderzimmer',
+  kz: 'kinderzimmer',
+  wozi: 'wohnzimmer',
+  wz: 'wohnzimmer',
+  sz: 'schlafzimmer',
+  ez: 'esszimmer',
+  az: 'arbeitszimmer',
+  bad: 'badezimmer',
+};
+
+const TECHNICAL_ROOM_PATTERNS = [
+  /^philips\s*hue$/i,
+  /\bhue\s*bridge\b/i,
+  /\bbridges?\b/i,
+  /\bhubs?\b/i,
+  /\btv\s*ambilight\b/i,
+  /\bambilight\b/i,
+  /^system$/i,
+  /^system\s*(&|und)\s*bridges$/i,
+  /^allgemein$/i,
+  /^general$/i,
+  /^unassigned$/i,
+  /^nicht\s+zugewiesen$/i,
+  /^home\s*assistant$/i,
+  /^bosch(\s+smart\s+home)?$/i,
+  /\bzigbee\b/i,
+  /\bfritz(\.?box)?\b/i,
+  /\brouter\b/i,
+  /\bnetzwerk\b/i,
+  /\bnetwork\b/i,
+  /\bhomelab\b/i,
+  /\bserver\b/i,
+  /\bgateway\b/i,
+  /\bcontroller\b/i,
+];
+
+export function isTechnicalSmartHomeRoom(rawName: string): boolean {
+  const s = rawName.trim();
+  if (!s) return true;
+  return TECHNICAL_ROOM_PATTERNS.some((rx) => rx.test(s));
+}
+
+export function normalizeRoomMergeKey(rawName: string): string {
+  const cleaned = rawName
+    .trim()
+    .toLowerCase()
+    .replace(/[ä]/g, 'ae')
+    .replace(/[ö]/g, 'oe')
+    .replace(/[ü]/g, 'ue')
+    .replace(/[ß]/g, 'ss')
+    .replace(/[&+/\\_-]+/g, ' ')
+    .replace(/[^a-z0-9\s]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  const tokens = cleaned
+    .split(' ')
+    .filter((tok) => tok && tok !== 'und' && tok !== 'and')
+    .map((tok) => ROOM_SHORT_FORM_MAP[tok] ?? tok);
+  return tokens.join(' ');
+}
+
+function pickPreferredRoomLabel(current: string, candidate: string, candidateIsAlias: boolean): string {
+  if (candidateIsAlias) return candidate;
+  const curHasAmp = current.includes('&');
+  const candHasAmp = candidate.includes('&');
+  if (candHasAmp && !curHasAmp) return candidate;
+  if (curHasAmp && !candHasAmp) return current;
+  return candidate.length > current.length ? candidate : current;
+}
+
 interface OverviewViewProps {
   snapshot: NetworkSnapshot;
   weather: WeatherForecastData | null;
@@ -233,6 +307,8 @@ interface OverviewViewProps {
   activeProfile?: FamilyProfile | null;
   hiddenServiceIds: string[];
   visibleCalendarIds: string[];
+  hiddenDashboardRooms?: string[];
+  roomNameAliases?: Record<string, string>;
   overviewLayout?: ProfileOverviewLayout;
   isAdmin: boolean;
   onRefreshWeather: () => void;
@@ -240,6 +316,7 @@ interface OverviewViewProps {
   onUpdateOverviewLayout?: (next: ProfileOverviewLayout) => Promise<void>;
   onNavigate: (tab: NavTab) => void;
   onOpenSmartHomeDrill: (drill: SmartHomeDrillView) => void;
+  onToggleRoomLights?: (rawRooms: string[], state: 'on' | 'off') => Promise<void> | void;
   onActivateScene: (sceneId: string, groupId?: string) => void;
   onOpenInApp?: (url: string, title: string) => void;
 }
@@ -253,6 +330,8 @@ export function OverviewView({
   activeProfile,
   hiddenServiceIds,
   visibleCalendarIds,
+  hiddenDashboardRooms = [],
+  roomNameAliases = {},
   overviewLayout,
   isAdmin,
   onRefreshWeather,
@@ -260,6 +339,7 @@ export function OverviewView({
   onUpdateOverviewLayout,
   onNavigate,
   onOpenSmartHomeDrill,
+  onToggleRoomLights,
   onActivateScene,
   onOpenInApp,
 }: OverviewViewProps) {
@@ -272,6 +352,9 @@ export function OverviewView({
   const [selectedEvent, setSelectedEvent] = useState<CalendarEvent | null>(null);
   const [customizeMode, setCustomizeMode] = useState(false);
   const [dragId, setDragId] = useState<OverviewWidgetId | null>(null);
+  const [busyRoomKey, setBusyRoomKey] = useState<string | null>(null);
+  const [sceneRoomFilter, setSceneRoomFilter] = useState<string>('all');
+  const [showAllScenes, setShowAllScenes] = useState(false);
 
   const todayKey = toLocalDateKey(new Date());
 
@@ -455,22 +538,153 @@ export function OverviewView({
     [hub?.shoppingList]
   );
 
-  const roomTiles = useMemo(() => {
-    const map = new Map<string, { room: string; total: number; active: number; temp?: string }>();
-    for (const e of smartHome) {
-      const key = e.room || (lang === 'de' ? 'Allgemein' : 'General');
-      const entry = map.get(key) ?? { room: key, total: 0, active: 0 };
-      entry.total += 1;
-      if (e.state === 'on' || e.state === 'open' || e.state === 'heat') entry.active += 1;
-      if (e.domain === 'climate' && typeof e.attributes.currentTemperature === 'number') {
-        entry.temp = `${e.attributes.currentTemperature}°C`;
-      } else if (e.unit === '°C' && e.numericValue !== undefined && !entry.temp) {
-        entry.temp = `${e.numericValue}°C`;
-      }
-      map.set(key, entry);
+  const { roomTiles, technicalSummary } = useMemo(() => {
+    const hiddenSet = new Set(hiddenDashboardRooms.map((r) => r.trim().toLowerCase()).filter(Boolean));
+    const aliasLookup = new Map<string, string>();
+    for (const [rawKey, targetLabel] of Object.entries(roomNameAliases)) {
+      const k = rawKey.trim().toLowerCase();
+      const v = String(targetLabel ?? '').trim();
+      if (k && v) aliasLookup.set(k, v);
     }
-    return Array.from(map.values()).sort((a, b) => b.total - a.total);
-  }, [smartHome, lang]);
+
+    const map = new Map<
+      string,
+      {
+        mergeKey: string;
+        room: string;
+        hasAlias: boolean;
+        drillRoom: string;
+        rawRooms: Set<string>;
+        lightRawRooms: Set<string>;
+        total: number;
+        active: number;
+        lightCount: number;
+        lightsOnCount: number;
+        temp?: string;
+      }
+    >();
+    let technicalCount = 0;
+    const technicalRawRooms = new Set<string>();
+
+    for (const e of smartHome) {
+      const rawRoom = (e.room || '').trim();
+      const rawLower = rawRoom.toLowerCase();
+      if (rawLower && hiddenSet.has(rawLower)) continue;
+
+      const explicitAlias = rawLower ? aliasLookup.get(rawLower) : undefined;
+      const effectiveLabel = explicitAlias || rawRoom;
+
+      if (!explicitAlias && isTechnicalSmartHomeRoom(effectiveLabel)) {
+        technicalCount += 1;
+        if (rawRoom) technicalRawRooms.add(rawRoom);
+        continue;
+      }
+
+      const mergeKey = normalizeRoomMergeKey(effectiveLabel) || effectiveLabel.toLowerCase();
+      if (!mergeKey) continue;
+      if (hiddenSet.has(mergeKey)) continue;
+
+      let entry = map.get(mergeKey);
+      if (!entry) {
+        entry = {
+          mergeKey,
+          room: effectiveLabel,
+          hasAlias: Boolean(explicitAlias),
+          drillRoom: rawRoom || effectiveLabel,
+          rawRooms: new Set<string>(),
+          lightRawRooms: new Set<string>(),
+          total: 0,
+          active: 0,
+          lightCount: 0,
+          lightsOnCount: 0,
+        };
+        map.set(mergeKey, entry);
+      } else {
+        if (!entry.hasAlias) {
+          entry.room = pickPreferredRoomLabel(entry.room, effectiveLabel, Boolean(explicitAlias));
+          if (explicitAlias) entry.hasAlias = true;
+        }
+      }
+
+      if (rawRoom) entry.rawRooms.add(rawRoom);
+      entry.total += 1;
+      const isActive = e.state === 'on' || e.state === 'open' || e.state === 'heat';
+      if (isActive) entry.active += 1;
+      if (e.domain === 'light' && e.controllable) {
+        entry.lightCount += 1;
+        if (rawRoom) entry.lightRawRooms.add(rawRoom);
+        if (e.state === 'on') entry.lightsOnCount += 1;
+      }
+      if (e.domain === 'climate' && typeof e.attributes.currentTemperature === 'number') {
+        entry.temp = `${Math.round(e.attributes.currentTemperature * 10) / 10}°C`;
+      } else if (e.unit === '°C' && e.numericValue !== undefined && !entry.temp) {
+        entry.temp = `${Math.round(e.numericValue * 10) / 10}°C`;
+      }
+    }
+
+    const tiles = Array.from(map.values())
+      .map((entry) => ({
+        mergeKey: entry.mergeKey,
+        room: entry.room,
+        drillRoom: entry.drillRoom,
+        rawRooms: Array.from(entry.rawRooms),
+        lightRawRooms: Array.from(entry.lightRawRooms),
+        total: entry.total,
+        active: entry.active,
+        lightCount: entry.lightCount,
+        lightsOnCount: entry.lightsOnCount,
+        temp: entry.temp,
+      }))
+      .sort((a, b) => (b.active > 0 ? 1 : 0) - (a.active > 0 ? 1 : 0) || b.total - a.total || a.room.localeCompare(b.room));
+
+    return {
+      roomTiles: tiles,
+      technicalSummary: {
+        count: technicalCount,
+        rooms: Array.from(technicalRawRooms),
+      },
+    };
+  }, [smartHome, hiddenDashboardRooms, roomNameAliases]);
+
+  const { dedupedScenes, sceneRooms } = useMemo(() => {
+    const seen = new Set<string>();
+    const roomsMap = new Map<string, string>();
+    const list: Array<{
+      id: string;
+      name: string;
+      groupId?: string;
+      roomKey: string;
+      roomLabel?: string;
+    }> = [];
+
+    const roomLabelByKey = new Map<string, string>();
+    for (const rt of roomTiles) roomLabelByKey.set(rt.mergeKey, rt.room);
+
+    for (const sc of hueScenes) {
+      const rawRoom = (sc.room || '').trim();
+      if (rawRoom && isTechnicalSmartHomeRoom(rawRoom)) continue;
+      const roomKey = rawRoom ? normalizeRoomMergeKey(rawRoom) : '';
+      const roomLabel = roomKey ? roomLabelByKey.get(roomKey) || rawRoom : undefined;
+      const dedupeKey = `${roomKey}::${sc.name.trim().toLowerCase()}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+      if (roomKey && roomLabel) roomsMap.set(roomKey, roomLabel);
+      list.push({
+        id: sc.id,
+        name: sc.name,
+        groupId: sc.groupId,
+        roomKey,
+        roomLabel,
+      });
+    }
+
+    return {
+      dedupedScenes: list,
+      sceneRooms: Array.from(roomsMap.entries())
+        .map(([key, label]) => ({ key, label }))
+        .sort((a, b) => a.label.localeCompare(b.label)),
+    };
+  }, [hueScenes, roomTiles]);
 
   const systemTiles = useMemo(() => {
     const map = new Map<string, { source: string; label: string; count: number }>();
@@ -483,7 +697,9 @@ export function OverviewView({
       entry.count += 1;
       map.set(e.source, entry);
     }
-    return Array.from(map.values()).sort((a, b) => b.count - a.count);
+    return Array.from(map.values())
+      .filter((s) => s.count > 0)
+      .sort((a, b) => b.count - a.count);
   }, [smartHome]);
 
   const copyUrl = (id: string, url: string) => {
@@ -741,24 +957,48 @@ export function OverviewView({
     // 4. SMART HOME & ROOMS
     if (id === 'rooms') {
       const maxRooms = size === 'sm' ? 4 : size === 'md' ? 8 : 20;
+      const canControlLights = Boolean(
+        onToggleRoomLights && (!activeProfile || activeProfile.permissions.canManageSmartHome)
+      );
+      const filteredScenes =
+        sceneRoomFilter === 'all'
+          ? dedupedScenes
+          : dedupedScenes.filter((sc) => sc.roomKey === sceneRoomFilter);
+      const visibleScenes = showAllScenes ? filteredScenes : filteredScenes.slice(0, 6);
+
       content = renderCard(
         t('hub.rooms.title'),
         <Home className="h-4 w-4" />,
         <div>
-          {size !== 'sm' && systemTiles.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 border-b border-zinc-800 bg-zinc-950/60 px-5 py-2.5">
+          {/* Active Household Integrations + Subtle "System & Bridges" Chip */}
+          {size !== 'sm' && (systemTiles.length > 0 || technicalSummary.count > 0) && (
+            <div className="flex flex-wrap items-center gap-2 border-b border-zinc-800/80 bg-zinc-950/60 px-4 py-2.5 sm:px-5">
               {systemTiles.map((sys) => (
                 <button
                   key={sys.source}
                   type="button"
                   onClick={() => onOpenSmartHomeDrill({ kind: 'system', source: sys.source })}
-                  className="inline-flex items-center gap-2 rounded-[2px] border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs font-medium text-zinc-300 transition-colors hover:border-amber-400/60 hover:text-zinc-100"
+                  className="inline-flex items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-900/90 px-2.5 py-1 text-xs font-medium text-zinc-300 transition-colors hover:border-amber-400/50 hover:text-zinc-100"
                 >
                   <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
                   <span>{sys.label}</span>
                   <span className="font-mono text-[10px] text-zinc-500 tabular-nums">{sys.count}</span>
                 </button>
               ))}
+              {technicalSummary.count > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onOpenSmartHomeDrill({ kind: 'overview' })}
+                  title={technicalSummary.rooms.join(', ')}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800/80 bg-zinc-950 px-2.5 py-1 text-xs font-medium text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200"
+                >
+                  <Router className="h-3 w-3 text-zinc-500" />
+                  <span>{lang === 'de' ? 'System & Bridges' : 'System & Bridges'}</span>
+                  <span className="font-mono text-[10px] text-zinc-500 tabular-nums">
+                    {technicalSummary.count}
+                  </span>
+                </button>
+              )}
             </div>
           )}
 
@@ -766,65 +1006,193 @@ export function OverviewView({
             <p className="p-6 text-center text-xs text-zinc-500">{t('hub.rooms.empty')}</p>
           ) : (
             <div
-              className={`grid gap-px bg-zinc-800 ${
+              className={`grid gap-2.5 p-3.5 sm:p-4 ${
                 size === 'sm'
                   ? 'grid-cols-2'
                   : size === 'md'
-                    ? 'grid-cols-2 sm:grid-cols-4'
-                    : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5'
+                    ? 'grid-cols-2 md:grid-cols-3'
+                    : 'grid-cols-2 md:grid-cols-3 lg:grid-cols-4'
               }`}
             >
-              {roomTiles.slice(0, maxRooms).map((tile) => (
-                <button
-                  key={tile.room}
-                  type="button"
-                  onClick={() => onOpenSmartHomeDrill({ kind: 'room', room: tile.room })}
-                  className={`group flex flex-col justify-between p-3.5 text-left transition-colors ${
-                    tile.active > 0
-                      ? 'border-t-2 border-t-amber-400 bg-zinc-950 hover:bg-zinc-900'
-                      : 'bg-zinc-900 hover:bg-zinc-950'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="truncate text-xs font-semibold text-zinc-100">{tile.room}</span>
-                    {tile.temp && (
-                      <span className="shrink-0 font-mono text-[11px] font-medium text-cyan-400 tabular-nums">
-                        {tile.temp}
-                      </span>
+              {roomTiles.slice(0, maxRooms).map((tile) => {
+                const isLit = tile.lightsOnCount > 0;
+                const isBusy = busyRoomKey === tile.mergeKey;
+                const deviceLabel =
+                  lang === 'de'
+                    ? tile.total === 1
+                      ? '1 Gerät'
+                      : `${tile.total} Geräte`
+                    : tile.total === 1
+                      ? '1 device'
+                      : `${tile.total} devices`;
+
+                return (
+                  <div
+                    key={tile.mergeKey}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => onOpenSmartHomeDrill({ kind: 'room', room: tile.drillRoom })}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onOpenSmartHomeDrill({ kind: 'room', room: tile.drillRoom });
+                      }
+                    }}
+                    className={`group flex cursor-pointer items-center justify-between gap-2.5 rounded-2xl border p-3.5 text-left transition ${
+                      tile.active > 0
+                        ? 'border-amber-500/35 bg-zinc-950/90 hover:border-amber-400/55 hover:bg-zinc-900/90'
+                        : 'border-zinc-800/90 bg-zinc-900/70 hover:border-zinc-700 hover:bg-zinc-900'
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-xs font-semibold text-zinc-100">{tile.room}</span>
+                        {tile.temp && (
+                          <span className="shrink-0 font-mono text-[11px] font-medium text-cyan-400 tabular-nums">
+                            {tile.temp}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] tabular-nums">
+                        <span className="text-zinc-400">{deviceLabel}</span>
+                        <span
+                          className={`rounded-full border px-1.5 py-0.5 text-[9px] font-semibold ${
+                            tile.active > 0
+                              ? 'border-amber-500/35 bg-amber-500/15 text-amber-300'
+                              : 'border-zinc-800 bg-zinc-950/70 text-zinc-500'
+                          }`}
+                        >
+                          {tile.active > 0
+                            ? `${tile.active} ${lang === 'de' ? 'AN' : 'ON'}`
+                            : lang === 'de'
+                              ? 'Alle aus'
+                              : 'All off'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {tile.lightCount > 0 && canControlLights && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={async (e) => {
+                          e.stopPropagation();
+                          if (!onToggleRoomLights) return;
+                          setBusyRoomKey(tile.mergeKey);
+                          try {
+                            await onToggleRoomLights(
+                              tile.lightRawRooms.length > 0 ? tile.lightRawRooms : tile.rawRooms,
+                              isLit ? 'off' : 'on'
+                            );
+                          } finally {
+                            setBusyRoomKey(null);
+                          }
+                        }}
+                        title={
+                          isLit
+                            ? lang === 'de'
+                              ? `Licht in ${tile.room} ausschalten`
+                              : `Turn off lights in ${tile.room}`
+                            : lang === 'de'
+                              ? `Licht in ${tile.room} einschalten`
+                              : `Turn on lights in ${tile.room}`
+                        }
+                        aria-label={
+                          isLit
+                            ? lang === 'de'
+                              ? `Licht in ${tile.room} ausschalten`
+                              : `Turn off lights in ${tile.room}`
+                            : lang === 'de'
+                              ? `Licht in ${tile.room} einschalten`
+                              : `Turn on lights in ${tile.room}`
+                        }
+                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border transition disabled:opacity-50 ${
+                          isLit
+                            ? 'border-amber-400/50 bg-amber-500/20 text-amber-300 hover:bg-amber-500/30'
+                            : 'border-zinc-800 bg-zinc-950/80 text-zinc-500 hover:border-zinc-700 hover:text-zinc-200'
+                        }`}
+                      >
+                        <Lightbulb className={`h-3.5 w-3.5 ${isLit ? 'fill-amber-400/35' : ''}`} />
+                      </button>
                     )}
                   </div>
-                  <div className="mt-2 flex items-center justify-between font-mono text-[10px] text-zinc-400 tabular-nums">
-                    <span>
-                      {tile.total} {t('sh.devicesCount')}
-                    </span>
-                    {tile.active > 0 && (
-                      <span className="font-semibold text-amber-400">
-                        {tile.active} {lang === 'de' ? 'AN' : 'ON'}
-                      </span>
-                    )}
-                  </div>
-                </button>
-              ))}
+                );
+              })}
             </div>
           )}
 
-          {/* Hue Scenes Strip only in lg (Details) */}
-          {size === 'lg' && hueScenes.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 border-t border-zinc-800 bg-zinc-950/60 px-5 py-3">
-              <span className="inline-flex items-center gap-1.5 text-[10px] font-medium tracking-wider text-zinc-400 uppercase">
-                <Sparkles className="h-3 w-3 text-amber-400" /> {t('hub.scenes.title')}
-              </span>
-              {hueScenes.slice(0, 8).map((sc) => (
-                <button
-                  key={sc.id}
-                  type="button"
-                  onClick={() => onActivateScene(sc.id, sc.groupId)}
-                  className="rounded-[2px] border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition-colors hover:border-amber-400 hover:text-amber-400"
-                >
-                  {sc.name}
-                  {sc.room ? <span className="ml-1 text-zinc-500">· {sc.room}</span> : null}
-                </button>
-              ))}
+          {/* Compact, Deduplicated & Room-Filterable Scenes Bar */}
+          {size === 'lg' && dedupedScenes.length > 0 && (
+            <div className="space-y-2 border-t border-zinc-800/80 bg-zinc-950/60 px-4 py-3 sm:px-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">
+                  <Sparkles className="h-3 w-3 text-amber-400" /> {t('hub.scenes.title')}
+                </span>
+                {sceneRooms.length > 1 && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSceneRoomFilter('all');
+                        setShowAllScenes(false);
+                      }}
+                      className={`rounded-lg border px-2 py-0.5 text-[10px] font-medium transition ${
+                        sceneRoomFilter === 'all'
+                          ? 'border-amber-400/50 bg-amber-500/15 text-amber-200'
+                          : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      {lang === 'de' ? 'Alle' : 'All'}
+                    </button>
+                    {sceneRooms.slice(0, 5).map((rm) => (
+                      <button
+                        key={rm.key}
+                        type="button"
+                        onClick={() => {
+                          setSceneRoomFilter(rm.key);
+                          setShowAllScenes(false);
+                        }}
+                        className={`rounded-lg border px-2 py-0.5 text-[10px] font-medium transition ${
+                          sceneRoomFilter === rm.key
+                            ? 'border-amber-400/50 bg-amber-500/15 text-amber-200'
+                            : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        {rm.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {visibleScenes.map((sc) => (
+                  <button
+                    key={sc.id}
+                    type="button"
+                    onClick={() => onActivateScene(sc.id, sc.groupId)}
+                    className="rounded-xl border border-zinc-800 bg-zinc-900/90 px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition-colors hover:border-amber-400/60 hover:text-amber-200"
+                  >
+                    {sc.name}
+                    {sceneRoomFilter === 'all' && sc.roomLabel ? (
+                      <span className="ml-1 text-zinc-500">· {sc.roomLabel}</span>
+                    ) : null}
+                  </button>
+                ))}
+                {filteredScenes.length > 6 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllScenes((v) => !v)}
+                    className="rounded-xl border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-[11px] font-medium text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200"
+                  >
+                    {showAllScenes
+                      ? lang === 'de'
+                        ? 'Weniger'
+                        : 'Less'
+                      : `+${filteredScenes.length - 6} ${lang === 'de' ? 'mehr' : 'more'}`}
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </div>,

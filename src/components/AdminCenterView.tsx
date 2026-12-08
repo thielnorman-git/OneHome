@@ -75,6 +75,7 @@ interface AdminCenterViewProps {
   settings: IntegrationSettings | null;
   hiddenServiceIds: string[];
   smartHomeRooms: Array<{ room: string; count: number }>;
+  allSmartHomeRooms?: Array<{ room: string; count: number }>;
   onScan: () => Promise<void>;
   onSyncCalendars: () => Promise<void>;
   onWakeOnLan: (id: string) => Promise<void>;
@@ -117,6 +118,7 @@ export function AdminCenterView({
   settings,
   hiddenServiceIds,
   smartHomeRooms,
+  allSmartHomeRooms = [],
   onScan,
   onSyncCalendars,
   onWakeOnLan,
@@ -764,6 +766,7 @@ export function AdminCenterView({
       {section === 'settings' && (
         <SettingsView
           smartHomeRooms={smartHomeRooms}
+          allSmartHomeRooms={allSmartHomeRooms}
           profiles={profiles}
           onSaveSettings={onSaveSettings}
           onUpdateAppearance={onUpdateAppearance}

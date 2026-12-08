@@ -1146,6 +1146,18 @@ export default function App() {
 
   const ColorModeIcon = colorMode === 'light' ? Sun : colorMode === 'system' ? Monitor : Moon;
 
+  const allSmartHomeRooms = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const e of snapshot?.smartHome ?? []) {
+      const room = (e.room || '').trim();
+      if (!room) continue;
+      map.set(room, (map.get(room) ?? 0) + 1);
+    }
+    return Array.from(map.entries())
+      .map(([room, count]) => ({ room, count }))
+      .sort((a, b) => b.count - a.count || a.room.localeCompare(b.room));
+  }, [snapshot?.smartHome]);
+
   const smartHomeLightRooms = useMemo(() => {
     const map = new Map<string, number>();
     for (const e of snapshot?.smartHome ?? []) {
@@ -2166,6 +2178,8 @@ export default function App() {
                     activeProfile={activeProfile}
                     hiddenServiceIds={hiddenServiceIds}
                     visibleCalendarIds={visibleCalendarIds}
+                    hiddenDashboardRooms={settings?.dashboardPrefs?.hiddenDashboardRooms ?? []}
+                    roomNameAliases={settings?.dashboardPrefs?.roomNameAliases ?? {}}
                     overviewLayout={activeOverviewLayout}
                     isAdmin={isAdmin}
                     onRefreshWeather={() => void fetchWeatherApi(true).then(setWeather)}
@@ -2175,6 +2189,11 @@ export default function App() {
                     onOpenSmartHomeDrill={(drill) => {
                       setSmartHomeDrill(drill);
                       selectTab('smarthome');
+                    }}
+                    onToggleRoomLights={async (rawRooms, state) => {
+                      for (const rm of rawRooms) {
+                        await handleRoomLights(rm, state);
+                      }
                     }}
                     onActivateScene={(sceneId, groupId) => void handleActivateScene(sceneId, groupId)}
                     onOpenInApp={(url, title) => setEmbeddedTarget({ url, title })}
@@ -2336,6 +2355,7 @@ export default function App() {
                     settings={settings}
                     hiddenServiceIds={hiddenServiceIds}
                     smartHomeRooms={smartHomeLightRooms}
+                    allSmartHomeRooms={allSmartHomeRooms}
                     onScan={handleScan}
                     onSyncCalendars={handleSyncCalendars}
                     onWakeOnLan={handleWakeOnLan}
