@@ -967,6 +967,15 @@ export interface SystemUpdateStatus {
   latestMessage?: string;
   canUpdate?: boolean;
   executionMode?: 'script' | 'host_trigger';
+  hostWatcherActive?: boolean;
+  lastUpdateResult?: {
+    status?: string;
+    finishedAt?: string;
+    commit?: string;
+    exitCode?: number;
+    message?: string;
+  };
+  installWatcherCommand?: string;
   updateCommand?: string;
   checkedAt?: string;
   error?: string;
@@ -977,19 +986,29 @@ export async function fetchSystemUpdateStatusApi(): Promise<SystemUpdateStatus> 
   return (await res.json()) as SystemUpdateStatus;
 }
 
-export async function triggerSystemUpdateApi(): Promise<{
+export async function triggerSystemUpdateApi(targetCommit?: string): Promise<{
   ok: boolean;
+  status?: 'started' | 'queued';
   started?: boolean;
+  hostWatcherActive?: boolean;
   mode?: 'script' | 'host_trigger';
+  installWatcherCommand?: string;
   updateCommand?: string;
   message?: string;
   error?: string;
 }> {
-  const res = await fetch('/api/system/update', { method: 'POST' });
+  const res = await fetch('/api/system/update', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(targetCommit ? { targetCommit } : {}),
+  });
   return (await res.json()) as {
     ok: boolean;
+    status?: 'started' | 'queued';
     started?: boolean;
+    hostWatcherActive?: boolean;
     mode?: 'script' | 'host_trigger';
+    installWatcherCommand?: string;
     updateCommand?: string;
     message?: string;
     error?: string;

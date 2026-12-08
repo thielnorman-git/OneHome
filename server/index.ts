@@ -913,6 +913,38 @@ function runGitCmd(args: string[], timeoutMs = 8000): Promise<string | null> {
   });
 }
 
+async function checkHostUpdateWatcherStatus(): Promise<{
+  hostWatcherActive: boolean;
+  lastUpdateResult?: {
+    status?: string;
+    finishedAt?: string;
+    commit?: string;
+    exitCode?: number;
+    message?: string;
+  };
+}> {
+  const readyPath = path.resolve(process.cwd(), 'data', '.update-worker-ready');
+  const resultPath = path.resolve(process.cwd(), 'data', '.update-last-result.json');
+  let hostWatcherActive = false;
+  try {
+    const stat = await fs.promises.stat(readyPath);
+    // Heartbeat is written every ~5s by host-update-watcher.sh; treat <= 120s as active
+    hostWatcherActive = Date.now() - stat.mtimeMs <= 120_000;
+  } catch {
+    hostWatcherActive = false;
+  }
+  let lastUpdateResult:
+    | { status?: string; finishedAt?: string; commit?: string; exitCode?: number; message?: string }
+    | undefined;
+  try {
+    const raw = await fs.promises.readFile(resultPath, 'utf8');
+    lastUpdateResult = JSON.parse(raw) as typeof lastUpdateResult;
+  } catch {
+    // ignore missing or unreadable result
+  }
+  return { hostWatcherActive, lastUpdateResult };
+}
+
 app.get('/api/system/update-status', async (req, res) => {
   const session = extractRequestSession(
     req,
@@ -925,6 +957,7 @@ app.get('/api/system/update-status', async (req, res) => {
   const scriptExists = fs.existsSync(path.resolve(process.cwd(), 'scripts', 'update-rpi.sh'));
   const executionMode: 'script' | 'host_trigger' =
     !isInsideDocker && scriptExists ? 'script' : 'host_trigger';
+  const { hostWatcherActive, lastUpdateResult } = await checkHostUpdateWatcherStatus();
 
   const envBuildCommit =
     process.env.BUILD_COMMIT && process.env.BUILD_COMMIT !== 'unknown'
@@ -989,6 +1022,9 @@ app.get('/api/system/update-status', async (req, res) => {
     latestMessage,
     canUpdate,
     executionMode,
+    hostWatcherActive,
+    ...(lastUpdateResult ? { lastUpdateResult } : {}),
+    installWatcherCommand: 'cd ~/OneHome && ./scripts/install-host-updater.sh',
     updateCommand: 'cd ~/OneHome && ./scripts/update-rpi.sh --prune',
     checkedAt,
     ...(error ? { error } : {}),
@@ -1012,10 +1048,12 @@ app.post('/api/system/update', async (req, res) => {
   const isInsideDocker = fs.existsSync('/.dockerenv');
   const scriptPath = path.resolve(process.cwd(), 'scripts', 'update-rpi.sh');
   const updateCommand = 'cd ~/OneHome && ./scripts/update-rpi.sh --prune';
+  const installWatcherCommand = 'cd ~/OneHome && ./scripts/install-host-updater.sh';
 
   if (isInsideDocker || !fs.existsSync(scriptPath)) {
-    // Inside Docker, write a persistent host trigger file in data/.update-requested
-    // so an optional Raspberry Pi host watcher/systemd unit can run update-rpi.sh safely outside the container.
+    const { hostWatcherActive } = await checkHostUpdateWatcherStatus();
+    const targetCommit =
+      typeof req.body?.targetCommit === 'string' ? req.body.targetCommit.trim().slice(0, 40) : undefined;
     try {
       const triggerPath = path.resolve(process.cwd(), 'data', '.update-requested');
       await fs.promises.mkdir(path.dirname(triggerPath), { recursive: true });
@@ -1025,6 +1063,7 @@ app.post('/api/system/update', async (req, res) => {
           {
             requestedAt: new Date().toISOString(),
             requestedBy: session.profile?.displayName || 'Admin',
+            ...(targetCommit ? { targetCommit } : {}),
             command: updateCommand,
           },
           null,
@@ -1032,14 +1071,22 @@ app.post('/api/system/update', async (req, res) => {
         ),
         'utf8'
       );
-      logEvent('info', 'system', 'Admin wrote Docker host update trigger (data/.update-requested)');
+      logEvent(
+        'info',
+        'system',
+        `Admin wrote Docker host update trigger (data/.update-requested, watcherActive=${hostWatcherActive})`
+      );
       res.json({
         ok: true,
-        started: false,
+        status: hostWatcherActive ? 'started' : 'queued',
+        started: hostWatcherActive,
+        hostWatcherActive,
         mode: 'host_trigger',
+        installWatcherCommand,
         updateCommand,
-        message:
-          'Update-Anforderung in data/.update-requested gespeichert. Falls auf dem Raspberry Pi kein Host-Watcher aktiv ist, führe den Befehl im Terminal aus.',
+        message: hostWatcherActive
+          ? 'System-Update an den Host-Updater übergeben. OneHome wird neu gebaut und startet automatisch neu.'
+          : 'Update-Anforderung gespeichert. Richte einmalig den Host-Updater auf dem Raspberry Pi ein, damit Updates direkt per Klick starten.',
       });
     } catch (err) {
       res.status(500).json({
@@ -1061,6 +1108,7 @@ app.post('/api/system/update', async (req, res) => {
     logEvent('info', 'system', 'Admin triggered OneHome system update (./scripts/update-rpi.sh --prune)');
     res.json({
       ok: true,
+      status: 'started',
       started: true,
       mode: 'script',
       updateCommand,

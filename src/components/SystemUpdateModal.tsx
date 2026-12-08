@@ -79,7 +79,7 @@ export function SystemUpdateModal({
     setErrorMsg(null);
     setHostTriggerMsg(null);
     try {
-      const res = await triggerSystemUpdateApi();
+      const res = await triggerSystemUpdateApi(status?.remoteCommit);
       if (!res.ok) {
         setErrorMsg(res.error || (lang === 'de' ? 'Update konnte nicht gestartet werden.' : 'Could not start update.'));
         setUpdating(false);
@@ -177,22 +177,41 @@ export function SystemUpdateModal({
                 </div>
               )}
 
-              {(hostTriggerMsg || (isAdmin && status?.executionMode === 'host_trigger')) && (
+              {status?.executionMode === 'host_trigger' && status.hostWatcherActive && (
+                <div className="flex items-center gap-2 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-200">
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                  <span>
+                    {lang === 'de'
+                      ? 'Host-Updater aktiv — Updates starten direkt per Klick.'
+                      : 'Host updater active — updates run directly on click.'}
+                  </span>
+                </div>
+              )}
+
+              {status?.lastUpdateResult?.message && (
+                <div className="rounded-2xl border border-slate-800 bg-slate-950/60 px-3.5 py-2 text-[11px] text-slate-400">
+                  {lang === 'de' ? 'Letztes Update:' : 'Last update:'} {status.lastUpdateResult.message}
+                </div>
+              )}
+
+              {(hostTriggerMsg ||
+                (isAdmin && status?.executionMode === 'host_trigger' && !status.hostWatcherActive)) && (
                 <div className="space-y-2 rounded-2xl border border-cyan-500/35 bg-cyan-500/10 p-3.5 text-xs text-cyan-100">
                   <div>
                     {hostTriggerMsg ||
                       (lang === 'de'
-                        ? 'Docker-Betrieb erkannt: Für direkte Updates auf dem Raspberry Pi kannst du diesen Befehl ausführen (HTTPS=true ist voreingestellt):'
-                        : 'Docker runtime detected: Run this command on your Raspberry Pi to rebuild & restart with HTTPS=true:')}
+                        ? 'Host-Updater noch nicht aktiv. Einmalig auf dem Raspberry Pi installieren, damit Updates direkt aus der Web-Oberfläche starten:'
+                        : 'Host updater not active yet. Install once on your Raspberry Pi to enable 1-click updates from the web UI:')}
                   </div>
                   <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/80 px-3 py-2 font-mono text-[11px] text-cyan-200">
                     <span className="truncate">
-                      {status?.updateCommand || 'cd ~/OneHome && ./scripts/update-rpi.sh --prune'}
+                      {status?.installWatcherCommand || 'cd ~/OneHome && ./scripts/install-host-updater.sh'}
                     </span>
                     <button
                       type="button"
                       onClick={() => {
-                        const cmd = status?.updateCommand || 'cd ~/OneHome && ./scripts/update-rpi.sh --prune';
+                        const cmd =
+                          status?.installWatcherCommand || 'cd ~/OneHome && ./scripts/install-host-updater.sh';
                         void navigator.clipboard?.writeText(cmd);
                         setCopiedCmd(true);
                         window.setTimeout(() => setCopiedCmd(false), 2000);
