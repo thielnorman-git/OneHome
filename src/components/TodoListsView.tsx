@@ -1,45 +1,176 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ArrowDown,
-  ArrowUp,
+  Award,
   Check,
+  CheckCircle2,
   CheckSquare,
+  Clock,
+  Coins,
   Edit3,
+  Flame,
+  Gift,
+  History,
+  Package,
   Plus,
+  Repeat,
+  ShieldCheck,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
-import type { FamilyProfile, TodoItem, TodoList } from '@shared/types';
+import type {
+  FamilyProfile,
+  MemberVoucher,
+  RewardRarity,
+  RewardsStoreData,
+  TodoCategory,
+  TodoItem,
+  TodoList,
+  TodoRecurrence,
+  TodoTaskTemplate,
+  TreasureChestConfig,
+} from '@shared/types';
+import {
+  approveTodoItemApi,
+  completeTodoItemApi,
+  fetchRewardsApi,
+  fulfillVoucherApi,
+  openTreasureChestApi,
+  redeemDirectRewardApi,
+  rejectTodoItemApi,
+  reopenTodoItemApi,
+} from '../api';
 import { useI18n } from '../i18n';
 
 interface TodoListsViewProps {
   todoLists: TodoList[];
+  profiles?: FamilyProfile[];
   activeProfile?: FamilyProfile | null;
   onSaveTodoLists: (next: TodoList[]) => Promise<void>;
 }
 
 const LIST_COLORS = ['#06b6d4', '#10b981', '#f59e0b', '#a855f7', '#ec4899', '#3b82f6'];
 
-export function TodoListsView({ todoLists, activeProfile, onSaveTodoLists }: TodoListsViewProps) {
+const CATEGORY_META: Record<TodoCategory, { de: string; en: string; cls: string }> = {
+  household: { de: 'Haushalt', en: 'Household', cls: 'border-cyan-500/30 bg-cyan-500/10 text-cyan-200' },
+  kitchen: { de: 'Küche & Müll', en: 'Kitchen & Trash', cls: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200' },
+  school: { de: 'Schule & Lernen', en: 'School & Study', cls: 'border-indigo-500/30 bg-indigo-500/10 text-indigo-200' },
+  personal: { de: 'Eigener Bereich', en: 'Own Space', cls: 'border-amber-500/30 bg-amber-500/10 text-amber-200' },
+  special: { de: 'Besonderes', en: 'Special', cls: 'border-pink-500/30 bg-pink-500/10 text-pink-200' },
+};
+
+const RECURRENCE_META: Record<TodoRecurrence, { de: string; en: string }> = {
+  once: { de: 'Einmalig', en: 'Once' },
+  daily: { de: 'Täglich', en: 'Daily' },
+  weekly: { de: 'Wöchentlich', en: 'Weekly' },
+  bonus: { de: 'Bei Bedarf / Bonus', en: 'On demand / Bonus' },
+};
+
+const WEEKDAYS_DE = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
+const WEEKDAYS_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+const RARITY_STYLES: Record<RewardRarity, { de: string; en: string; cls: string }> = {
+  common: { de: 'Gewöhnlich', en: 'Common', cls: 'border-slate-600 bg-slate-800 text-slate-200' },
+  rare: { de: 'Selten', en: 'Rare', cls: 'border-cyan-500/40 bg-cyan-500/15 text-cyan-200' },
+  epic: { de: 'Episch', en: 'Epic', cls: 'border-purple-500/40 bg-purple-500/15 text-purple-200' },
+  legendary: { de: 'Legendär', en: 'Legendary', cls: 'border-amber-400/50 bg-amber-500/15 text-amber-200' },
+};
+
+interface TaskFormState {
+  id?: string;
+  listId: string;
+  title: string;
+  category: TodoCategory;
+  points: number;
+  recurrence: TodoRecurrence;
+  recurrenceDays: number[];
+  assignedToProfileId: string;
+  requiresApproval: boolean;
+  priority: 'low' | 'normal' | 'high';
+  dueDate: string;
+  linkedChestId: string;
+  unlocksBonusChestId: string;
+}
+
+export function TodoListsView({
+  todoLists,
+  profiles = [],
+  activeProfile,
+  onSaveTodoLists,
+}: TodoListsViewProps) {
   const { lang } = useI18n();
+  const isManager = Boolean(
+    !activeProfile || activeProfile.role === 'admin' || activeProfile.role === 'parent'
+  );
+  const canEdit = !activeProfile || activeProfile.permissions.canEditTodos || isManager;
+
+  const [viewMode, setViewMode] = useState<'tasks' | 'rewards'>('tasks');
   const [activeListId, setActiveListId] = useState<string>(() => todoLists[0]?.id ?? '');
-  const [profileOnly, setProfileOnly] = useState(true);
+  const [statusFilter, setStatusFilter] = useState<'all' | 'mine' | 'open' | 'approval' | 'done'>('open');
+  const [categoryFilter, setCategoryFilter] = useState<TodoCategory | 'all'>('all');
+  const [profileOnly, setProfileOnly] = useState(false);
+
   const [newListName, setNewListName] = useState('');
   const [showNewList, setShowNewList] = useState(false);
 
-  const [newTaskTitle, setNewTaskTitle] = useState('');
-  const [newTaskPriority, setNewTaskPriority] = useState<TodoItem['priority']>('normal');
-  const [newTaskDue, setNewTaskDue] = useState('');
+  // Quick-add bar
+  const [quickTitle, setQuickTitle] = useState('');
+  const [quickPoints, setQuickPoints] = useState<number>(10);
+  const [quickCategory, setQuickCategory] = useState<TodoCategory>('household');
+  const [quickRecurrence, setQuickRecurrence] = useState<TodoRecurrence>('once');
+  const [selectedTemplateId, setSelectedTemplateId] = useState('');
 
-  const [editingItemId, setEditingItemId] = useState<string | null>(null);
-  const [editTitle, setEditTitle] = useState('');
-  const [editPriority, setEditPriority] = useState<TodoItem['priority']>('normal');
-  const [editDue, setEditDue] = useState('');
+  // Full Task Modal (no backdrop close!)
+  const [taskModal, setTaskModal] = useState<TaskFormState | null>(null);
 
-  const canEdit = !activeProfile || activeProfile.permissions.canEditTodos;
+  // Rewards & Chests state
+  const [rewardsData, setRewardsData] = useState<RewardsStoreData | null>(null);
+  const [templates, setTemplates] = useState<TodoTaskTemplate[]>([]);
+  const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  // Selected member account for Managers inspecting Rewards/Inventory
+  const memberProfiles = useMemo(
+    () => profiles.filter((p) => p.role === 'member'),
+    [profiles]
+  );
+  const [inspectProfileId, setInspectProfileId] = useState<string>(() => activeProfile?.id ?? '');
+
+  // Chest Opening Reveal Modal (no backdrop close!)
+  const [chestReveal, setChestReveal] = useState<{
+    opening: boolean;
+    chestName: string;
+    chestIcon: string;
+    voucher?: MemberVoucher;
+  } | null>(null);
+
+  useEffect(() => {
+    if (activeProfile?.id) {
+      setInspectProfileId(activeProfile.id);
+    }
+  }, [activeProfile?.id]);
+
+  const loadRewards = useCallback(async () => {
+    const res = await fetchRewardsApi().catch(() => null);
+    if (res?.ok && res.rewards) {
+      setRewardsData(res.rewards);
+      if (Array.isArray(res.templates)) setTemplates(res.templates);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadRewards();
+  }, [loadRewards, activeProfile?.id]);
+
+  const showToast = (kind: 'ok' | 'err', text: string) => {
+    setFeedback({ kind, text });
+    window.setTimeout(() => {
+      setFeedback((prev) => (prev?.text === text ? null : prev));
+    }, 4500);
+  };
+
   const assignedIds = activeProfile?.assignedTodoListIds ?? [];
   const hasProfileFilter = Boolean(activeProfile && assignedIds.length > 0);
-
   const visibleLists = useMemo(() => {
     if (hasProfileFilter && profileOnly) {
       const matched = todoLists.filter((l) => assignedIds.includes(l.id));
@@ -55,6 +186,92 @@ export function TodoListsView({ todoLists, activeProfile, onSaveTodoLists }: Tod
   }, [visibleLists, activeListId]);
 
   const activeList = visibleLists.find((l) => l.id === activeListId) ?? visibleLists[0] ?? null;
+
+  const currentAccountProfileId = isManager
+    ? inspectProfileId || activeProfile?.id || memberProfiles[0]?.id || ''
+    : activeProfile?.id || '';
+
+  const currentAccount = useMemo(() => {
+    if (!rewardsData || !currentAccountProfileId) {
+      return { profileId: currentAccountProfileId, points: 0, currentStreak: 0, longestStreak: 0, completedDaysHistory: [] };
+    }
+    return (
+      rewardsData.accounts[currentAccountProfileId] ?? {
+        profileId: currentAccountProfileId,
+        points: 0,
+        currentStreak: 0,
+        longestStreak: 0,
+        completedDaysHistory: [],
+      }
+    );
+  }, [rewardsData, currentAccountProfileId]);
+
+  const purchasableChests = useMemo(
+    () =>
+      (rewardsData?.chests ?? [])
+        .filter((c) => c.active && c.tier !== 'streak' && c.cost > 0)
+        .sort((a, b) => a.cost - b.cost),
+    [rewardsData?.chests]
+  );
+
+  const nextChest = useMemo(() => {
+    if (purchasableChests.length === 0) return null;
+    return (
+      purchasableChests.find((c) => c.cost > currentAccount.points) ??
+      purchasableChests[purchasableChests.length - 1]
+    );
+  }, [purchasableChests, currentAccount.points]);
+
+  const unopenedBonusChests = useMemo(
+    () =>
+      (rewardsData?.bonusChests ?? []).filter(
+        (b) => !b.opened && b.profileId === currentAccountProfileId
+      ),
+    [rewardsData?.bonusChests, currentAccountProfileId]
+  );
+
+  const pendingApprovalCount = useMemo(
+    () =>
+      todoLists
+        .flatMap((l) => l.items)
+        .filter((it) => it.status === 'pending_approval').length,
+    [todoLists]
+  );
+
+  const profileNameMap = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const p of profiles) m.set(p.id, p.displayName || p.name);
+    return m;
+  }, [profiles]);
+
+  const chestMap = useMemo(() => {
+    const m = new Map<string, TreasureChestConfig>();
+    for (const c of rewardsData?.chests ?? []) m.set(c.id, c);
+    return m;
+  }, [rewardsData?.chests]);
+
+  // Filtered tasks (for 'approval' tab, show pending approvals across ALL lists so parents never miss one!)
+  const displayedTasks = useMemo(() => {
+    const source: Array<{ listId: string; listName: string; item: TodoItem }> =
+      statusFilter === 'approval'
+        ? todoLists.flatMap((l) => l.items.map((item) => ({ listId: l.id, listName: l.name, item })))
+        : activeList
+          ? activeList.items.map((item) => ({ listId: activeList.id, listName: activeList.name, item }))
+          : [];
+
+    return source.filter(({ item }) => {
+      const st = item.status ?? (item.done ? 'done' : 'open');
+      if (categoryFilter !== 'all' && (item.category ?? 'household') !== categoryFilter) return false;
+      if (statusFilter === 'open') return st === 'open' || st === 'pending_approval';
+      if (statusFilter === 'done') return st === 'done';
+      if (statusFilter === 'approval') return st === 'pending_approval';
+      if (statusFilter === 'mine') {
+        if (!activeProfile) return true;
+        return !item.assignedToProfileId || item.assignedToProfileId === activeProfile.id;
+      }
+      return true;
+    });
+  }, [todoLists, activeList, statusFilter, categoryFilter, activeProfile]);
 
   const handleCreateList = async () => {
     if (!canEdit) return;
@@ -79,397 +296,1511 @@ export function TodoListsView({ todoLists, activeProfile, onSaveTodoLists }: Tod
     if (activeListId === id) setActiveListId(next[0]?.id ?? '');
   };
 
-  const updateActiveListItems = async (updater: (items: TodoItem[]) => TodoItem[]) => {
-    if (!activeList || !canEdit) return;
-    const next = todoLists.map((l) =>
-      l.id === activeList.id ? { ...l, items: updater(l.items) } : l
-    );
-    await onSaveTodoLists(next);
-  };
-
-  const handleAddTask = async () => {
-    const title = newTaskTitle.trim();
-    if (!title || !activeList) return;
+  const handleQuickAddTask = async () => {
+    const title = quickTitle.trim();
+    if (!title || !activeList || !canEdit) return;
     const item: TodoItem = {
       id: `task-${Date.now()}`,
       title,
       done: false,
-      priority: newTaskPriority,
-      dueDate: newTaskDue || undefined,
+      status: 'open',
+      priority: quickPoints >= 20 ? 'high' : 'normal',
+      category: quickCategory,
+      points: Math.max(0, Math.round(quickPoints)),
+      recurrence: quickRecurrence,
+      requiresApproval: false,
       createdAt: new Date().toISOString(),
       createdByProfileId: activeProfile?.id,
       createdByName: activeProfile?.displayName || activeProfile?.name,
     };
-    await updateActiveListItems((items) => [item, ...items]);
-    setNewTaskTitle('');
-    setNewTaskDue('');
-    setNewTaskPriority('normal');
-  };
-
-  const handleToggleDone = async (id: string) => {
-    await updateActiveListItems((items) =>
-      items.map((it) => (it.id === id ? { ...it, done: !it.done } : it))
+    const next = todoLists.map((l) =>
+      l.id === activeList.id ? { ...l, items: [item, ...l.items] } : l
     );
+    await onSaveTodoLists(next);
+    setQuickTitle('');
+    setSelectedTemplateId('');
   };
 
-  const handleDeleteTask = async (id: string) => {
-    await updateActiveListItems((items) => items.filter((it) => it.id !== id));
+  const handleSelectTemplate = (tplId: string) => {
+    setSelectedTemplateId(tplId);
+    const tpl = templates.find((t) => t.id === tplId);
+    if (!tpl) return;
+    setQuickTitle(lang === 'de' ? tpl.titleDe : tpl.titleEn);
+    setQuickPoints(tpl.points);
+    setQuickCategory(tpl.category);
+    setQuickRecurrence(tpl.recurrence);
   };
 
-  const handleMoveTask = async (idx: number, dir: -1 | 1) => {
-    await updateActiveListItems((items) => {
-      const target = idx + dir;
-      if (target < 0 || target >= items.length) return items;
-      const copy = [...items];
-      [copy[idx], copy[target]] = [copy[target], copy[idx]];
-      return copy;
+  const openNewTaskModal = () => {
+    if (!activeList) return;
+    setTaskModal({
+      listId: activeList.id,
+      title: quickTitle.trim(),
+      category: quickCategory,
+      points: quickPoints,
+      recurrence: quickRecurrence,
+      recurrenceDays: [1, 2, 3, 4, 5],
+      assignedToProfileId: '',
+      requiresApproval: false,
+      priority: 'normal',
+      dueDate: '',
+      linkedChestId: '',
+      unlocksBonusChestId: '',
     });
   };
 
-  const startEditTask = (item: TodoItem) => {
-    setEditingItemId(item.id);
-    setEditTitle(item.title);
-    setEditPriority(item.priority ?? 'normal');
-    setEditDue(item.dueDate ?? '');
+  const openEditTaskModal = (listId: string, item: TodoItem) => {
+    setTaskModal({
+      id: item.id,
+      listId,
+      title: item.title,
+      category: item.category ?? 'household',
+      points: item.points ?? 10,
+      recurrence: item.recurrence ?? 'once',
+      recurrenceDays: item.recurrenceDays ?? [6],
+      assignedToProfileId: item.assignedToProfileId ?? '',
+      requiresApproval: Boolean(item.requiresApproval),
+      priority: item.priority ?? 'normal',
+      dueDate: item.dueDate ?? '',
+      linkedChestId: item.linkedChestId ?? '',
+      unlocksBonusChestId: item.unlocksBonusChestId ?? '',
+    });
   };
 
-  const saveEditTask = async () => {
-    if (!editingItemId || !editTitle.trim()) return;
-    await updateActiveListItems((items) =>
-      items.map((it) =>
-        it.id === editingItemId
-          ? {
-              ...it,
-              title: editTitle.trim(),
-              priority: editPriority,
-              dueDate: editDue || undefined,
-            }
-          : it
-      )
+  const handleSaveTaskModal = async () => {
+    if (!taskModal || !taskModal.title.trim()) return;
+    const isEdit = Boolean(taskModal.id);
+    const nextLists = todoLists.map((l) => {
+      if (l.id !== taskModal.listId) return l;
+      if (isEdit) {
+        return {
+          ...l,
+          items: l.items.map((it) =>
+            it.id === taskModal.id
+              ? {
+                  ...it,
+                  title: taskModal.title.trim(),
+                  category: taskModal.category,
+                  points: Math.max(0, Math.round(taskModal.points)),
+                  recurrence: taskModal.recurrence,
+                  recurrenceDays:
+                    taskModal.recurrence === 'weekly' || taskModal.recurrence === 'daily'
+                      ? taskModal.recurrenceDays
+                      : undefined,
+                  assignedToProfileId: taskModal.assignedToProfileId || undefined,
+                  requiresApproval: isManager ? taskModal.requiresApproval : it.requiresApproval,
+                  priority: taskModal.priority,
+                  dueDate: taskModal.dueDate || undefined,
+                  linkedChestId: taskModal.linkedChestId || undefined,
+                  unlocksBonusChestId: isManager ? taskModal.unlocksBonusChestId || undefined : it.unlocksBonusChestId,
+                }
+              : it
+          ),
+        };
+      }
+      const created: TodoItem = {
+        id: `task-${Date.now()}`,
+        title: taskModal.title.trim(),
+        done: false,
+        status: 'open',
+        category: taskModal.category,
+        points: Math.max(0, Math.round(taskModal.points)),
+        recurrence: taskModal.recurrence,
+        recurrenceDays:
+          taskModal.recurrence === 'weekly' ? taskModal.recurrenceDays : undefined,
+        assignedToProfileId: taskModal.assignedToProfileId || undefined,
+        requiresApproval: isManager ? taskModal.requiresApproval : false,
+        priority: taskModal.priority,
+        dueDate: taskModal.dueDate || undefined,
+        linkedChestId: taskModal.linkedChestId || undefined,
+        unlocksBonusChestId: isManager ? taskModal.unlocksBonusChestId || undefined : undefined,
+        createdAt: new Date().toISOString(),
+        createdByProfileId: activeProfile?.id,
+        createdByName: activeProfile?.displayName || activeProfile?.name,
+      };
+      return { ...l, items: [created, ...l.items] };
+    });
+    await onSaveTodoLists(nextLists);
+    setTaskModal(null);
+    setQuickTitle('');
+    showToast('ok', lang === 'de' ? 'Aufgabe gespeichert.' : 'Task saved.');
+  };
+
+  const handleToggleTask = async (listId: string, item: TodoItem) => {
+    const st = item.status ?? (item.done ? 'done' : 'open');
+    setBusyId(item.id);
+    try {
+      if (st === 'done' || st === 'pending_approval') {
+        const res = await reopenTodoItemApi(listId, item.id);
+        if (res.ok && res.todoLists) {
+          await onSaveTodoLists(res.todoLists);
+          if (res.rewards) setRewardsData(res.rewards);
+        }
+        return;
+      }
+      const res = await completeTodoItemApi(listId, item.id, activeProfile?.id);
+      if (!res.ok) {
+        showToast('err', res.error || (lang === 'de' ? 'Fehler beim Abhaken.' : 'Could not complete task.'));
+        return;
+      }
+      if (res.todoLists) await onSaveTodoLists(res.todoLists);
+      if (res.rewards) setRewardsData(res.rewards);
+      if (res.pendingApproval) {
+        showToast(
+          'ok',
+          lang === 'de'
+            ? 'Abgehakt — wartet auf Freigabe durch Eltern.'
+            : 'Checked off — waiting for parent approval.'
+        );
+      } else if ((res.bonusChestsGranted ?? []).length > 0) {
+        const b = res.bonusChestsGranted![0];
+        showToast(
+          'ok',
+          lang === 'de'
+            ? `+${res.pointsAwarded ?? 0} Pkt. · Bonus-Truhe „${b.chestName}“ freigeschaltet!`
+            : `+${res.pointsAwarded ?? 0} pts · Bonus chest "${b.chestName}" unlocked!`
+        );
+      } else if ((res.pointsAwarded ?? 0) > 0) {
+        showToast(
+          'ok',
+          lang === 'de'
+            ? `+${res.pointsAwarded} Punkte gutgeschrieben!`
+            : `+${res.pointsAwarded} points awarded!`
+        );
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleApproveTask = async (listId: string, item: TodoItem) => {
+    setBusyId(item.id);
+    try {
+      const res = await approveTodoItemApi(listId, item.id);
+      if (!res.ok) {
+        showToast('err', res.error || 'Error');
+        return;
+      }
+      if (res.todoLists) await onSaveTodoLists(res.todoLists);
+      if (res.rewards) setRewardsData(res.rewards);
+      const bonusMsg =
+        (res.bonusChestsGranted ?? []).length > 0
+          ? ` · Bonus-Truhe „${res.bonusChestsGranted![0].chestName}“!`
+          : '';
+      showToast(
+        'ok',
+        lang === 'de'
+          ? `Bestätigt (+${res.pointsAwarded ?? 0} Pkt. gutgeschrieben${bonusMsg})`
+          : `Approved (+${res.pointsAwarded ?? 0} pts awarded${bonusMsg})`
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleRejectTask = async (listId: string, item: TodoItem) => {
+    setBusyId(item.id);
+    try {
+      const res = await rejectTodoItemApi(listId, item.id);
+      if (res.ok && res.todoLists) {
+        await onSaveTodoLists(res.todoLists);
+        if (res.rewards) setRewardsData(res.rewards);
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDeleteTask = async (listId: string, itemId: string) => {
+    const next = todoLists.map((l) =>
+      l.id === listId ? { ...l, items: l.items.filter((it) => it.id !== itemId) } : l
     );
-    setEditingItemId(null);
+    await onSaveTodoLists(next);
   };
 
-  const clearCompleted = async () => {
-    await updateActiveListItems((items) => items.filter((it) => !it.done));
+  const handleOpenChest = async (chest: TreasureChestConfig, bonusChestId?: string) => {
+    if (!currentAccountProfileId) return;
+    setChestReveal({
+      opening: true,
+      chestName: chest.name,
+      chestIcon: chest.icon || '🎁',
+    });
+    const [res] = await Promise.all([
+      openTreasureChestApi({
+        chestId: chest.id,
+        bonusChestId,
+        profileId: currentAccountProfileId,
+      }),
+      new Promise((resolve) => window.setTimeout(resolve, 700)),
+    ]);
+    if (!res.ok || !res.voucher) {
+      setChestReveal(null);
+      showToast('err', res.error || (lang === 'de' ? 'Truhe konnte nicht geöffnet werden.' : 'Failed to open chest.'));
+      return;
+    }
+    if (res.rewards) setRewardsData(res.rewards);
+    setChestReveal({
+      opening: false,
+      chestName: chest.name,
+      chestIcon: chest.icon || '🎁',
+      voucher: res.voucher,
+    });
   };
+
+  const handleRedeemDirect = async (rewardId: string) => {
+    if (!currentAccountProfileId) return;
+    setBusyId(rewardId);
+    try {
+      const res = await redeemDirectRewardApi({ rewardId, profileId: currentAccountProfileId });
+      if (!res.ok) {
+        showToast('err', res.error || 'Error');
+        return;
+      }
+      if (res.rewards) setRewardsData(res.rewards);
+      showToast(
+        'ok',
+        lang === 'de'
+          ? `Gutschein „${res.voucher?.title}“ im Inventar abgelegt.`
+          : `Voucher "${res.voucher?.title}" added to inventory.`
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleFulfillVoucher = async (voucherId: string) => {
+    setBusyId(voucherId);
+    try {
+      const res = await fulfillVoucherApi(voucherId);
+      if (res.ok && res.rewards) {
+        setRewardsData(res.rewards);
+        showToast('ok', lang === 'de' ? 'Gutschein als eingelöst markiert.' : 'Voucher marked as redeemed.');
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const reqStreakDays = rewardsData?.streakRule.requiredDays ?? 5;
+  const streakProgressInCycle =
+    currentAccount.currentStreak > 0
+      ? currentAccount.currentStreak % reqStreakDays === 0
+        ? reqStreakDays
+        : currentAccount.currentStreak % reqStreakDays
+      : 0;
+
+  const memberVouchers = useMemo(
+    () =>
+      (rewardsData?.vouchers ?? []).filter((v) =>
+        isManager && viewMode === 'rewards' && !inspectProfileId
+          ? true
+          : v.profileId === currentAccountProfileId
+      ),
+    [rewardsData?.vouchers, currentAccountProfileId, isManager, viewMode, inspectProfileId]
+  );
+
+  const openVouchersForParents = useMemo(
+    () => (rewardsData?.vouchers ?? []).filter((v) => !v.redeemed),
+    [rewardsData?.vouchers]
+  );
+
+  const memberLedger = useMemo(
+    () =>
+      (rewardsData?.ledger ?? [])
+        .filter((e) => e.profileId === currentAccountProfileId)
+        .slice(0, 15),
+    [rewardsData?.ledger, currentAccountProfileId]
+  );
+
+  const directRewards = useMemo(
+    () =>
+      (rewardsData?.rewards ?? []).filter(
+        (r) => r.active && r.directRedeemEnabled && (r.directCost ?? 0) > 0
+      ),
+    [rewardsData?.rewards]
+  );
+
+  const weekdays = lang === 'de' ? WEEKDAYS_DE : WEEKDAYS_EN;
 
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-      {/* Left: Lists Sidebar */}
-      <aside className="np-card space-y-4 rounded-3xl p-5 lg:col-span-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <CheckSquare className="h-4 w-4 text-cyan-400" />
-            <h2 className="text-sm font-semibold text-white">
-              {lang === 'de' ? 'Meine Listen' : 'My Lists'}
-            </h2>
+    <div className="space-y-5">
+      {/* ── Calm Top Summary Strip: Points, 5-Day Streak, Chest Progress & Mode Switch ── */}
+      <div className="np-card flex flex-col gap-3 rounded-3xl p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center gap-3">
+          {/* Points Pill */}
+          <div className="flex items-center gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-3 py-2">
+            <Coins className="h-4 w-4 text-amber-400" />
+            <div>
+              <div className="text-[10px] font-medium tracking-wider text-amber-300/80 uppercase">
+                {profileNameMap.get(currentAccountProfileId) || (lang === 'de' ? 'Punkte' : 'Points')}
+              </div>
+              <div className="font-mono text-sm font-bold text-amber-200 tabular-nums">
+                {currentAccount.points} {lang === 'de' ? 'Pkt.' : 'pts'}
+              </div>
+            </div>
           </div>
-          {canEdit && (
+
+          {/* 5-Day Weekly Streak Pill */}
+          {rewardsData?.streakRule.enabled !== false && (
+            <div className="flex items-center gap-2.5 rounded-2xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-2">
+              <Flame className="h-4 w-4 text-emerald-400" />
+              <div>
+                <div className="flex items-center gap-1.5 text-[10px] font-medium tracking-wider text-emerald-300/80 uppercase">
+                  <span>{lang === 'de' ? 'Wochen-Streak' : 'Weekly Streak'}</span>
+                  <span className="font-mono font-bold text-emerald-200">
+                    {streakProgressInCycle}/{reqStreakDays}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center gap-1">
+                  {Array.from({ length: reqStreakDays }).map((_, i) => (
+                    <span
+                      key={i}
+                      className={`h-1.5 w-4 rounded-full ${
+                        i < streakProgressInCycle ? 'bg-emerald-400' : 'bg-slate-800'
+                      }`}
+                    />
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Progress to Next Chest */}
+          {nextChest && (
+            <div className="hidden min-w-[170px] flex-col gap-1 rounded-2xl border border-slate-800 bg-slate-950/70 px-3 py-2 md:flex">
+              <div className="flex items-center justify-between text-[10px] text-slate-400">
+                <span className="truncate font-medium text-slate-200">
+                  {nextChest.icon} {nextChest.name}
+                </span>
+                <span className="font-mono tabular-nums">
+                  {Math.min(currentAccount.points, nextChest.cost)}/{nextChest.cost}
+                </span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                <div
+                  className="h-full rounded-full bg-cyan-400 transition-all"
+                  style={{ width: `${Math.min(100, Math.round((currentAccount.points / Math.max(1, nextChest.cost)) * 100))}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {unopenedBonusChests.length > 0 && (
             <button
               type="button"
-              onClick={() => setShowNewList((v) => !v)}
-              className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700"
+              onClick={() => setViewMode('rewards')}
+              className="inline-flex items-center gap-1.5 rounded-2xl border border-emerald-400/50 bg-emerald-500/20 px-3 py-2 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/30"
             >
-              <Plus className="h-3.5 w-3.5" /> {lang === 'de' ? 'Neue Liste' : 'New List'}
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>
+                {unopenedBonusChests.length}{' '}
+                {lang === 'de' ? 'Bonus-Truhe bereit!' : 'Bonus chest ready!'}
+              </span>
             </button>
           )}
         </div>
 
-        {hasProfileFilter && activeProfile && (
-          <div className="flex items-center justify-between rounded-2xl border border-cyan-500/25 bg-cyan-500/5 px-3 py-2 text-[11px]">
-            <span className="flex items-center gap-1.5 text-cyan-200">
-              <span>{activeProfile.avatar || activeProfile.initials || (activeProfile.displayName || activeProfile.name).slice(0, 2).toUpperCase()}</span>
-              <span>{activeProfile.displayName || activeProfile.name}</span>
-            </span>
+        {/* Mode Switch: Aufgaben | Schatztruhen & Inventar */}
+        <div className="flex flex-wrap items-center gap-2">
+          {isManager && profiles.length > 1 && (
+            <select
+              value={currentAccountProfileId}
+              onChange={(e) => setInspectProfileId(e.target.value)}
+              aria-label={lang === 'de' ? 'Mitglied wählen' : 'Select member'}
+              className="rounded-xl border border-slate-800 bg-slate-950 px-2.5 py-2 text-xs text-slate-200"
+            >
+              {profiles.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.displayName || p.name} ({rewardsData?.accounts[p.id]?.points ?? 0} Pkt.)
+                </option>
+              ))}
+            </select>
+          )}
+          <div className="flex rounded-2xl border border-slate-800 bg-slate-950 p-1">
             <button
               type="button"
-              onClick={() => setProfileOnly((v) => !v)}
-              className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-slate-200 hover:border-cyan-500/40"
+              onClick={() => setViewMode('tasks')}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                viewMode === 'tasks'
+                  ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-500/40'
+                  : 'text-slate-400 hover:text-white'
+              }`}
             >
-              {profileOnly
-                ? lang === 'de'
-                  ? 'Alle Listen zeigen'
-                  : 'Show all lists'
-                : lang === 'de'
-                  ? 'Nur Profil-Listen'
-                  : 'Profile lists only'}
+              <CheckSquare className="h-3.5 w-3.5" />
+              <span>{lang === 'de' ? 'Aufgaben' : 'Tasks'}</span>
             </button>
-          </div>
-        )}
-
-        {showNewList && canEdit && (
-          <div className="flex gap-2 rounded-2xl border border-slate-800 bg-slate-950/80 p-2.5">
-            <input
-              type="text"
-              autoFocus
-              value={newListName}
-              onChange={(e) => setNewListName(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && void handleCreateList()}
-              placeholder={lang === 'de' ? 'Listenname…' : 'List name…'}
-              className="flex-1 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
-            />
             <button
               type="button"
-              onClick={() => void handleCreateList()}
-              className="rounded-xl bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950"
+              onClick={() => setViewMode('rewards')}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                viewMode === 'rewards'
+                  ? 'bg-amber-500/20 text-amber-200 ring-1 ring-amber-500/40'
+                  : 'text-slate-400 hover:text-white'
+              }`}
             >
-              {lang === 'de' ? 'OK' : 'Add'}
-            </button>
-          </div>
-        )}
-
-        <div className="space-y-2">
-          {visibleLists.map((list) => {
-            const openCount = list.items.filter((i) => !i.done).length;
-            const selected = activeList?.id === list.id;
-            return (
-              <div
-                key={list.id}
-                onClick={() => setActiveListId(list.id)}
-                className={`flex cursor-pointer items-center justify-between rounded-2xl border px-3.5 py-3 transition ${
-                  selected
-                    ? 'border-cyan-500/50 bg-cyan-500/10'
-                    : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
-                }`}
-              >
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: list.color }} />
-                  <span className="truncate text-sm font-medium text-white">{list.name}</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="rounded-lg bg-slate-900 px-2 py-0.5 font-mono text-[11px] text-slate-300 tabular-nums">
-                    {openCount}
-                  </span>
-                  {canEdit && todoLists.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void handleDeleteList(list.id);
-                      }}
-                      className="rounded-lg p-1 text-slate-500 hover:bg-rose-500/10 hover:text-rose-400"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </aside>
-
-      {/* Right: Active List Tasks */}
-      <section className="np-card space-y-4 rounded-3xl p-5 lg:col-span-8">
-        {!activeList ? (
-          <p className="text-xs text-slate-400">
-            {lang === 'de' ? 'Lege links zuerst eine To-Do-Liste an.' : 'Create a To-Do list on the left first.'}
-          </p>
-        ) : (
-          <>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <span className="h-3 w-3 rounded-full" style={{ backgroundColor: activeList.color }} />
-                <h2 className="text-base font-bold text-white">{activeList.name}</h2>
-                <span className="rounded-lg bg-slate-800 px-2 py-0.5 font-mono text-[11px] text-cyan-300 tabular-nums">
-                  {activeList.items.filter((i) => !i.done).length} {lang === 'de' ? 'offen' : 'open'}
+              <Gift className="h-3.5 w-3.5" />
+              <span>{lang === 'de' ? 'Schatztruhen' : 'Chests'}</span>
+              {unopenedBonusChests.length > 0 && (
+                <span className="rounded-full bg-emerald-500 px-1.5 text-[10px] font-bold text-slate-950">
+                  {unopenedBonusChests.length}
                 </span>
-              </div>
-              {canEdit && activeList.items.some((i) => i.done) && (
-                <button
-                  type="button"
-                  onClick={() => void clearCompleted()}
-                  className="text-xs text-rose-400 hover:underline"
-                >
-                  {lang === 'de' ? 'Erledigte entfernen' : 'Clear completed'}
-                </button>
               )}
-            </div>
+            </button>
+          </div>
+        </div>
+      </div>
 
-            {/* Add Task Bar */}
-            {canEdit ? (
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
-                <input
-                  type="text"
-                  value={newTaskTitle}
-                  onChange={(e) => setNewTaskTitle(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && void handleAddTask()}
-                  placeholder={lang === 'de' ? 'Neue Aufgabe hinzufügen…' : 'Add a new task…'}
-                  className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white sm:col-span-6"
-                />
-                <select
-                  value={newTaskPriority}
-                  onChange={(e) => setNewTaskPriority(e.target.value as TodoItem['priority'])}
-                  className="rounded-xl border border-slate-800 bg-slate-950 px-2.5 py-2 text-xs text-slate-200 sm:col-span-2"
-                >
-                  <option value="low">{lang === 'de' ? 'Niedrig' : 'Low'}</option>
-                  <option value="normal">{lang === 'de' ? 'Normal' : 'Normal'}</option>
-                  <option value="high">{lang === 'de' ? 'Hoch' : 'High'}</option>
-                </select>
-                <input
-                  type="date"
-                  value={newTaskDue}
-                  onChange={(e) => setNewTaskDue(e.target.value)}
-                  className="rounded-xl border border-slate-800 bg-slate-950 px-2.5 py-2 text-xs text-slate-200 sm:col-span-2"
-                />
-                <button
-                  type="button"
-                  onClick={() => void handleAddTask()}
-                  className="inline-flex items-center justify-center gap-1 rounded-xl bg-cyan-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 sm:col-span-2"
-                >
-                  <Plus className="h-3.5 w-3.5" /> {lang === 'de' ? 'Hinzufügen' : 'Add'}
-                </button>
-              </div>
-            ) : (
-              <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
-                {lang === 'de'
-                  ? `Profil "${activeProfile?.name}" hat nur Lesezugriff auf To-Do-Listen.`
-                  : `Profile "${activeProfile?.name}" has read-only access to To-Do lists.`}
-              </div>
-            )}
+      {feedback && (
+        <div
+          className={`flex items-center justify-between gap-2 rounded-2xl border px-4 py-2.5 text-xs ${
+            feedback.kind === 'ok'
+              ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
+              : 'border-rose-500/35 bg-rose-500/10 text-rose-200'
+          }`}
+        >
+          <span>{feedback.text}</span>
+          <button type="button" onClick={() => setFeedback(null)} className="opacity-70 hover:opacity-100">
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
-            {/* Tasks List */}
-            {activeList.items.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-slate-800 p-8 text-center text-xs text-slate-500">
-                {lang === 'de' ? 'Keine Aufgaben in dieser Liste.' : 'No tasks in this list yet.'}
+      {viewMode === 'tasks' ? (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          {/* Left: Lists & Family Points Overview */}
+          <aside className="space-y-4 lg:col-span-4">
+            <div className="np-card space-y-4 rounded-3xl p-5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <CheckSquare className="h-4 w-4 text-cyan-400" />
+                  <h2 className="text-sm font-semibold text-white">
+                    {lang === 'de' ? 'Listen' : 'Lists'}
+                  </h2>
+                </div>
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={() => setShowNewList((v) => !v)}
+                    className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> {lang === 'de' ? 'Neue Liste' : 'New List'}
+                  </button>
+                )}
               </div>
-            ) : (
+
+              {hasProfileFilter && activeProfile && (
+                <div className="flex items-center justify-between rounded-2xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-[11px]">
+                  <span className="text-slate-300">{activeProfile.displayName || activeProfile.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => setProfileOnly((v) => !v)}
+                    className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-slate-200 hover:border-cyan-500/40"
+                  >
+                    {profileOnly
+                      ? lang === 'de'
+                        ? 'Alle Listen'
+                        : 'All lists'
+                      : lang === 'de'
+                        ? 'Nur meine'
+                        : 'My lists only'}
+                  </button>
+                </div>
+              )}
+
+              {showNewList && canEdit && (
+                <div className="flex gap-2 rounded-2xl border border-slate-800 bg-slate-950/80 p-2.5">
+                  <input
+                    type="text"
+                    autoFocus
+                    value={newListName}
+                    onChange={(e) => setNewListName(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && void handleCreateList()}
+                    placeholder={lang === 'de' ? 'Listenname…' : 'List name…'}
+                    className="flex-1 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleCreateList()}
+                    className="rounded-xl bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950"
+                  >
+                    {lang === 'de' ? 'OK' : 'Add'}
+                  </button>
+                </div>
+              )}
+
               <div className="space-y-2">
-                {activeList.items.map((item, idx) => {
-                  const isEditing = editingItemId === item.id;
+                {visibleLists.map((list) => {
+                  const openCount = list.items.filter((i) => (i.status ?? (i.done ? 'done' : 'open')) !== 'done').length;
+                  const selected = activeList?.id === list.id && statusFilter !== 'approval';
                   return (
                     <div
-                      key={item.id}
-                      className={`flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 transition ${
-                        item.done
-                          ? 'border-slate-800/50 bg-slate-950/30 opacity-60'
-                          : 'border-slate-800 bg-slate-950/70'
+                      key={list.id}
+                      onClick={() => {
+                        setActiveListId(list.id);
+                        if (statusFilter === 'approval') setStatusFilter('open');
+                      }}
+                      className={`flex cursor-pointer items-center justify-between rounded-2xl border px-3.5 py-2.5 transition ${
+                        selected
+                          ? 'border-cyan-500/50 bg-cyan-500/10'
+                          : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
                       }`}
                     >
-                      {isEditing ? (
-                        <div className="flex w-full flex-wrap items-center gap-2">
-                          <input
-                            type="text"
-                            value={editTitle}
-                            onChange={(e) => setEditTitle(e.target.value)}
-                            onKeyDown={(e) => e.key === 'Enter' && void saveEditTask()}
-                            className="min-w-[160px] flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
-                          />
-                          <select
-                            value={editPriority}
-                            onChange={(e) => setEditPriority(e.target.value as TodoItem['priority'])}
-                            className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-200"
-                          >
-                            <option value="low">{lang === 'de' ? 'Niedrig' : 'Low'}</option>
-                            <option value="normal">{lang === 'de' ? 'Normal' : 'Normal'}</option>
-                            <option value="high">{lang === 'de' ? 'Hoch' : 'High'}</option>
-                          </select>
-                          <input
-                            type="date"
-                            value={editDue}
-                            onChange={(e) => setEditDue(e.target.value)}
-                            className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-200"
-                          />
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: list.color }} />
+                        <span className="truncate text-sm font-medium text-white">{list.name}</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="rounded-lg bg-slate-900 px-2 py-0.5 font-mono text-[11px] text-slate-300 tabular-nums">
+                          {openCount}
+                        </span>
+                        {canEdit && todoLists.length > 1 && (
                           <button
                             type="button"
-                            onClick={() => void saveEditTask()}
-                            className="rounded-lg bg-cyan-500 px-2.5 py-1.5 text-xs font-semibold text-slate-950"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleDeleteList(list.id);
+                            }}
+                            className="rounded-lg p-1 text-slate-500 hover:text-rose-400"
                           >
-                            {lang === 'de' ? 'Speichern' : 'Save'}
+                            <Trash2 className="h-3.5 w-3.5" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setEditingItemId(null)}
-                            className="rounded-lg p-1.5 text-slate-400 hover:text-white"
-                          >
-                            <X className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => void handleToggleDone(item.id)}
-                            className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                          >
-                            <span
-                              className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${
-                                item.done
-                                  ? 'border-emerald-500 bg-emerald-500 text-slate-950'
-                                  : 'border-slate-600'
-                              }`}
-                            >
-                              {item.done && <Check className="h-3.5 w-3.5" />}
-                            </span>
-                            <span
-                              className={`truncate text-sm font-medium ${
-                                item.done ? 'text-slate-500 line-through' : 'text-slate-100'
-                              }`}
-                            >
-                              {item.title}
-                            </span>
-                            {item.createdByName && (
-                              <span className="shrink-0 text-[11px] text-slate-500">
-                                · {item.createdByName}
-                              </span>
-                            )}
-                            {item.priority === 'high' && !item.done && (
-                              <span className="rounded-md bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300">
-                                {lang === 'de' ? 'Wichtig' : 'High'}
-                              </span>
-                            )}
-                            {item.dueDate && (
-                              <span className="rounded-md bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
-                                {item.dueDate}
-                              </span>
-                            )}
-                          </button>
-
-                          {canEdit && (
-                            <div className="flex items-center gap-1">
-                              <button
-                                type="button"
-                                disabled={idx === 0}
-                                onClick={() => void handleMoveTask(idx, -1)}
-                                className="rounded p-1 text-slate-500 hover:text-slate-200 disabled:opacity-30"
-                              >
-                                <ArrowUp className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                disabled={idx === activeList.items.length - 1}
-                                onClick={() => void handleMoveTask(idx, 1)}
-                                className="rounded p-1 text-slate-500 hover:text-slate-200 disabled:opacity-30"
-                              >
-                                <ArrowDown className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => startEditTask(item)}
-                                className="rounded p-1 text-slate-500 hover:text-cyan-300"
-                              >
-                                <Edit3 className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleDeleteTask(item.id)}
-                                className="rounded p-1 text-slate-500 hover:text-rose-400"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          )}
-                        </>
-                      )}
+                        )}
+                      </div>
                     </div>
                   );
                 })}
               </div>
+            </div>
+
+            {/* Family Members Points & Streak Card */}
+            {profiles.length > 0 && (
+              <div className="np-card space-y-2.5 rounded-3xl p-5">
+                <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                  <Award className="h-4 w-4 text-amber-400" />
+                  <span>{lang === 'de' ? 'Punkte & Streaks' : 'Points & Streaks'}</span>
+                </div>
+                <div className="space-y-1.5">
+                  {profiles.map((p) => {
+                    const acc = rewardsData?.accounts[p.id];
+                    const pts = acc?.points ?? 0;
+                    const st = acc?.currentStreak ?? 0;
+                    const streakCycle = st > 0 ? (st % reqStreakDays === 0 ? reqStreakDays : st % reqStreakDays) : 0;
+                    const bonusCnt = (rewardsData?.bonusChests ?? []).filter(
+                      (b) => b.profileId === p.id && !b.opened
+                    ).length;
+                    return (
+                      <div
+                        key={p.id}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-950/60 px-3 py-2 text-xs"
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span
+                            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-slate-950"
+                            style={{ backgroundColor: p.color || '#06b6d4' }}
+                          >
+                            {p.avatar || (p.displayName || p.name).slice(0, 1).toUpperCase()}
+                          </span>
+                          <span className="truncate font-medium text-slate-200">{p.displayName || p.name}</span>
+                          {bonusCnt > 0 && (
+                            <span className="rounded-full bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300">
+                              🎁 {bonusCnt}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex shrink-0 items-center gap-2 font-mono text-[11px] tabular-nums">
+                          <span className="text-emerald-300">🔥 {streakCycle}/{reqStreakDays}</span>
+                          <span className="font-semibold text-amber-300">{pts} Pkt.</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
             )}
-          </>
-        )}
-      </section>
+          </aside>
+
+          {/* Right: Task Filters, Quick-Add & Task List */}
+          <section className="np-card space-y-4 rounded-3xl p-5 lg:col-span-8">
+            {/* Compact Filter Tabs & Category Dropdown */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1 rounded-2xl border border-slate-800 bg-slate-950 p-1">
+                {(
+                  [
+                    { id: 'all', de: 'Alle', en: 'All' },
+                    { id: 'mine', de: 'Meine', en: 'Mine' },
+                    { id: 'open', de: 'Offen', en: 'Open' },
+                    ...(isManager
+                      ? [{ id: 'approval' as const, de: `Freigabe (${pendingApprovalCount})`, en: `Approval (${pendingApprovalCount})` }]
+                      : []),
+                    { id: 'done', de: 'Erledigt', en: 'Done' },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setStatusFilter(tab.id)}
+                    className={`rounded-xl px-2.5 py-1.5 text-xs font-semibold transition ${
+                      statusFilter === tab.id
+                        ? 'bg-cyan-500/20 text-cyan-200'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {lang === 'de' ? tab.de : tab.en}
+                  </button>
+                ))}
+              </div>
+
+              <select
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value as TodoCategory | 'all')}
+                className="rounded-xl border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200"
+              >
+                <option value="all">{lang === 'de' ? 'Alle Kategorien' : 'All categories'}</option>
+                {(Object.keys(CATEGORY_META) as TodoCategory[]).map((cat) => (
+                  <option key={cat} value={cat}>
+                    {lang === 'de' ? CATEGORY_META[cat].de : CATEGORY_META[cat].en}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Quick-Add Bar with Template Selector */}
+            {canEdit && activeList && statusFilter !== 'approval' && (
+              <div className="space-y-2 rounded-2xl border border-slate-800/80 bg-slate-950/60 p-3">
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input
+                    type="text"
+                    value={quickTitle}
+                    onChange={(e) => setQuickTitle(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && void handleQuickAddTask()}
+                    placeholder={lang === 'de' ? 'Neue Aufgabe eintippen…' : 'Add a task…'}
+                    className="flex-1 rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-cyan-500/60 focus:outline-none"
+                  />
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <select
+                      value={quickPoints}
+                      onChange={(e) => setQuickPoints(Number(e.target.value))}
+                      className="rounded-xl border border-slate-800 bg-slate-900 px-2 py-2 font-mono text-xs text-amber-300"
+                    >
+                      {[5, 10, 15, 20, 30, 50].map((p) => (
+                        <option key={p} value={p}>
+                          +{p} Pkt.
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => void handleQuickAddTask()}
+                      disabled={!quickTitle.trim()}
+                      className="inline-flex items-center gap-1 rounded-xl bg-cyan-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-45"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>{lang === 'de' ? 'Hinzufügen' : 'Add'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={openNewTaskModal}
+                      className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-300 hover:border-cyan-500/40 hover:text-white"
+                    >
+                      {lang === 'de' ? 'Details' : 'Details'}
+                    </button>
+                  </div>
+                </div>
+                {templates.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+                    <span>{lang === 'de' ? 'Vorlage:' : 'Template:'}</span>
+                    <select
+                      value={selectedTemplateId}
+                      onChange={(e) => handleSelectTemplate(e.target.value)}
+                      className="max-w-full flex-1 rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 sm:max-w-xs"
+                    >
+                      <option value="">
+                        {lang === 'de' ? 'Alltags-Aufgabe auswählen…' : 'Pick a family task template…'}
+                      </option>
+                      {templates.map((tpl) => (
+                        <option key={tpl.id} value={tpl.id}>
+                          {lang === 'de' ? tpl.titleDe : tpl.titleEn} (+{tpl.points} Pkt.)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Task Rows */}
+            <div className="space-y-2">
+              {displayedTasks.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-slate-800 p-8 text-center text-xs text-slate-500">
+                  {statusFilter === 'approval'
+                    ? lang === 'de'
+                      ? 'Aktuell warten keine Aufgaben auf Freigabe.'
+                      : 'No tasks waiting for approval right now.'
+                    : lang === 'de'
+                      ? 'Keine Aufgaben in dieser Ansicht.'
+                      : 'No tasks in this view.'}
+                </div>
+              ) : (
+                displayedTasks.map(({ listId, listName, item }) => {
+                  const st = item.status ?? (item.done ? 'done' : 'open');
+                  const isDone = st === 'done';
+                  const isPending = st === 'pending_approval';
+                  const cat = CATEGORY_META[item.category ?? 'household'];
+                  const rec = RECURRENCE_META[item.recurrence ?? 'once'];
+                  const assigneeName = item.assignedToProfileId
+                    ? profileNameMap.get(item.assignedToProfileId)
+                    : undefined;
+                  const targetChest = item.linkedChestId ? chestMap.get(item.linkedChestId) : undefined;
+                  const bonusChest = item.unlocksBonusChestId ? chestMap.get(item.unlocksBonusChestId) : undefined;
+
+                  return (
+                    <div
+                      key={`${listId}-${item.id}`}
+                      className={`flex flex-col gap-2 rounded-2xl border p-3.5 transition sm:flex-row sm:items-center sm:justify-between ${
+                        isPending
+                          ? 'border-amber-500/40 bg-amber-500/5'
+                          : isDone
+                            ? 'border-slate-800/70 bg-slate-950/40 opacity-75'
+                            : 'border-slate-800 bg-slate-950/70 hover:border-slate-700'
+                      }`}
+                    >
+                      <div className="flex min-w-0 flex-1 items-start gap-3">
+                        <button
+                          type="button"
+                          disabled={busyId === item.id}
+                          onClick={() => void handleToggleTask(listId, item)}
+                          className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border transition ${
+                            isDone
+                              ? 'border-emerald-500 bg-emerald-500 text-slate-950'
+                              : isPending
+                                ? 'border-amber-400 bg-amber-500/20 text-amber-300'
+                                : 'border-slate-600 bg-slate-900 hover:border-cyan-400'
+                          }`}
+                          title={isDone ? (lang === 'de' ? 'Wieder öffnen' : 'Reopen') : lang === 'de' ? 'Abhaken' : 'Complete'}
+                        >
+                          {isDone ? <Check className="h-3.5 w-3.5" /> : isPending ? <Clock className="h-3.5 w-3.5" /> : null}
+                        </button>
+
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className={`text-sm font-medium ${isDone ? 'text-slate-400 line-through' : 'text-white'}`}>
+                              {item.title}
+                            </span>
+                            {(item.points ?? 0) > 0 && (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-300">
+                                +{item.points} Pkt.
+                              </span>
+                            )}
+                            {isPending && (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                                <Clock className="h-3 w-3" />
+                                {lang === 'de' ? 'Wartet auf Freigabe' : 'Awaiting approval'}
+                                {item.completedByName ? ` · ${item.completedByName}` : ''}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
+                            <span className={`rounded-md border px-1.5 py-0.5 ${cat.cls}`}>
+                              {lang === 'de' ? cat.de : cat.en}
+                            </span>
+                            {item.recurrence && item.recurrence !== 'once' && (
+                              <span className="inline-flex items-center gap-1 rounded-md border border-slate-800 bg-slate-900 px-1.5 py-0.5">
+                                <Repeat className="h-2.5 w-2.5" />
+                                {lang === 'de' ? rec.de : rec.en}
+                              </span>
+                            )}
+                            <span className="rounded-md border border-slate-800 bg-slate-900 px-1.5 py-0.5">
+                              {assigneeName
+                                ? `· ${assigneeName}`
+                                : lang === 'de'
+                                  ? 'Alle / Wer zuerst schnappt'
+                                  : 'All / First come'}
+                            </span>
+                            {item.requiresApproval && !isDone && (
+                              <span className="inline-flex items-center gap-0.5 rounded-md border border-slate-800 bg-slate-900 px-1.5 py-0.5 text-slate-300">
+                                <ShieldCheck className="h-2.5 w-2.5 text-cyan-400" />
+                                {lang === 'de' ? 'Freigabe' : 'Approval'}
+                              </span>
+                            )}
+                            {targetChest && (
+                              <span className="rounded-md border border-slate-800 bg-slate-900 px-1.5 py-0.5 text-slate-300">
+                                → {targetChest.icon} {targetChest.name}
+                              </span>
+                            )}
+                            {bonusChest && (
+                              <span className="rounded-md border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 font-semibold text-emerald-300">
+                                🎁 {bonusChest.name}
+                              </span>
+                            )}
+                            {statusFilter === 'approval' && (
+                              <span className="text-slate-500">· {listName}</span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                        {isPending && isManager && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={busyId === item.id}
+                              onClick={() => void handleApproveTask(listId, item)}
+                              className="inline-flex items-center gap-1 rounded-xl bg-emerald-500 px-3 py-1.5 text-[11px] font-semibold text-slate-950 hover:bg-emerald-400"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              <span>
+                                {lang === 'de' ? '✓ Bestätigen & Punkte gutschreiben' : '✓ Approve & award points'}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyId === item.id}
+                              onClick={() => void handleRejectTask(listId, item)}
+                              className="rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-300 hover:text-rose-300"
+                            >
+                              {lang === 'de' ? 'Zurück' : 'Reject'}
+                            </button>
+                          </>
+                        )}
+                        {canEdit && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => openEditTaskModal(listId, item)}
+                              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+                              title={lang === 'de' ? 'Bearbeiten' : 'Edit'}
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteTask(listId, item.id)}
+                              className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-800 hover:text-rose-400"
+                              title={lang === 'de' ? 'Löschen' : 'Delete'}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </section>
+        </div>
+      ) : (
+        /* ── REWARDS, TREASURE CHESTS & INVENTORY VIEW ── */
+        <div className="space-y-5">
+          {/* Earned Bonus Chests (Streak / Special Tasks) */}
+          {unopenedBonusChests.length > 0 && (
+            <div className="np-card space-y-3 rounded-3xl border border-emerald-500/35 bg-emerald-500/5 p-5">
+              <div className="flex items-center gap-2 text-sm font-semibold text-emerald-200">
+                <Sparkles className="h-4 w-4 text-emerald-400" />
+                <span>
+                  {lang === 'de' ? 'Freigeschaltete Bonus-Truhen' : 'Unlocked Bonus Chests'}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {unopenedBonusChests.map((b) => {
+                  const cfg = chestMap.get(b.chestId) ?? {
+                    id: b.chestId,
+                    name: b.chestName,
+                    tier: 'streak' as const,
+                    cost: 0,
+                    active: true,
+                    icon: '🔥',
+                  };
+                  return (
+                    <div
+                      key={b.id}
+                      className="flex items-center justify-between gap-3 rounded-2xl border border-emerald-500/30 bg-slate-950/80 p-3.5"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-white">
+                          {cfg.icon || '🎁'} {b.chestName}
+                        </div>
+                        <div className="truncate text-[11px] text-emerald-300/80">{b.reason}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleOpenChest(cfg, b.id)}
+                        className="shrink-0 rounded-xl bg-emerald-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+                      >
+                        {lang === 'de' ? 'Öffnen' : 'Open'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Treasure Chests Grid */}
+          <div className="np-card space-y-4 rounded-3xl p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Gift className="h-4 w-4 text-amber-400" />
+                <h2 className="text-sm font-semibold text-white">
+                  {lang === 'de' ? 'Schatztruhen' : 'Treasure Chests'}
+                </h2>
+              </div>
+              <span className="text-xs text-slate-400">
+                {lang === 'de'
+                  ? 'Löse gesammelte Punkte für zufällige Prämien aus dem Truhen-Pool ein.'
+                  : 'Redeem earned points for rewards from the chest pool.'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              {purchasableChests.map((chest) => {
+                const canAfford = currentAccount.points >= chest.cost;
+                const pct = Math.min(100, Math.round((currentAccount.points / Math.max(1, chest.cost)) * 100));
+                const pool = (rewardsData?.rewards ?? []).filter(
+                  (r) => r.active && r.chestIds.includes(chest.id)
+                );
+                return (
+                  <div
+                    key={chest.id}
+                    className="flex flex-col justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-950/75 p-4"
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-base font-bold text-white">
+                          {chest.icon || '🎁'} {chest.name}
+                        </span>
+                        <span className="rounded-full border border-amber-500/35 bg-amber-500/10 px-2.5 py-0.5 font-mono text-xs font-semibold text-amber-300 tabular-nums">
+                          {chest.cost} Pkt.
+                        </span>
+                      </div>
+                      {chest.description && (
+                        <p className="text-xs text-slate-400">{chest.description}</p>
+                      )}
+                      <div className="space-y-1 pt-1">
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                          <div
+                            className={`h-full rounded-full transition-all ${canAfford ? 'bg-emerald-400' : 'bg-cyan-400'}`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                        <div className="flex justify-between text-[10px] text-slate-500">
+                          <span>{pool.length} {lang === 'de' ? 'mögliche Belohnungen' : 'possible rewards'}</span>
+                          <span className="font-mono tabular-nums">{pct}%</span>
+                        </div>
+                      </div>
+                      {pool.length > 0 && (
+                        <div className="space-y-1 border-t border-slate-800/80 pt-2 text-[11px] text-slate-400">
+                          {pool.slice(0, 4).map((r) => (
+                            <div key={r.id} className="truncate">
+                              {r.icon || '•'} {r.title}
+                            </div>
+                          ))}
+                          {pool.length > 4 && (
+                            <div className="text-[10px] text-slate-500">
+                              +{pool.length - 4} {lang === 'de' ? 'weitere' : 'more'}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={!canAfford || pool.length === 0}
+                      onClick={() => void handleOpenChest(chest)}
+                      className="w-full rounded-xl bg-amber-500 px-3 py-2 text-xs font-semibold text-slate-950 transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
+                    >
+                      {canAfford
+                        ? lang === 'de'
+                          ? `Truhe öffnen (${chest.cost} Pkt.)`
+                          : `Open chest (${chest.cost} pts)`
+                        : lang === 'de'
+                          ? `Noch ${chest.cost - currentAccount.points} Pkt. nötig`
+                          : `${chest.cost - currentAccount.points} pts needed`}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Direct Redeemable Wish Rewards */}
+          {directRewards.length > 0 && (
+            <div className="np-card space-y-3 rounded-3xl p-5">
+              <div className="flex items-center gap-2">
+                <Award className="h-4 w-4 text-cyan-400" />
+                <h2 className="text-sm font-semibold text-white">
+                  {lang === 'de' ? 'Direkt-Wunsch-Prämien (Gezielt sparen)' : 'Direct Wish Rewards (Save Up)'}
+                </h2>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {directRewards.map((r) => {
+                  const cost = r.directCost ?? 0;
+                  const canAfford = currentAccount.points >= cost && (r.stock === null || r.stock === undefined || r.stock > 0);
+                  return (
+                    <div
+                      key={r.id}
+                      className="flex flex-col justify-between gap-2.5 rounded-2xl border border-slate-800 bg-slate-950/70 p-3.5"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="text-xs font-semibold text-white">
+                            {r.icon || '🎯'} {r.title}
+                          </span>
+                          <span className="shrink-0 rounded-md bg-slate-900 px-2 py-0.5 font-mono text-[11px] font-semibold text-cyan-300 tabular-nums">
+                            {cost} Pkt.
+                          </span>
+                        </div>
+                        {r.description && <p className="text-[11px] text-slate-400">{r.description}</p>}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!canAfford || busyId === r.id}
+                        onClick={() => void handleRedeemDirect(r.id)}
+                        className="w-full rounded-xl border border-cyan-500/40 bg-cyan-500/15 py-1.5 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-500/25 disabled:cursor-not-allowed disabled:border-slate-800 disabled:bg-slate-900 disabled:text-slate-500"
+                      >
+                        {lang === 'de' ? 'Direkt einlösen' : 'Redeem directly'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Inventory (My Vouchers) + Points Ledger */}
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+            <div className="np-card space-y-3 rounded-3xl p-5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Package className="h-4 w-4 text-emerald-400" />
+                  <h2 className="text-sm font-semibold text-white">
+                    {lang === 'de' ? 'Mein Inventar (Gutscheine)' : 'My Inventory (Vouchers)'}
+                  </h2>
+                </div>
+                <span className="font-mono text-xs text-slate-400">
+                  {memberVouchers.filter((v) => !v.redeemed).length} {lang === 'de' ? 'offen' : 'open'}
+                </span>
+              </div>
+
+              {memberVouchers.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  {lang === 'de'
+                    ? 'Noch keine Gutscheine gewonnen. Erledige Aufgaben und öffne deine erste Schatztruhe!'
+                    : 'No vouchers yet. Complete tasks and open your first chest!'}
+                </p>
+              ) : (
+                <div className="max-h-[320px] space-y-2 overflow-y-auto pr-1">
+                  {memberVouchers.map((v) => (
+                    <div
+                      key={v.id}
+                      className={`flex items-center justify-between gap-2.5 rounded-2xl border p-3 ${
+                        v.redeemed
+                          ? 'border-slate-800/60 bg-slate-950/40 opacity-65'
+                          : 'border-emerald-500/30 bg-emerald-500/5'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
+                          <span>{v.icon || '🎟️'}</span>
+                          <span className={v.redeemed ? 'line-through text-slate-400' : ''}>{v.title}</span>
+                        </div>
+                        <div className="mt-0.5 text-[10px] text-slate-400">
+                          {v.chestName ? `${v.chestName} · ` : ''}
+                          {new Date(v.wonAt).toLocaleDateString(lang === 'de' ? 'de-DE' : 'en-US')}
+                          {v.redeemed && v.redeemedByName
+                            ? ` · ${lang === 'de' ? 'Eingelöst' : 'Redeemed'} (${v.redeemedByName})`
+                            : ''}
+                        </div>
+                      </div>
+                      {!v.redeemed && isManager ? (
+                        <button
+                          type="button"
+                          disabled={busyId === v.id}
+                          onClick={() => void handleFulfillVoucher(v.id)}
+                          className="shrink-0 rounded-xl bg-emerald-500 px-2.5 py-1.5 text-[11px] font-semibold text-slate-950 hover:bg-emerald-400"
+                        >
+                          {lang === 'de' ? '✓ Eingelöst' : '✓ Fulfilled'}
+                        </button>
+                      ) : (
+                        <span
+                          className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                            v.redeemed
+                              ? 'bg-slate-800 text-slate-400'
+                              : 'bg-emerald-500/20 text-emerald-300'
+                          }`}
+                        >
+                          {v.redeemed
+                            ? lang === 'de'
+                              ? 'Abgehakt'
+                              : 'Redeemed'
+                            : lang === 'de'
+                              ? 'Einlösbar'
+                              : 'Available'}
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Parent/Admin compact open vouchers across ALL members */}
+              {isManager && openVouchersForParents.length > 0 && (
+                <div className="space-y-2 border-t border-slate-800/80 pt-3">
+                  <div className="text-[11px] font-semibold tracking-wider text-amber-300 uppercase">
+                    {lang === 'de' ? 'Alle offenen Familien-Gutscheine' : 'All Open Family Vouchers'} (
+                    {openVouchersForParents.length})
+                  </div>
+                  {openVouchersForParents.slice(0, 6).map((v) => (
+                    <div
+                      key={`mgr-${v.id}`}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-semibold text-amber-200">
+                          {profileNameMap.get(v.profileId) || v.profileId}:
+                        </span>{' '}
+                        <span className="text-slate-200">{v.title}</span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busyId === v.id}
+                        onClick={() => void handleFulfillVoucher(v.id)}
+                        className="shrink-0 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                      >
+                        {lang === 'de' ? '✓ Eingelöst' : '✓ Redeemed'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Points Ledger */}
+            <div className="np-card space-y-3 rounded-3xl p-5">
+              <div className="flex items-center gap-2">
+                <History className="h-4 w-4 text-cyan-400" />
+                <h2 className="text-sm font-semibold text-white">
+                  {lang === 'de' ? 'Punkte-Verlauf' : 'Points History'}
+                </h2>
+              </div>
+              {memberLedger.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  {lang === 'de' ? 'Noch keine Punkte-Buchungen.' : 'No points activity yet.'}
+                </p>
+              ) : (
+                <div className="max-h-[320px] space-y-1.5 overflow-y-auto pr-1">
+                  {memberLedger.map((entry) => (
+                    <div
+                      key={entry.id}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-950/60 px-3 py-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate text-slate-200">{entry.reason}</div>
+                        <div className="text-[10px] text-slate-500">
+                          {new Date(entry.createdAt).toLocaleString(lang === 'de' ? 'de-DE' : 'en-US', {
+                            day: '2-digit',
+                            month: '2-digit',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </div>
+                      </div>
+                      <div className="shrink-0 text-right font-mono tabular-nums">
+                        <div
+                          className={`text-xs font-bold ${
+                            entry.delta > 0
+                              ? 'text-emerald-400'
+                              : entry.delta < 0
+                                ? 'text-rose-400'
+                                : 'text-cyan-300'
+                          }`}
+                        >
+                          {entry.delta > 0 ? `+${entry.delta}` : entry.delta} Pkt.
+                        </div>
+                        <div className="text-[10px] text-slate-500">Σ {entry.balanceAfter}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Task Editor Modal (Backdrop Click-to-Close strictly disabled!) ── */}
+      {taskModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-3xl border border-slate-700 bg-slate-900 p-5 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-white">
+                {taskModal.id
+                  ? lang === 'de'
+                    ? 'Aufgabe bearbeiten'
+                    : 'Edit Task'
+                  : lang === 'de'
+                    ? 'Neue Aufgabe'
+                    : 'New Task'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setTaskModal(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-slate-300">
+                  {lang === 'de' ? 'Aufgabe' : 'Task title'}
+                </label>
+                <input
+                  type="text"
+                  value={taskModal.title}
+                  onChange={(e) => setTaskModal({ ...taskModal, title: e.target.value })}
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-slate-300">
+                    {lang === 'de' ? 'Kategorie' : 'Category'}
+                  </label>
+                  <select
+                    value={taskModal.category}
+                    onChange={(e) => setTaskModal({ ...taskModal, category: e.target.value as TodoCategory })}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"
+                  >
+                    {(Object.keys(CATEGORY_META) as TodoCategory[]).map((cat) => (
+                      <option key={cat} value={cat}>
+                        {lang === 'de' ? CATEGORY_META[cat].de : CATEGORY_META[cat].en}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-slate-300">
+                    {lang === 'de' ? 'Punkte / Münzen' : 'Points / Coins'}
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={500}
+                    step={5}
+                    value={taskModal.points}
+                    onChange={(e) => setTaskModal({ ...taskModal, points: Math.max(0, Number(e.target.value) || 0) })}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-amber-300"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-slate-300">
+                    {lang === 'de' ? 'Wiederholung' : 'Recurrence'}
+                  </label>
+                  <select
+                    value={taskModal.recurrence}
+                    onChange={(e) => setTaskModal({ ...taskModal, recurrence: e.target.value as TodoRecurrence })}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"
+                  >
+                    {(Object.keys(RECURRENCE_META) as TodoRecurrence[]).map((r) => (
+                      <option key={r} value={r}>
+                        {lang === 'de' ? RECURRENCE_META[r].de : RECURRENCE_META[r].en}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-slate-300">
+                    {lang === 'de' ? 'Zuweisung' : 'Assignee'}
+                  </label>
+                  <select
+                    value={taskModal.assignedToProfileId}
+                    onChange={(e) => setTaskModal({ ...taskModal, assignedToProfileId: e.target.value })}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"
+                  >
+                    <option value="">
+                      {lang === 'de' ? 'Alle / Wer zuerst schnappt' : 'All / First come'}
+                    </option>
+                    {profiles.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.displayName || p.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {taskModal.recurrence === 'weekly' && (
+                <div>
+                  <label className="mb-1.5 block text-[11px] font-medium text-slate-300">
+                    {lang === 'de' ? 'Wochentage' : 'Weekdays'}
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {weekdays.map((label, dayIdx) => {
+                      const active = taskModal.recurrenceDays.includes(dayIdx);
+                      return (
+                        <button
+                          key={dayIdx}
+                          type="button"
+                          onClick={() =>
+                            setTaskModal({
+                              ...taskModal,
+                              recurrenceDays: active
+                                ? taskModal.recurrenceDays.filter((d) => d !== dayIdx)
+                                : [...taskModal.recurrenceDays, dayIdx],
+                            })
+                          }
+                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
+                            active
+                              ? 'border-cyan-500/60 bg-cyan-500/20 text-cyan-200'
+                              : 'border-slate-800 bg-slate-950 text-slate-400'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {isManager && (
+                <>
+                  <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2.5">
+                    <input
+                      type="checkbox"
+                      checked={taskModal.requiresApproval}
+                      onChange={(e) => setTaskModal({ ...taskModal, requiresApproval: e.target.checked })}
+                      className="accent-cyan-400"
+                    />
+                    <span>
+                      {lang === 'de'
+                        ? 'Vier-Augen-Freigabe (Punkte erst nach Eltern-Bestätigung)'
+                        : 'Four-eyes approval (points awarded after parent approval)'}
+                    </span>
+                  </label>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-300">
+                        {lang === 'de' ? 'Ziel-Truhe (Hinweis)' : 'Target Chest (Hint)'}
+                      </label>
+                      <select
+                        value={taskModal.linkedChestId}
+                        onChange={(e) => setTaskModal({ ...taskModal, linkedChestId: e.target.value })}
+                        className="w-full rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"
+                      >
+                        <option value="">{lang === 'de' ? 'Keine' : 'None'}</option>
+                        {(rewardsData?.chests ?? []).map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.icon} {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-300">
+                        {lang === 'de' ? 'Sonderaufgabe → Direkt-Truhe' : 'Special → Unlock Bonus Chest'}
+                      </label>
+                      <select
+                        value={taskModal.unlocksBonusChestId}
+                        onChange={(e) => setTaskModal({ ...taskModal, unlocksBonusChestId: e.target.value })}
+                        className="w-full rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"
+                      >
+                        <option value="">{lang === 'de' ? 'Keine' : 'None'}</option>
+                        {(rewardsData?.chests ?? []).map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.icon} {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-slate-800 pt-3">
+              <button
+                type="button"
+                onClick={() => setTaskModal(null)}
+                className="rounded-xl border border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800"
+              >
+                {lang === 'de' ? 'Abbrechen' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={!taskModal.title.trim()}
+                onClick={() => void handleSaveTaskModal()}
+                className="rounded-xl bg-cyan-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-45"
+              >
+                {lang === 'de' ? 'Speichern' : 'Save'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Chest Opening Reveal Modal (Backdrop Click-to-Close strictly disabled!) ── */}
+      {chestReveal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-sm space-y-4 rounded-3xl border border-amber-500/40 bg-slate-900 p-6 text-center shadow-2xl">
+            <div className={`mx-auto flex h-16 w-16 items-center justify-center rounded-2xl border border-amber-400/40 bg-amber-500/15 text-3xl ${chestReveal.opening ? 'animate-pulse' : ''}`}>
+              {chestReveal.opening ? chestReveal.chestIcon : chestReveal.voucher?.icon || '🎉'}
+            </div>
+
+            {chestReveal.opening ? (
+              <div className="space-y-1">
+                <h3 className="text-base font-bold text-white">{chestReveal.chestName}</h3>
+                <p className="text-xs text-slate-400">
+                  {lang === 'de' ? 'Truhe wird geöffnet…' : 'Opening chest…'}
+                </p>
+              </div>
+            ) : chestReveal.voucher ? (
+              <div className="space-y-2">
+                {chestReveal.voucher.rarity && (
+                  <span
+                    className={`inline-block rounded-full border px-2.5 py-0.5 text-[10px] font-semibold uppercase ${
+                      RARITY_STYLES[chestReveal.voucher.rarity].cls
+                    }`}
+                  >
+                    {lang === 'de'
+                      ? RARITY_STYLES[chestReveal.voucher.rarity].de
+                      : RARITY_STYLES[chestReveal.voucher.rarity].en}
+                  </span>
+                )}
+                <h3 className="text-base font-bold text-white">{chestReveal.voucher.title}</h3>
+                {chestReveal.voucher.description && (
+                  <p className="text-xs text-slate-400">{chestReveal.voucher.description}</p>
+                )}
+                <p className="text-[11px] text-emerald-300">
+                  {lang === 'de'
+                    ? 'In deinem Inventar als Gutschein gespeichert.'
+                    : 'Saved as a voucher in your inventory.'}
+                </p>
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setChestReveal(null)}
+                    className="w-full rounded-xl bg-amber-500 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+                  >
+                    {lang === 'de' ? 'Schließen' : 'Close'}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

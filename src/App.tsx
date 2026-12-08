@@ -2274,6 +2274,7 @@ export default function App() {
                 {tab === 'todos' && (
                   <TodoListsView
                     todoLists={hub.todoLists}
+                    profiles={familyProfiles}
                     activeProfile={activeProfile}
                     onSaveTodoLists={handleSaveTodoLists}
                   />
@@ -2328,6 +2329,7 @@ export default function App() {
                     adminProfiles={familyProfiles.filter((p) => p.permissions.canAccessAdmin)}
                     calendarSources={snapshot.calendarSources}
                     todoLists={hub.todoLists}
+                    onTodoListsChanged={(next) => setHub((prev) => ({ ...prev, todoLists: next }))}
                     onProfilesChanged={handleProfilesChanged}
                     onSwitchToProfile={requestSelectProfile}
                     snapshot={snapshot}

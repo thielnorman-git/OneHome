@@ -1221,6 +1221,263 @@ export async function addManualDeviceApi(payload: {
   return (await res.json()) as { ok: boolean; error?: string };
 }
 
+// ── To-Do Workflow, Rewards, Streaks & Treasure Chests API ──────────────────
+export async function fetchRewardsApi(): Promise<{
+  ok: boolean;
+  rewards?: import('@shared/types').RewardsStoreData;
+  templates?: import('@shared/types').TodoTaskTemplate[];
+  error?: string;
+}> {
+  const res = await fetch(`/api/rewards?t=${Date.now()}`, {
+    cache: 'no-store',
+    headers: getActiveProfileHeaders(),
+  });
+  return (await res.json()) as {
+    ok: boolean;
+    rewards?: import('@shared/types').RewardsStoreData;
+    templates?: import('@shared/types').TodoTaskTemplate[];
+    error?: string;
+  };
+}
+
+export async function saveRewardsConfigApi(payload: {
+  chests?: import('@shared/types').TreasureChestConfig[];
+  rewards?: import('@shared/types').RewardPoolItem[];
+  streakRule?: import('@shared/types').StreakRuleConfig;
+}): Promise<{ ok: boolean; rewards?: import('@shared/types').RewardsStoreData; error?: string }> {
+  const res = await fetch('/api/rewards/config', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...getActiveProfileHeaders() },
+    body: JSON.stringify(payload),
+  });
+  return (await res.json()) as {
+    ok: boolean;
+    rewards?: import('@shared/types').RewardsStoreData;
+    error?: string;
+  };
+}
+
+export async function adjustMemberPointsApi(payload: {
+  profileId: string;
+  delta: number;
+  reason?: string;
+}): Promise<{ ok: boolean; rewards?: import('@shared/types').RewardsStoreData; error?: string }> {
+  const res = await fetch('/api/rewards/points/adjust', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getActiveProfileHeaders() },
+    body: JSON.stringify(payload),
+  });
+  return (await res.json()) as {
+    ok: boolean;
+    rewards?: import('@shared/types').RewardsStoreData;
+    error?: string;
+  };
+}
+
+export async function adjustMemberStreakApi(payload: {
+  profileId: string;
+  currentStreak?: number;
+  reset?: boolean;
+}): Promise<{ ok: boolean; rewards?: import('@shared/types').RewardsStoreData; error?: string }> {
+  const res = await fetch('/api/rewards/streak/adjust', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getActiveProfileHeaders() },
+    body: JSON.stringify(payload),
+  });
+  return (await res.json()) as {
+    ok: boolean;
+    rewards?: import('@shared/types').RewardsStoreData;
+    error?: string;
+  };
+}
+
+export async function openTreasureChestApi(payload: {
+  chestId?: string;
+  bonusChestId?: string;
+  profileId?: string;
+}): Promise<{
+  ok: boolean;
+  voucher?: import('@shared/types').MemberVoucher;
+  reward?: import('@shared/types').RewardPoolItem;
+  chest?: import('@shared/types').TreasureChestConfig;
+  rewards?: import('@shared/types').RewardsStoreData;
+  error?: string;
+}> {
+  const res = await fetch('/api/rewards/chests/open', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getActiveProfileHeaders() },
+    body: JSON.stringify(payload),
+  });
+  return (await res.json()) as {
+    ok: boolean;
+    voucher?: import('@shared/types').MemberVoucher;
+    reward?: import('@shared/types').RewardPoolItem;
+    chest?: import('@shared/types').TreasureChestConfig;
+    rewards?: import('@shared/types').RewardsStoreData;
+    error?: string;
+  };
+}
+
+export async function redeemDirectRewardApi(payload: {
+  rewardId: string;
+  profileId?: string;
+}): Promise<{
+  ok: boolean;
+  voucher?: import('@shared/types').MemberVoucher;
+  rewards?: import('@shared/types').RewardsStoreData;
+  error?: string;
+}> {
+  const res = await fetch('/api/rewards/direct/redeem', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getActiveProfileHeaders() },
+    body: JSON.stringify(payload),
+  });
+  return (await res.json()) as {
+    ok: boolean;
+    voucher?: import('@shared/types').MemberVoucher;
+    rewards?: import('@shared/types').RewardsStoreData;
+    error?: string;
+  };
+}
+
+export async function fulfillVoucherApi(voucherId: string): Promise<{
+  ok: boolean;
+  rewards?: import('@shared/types').RewardsStoreData;
+  error?: string;
+}> {
+  const res = await fetch(`/api/rewards/vouchers/${encodeURIComponent(voucherId)}/fulfill`, {
+    method: 'POST',
+    headers: getActiveProfileHeaders(),
+  });
+  return (await res.json()) as {
+    ok: boolean;
+    rewards?: import('@shared/types').RewardsStoreData;
+    error?: string;
+  };
+}
+
+export async function completeTodoItemApi(
+  listId: string,
+  itemId: string,
+  profileId?: string
+): Promise<{
+  ok: boolean;
+  pendingApproval?: boolean;
+  pointsAwarded?: number;
+  streakUpdated?: boolean;
+  bonusChestsGranted?: Array<{ id: string; chestName: string; reason: string }>;
+  todoLists?: import('@shared/types').TodoList[];
+  rewards?: import('@shared/types').RewardsStoreData;
+  error?: string;
+}> {
+  const res = await fetch(
+    `/api/todos/${encodeURIComponent(listId)}/items/${encodeURIComponent(itemId)}/complete`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getActiveProfileHeaders() },
+      body: JSON.stringify({ profileId }),
+    }
+  );
+  return (await res.json()) as {
+    ok: boolean;
+    pendingApproval?: boolean;
+    pointsAwarded?: number;
+    streakUpdated?: boolean;
+    bonusChestsGranted?: Array<{ id: string; chestName: string; reason: string }>;
+    todoLists?: import('@shared/types').TodoList[];
+    rewards?: import('@shared/types').RewardsStoreData;
+    error?: string;
+  };
+}
+
+export async function approveTodoItemApi(
+  listId: string,
+  itemId: string
+): Promise<{
+  ok: boolean;
+  pointsAwarded?: number;
+  streakUpdated?: boolean;
+  bonusChestsGranted?: Array<{ id: string; chestName: string; reason: string }>;
+  todoLists?: import('@shared/types').TodoList[];
+  rewards?: import('@shared/types').RewardsStoreData;
+  error?: string;
+}> {
+  const res = await fetch(
+    `/api/todos/${encodeURIComponent(listId)}/items/${encodeURIComponent(itemId)}/approve`,
+    { method: 'POST', headers: getActiveProfileHeaders() }
+  );
+  return (await res.json()) as {
+    ok: boolean;
+    pointsAwarded?: number;
+    streakUpdated?: boolean;
+    bonusChestsGranted?: Array<{ id: string; chestName: string; reason: string }>;
+    todoLists?: import('@shared/types').TodoList[];
+    rewards?: import('@shared/types').RewardsStoreData;
+    error?: string;
+  };
+}
+
+export async function rejectTodoItemApi(
+  listId: string,
+  itemId: string
+): Promise<{
+  ok: boolean;
+  todoLists?: import('@shared/types').TodoList[];
+  rewards?: import('@shared/types').RewardsStoreData;
+  error?: string;
+}> {
+  const res = await fetch(
+    `/api/todos/${encodeURIComponent(listId)}/items/${encodeURIComponent(itemId)}/reject`,
+    { method: 'POST', headers: getActiveProfileHeaders() }
+  );
+  return (await res.json()) as {
+    ok: boolean;
+    todoLists?: import('@shared/types').TodoList[];
+    rewards?: import('@shared/types').RewardsStoreData;
+    error?: string;
+  };
+}
+
+export async function reopenTodoItemApi(
+  listId: string,
+  itemId: string
+): Promise<{
+  ok: boolean;
+  todoLists?: import('@shared/types').TodoList[];
+  rewards?: import('@shared/types').RewardsStoreData;
+  error?: string;
+}> {
+  const res = await fetch(
+    `/api/todos/${encodeURIComponent(listId)}/items/${encodeURIComponent(itemId)}/reopen`,
+    { method: 'POST', headers: getActiveProfileHeaders() }
+  );
+  return (await res.json()) as {
+    ok: boolean;
+    todoLists?: import('@shared/types').TodoList[];
+    rewards?: import('@shared/types').RewardsStoreData;
+    error?: string;
+  };
+}
+
+export async function seedDefaultFamilyTasksApi(listId?: string): Promise<{
+  ok: boolean;
+  addedCount?: number;
+  todoLists?: import('@shared/types').TodoList[];
+  error?: string;
+}> {
+  const res = await fetch('/api/todos/seed-defaults', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getActiveProfileHeaders() },
+    body: JSON.stringify({ listId }),
+  });
+  return (await res.json()) as {
+    ok: boolean;
+    addedCount?: number;
+    todoLists?: import('@shared/types').TodoList[];
+    error?: string;
+  };
+}
+
 export async function deleteDeviceApi(id: string): Promise<{ ok: boolean }> {
   const res = await fetch(`/api/devices/${encodeURIComponent(id)}`, {
     method: 'DELETE',

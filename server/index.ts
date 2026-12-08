@@ -20,6 +20,18 @@ import type {
   TelemetryPoint,
   WebService,
 } from '../shared/types.js';
+import {
+  DEFAULT_FAMILY_TASK_TEMPLATES,
+  appendLedger,
+  drawRewardFromChest,
+  evaluateMemberStreak,
+  getOrCreateAccount,
+  loadRewardsStore,
+  resetRecurringTasksForToday,
+  saveRewardsStore,
+  seedDefaultFamilyTasksIfNeeded,
+  todayDateIso,
+} from './rewardsStore.js';
 import { loadSettings, saveSettings } from './configStore.js';
 import {
   deriveInitials,
@@ -165,8 +177,17 @@ let currentHubData: HubData = await loadHubData();
 let currentInventory = await loadInventoryStore();
 let currentProductCatalog = await loadProductCatalogStore();
 let currentRecipes = await loadRecipesStore(currentHubData.savedRecipes);
+let currentRewards = await loadRewardsStore();
 if (currentRecipes.length > 0 && (currentHubData.savedRecipes ?? []).length === 0) {
   currentHubData = { ...currentHubData, savedRecipes: currentRecipes };
+}
+// Seed everyday family tasks once (without removing existing user tasks) & reset recurring tasks for today
+{
+  const seeded = seedDefaultFamilyTasksIfNeeded(currentHubData.todoLists);
+  const reset = resetRecurringTasksForToday(seeded.lists);
+  if (seeded.changed || reset.changed) {
+    currentHubData = await saveHubData({ ...currentHubData, todoLists: reset.lists });
+  }
 }
 // Single Source of Truth: load/migrate profiles from data/profiles.json
 currentHubData = {
@@ -1494,8 +1515,12 @@ app.get('/api/weather/search', async (req, res) => {
   res.json({ results });
 });
 
-app.get('/api/hub', (req, res) => {
+app.get('/api/hub', async (req, res) => {
   const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !isAdminSessionExpired());
+  const reset = resetRecurringTasksForToday(currentHubData.todoLists);
+  if (reset.changed) {
+    currentHubData = await saveHubData({ ...currentHubData, todoLists: reset.lists });
+  }
   res.json(sanitizeHubForClient(filterHubForProfile(currentHubData, session.profile, session.isAdmin)));
 });
 
@@ -1555,6 +1580,589 @@ app.put('/api/hub', async (req, res) => {
     familyProfiles: nextProfiles,
   });
   res.json({ ok: true, hub: sanitizeHubForClient(currentHubData) });
+});
+
+// ── To-Do Workflow, Four-Eyes Approval, Points, 5-Day Streaks & Treasure Chests ──
+function isRewardsManager(session: { isAdmin: boolean; profile: FamilyProfile | null }): boolean {
+  return Boolean(
+    session.isAdmin ||
+      session.profile?.role === 'admin' ||
+      session.profile?.role === 'parent'
+  );
+}
+
+async function awardCompletedTask(params: {
+  item: HubData['todoLists'][number]['items'][number];
+  memberProfileId: string;
+  actorProfile?: FamilyProfile | null;
+}): Promise<{
+  pointsAwarded: number;
+  streakUpdated: boolean;
+  bonusChestsGranted: Array<{ id: string; chestName: string; reason: string }>;
+}> {
+  const { item, memberProfileId, actorProfile } = params;
+  const account = getOrCreateAccount(currentRewards, memberProfileId);
+  const pts = Math.max(0, Math.round(Number(item.points ?? 0)));
+  const bonusChestsGranted: Array<{ id: string; chestName: string; reason: string }> = [];
+
+  if (pts > 0) {
+    account.points += pts;
+    appendLedger(
+      currentRewards,
+      {
+        profileId: memberProfileId,
+        delta: pts,
+        reason: `Aufgabe erledigt: ${item.title}`,
+        source: 'task',
+        taskId: item.id,
+        actorProfileId: actorProfile?.id,
+        actorName: actorProfile?.displayName || actorProfile?.name,
+      },
+      account.points
+    );
+  }
+
+  // Optional direct bonus chest unlocked by a special task
+  if (item.unlocksBonusChestId) {
+    const chestCfg = currentRewards.chests.find((c) => c.id === item.unlocksBonusChestId && c.active);
+    if (chestCfg) {
+      const bonus = {
+        id: `bchest-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        profileId: memberProfileId,
+        chestId: chestCfg.id,
+        chestName: chestCfg.name,
+        reason: `Sonderaufgabe: ${item.title}`,
+        grantedAt: new Date().toISOString(),
+        opened: false,
+      };
+      currentRewards.bonusChests = [bonus, ...(currentRewards.bonusChests ?? [])];
+      bonusChestsGranted.push({ id: bonus.id, chestName: bonus.chestName, reason: bonus.reason });
+      appendLedger(
+        currentRewards,
+        {
+          profileId: memberProfileId,
+          delta: 0,
+          reason: `Sonderaufgabe schaltet Truhe „${chestCfg.name}“ frei: ${item.title}`,
+          source: 'task',
+          taskId: item.id,
+          chestId: chestCfg.id,
+          actorProfileId: actorProfile?.id,
+          actorName: actorProfile?.displayName || actorProfile?.name,
+        },
+        account.points
+      );
+    }
+  }
+
+  const streakRes = evaluateMemberStreak({
+    store: currentRewards,
+    profileId: memberProfileId,
+    todoLists: currentHubData.todoLists,
+  });
+  if (streakRes.bonusChestGranted) {
+    bonusChestsGranted.push({
+      id: streakRes.bonusChestGranted.id,
+      chestName: streakRes.bonusChestGranted.chestName,
+      reason: streakRes.bonusChestGranted.reason,
+    });
+  }
+
+  currentRewards = await saveRewardsStore(currentRewards);
+  return {
+    pointsAwarded: pts,
+    streakUpdated: streakRes.streakUpdated,
+    bonusChestsGranted,
+  };
+}
+
+app.get('/api/rewards', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !isAdminSessionExpired());
+  if (!session.isAdmin && !session.profile) {
+    res.status(403).json({ ok: false, error: 'Forbidden: guest mode cannot access rewards.' });
+    return;
+  }
+  res.json({
+    ok: true,
+    rewards: currentRewards,
+    templates: DEFAULT_FAMILY_TASK_TEMPLATES,
+  });
+});
+
+app.put('/api/rewards/config', async (req, res) => {
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !isAdminSessionExpired());
+  if (!isRewardsManager(session)) {
+    res.status(403).json({ ok: false, error: 'Nur Admin oder Eltern dürfen Belohnungen & Schatztruhen konfigurieren.' });
+    return;
+  }
+  const body = (req.body ?? {}) as {
+    chests?: typeof currentRewards.chests;
+    rewards?: typeof currentRewards.rewards;
+    streakRule?: typeof currentRewards.streakRule;
+  };
+  currentRewards = await saveRewardsStore({
+    ...currentRewards,
+    ...(Array.isArray(body.chests) ? { chests: body.chests } : {}),
+    ...(Array.isArray(body.rewards) ? { rewards: body.rewards } : {}),
+    ...(body.streakRule
+      ? {
+          streakRule: {
+            enabled: Boolean(body.streakRule.enabled),
+            requiredDays: Math.max(1, Math.min(30, Number(body.streakRule.requiredDays) || 5)),
+            bonusChestId: String(body.streakRule.bonusChestId || 'chest-streak'),
+            onlyDailyTasks: body.streakRule.onlyDailyTasks !== false,
+          },
+        }
+      : {}),
+  });
+  logEvent('info', 'rewards', 'Updated chests, reward pool, and streak configuration');
+  res.json({ ok: true, rewards: currentRewards });
+});
+
+app.post('/api/rewards/points/adjust', async (req, res) => {
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !isAdminSessionExpired());
+  if (!isRewardsManager(session)) {
+    res.status(403).json({ ok: false, error: 'Nur Admin oder Eltern dürfen Punkte manuell anpassen.' });
+    return;
+  }
+  const body = (req.body ?? {}) as { profileId?: string; delta?: number; reason?: string };
+  const profileId = String(body.profileId || '').trim();
+  const delta = Math.round(Number(body.delta ?? 0));
+  if (!profileId || !Number.isFinite(delta) || delta === 0) {
+    res.status(400).json({ ok: false, error: 'Ungültige Profil-ID oder Punkte-Differenz.' });
+    return;
+  }
+  const account = getOrCreateAccount(currentRewards, profileId);
+  account.points = Math.max(0, account.points + delta);
+  appendLedger(
+    currentRewards,
+    {
+      profileId,
+      delta,
+      reason: String(body.reason || '').trim() || (delta > 0 ? 'Manuelle Gutschrift' : 'Manuelle Korrektur'),
+      source: 'manual_adjustment',
+      actorProfileId: session.profile?.id,
+      actorName: session.profile?.displayName || session.profile?.name || 'Admin',
+    },
+    account.points
+  );
+  currentRewards = await saveRewardsStore(currentRewards);
+  res.json({ ok: true, rewards: currentRewards, account });
+});
+
+app.post('/api/rewards/streak/adjust', async (req, res) => {
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !isAdminSessionExpired());
+  if (!isRewardsManager(session)) {
+    res.status(403).json({ ok: false, error: 'Nur Admin oder Eltern dürfen den Streak korrigieren.' });
+    return;
+  }
+  const body = (req.body ?? {}) as { profileId?: string; currentStreak?: number; reset?: boolean };
+  const profileId = String(body.profileId || '').trim();
+  if (!profileId) {
+    res.status(400).json({ ok: false, error: 'Fehlende Profil-ID.' });
+    return;
+  }
+  const account = getOrCreateAccount(currentRewards, profileId);
+  if (body.reset) {
+    account.currentStreak = 0;
+    account.lastCompletedDate = undefined;
+    account.lastStreakBonusCycleKey = undefined;
+  } else if (typeof body.currentStreak === 'number' && Number.isFinite(body.currentStreak)) {
+    account.currentStreak = Math.max(0, Math.round(body.currentStreak));
+    account.longestStreak = Math.max(account.longestStreak, account.currentStreak);
+  }
+  currentRewards = await saveRewardsStore(currentRewards);
+  res.json({ ok: true, rewards: currentRewards, account });
+});
+
+app.post('/api/rewards/chests/open', async (req, res) => {
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !isAdminSessionExpired());
+  if (!session.profile && !session.isAdmin) {
+    res.status(403).json({ ok: false, error: 'Bitte wähle zuerst ein Profil aus.' });
+    return;
+  }
+  const body = (req.body ?? {}) as { chestId?: string; bonusChestId?: string; profileId?: string };
+  const targetProfileId =
+    (isRewardsManager(session) && body.profileId ? String(body.profileId).trim() : session.profile?.id) || '';
+  if (!targetProfileId) {
+    res.status(400).json({ ok: false, error: 'Kein aktives Mitgliedsprofil gewählt.' });
+    return;
+  }
+
+  const account = getOrCreateAccount(currentRewards, targetProfileId);
+  let chestId = String(body.chestId || '').trim();
+  const bonusChest = body.bonusChestId
+    ? currentRewards.bonusChests.find(
+        (b) => b.id === body.bonusChestId && b.profileId === targetProfileId && !b.opened
+      )
+    : undefined;
+
+  if (body.bonusChestId && !bonusChest) {
+    res.status(404).json({ ok: false, error: 'Bonus-Truhe nicht gefunden oder bereits geöffnet.' });
+    return;
+  }
+  if (bonusChest) {
+    chestId = bonusChest.chestId;
+  }
+
+  const chest = currentRewards.chests.find((c) => c.id === chestId && c.active);
+  if (!chest) {
+    res.status(404).json({ ok: false, error: 'Schatztruhe nicht gefunden oder deaktiviert.' });
+    return;
+  }
+
+  if (!bonusChest) {
+    if (chest.tier === 'streak' && chest.cost <= 0) {
+      res.status(400).json({ ok: false, error: 'Die Streak-Bonus-Truhe wird automatisch nach dem Wochen-Streak freigeschaltet.' });
+      return;
+    }
+    if (account.points < chest.cost) {
+      res.status(400).json({
+        ok: false,
+        error: `Nicht genug Punkte (${account.points}/${chest.cost} Pkt.).`,
+      });
+      return;
+    }
+  }
+
+  const drawn = drawRewardFromChest({ store: currentRewards, profileId: targetProfileId, chestId: chest.id });
+  if (!drawn.ok || !drawn.reward) {
+    res.status(400).json({ ok: false, error: drawn.error || 'Keine Belohnung im Truhen-Pool.' });
+    return;
+  }
+
+  const reward = drawn.reward;
+  if (!bonusChest && chest.cost > 0) {
+    account.points -= chest.cost;
+    appendLedger(
+      currentRewards,
+      {
+        profileId: targetProfileId,
+        delta: -chest.cost,
+        reason: `Truhe geöffnet: ${chest.name} → ${reward.title}`,
+        source: 'chest',
+        chestId: chest.id,
+        rewardId: reward.id,
+      },
+      account.points
+    );
+  } else {
+    appendLedger(
+      currentRewards,
+      {
+        profileId: targetProfileId,
+        delta: 0,
+        reason: `Bonus-Truhe geöffnet: ${chest.name} → ${reward.title}`,
+        source: 'streak_bonus',
+        chestId: chest.id,
+        rewardId: reward.id,
+      },
+      account.points
+    );
+  }
+
+  if (typeof reward.stock === 'number' && reward.stock > 0) {
+    reward.stock -= 1;
+  }
+
+  const voucher = {
+    id: `vch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    profileId: targetProfileId,
+    rewardId: reward.id,
+    title: reward.title,
+    description: reward.description,
+    icon: reward.icon,
+    rarity: reward.rarity,
+    source: bonusChest ? ('streak_chest' as const) : ('chest' as const),
+    chestName: chest.name,
+    wonAt: new Date().toISOString(),
+    redeemed: false,
+  };
+  currentRewards.vouchers = [voucher, ...(currentRewards.vouchers ?? [])];
+
+  if (bonusChest) {
+    bonusChest.opened = true;
+    bonusChest.openedAt = new Date().toISOString();
+    bonusChest.wonVoucherId = voucher.id;
+  }
+
+  currentRewards = await saveRewardsStore(currentRewards);
+  logEvent('info', 'rewards', `Opened ${chest.name} for ${targetProfileId} -> ${reward.title}`);
+  res.json({ ok: true, voucher, reward, chest, rewards: currentRewards });
+});
+
+app.post('/api/rewards/direct/redeem', async (req, res) => {
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !isAdminSessionExpired());
+  if (!session.profile && !session.isAdmin) {
+    res.status(403).json({ ok: false, error: 'Bitte wähle zuerst ein Profil aus.' });
+    return;
+  }
+  const body = (req.body ?? {}) as { rewardId?: string; profileId?: string };
+  const targetProfileId =
+    (isRewardsManager(session) && body.profileId ? String(body.profileId).trim() : session.profile?.id) || '';
+  const reward = currentRewards.rewards.find(
+    (r) => r.id === body.rewardId && r.active && r.directRedeemEnabled
+  );
+  if (!targetProfileId || !reward) {
+    res.status(404).json({ ok: false, error: 'Direkt-Belohnung nicht verfügbar.' });
+    return;
+  }
+  const cost = Math.max(1, Math.round(Number(reward.directCost ?? 0)));
+  if (typeof reward.stock === 'number' && reward.stock <= 0) {
+    res.status(400).json({ ok: false, error: 'Diese Belohnung ist aktuell vergriffen.' });
+    return;
+  }
+  const account = getOrCreateAccount(currentRewards, targetProfileId);
+  if (account.points < cost) {
+    res.status(400).json({ ok: false, error: `Nicht genug Punkte (${account.points}/${cost} Pkt.).` });
+    return;
+  }
+
+  account.points -= cost;
+  if (typeof reward.stock === 'number' && reward.stock > 0) {
+    reward.stock -= 1;
+  }
+  const voucher = {
+    id: `vch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    profileId: targetProfileId,
+    rewardId: reward.id,
+    title: reward.title,
+    description: reward.description,
+    icon: reward.icon,
+    rarity: reward.rarity,
+    source: 'direct' as const,
+    wonAt: new Date().toISOString(),
+    redeemed: false,
+  };
+  currentRewards.vouchers = [voucher, ...(currentRewards.vouchers ?? [])];
+  appendLedger(
+    currentRewards,
+    {
+      profileId: targetProfileId,
+      delta: -cost,
+      reason: `Direkt eingelöst: ${reward.title}`,
+      source: 'direct_reward',
+      rewardId: reward.id,
+    },
+    account.points
+  );
+  currentRewards = await saveRewardsStore(currentRewards);
+  res.json({ ok: true, voucher, rewards: currentRewards });
+});
+
+app.post('/api/rewards/vouchers/:id/fulfill', async (req, res) => {
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !isAdminSessionExpired());
+  if (!isRewardsManager(session)) {
+    res.status(403).json({ ok: false, error: 'Nur Admin oder Eltern dürfen Gutscheine abhaken.' });
+    return;
+  }
+  const voucher = currentRewards.vouchers.find((v) => v.id === req.params.id);
+  if (!voucher) {
+    res.status(404).json({ ok: false, error: 'Gutschein nicht gefunden.' });
+    return;
+  }
+  voucher.redeemed = true;
+  voucher.redeemedAt = new Date().toISOString();
+  voucher.redeemedByProfileId = session.profile?.id;
+  voucher.redeemedByName = session.profile?.displayName || session.profile?.name || 'Admin';
+  currentRewards = await saveRewardsStore(currentRewards);
+  res.json({ ok: true, voucher, rewards: currentRewards });
+});
+
+app.post('/api/todos/:listId/items/:itemId/complete', async (req, res) => {
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !isAdminSessionExpired());
+  if (!session.profile && !session.isAdmin) {
+    res.status(403).json({ ok: false, error: 'Gastmodus ist schreibgeschützt.' });
+    return;
+  }
+  const { listId, itemId } = req.params;
+  const body = (req.body ?? {}) as { profileId?: string };
+  const list = currentHubData.todoLists.find((l) => l.id === listId);
+  const item = list?.items.find((it) => it.id === itemId);
+  if (!list || !item) {
+    res.status(404).json({ ok: false, error: 'Aufgabe nicht gefunden.' });
+    return;
+  }
+  if (item.done || item.status === 'done') {
+    res.json({ ok: true, todoLists: currentHubData.todoLists, rewards: currentRewards, pointsAwarded: 0 });
+    return;
+  }
+
+  const manager = isRewardsManager(session);
+  const completerId =
+    (manager && body.profileId ? String(body.profileId).trim() : session.profile?.id) ||
+    item.assignedToProfileId ||
+    '';
+  const completerProfile = (currentHubData.familyProfiles ?? []).find((p) => p.id === completerId);
+  const completerName = completerProfile?.displayName || completerProfile?.name || 'Familie';
+
+  const nowIso = new Date().toISOString();
+  const today = todayDateIso();
+
+  // Four-eyes approval: if active and completed by a non-manager (`member`), hold for parent/admin confirmation
+  if (item.requiresApproval && !manager) {
+    item.done = false;
+    item.status = 'pending_approval';
+    item.completedByProfileId = completerId || undefined;
+    item.completedByName = completerName;
+    item.completedAt = nowIso;
+    currentHubData = await saveHubData({ ...currentHubData, todoLists: currentHubData.todoLists });
+    res.json({
+      ok: true,
+      pendingApproval: true,
+      todoLists: currentHubData.todoLists,
+      rewards: currentRewards,
+      pointsAwarded: 0,
+    });
+    return;
+  }
+
+  item.done = true;
+  item.status = 'done';
+  item.completedByProfileId = completerId || undefined;
+  item.completedByName = completerName;
+  item.completedAt = nowIso;
+  item.lastResetDate = today;
+  if (manager) {
+    item.approvedByProfileId = session.profile?.id;
+    item.approvedAt = nowIso;
+  }
+  currentHubData = await saveHubData({ ...currentHubData, todoLists: currentHubData.todoLists });
+
+  const award = completerId
+    ? await awardCompletedTask({ item, memberProfileId: completerId, actorProfile: session.profile })
+    : { pointsAwarded: 0, streakUpdated: false, bonusChestsGranted: [] };
+
+  res.json({
+    ok: true,
+    pendingApproval: false,
+    todoLists: currentHubData.todoLists,
+    rewards: currentRewards,
+    ...award,
+  });
+});
+
+app.post('/api/todos/:listId/items/:itemId/approve', async (req, res) => {
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !isAdminSessionExpired());
+  if (!isRewardsManager(session)) {
+    res.status(403).json({ ok: false, error: 'Nur Admin oder Eltern dürfen Aufgaben freigeben.' });
+    return;
+  }
+  const { listId, itemId } = req.params;
+  const list = currentHubData.todoLists.find((l) => l.id === listId);
+  const item = list?.items.find((it) => it.id === itemId);
+  if (!list || !item) {
+    res.status(404).json({ ok: false, error: 'Aufgabe nicht gefunden.' });
+    return;
+  }
+  if (item.done && item.status === 'done') {
+    res.json({ ok: true, todoLists: currentHubData.todoLists, rewards: currentRewards, pointsAwarded: 0 });
+    return;
+  }
+  const memberId = item.completedByProfileId || item.assignedToProfileId || '';
+  const nowIso = new Date().toISOString();
+  item.done = true;
+  item.status = 'done';
+  item.approvedByProfileId = session.profile?.id;
+  item.approvedAt = nowIso;
+  item.lastResetDate = todayDateIso();
+  currentHubData = await saveHubData({ ...currentHubData, todoLists: currentHubData.todoLists });
+
+  const award = memberId
+    ? await awardCompletedTask({ item, memberProfileId: memberId, actorProfile: session.profile })
+    : { pointsAwarded: 0, streakUpdated: false, bonusChestsGranted: [] };
+
+  res.json({
+    ok: true,
+    todoLists: currentHubData.todoLists,
+    rewards: currentRewards,
+    ...award,
+  });
+});
+
+app.post('/api/todos/:listId/items/:itemId/reject', async (req, res) => {
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !isAdminSessionExpired());
+  if (!isRewardsManager(session)) {
+    res.status(403).json({ ok: false, error: 'Nur Admin oder Eltern dürfen Freigaben zurücksetzen.' });
+    return;
+  }
+  const { listId, itemId } = req.params;
+  const list = currentHubData.todoLists.find((l) => l.id === listId);
+  const item = list?.items.find((it) => it.id === itemId);
+  if (!list || !item) {
+    res.status(404).json({ ok: false, error: 'Aufgabe nicht gefunden.' });
+    return;
+  }
+  item.done = false;
+  item.status = 'open';
+  item.completedAt = undefined;
+  item.completedByProfileId = undefined;
+  item.completedByName = undefined;
+  currentHubData = await saveHubData({ ...currentHubData, todoLists: currentHubData.todoLists });
+  res.json({ ok: true, todoLists: currentHubData.todoLists, rewards: currentRewards });
+});
+
+app.post('/api/todos/:listId/items/:itemId/reopen', async (req, res) => {
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !isAdminSessionExpired());
+  if (!session.profile && !session.isAdmin) {
+    res.status(403).json({ ok: false, error: 'Gastmodus ist schreibgeschützt.' });
+    return;
+  }
+  const { listId, itemId } = req.params;
+  const list = currentHubData.todoLists.find((l) => l.id === listId);
+  const item = list?.items.find((it) => it.id === itemId);
+  if (!list || !item) {
+    res.status(404).json({ ok: false, error: 'Aufgabe nicht gefunden.' });
+    return;
+  }
+  item.done = false;
+  item.status = 'open';
+  item.completedAt = undefined;
+  item.completedByProfileId = undefined;
+  item.completedByName = undefined;
+  item.approvedAt = undefined;
+  item.approvedByProfileId = undefined;
+  currentHubData = await saveHubData({ ...currentHubData, todoLists: currentHubData.todoLists });
+  res.json({ ok: true, todoLists: currentHubData.todoLists, rewards: currentRewards });
+});
+
+app.post('/api/todos/seed-defaults', async (req, res) => {
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !isAdminSessionExpired());
+  if (!isRewardsManager(session)) {
+    res.status(403).json({ ok: false, error: 'Nur Admin oder Eltern dürfen Vorlagen importieren.' });
+    return;
+  }
+  const body = (req.body ?? {}) as { listId?: string };
+  const targetList =
+    (body.listId ? currentHubData.todoLists.find((l) => l.id === body.listId) : undefined) ??
+    currentHubData.todoLists[0];
+  if (!targetList) {
+    res.status(404).json({ ok: false, error: 'Keine Ziel-Liste vorhanden.' });
+    return;
+  }
+  const existingTitles = new Set(targetList.items.map((it) => it.title.trim().toLowerCase()));
+  const nowIso = new Date().toISOString();
+  const today = todayDateIso();
+  const added = DEFAULT_FAMILY_TASK_TEMPLATES.filter(
+    (tpl) => !existingTitles.has(tpl.titleDe.trim().toLowerCase())
+  ).map((tpl, idx) => ({
+    id: `task-tpl-${tpl.id}-${Date.now()}-${idx}`,
+    title: tpl.titleDe,
+    done: false,
+    status: 'open' as const,
+    priority: tpl.points >= 20 ? ('high' as const) : ('normal' as const),
+    category: tpl.category,
+    points: tpl.points,
+    recurrence: tpl.recurrence,
+    ...(tpl.recurrenceDays ? { recurrenceDays: [...tpl.recurrenceDays] } : {}),
+    requiresApproval: Boolean(tpl.requiresApproval),
+    linkedChestId: tpl.linkedChestId,
+    lastResetDate: today,
+    createdAt: nowIso,
+  }));
+  targetList.items = [...targetList.items, ...added];
+  currentHubData = await saveHubData({ ...currentHubData, todoLists: currentHubData.todoLists });
+  res.json({ ok: true, addedCount: added.length, todoLists: currentHubData.todoLists });
 });
 
 // ── Family Profiles CRUD & 4-Digit PIN Auth ──────────────────────────────────

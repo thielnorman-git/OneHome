@@ -960,11 +960,36 @@ export interface MediaPreset {
   createdByName?: string;
 }
 
+export type TodoCategory = 'household' | 'kitchen' | 'school' | 'personal' | 'special';
+export type TodoRecurrence = 'once' | 'daily' | 'weekly' | 'bonus';
+export type TodoTaskStatus = 'open' | 'pending_approval' | 'done';
+
 export interface TodoItem {
   id: string;
   title: string;
   done: boolean;
+  status?: TodoTaskStatus;
   priority?: 'low' | 'normal' | 'high';
+  category?: TodoCategory;
+  points?: number;
+  recurrence?: TodoRecurrence;
+  /** Weekdays 0 (Sun) .. 6 (Sat) when recurrence === 'weekly' */
+  recurrenceDays?: number[];
+  /** Empty/undefined = All / First come first served; otherwise specific profile ID */
+  assignedToProfileId?: string;
+  /** Four-eyes approval: member marks pending_approval; parent/admin approves & awards points */
+  requiresApproval?: boolean;
+  /** Optional target chest progress hint */
+  linkedChestId?: string;
+  /** Optional special task that directly unlocks a bonus chest upon completion/approval */
+  unlocksBonusChestId?: string;
+  completedByProfileId?: string;
+  completedByName?: string;
+  completedAt?: string;
+  approvedByProfileId?: string;
+  approvedAt?: string;
+  /** YYYY-MM-DD of the last auto-reset for recurring tasks */
+  lastResetDate?: string;
   dueDate?: string;
   notes?: string;
   createdAt: string;
@@ -977,6 +1002,131 @@ export interface TodoList {
   name: string;
   color: string;
   items: TodoItem[];
+}
+
+export type RewardRarity = 'common' | 'rare' | 'epic' | 'legendary';
+export type ChestTier = 'bronze' | 'silver' | 'gold' | 'streak';
+
+export interface TreasureChestConfig {
+  id: string;
+  name: string;
+  description?: string;
+  tier: ChestTier;
+  cost: number;
+  active: boolean;
+  icon?: string;
+  accentColor?: string;
+}
+
+export interface RewardPoolItem {
+  id: string;
+  title: string;
+  description?: string;
+  icon?: string;
+  rarity: RewardRarity;
+  /** Relative draw weight inside assigned chests (e.g. 1..100) */
+  weight: number;
+  /** IDs of treasure chests that can draw this reward */
+  chestIds: string[];
+  /** Allow direct purchase without randomness */
+  directRedeemEnabled?: boolean;
+  directCost?: number;
+  /** Optional remaining stock (null/undefined = unlimited) */
+  stock?: number | null;
+  /** Optional cooldown per member in hours (null/undefined = none) */
+  cooldownHours?: number | null;
+  active: boolean;
+}
+
+export interface StreakRuleConfig {
+  enabled: boolean;
+  /** Default 5 consecutive days */
+  requiredDays: number;
+  /** Chest ID automatically awarded when reaching requiredDays */
+  bonusChestId: string;
+  /** If true, tracks daily tasks; if false, any completed task counts for the day */
+  onlyDailyTasks: boolean;
+}
+
+export interface MemberRewardAccount {
+  profileId: string;
+  points: number;
+  currentStreak: number;
+  longestStreak: number;
+  /** YYYY-MM-DD of the latest day counted toward the streak */
+  lastCompletedDate?: string;
+  /** Deduplication key (e.g. "2026-12-08:5") to prevent double bonus grants */
+  lastStreakBonusCycleKey?: string;
+  /** Recent YYYY-MM-DD dates counted toward streaks (max 60) */
+  completedDaysHistory: string[];
+}
+
+export interface MemberVoucher {
+  id: string;
+  profileId: string;
+  rewardId: string;
+  title: string;
+  description?: string;
+  icon?: string;
+  rarity?: RewardRarity;
+  source: 'chest' | 'streak_chest' | 'direct' | 'task_bonus';
+  chestName?: string;
+  wonAt: string;
+  redeemed: boolean;
+  redeemedAt?: string;
+  redeemedByProfileId?: string;
+  redeemedByName?: string;
+}
+
+export interface MemberBonusChest {
+  id: string;
+  profileId: string;
+  chestId: string;
+  chestName: string;
+  reason: string;
+  grantedAt: string;
+  opened: boolean;
+  openedAt?: string;
+  wonVoucherId?: string;
+}
+
+export interface PointsLedgerEntry {
+  id: string;
+  profileId: string;
+  delta: number;
+  balanceAfter: number;
+  reason: string;
+  source: 'task' | 'chest' | 'direct_reward' | 'streak_bonus' | 'manual_adjustment';
+  taskId?: string;
+  chestId?: string;
+  rewardId?: string;
+  createdAt: string;
+  actorProfileId?: string;
+  actorName?: string;
+}
+
+export interface RewardsStoreData {
+  version: 1;
+  updatedAt: string;
+  chests: TreasureChestConfig[];
+  rewards: RewardPoolItem[];
+  streakRule: StreakRuleConfig;
+  accounts: Record<string, MemberRewardAccount>;
+  vouchers: MemberVoucher[];
+  bonusChests: MemberBonusChest[];
+  ledger: PointsLedgerEntry[];
+}
+
+export interface TodoTaskTemplate {
+  id: string;
+  titleDe: string;
+  titleEn: string;
+  category: TodoCategory;
+  points: number;
+  recurrence: TodoRecurrence;
+  recurrenceDays?: number[];
+  requiresApproval?: boolean;
+  linkedChestId?: string;
 }
 
 export interface MealCalendarEntry {

@@ -5,6 +5,7 @@ import {
   Bot,
   Calendar,
   ChevronRight,
+  Gift,
   Globe,
   LayoutGrid,
   Lock,
@@ -41,10 +42,12 @@ import { AdminLogsView } from './AdminLogsView';
 import { SettingsView } from './SettingsView';
 import { FamilyProfilesView } from './FamilyProfilesView';
 import { CamerasView } from './CamerasView';
+import { RewardsAdminView } from './RewardsAdminView';
 
 export type AdminSection =
   | 'dashboard'
   | 'family'
+  | 'rewards'
   | 'cameras'
   | 'settings'
   | 'devices'
@@ -64,6 +67,7 @@ interface AdminCenterViewProps {
   adminProfiles: FamilyProfile[];
   calendarSources: CalendarSource[];
   todoLists: TodoList[];
+  onTodoListsChanged?: (next: TodoList[]) => void;
   onProfilesChanged: (profiles: FamilyProfile[]) => void;
   onSwitchToProfile: (profileId: string | '') => void;
   snapshot: NetworkSnapshot;
@@ -105,6 +109,7 @@ export function AdminCenterView({
   adminProfiles,
   calendarSources,
   todoLists,
+  onTodoListsChanged,
   onProfilesChanged,
   onSwitchToProfile,
   snapshot,
@@ -180,6 +185,16 @@ export function AdminCenterView({
       accent: 'text-pink-400 bg-pink-500/15 border-pink-500/30',
     },
     {
+      id: 'rewards',
+      title: lang === 'de' ? 'Belohnungen & Schatztruhen' : 'Rewards & Treasure Chests',
+      desc:
+        lang === 'de'
+          ? 'Bronze-/Silber-/Gold-Truhen, 5-Tage-Streak-Bonus, Belohnungs-Pool, Gutscheine & Aufgaben-Verknüpfung'
+          : 'Bronze/Silver/Gold chests, 5-day streak bonus, reward pool, vouchers & task links',
+      icon: Gift,
+      accent: 'text-amber-400 bg-amber-500/15 border-amber-500/30',
+    },
+    {
       id: 'cameras',
       title: lang === 'de' ? 'Kameras & Webcams' : 'Cameras & Webcams',
       desc:
@@ -244,6 +259,21 @@ export function AdminCenterView({
       accent: 'text-violet-400 bg-violet-500/15 border-violet-500/30',
     },
   ];
+
+  // Parent role may manage Rewards & Treasure Chests directly without full Admin unlock
+  const isParentOnlyRewards = !isAdmin && activeProfile?.role === 'parent';
+
+  if (isParentOnlyRewards) {
+    return (
+      <div className="space-y-6">
+        <RewardsAdminView
+          profiles={profiles}
+          todoLists={todoLists}
+          onTodoListsChanged={onTodoListsChanged}
+        />
+      </div>
+    );
+  }
 
   // ── Locked Admin Gate View ─────────────────────────────────────────────────────────────
   if (!isAdmin) {
@@ -651,6 +681,14 @@ export function AdminCenterView({
           todoLists={todoLists}
           onProfilesChanged={onProfilesChanged}
           onRequestSelectProfile={onSwitchToProfile}
+        />
+      )}
+
+      {section === 'rewards' && (
+        <RewardsAdminView
+          profiles={profiles}
+          todoLists={todoLists}
+          onTodoListsChanged={onTodoListsChanged}
         />
       )}
 
