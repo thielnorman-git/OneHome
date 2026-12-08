@@ -5,6 +5,7 @@ export const VALID_DESIGN_PRESETS: DesignPreset[] = [
   'kiosk_high_contrast',
   'warm_family_soft',
   'compact_dense',
+  'daylight_pastel',
 ];
 
 export const VALID_COLOR_MODES: ColorMode[] = ['system', 'light', 'dark'];
@@ -38,7 +39,8 @@ export function resolveColorMode(mode: ColorMode): 'light' | 'dark' {
 export function applyThemeToDocument(preset: DesignPreset, colorMode: ColorMode): 'light' | 'dark' {
   const safePreset = normalizeDesignPreset(preset);
   const safeMode = normalizeColorMode(colorMode);
-  const resolved = resolveColorMode(safeMode);
+  const resolved: 'light' | 'dark' =
+    safePreset === 'daylight_pastel' ? 'light' : resolveColorMode(safeMode);
   if (typeof document !== 'undefined') {
     const root = document.documentElement;
     root.dataset.themePreset = safePreset;

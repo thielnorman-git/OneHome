@@ -1528,7 +1528,7 @@ export function SettingsView({
           <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
             {lang === 'de' ? '3. CSS-Design-Preset' : '3. CSS Design Preset'}
           </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
             {(
               [
                 {
@@ -1540,6 +1540,16 @@ export function SettingsView({
                       ? 'Modernes Bento-Kartenlayout mit Glassmorphism, sanften Verläufen & Cyan-Akzent.'
                       : 'Modern bento card layout with glassmorphism, soft radial glow & cyan accent.',
                   swatches: ['#030712', '#0f172a', '#22d3ee', '#6366f1'],
+                },
+                {
+                  id: 'daylight_pastel' as DesignPreset,
+                  title: lang === 'de' ? 'Tageslicht Pastell' : 'Daylight Pastel',
+                  badge: lang === 'de' ? 'Hell · Familie' : 'Light · Family',
+                  desc:
+                    lang === 'de'
+                      ? 'Helles, ruhiges Familien-Wanddesign mit weichen Pastellkarten, linker Icon-Leiste & 15,6"-Optimierung.'
+                      : 'Calm light family wall design with soft pastel cards, slim left icon rail & 15.6" optimization.',
+                  swatches: ['#f4f6f9', '#ffffff', '#dbeafe', '#fef3c7'],
                 },
                 {
                   id: 'kiosk_high_contrast' as DesignPreset,
@@ -1584,14 +1594,20 @@ export function SettingsView({
                   key={preset.id}
                   type="button"
                   onClick={() => {
+                    const nextColorMode: ColorMode =
+                      preset.id === 'daylight_pastel' ? 'light' : currentMode;
                     setForm({
                       ...form,
                       dashboardPrefs: {
                         ...form.dashboardPrefs,
                         designPreset: preset.id,
+                        colorMode: nextColorMode,
                       },
                     });
-                    void onUpdateAppearance?.({ designPreset: preset.id });
+                    void onUpdateAppearance?.({
+                      designPreset: preset.id,
+                      colorMode: nextColorMode,
+                    });
                   }}
                   className={`flex flex-col justify-between rounded-2xl border p-3.5 text-left transition ${
                     active

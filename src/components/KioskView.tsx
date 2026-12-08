@@ -500,7 +500,7 @@ export function KioskView({
 
   if (embeddedTarget) {
     return (
-      <div className="min-h-screen bg-slate-950 p-4 text-slate-100">
+      <div className="oh-kiosk-shell">
         <EmbeddedWebViewer
           url={embeddedTarget.url}
           title={embeddedTarget.title}
@@ -511,7 +511,7 @@ export function KioskView({
   }
 
   return (
-    <div className="min-h-screen p-5 text-slate-100 select-none sm:p-6">
+    <div className="oh-kiosk-shell select-none sm:p-6">
       {/* Kiosk Top Bar */}
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-slate-800/80 pb-4">
         <div>

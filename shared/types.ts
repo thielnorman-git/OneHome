@@ -599,7 +599,12 @@ export interface KioskModuleConfig {
 }
 
 export type MediaBackgroundMode = 'mini_player' | 'background_only' | 'stop_on_leave';
-export type DesignPreset = 'default' | 'kiosk_high_contrast' | 'warm_family_soft' | 'compact_dense';
+export type DesignPreset =
+  | 'default'
+  | 'kiosk_high_contrast'
+  | 'warm_family_soft'
+  | 'compact_dense'
+  | 'daylight_pastel';
 export type ColorMode = 'system' | 'light' | 'dark';
 export type NavLayout = 'top' | 'left';
 export type TabStyle = 'classic' | 'pills' | 'compact';

@@ -432,6 +432,7 @@
 @layer base {
   html {
     font-size: var(--oh-font-size, 16px);
+    overflow-x: clip;
   }
 
   body {
@@ -440,6 +441,7 @@
     background-image: var(--oh-bg-gradient);
     background-attachment: fixed;
     color: var(--oh-text);
+    overflow-x: clip;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     transition: background-color 0.15s ease, color 0.15s ease;
   }
@@ -724,5 +726,254 @@ body {
   }
   .oh-mobile-drawer-root {
     display: none !important;
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   PRESET 5: DAYLIGHT PASTEL FAMILY ("Tageslicht Pastell")
+   - Soft, eye-friendly light canvas (#f4f6f9), pure white cards (#ffffff),
+     warm cream/pastel surface tints, crisp dark slate ink (#1e293b)
+   - Works consistently across Classic & Swiss UI styles and Kiosk mode
+   - Tuned for 15.6" wall displays (1280px–1920px), iPad & iPhone safe areas
+   ═══════════════════════════════════════════════════════════════════════════ */
+:root[data-theme-preset="daylight_pastel"],
+:root[data-ui-style="classic"][data-theme-preset="daylight_pastel"],
+:root:not([data-ui-style="classic"])[data-theme-preset="daylight_pastel"] {
+  /* Restore friendly rounded geometry even when Swiss UI style is selected */
+  --radius-xs: 0.375rem;
+  --radius-sm: 0.5rem;
+  --radius-md: 0.75rem;
+  --radius-lg: 0.875rem;
+  --radius-xl: 1rem;
+  --radius-2xl: 1.25rem;
+  --radius-3xl: 1.5rem;
+  --radius-4xl: 1.75rem;
+
+  /* Light neutral scale (slate & zinc) */
+  --color-slate-950: #f4f6f9;
+  --color-slate-900: #ffffff;
+  --color-slate-800: #e5e9f0;
+  --color-slate-700: #d5dce6;
+  --color-slate-600: #94a3b8;
+  --color-slate-500: #64748b;
+  --color-slate-400: #475569;
+  --color-slate-300: #334155;
+  --color-slate-200: #1e293b;
+  --color-slate-100: #0f172a;
+  --color-slate-50: #0f172a;
+
+  --color-zinc-950: #f4f6f9;
+  --color-zinc-900: #ffffff;
+  --color-zinc-800: #e5e9f0;
+  --color-zinc-700: #d5dce6;
+  --color-zinc-600: #94a3b8;
+  --color-zinc-500: #64748b;
+  --color-zinc-400: #475569;
+  --color-zinc-300: #334155;
+  --color-zinc-200: #1e293b;
+  --color-zinc-100: #0f172a;
+  --color-zinc-50: #0f172a;
+
+  /* High-contrast daylight ink accents for Calendar, School, Tasks, Rewards, Shopping, Meals & Lists */
+  --color-cyan-200: #0e7490;
+  --color-cyan-300: #0284c7;
+  --color-cyan-400: #0284c7;
+  --color-cyan-500: #0ea5e9;
+  --color-sky-200: #0369a1;
+  --color-sky-300: #0284c7;
+  --color-sky-400: #0284c7;
+  --color-emerald-200: #047857;
+  --color-emerald-300: #059669;
+  --color-emerald-400: #059669;
+  --color-teal-200: #0f766e;
+  --color-teal-300: #0d9488;
+  --color-amber-200: #92400e;
+  --color-amber-300: #b45309;
+  --color-amber-400: #d97706;
+  --color-amber-500: #f59e0b;
+  --color-rose-200: #be123c;
+  --color-rose-300: #e11d48;
+  --color-rose-400: #e11d48;
+  --color-indigo-200: #4338ca;
+  --color-indigo-300: #4f46e5;
+  --color-indigo-400: #4f46e5;
+  --color-violet-200: #6d28d9;
+  --color-violet-300: #7c3aed;
+  --color-violet-400: #7c3aed;
+  --color-pink-200: #be185d;
+  --color-pink-300: #db2777;
+
+  /* Core OneHome daylight surfaces */
+  --oh-bg: #f4f6f9;
+  --oh-bg-gradient:
+    radial-gradient(ellipse 70% 42% at 8% -4%, rgba(219, 234, 254, 0.72), transparent 65%),
+    radial-gradient(ellipse 55% 38% at 94% 6%, rgba(254, 243, 199, 0.58), transparent 60%),
+    radial-gradient(ellipse 50% 34% at 50% 106%, rgba(209, 250, 229, 0.45), transparent 62%);
+  --oh-text: #1e293b;
+  --oh-card-bg: #ffffff;
+  --oh-card-border: #e5e9f0;
+  --oh-card-border-width: 1px;
+  --oh-card-shadow:
+    0 6px 22px -12px rgba(15, 23, 42, 0.1),
+    0 1px 2px rgba(15, 23, 42, 0.04);
+  --oh-card-blur: 10px;
+  --oh-tile-bg: #fafbfd;
+  --oh-tile-border: #e7ebf2;
+  --oh-tile-hover: #93c5fd;
+  --oh-header-bg: rgba(255, 255, 255, 0.94);
+  --oh-tabbar-bg: #ffffff;
+  --oh-scroll-track: #eef2f7;
+  --oh-scroll-thumb: #cbd5e1;
+  --oh-scroll-thumb-hover: #94a3b8;
+  --oh-range-track: #dbe3ee;
+  --oh-range-thumb-bg: #ffffff;
+  --oh-range-thumb-border: #3b82f6;
+  --oh-font-size: 15.5px;
+}
+
+:root[data-theme-preset="daylight_pastel"] body {
+  background-image: var(--oh-bg-gradient);
+}
+
+:root[data-theme-preset="daylight_pastel"] .np-card {
+  border-radius: 1.25rem;
+  background: var(--oh-card-bg);
+  border: 1px solid var(--oh-card-border);
+  box-shadow: var(--oh-card-shadow);
+}
+
+:root[data-theme-preset="daylight_pastel"] .np-bento-tile {
+  border-radius: 1rem;
+  background: var(--oh-tile-bg);
+  border: 1px solid var(--oh-tile-border);
+}
+
+:root[data-theme-preset="daylight_pastel"] .text-white {
+  color: #0f172a;
+}
+
+:root[data-theme-preset="daylight_pastel"] .oh-avatar-badge,
+:root[data-theme-preset="daylight_pastel"] .oh-daylight-fab {
+  color: #ffffff !important;
+}
+
+:root[data-theme-preset="daylight_pastel"] .bg-cyan-500,
+:root[data-theme-preset="daylight_pastel"] .bg-amber-500,
+:root[data-theme-preset="daylight_pastel"] .bg-amber-400,
+:root[data-theme-preset="daylight_pastel"] .bg-emerald-500 {
+  color: #0f172a;
+}
+
+:root[data-theme-preset="daylight_pastel"] .bg-black\/70,
+:root[data-theme-preset="daylight_pastel"] .bg-black\/75,
+:root[data-theme-preset="daylight_pastel"] .bg-black\/60,
+:root[data-theme-preset="daylight_pastel"] .bg-black\/65,
+:root[data-theme-preset="daylight_pastel"] .bg-slate-950\/80 {
+  background-color: rgba(15, 23, 42, 0.38);
+}
+
+/* Daylight Pastel Left Icon Rail (iPad & 15.6" Displays >= 768px) */
+.oh-daylight-rail {
+  background-color: #ffffff;
+  border-right: 1px solid #e5e9f0;
+  box-shadow: 2px 0 16px -12px rgba(15, 23, 42, 0.08);
+}
+
+.oh-daylight-rail-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  width: 100%;
+  min-height: 56px;
+  padding: 0.45rem 0.25rem;
+  border-radius: 0.95rem;
+  color: #475569;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.15;
+  text-align: center;
+  transition: background-color 0.16s ease, color 0.16s ease, transform 0.14s ease;
+}
+
+.oh-daylight-rail-item:hover {
+  background-color: #f1f5f9;
+  color: #0f172a;
+}
+
+.oh-daylight-rail-item[aria-selected="true"] {
+  background-color: #e8f1fb;
+  color: #1d4ed8;
+  box-shadow: inset 0 0 0 1px rgba(59, 130, 246, 0.22);
+}
+
+.oh-daylight-fab {
+  width: 48px;
+  height: 48px;
+  border-radius: 9999px;
+  background: linear-gradient(145deg, #2563eb 0%, #3b82f6 100%);
+  box-shadow: 0 8px 20px -6px rgba(37, 99, 235, 0.48);
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.oh-daylight-fab:hover {
+  transform: translateY(-1px) scale(1.03);
+  box-shadow: 0 10px 24px -6px rgba(37, 99, 235, 0.58);
+}
+
+/* Hide mobile trigger on tablet+ when Daylight Pastel left rail is shown */
+@media (min-width: 768px) {
+  :root[data-theme-preset="daylight_pastel"] .oh-mobile-trigger {
+    display: none !important;
+  }
+}
+
+/* 15.6" Wall Display Typography & Touch Ergonomics (1280px–1920px landscape) */
+@media (min-width: 1280px) {
+  :root[data-theme-preset="daylight_pastel"] {
+    --oh-font-size: 16px;
+  }
+
+  :root[data-theme-preset="daylight_pastel"] .oh-main-shell {
+    max-width: 1680px;
+    padding: 1.5rem 1.75rem;
+  }
+
+  :root[data-theme-preset="daylight_pastel"] h1,
+  :root[data-theme-preset="daylight_pastel"] h2 {
+    letter-spacing: -0.015em;
+  }
+}
+
+@media (min-width: 1536px) {
+  :root[data-theme-preset="daylight_pastel"] {
+    --oh-font-size: 16.5px;
+  }
+}
+
+/* Kiosk Mode Shell — adapts seamlessly to Dark & Daylight Pastel presets + safe areas */
+.oh-kiosk-shell {
+  min-height: 100vh;
+  min-height: 100dvh;
+  background-color: var(--oh-bg);
+  background-image: var(--oh-bg-gradient);
+  color: var(--oh-text);
+  padding-top: max(1.25rem, env(safe-area-inset-top));
+  padding-right: max(1.25rem, env(safe-area-inset-right));
+  padding-bottom: max(1.5rem, env(safe-area-inset-bottom));
+  padding-left: max(1.25rem, env(safe-area-inset-left));
+}
+
+:root[data-theme-preset="daylight_pastel"] .oh-kiosk-shell {
+  --oh-font-size: 16.5px;
+}
+
+@media (max-width: 767px) {
+  .oh-kiosk-shell {
+    padding-top: max(0.875rem, env(safe-area-inset-top));
+    padding-right: max(0.875rem, env(safe-area-inset-right));
+    padding-bottom: max(1.25rem, env(safe-area-inset-bottom));
+    padding-left: max(0.875rem, env(safe-area-inset-left));
   }
 }

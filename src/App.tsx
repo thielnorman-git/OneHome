@@ -19,6 +19,7 @@ import {
   Moon,
   Music,
   Package,
+  Plus,
   RefreshCw,
   Server,
   Settings,
@@ -184,6 +185,23 @@ export default function App() {
   const [colorMode, setColorMode] = useState<ColorMode>(() => getInitialColorMode());
   const [uiStyle, setUiStyle] = useState<UiStyle>(() => getInitialUiStyle());
   const classicUi = uiStyle === 'classic';
+  const isDaylightPastel = designPreset === 'daylight_pastel';
+  const [daylightClock, setDaylightClock] = useState<string>(() =>
+    new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })
+  );
+  useEffect(() => {
+    if (!isDaylightPastel) return;
+    const updateClock = () =>
+      setDaylightClock(
+        new Date().toLocaleTimeString(lang === 'en' ? 'en-GB' : 'de-DE', {
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+      );
+    updateClock();
+    const id = window.setInterval(updateClock, 30_000);
+    return () => window.clearInterval(id);
+  }, [isDaylightPastel, lang]);
   const [navLayout, setNavLayout] = useState<NavLayout>(() => getInitialNavLayout());
   const [tabStyle, setTabStyle] = useState<TabStyle>(() => getInitialTabStyle());
 
@@ -1493,13 +1511,157 @@ export default function App() {
         className={
           kioskMode && snapshot
             ? 'pointer-events-none fixed right-0 bottom-0 -z-10 h-[220px] w-[360px] opacity-[0.02]'
-            : classicUi
-              ? 'flex min-h-screen flex-col text-slate-100'
-              : 'flex min-h-screen flex-col bg-zinc-950 text-zinc-100'
+            : isDaylightPastel
+              ? 'flex min-h-screen flex-col text-slate-800'
+              : classicUi
+                ? 'flex min-h-screen flex-col text-slate-100'
+                : 'flex min-h-screen flex-col bg-zinc-950 text-zinc-100'
         }
       >
-        {/* Global Persistent Top Shell (dual design: Swiss Grid / Classic) */}
-        {classicUi ? (
+        {/* Global Persistent Top Shell (Daylight Pastel / Classic / Swiss Grid) */}
+        {isDaylightPastel ? (
+          <header className="oh-header sticky top-0 z-40 border-b border-slate-200/90 backdrop-blur-md">
+            <div className="mx-auto flex max-w-[1780px] flex-wrap items-center justify-between gap-2 px-3 py-2.5 sm:px-5">
+              {/* Left: Mobile drawer button + HH:MM | Name/Familie */}
+              <div className="flex min-w-0 items-center gap-2.5 sm:gap-3.5">
+                <button
+                  type="button"
+                  onClick={() => setMobileNavOpen(true)}
+                  aria-label={lang === 'de' ? 'Menü öffnen' : 'Open navigation menu'}
+                  aria-expanded={mobileNavOpen}
+                  className="oh-mobile-trigger shrink-0 rounded-xl border border-slate-200 bg-white text-slate-700 shadow-xs transition hover:border-blue-300 hover:bg-blue-50/60"
+                >
+                  <Menu className="h-5 w-5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => selectTab('overview')}
+                  className="flex min-h-[40px] items-center gap-2 rounded-2xl px-1.5 text-left transition hover:bg-slate-100/80"
+                >
+                  <span className="font-mono text-lg font-bold tracking-tight text-slate-900 tabular-nums sm:text-xl">
+                    {daylightClock}
+                  </span>
+                  <span className="text-slate-300">|</span>
+                  <span className="truncate text-base font-semibold text-slate-800 sm:text-lg">
+                    {activeProfile?.displayName || (lang === 'de' ? 'Familie' : 'Family')}
+                  </span>
+                </button>
+                <span className="hidden rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600 lg:inline-flex">
+                  {activeTitle}
+                </span>
+              </div>
+
+              {/* Right: Round Family Avatars with subtle task counts + Quick Actions + Settings */}
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                {familyProfiles.length > 0 && (
+                  <div className="hidden items-center gap-1.5 sm:flex">
+                    {familyProfiles.map((prof) => {
+                      const isCurrent = activeProfile?.id === prof.id;
+                      const openCount = (hub.todoLists ?? []).reduce((sum, list) => {
+                        const assignedToProfile =
+                          (prof.assignedTodoListIds ?? []).includes(list.id);
+                        return (
+                          sum +
+                          list.items.filter((it) => {
+                            if (it.done) return false;
+                            const ids = it.assignedUserIds ?? [];
+                            if (ids.length > 0) return ids.includes(prof.id);
+                            return assignedToProfile;
+                          }).length
+                        );
+                      }, 0);
+                      return (
+                        <button
+                          key={prof.id}
+                          type="button"
+                          onClick={() => requestSelectProfile(prof.id)}
+                          title={prof.displayName}
+                          className={`relative flex h-10 w-10 items-center justify-center rounded-full text-sm font-bold transition ${
+                            isCurrent
+                              ? 'ring-2 ring-blue-500 ring-offset-2 ring-offset-white'
+                              : 'opacity-85 hover:opacity-100'
+                          }`}
+                          style={{ backgroundColor: prof.color || '#3b82f6' }}
+                        >
+                          <span className="oh-avatar-badge">
+                            {prof.avatar || prof.displayName.slice(0, 1).toUpperCase()}
+                          </span>
+                          {openCount > 0 && (
+                            <span className="oh-avatar-badge absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-slate-800 px-1 font-mono text-[10px] font-bold leading-none shadow-xs">
+                              {openCount > 99 ? '99+' : openCount}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setPaletteOpen(true)}
+                  title={lang === 'de' ? 'Schnellsuche (Ctrl+K)' : 'Quick Search (Ctrl+K)'}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:border-blue-300 hover:bg-blue-50/50 hover:text-slate-900"
+                >
+                  <Command className="h-4 w-4 text-blue-600" />
+                  <span className="hidden lg:inline">{lang === 'de' ? 'Suche' : 'Search'}</span>
+                </button>
+
+                {/* Quick Switch back to Dark Standard Preset */}
+                <button
+                  type="button"
+                  onClick={() =>
+                    void handleUpdateAppearance({
+                      designPreset: 'default',
+                      colorMode: 'dark',
+                    })
+                  }
+                  title={
+                    lang === 'de'
+                      ? 'Zurück zum dunklen Design wechseln'
+                      : 'Switch back to Dark design'
+                  }
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:border-blue-300 hover:bg-blue-50/50 hover:text-slate-900"
+                >
+                  <Moon className="h-4 w-4 text-slate-600" />
+                  <span className="hidden xl:inline">{lang === 'de' ? 'Dunkel' : 'Dark'}</span>
+                </button>
+
+                {/* Kiosk Mode */}
+                <button
+                  type="button"
+                  onClick={() => setKioskMode(true)}
+                  title={t('action.kiosk')}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:border-blue-300 hover:bg-blue-50/50 hover:text-slate-900"
+                >
+                  <Maximize2 className="h-4 w-4 text-slate-600" />
+                  <span className="hidden md:inline">{t('action.kiosk')}</span>
+                </button>
+
+                {/* Settings / Profile Gear */}
+                <button
+                  type="button"
+                  onClick={() => (isAdmin ? openAdminArea('settings') : selectTab('profile'))}
+                  title={lang === 'de' ? 'Einstellungen & Design' : 'Settings & Design'}
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:border-blue-300 hover:bg-blue-50/50 hover:text-slate-900"
+                >
+                  <Settings className="h-4 w-4" />
+                </button>
+
+                {(activeProfile || isAdmin) && (
+                  <button
+                    type="button"
+                    onClick={() => handleLogout()}
+                    title={lang === 'de' ? 'Abmelden' : 'Logout'}
+                    className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-rose-200 bg-rose-50/70 text-rose-600 transition hover:bg-rose-100"
+                  >
+                    <LogOut className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+            </div>
+          </header>
+        ) : classicUi ? (
 <header className="oh-header sticky top-0 z-40 border-b border-slate-800/80 backdrop-blur-md">
           {/* Row 1: Brand & Global Controls (always outside changing tab content) */}
           <div className="mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-6 sm:py-2.5">
@@ -1932,9 +2094,68 @@ export default function App() {
         </header>
         )}
 
-        {/* Body Shell: Top-Tab or Left-Sidebar Swiss Layout */}
-        <div className="mx-auto flex w-full max-w-[1680px] min-w-0 flex-1">
-          {navLayout === 'left' && (
+        {/* Body Shell: Daylight Pastel Left Icon Rail OR Top-Tab / Left-Sidebar Layout */}
+        <div className={`mx-auto flex w-full min-w-0 flex-1 ${isDaylightPastel ? 'max-w-[1780px]' : 'max-w-[1680px]'}`}>
+          {isDaylightPastel ? (
+            <aside className="oh-daylight-rail hidden w-[88px] shrink-0 flex-col items-center justify-between px-2 py-3 md:flex lg:w-[96px]">
+              <nav
+                role="tablist"
+                aria-label="OneHome Daylight Navigation"
+                className="sticky top-[74px] flex max-h-[calc(100vh-5.5rem)] w-full flex-col items-center justify-between gap-2 overflow-y-auto pb-2"
+              >
+                <div className="flex w-full flex-col items-center gap-1">
+                  {visibleNavItems.map((item) => {
+                    const Icon = item.icon;
+                    const active = tab === item.id;
+                    const badge = getTabBadge(item.id);
+                    return (
+                      <button
+                        key={item.id}
+                        role="tab"
+                        aria-selected={active}
+                        type="button"
+                        onClick={() => selectTab(item.id)}
+                        className="oh-daylight-rail-item relative"
+                      >
+                        <Icon className="h-5 w-5 shrink-0" />
+                        <span className="max-w-full truncate px-0.5">{t(item.labelKey)}</span>
+                        {badge !== undefined && (
+                          <span className="absolute top-1.5 right-1.5 rounded-full bg-blue-100 px-1.5 py-0.5 font-mono text-[9px] font-bold leading-none text-blue-700 tabular-nums">
+                            {badge}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                  {isAdmin && (
+                    <button
+                      role="tab"
+                      aria-selected={tab === 'admin'}
+                      type="button"
+                      onClick={() => openAdminArea()}
+                      className="oh-daylight-rail-item mt-1 border-t border-slate-200/80 pt-2"
+                    >
+                      <ShieldCheck className="h-5 w-5 shrink-0 text-amber-600" />
+                      <span className="max-w-full truncate px-0.5">{t('nav.admin')}</span>
+                    </button>
+                  )}
+                </div>
+
+                {/* Prominent Round '+' Quick-Action Button at Bottom of Rail */}
+                <div className="mt-3 flex w-full justify-center pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setPaletteOpen(true)}
+                    title={lang === 'de' ? 'Schnellaktion / Suche (Ctrl+K)' : 'Quick Action / Search (Ctrl+K)'}
+                    aria-label={lang === 'de' ? 'Schnellaktion öffnen' : 'Open quick action'}
+                    className="oh-daylight-fab inline-flex items-center justify-center"
+                  >
+                    <Plus className="h-6 w-6" />
+                  </button>
+                </div>
+              </nav>
+            </aside>
+          ) : navLayout === 'left' && (
             classicUi ? (
 <aside
               className={`oh-tabbar oh-desktop-nav hidden shrink-0 border-r border-slate-800/80 p-3 xl:block ${
