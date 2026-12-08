@@ -32,7 +32,6 @@ import type {
 import {
   ALL_PROFILE_MODULES,
   ADMIN_EXCLUSIVE_MODULES,
-  canManageTargetProfile,
 } from '@shared/profilePermissions';
 import {
   createGoogleCalendarSourceApi,

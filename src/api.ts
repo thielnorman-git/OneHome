@@ -16,7 +16,6 @@ import type {
   MediaSearchResult,
   NetworkSnapshot,
   SmartHomeActionRequest,
-  SocialPlatform,
   TransitFeedSnapshot,
   TransitFilterConfig,
   TransitMode,

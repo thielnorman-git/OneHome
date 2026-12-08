@@ -1711,7 +1711,6 @@ export function SettingsView({
               ] as const
             ).map((opt) => {
               const Icon = opt.icon;
-              const currentPreset: DesignPreset = form.dashboardPrefs?.designPreset ?? 'default';
               const currentMode: ColorMode = form.dashboardPrefs?.colorMode ?? 'dark';
               const active = currentMode === opt.id;
               return (

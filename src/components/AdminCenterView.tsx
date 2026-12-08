@@ -8,7 +8,6 @@ import {
   Gift,
   Globe,
   LayoutGrid,
-  Lock,
   LogOut,
   RefreshCw,
   Server,

@@ -206,7 +206,6 @@ export function MealsRecipesView({
   const [recipeDraft, setRecipeDraft] = useState<MealRecipe | null>(null);
   const [recipeSelectedIngs, setRecipeSelectedIngs] = useState<Set<string>>(() => new Set());
   const [recipeActionMsg, setRecipeActionMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [recipeBringSending, setRecipeBringSending] = useState(false);
 
   const mealCalendar = hub.mealCalendar ?? {};
   const savedRecipes = hub.savedRecipes ?? [];
@@ -754,29 +753,6 @@ export function MealsRecipesView({
       ok: true,
       text: lang === 'de' ? 'Rezept gespeichert.' : 'Recipe saved.',
     });
-  };
-
-  const handleSendRecipeIngredientsToBring = async () => {
-    const items = Array.from(recipeSelectedIngs)
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .map((name) => ({ name }));
-    if (!items.length) return;
-    setRecipeBringSending(true);
-    setRecipeActionMsg(null);
-    try {
-      const res = await syncBringItemsApi(items);
-      setRecipeActionMsg({
-        ok: res.ok,
-        text: res.ok
-          ? lang === 'de'
-            ? `${res.sentCount} Zutaten direkt an Bring! gesendet.`
-            : `Sent ${res.sentCount} ingredients to Bring!`
-          : res.error || 'Bring! sync failed',
-      });
-    } finally {
-      setRecipeBringSending(false);
-    }
   };
 
   // Chefkoch Search & Import

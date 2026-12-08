@@ -6,7 +6,6 @@ import {
   Bot,
   Calendar,
   CheckSquare,
-  Command,
   Globe,
   GraduationCap,
   Home,
@@ -18,9 +17,7 @@ import {
   Monitor,
   Moon,
   Music,
-  Package,
   Plus,
-  RefreshCw,
   Server,
   Settings,
   Shield,
@@ -32,7 +29,6 @@ import {
   Users,
   UtensilsCrossed,
   Video,
-  Palette,
   X,
 } from 'lucide-react';
 import type {
@@ -121,7 +117,6 @@ import {
 import { MediaMiniPlayer } from './components/MediaMiniPlayer';
 import { useMediaPlayback } from './context/MediaPlaybackContext';
 import { MealsRecipesView } from './components/MealsRecipesView';
-import { ShoppingListView } from './components/ShoppingListView';
 import { MyProfileView } from './components/MyProfileView';
 import { PinPadModal, ProfileSwitcher } from './components/ProfileSwitcher';
 import { ProfileGateModal } from './components/ProfileGateModal';
@@ -924,11 +919,6 @@ export default function App() {
     applyUiStyleToDocument(uiStyle);
   }, [uiStyle]);
 
-  const cycleUiStyle = () => {
-    const next: UiStyle = uiStyle === 'swiss' ? 'classic' : 'swiss';
-    setUiStyle(next);
-    storeUiStyle(activeProfileId || null, next);
-  };
   const activeOverviewKey = activeProfile?.id || '__family__';
   const activeOverviewLayout =
     settings?.dashboardPrefs?.profileOverviewLayouts?.[activeOverviewKey] ?? {
@@ -1465,11 +1455,6 @@ export default function App() {
       </button>
     );
   };
-
-  const tabButtonClasses = (active: boolean, isAdminTab: boolean, orientation: 'horizontal' | 'vertical') =>
-    classicUi
-      ? tabButtonClassesClassic(active, isAdminTab, orientation)
-      : tabButtonClassesSwiss(active, isAdminTab, orientation);
 
   const renderPrimaryTabItems = (orientation: 'horizontal' | 'vertical') =>
     classicUi ? renderPrimaryTabItemsClassic(orientation) : renderPrimaryTabItemsSwiss(orientation);
