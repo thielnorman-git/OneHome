@@ -110,10 +110,21 @@ export function ProfileGateModal({
                   )}
                   <div className="flex min-w-0 items-center gap-3">
                     <span
-                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-bold text-white"
-                      style={{ backgroundColor: prof.color || '#0ea5e9' }}
+                      className="oh-avatar-badge flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full text-sm font-bold text-white"
+                      style={{
+                        backgroundColor: prof.avatarImageUrl ? 'transparent' : prof.color || '#0ea5e9',
+                        border: `1.5px solid ${prof.color || '#0ea5e9'}`,
+                      }}
                     >
-                      {prof.avatar || prof.initials || prof.name.slice(0, 2).toUpperCase()}
+                      {prof.avatarImageUrl ? (
+                        <img
+                          src={prof.avatarImageUrl}
+                          alt={prof.displayName || prof.name}
+                          className="h-full w-full rounded-full object-cover"
+                        />
+                      ) : (
+                        prof.avatar || prof.initials || prof.name.slice(0, 2).toUpperCase()
+                      )}
                     </span>
                     <div className="min-w-0">
                       <div className="truncate text-sm font-semibold text-white">

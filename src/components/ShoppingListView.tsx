@@ -1310,7 +1310,7 @@ export function ShoppingListView({
                       : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
-                  {lang === 'de' ? 'Alle' : 'All'} ({FOOD_CATALOG.length})
+                  {lang === 'de' ? 'Alle' : 'All'}
                 </button>
                 {SHOPPING_CATEGORIES.filter((c) => c.id !== 'Other').map((c) => (
                   <button

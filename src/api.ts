@@ -924,6 +924,37 @@ export async function deleteProfileBackgroundApi(
   };
 }
 
+export async function uploadProfileAvatarApi(
+  id: string,
+  dataUrl: string
+): Promise<{ ok: boolean; profile?: FamilyProfile; profiles?: FamilyProfile[]; error?: string }> {
+  const res = await fetch(`/api/profiles/${encodeURIComponent(id)}/avatar`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ dataUrl }),
+  });
+  return (await res.json()) as {
+    ok: boolean;
+    profile?: FamilyProfile;
+    profiles?: FamilyProfile[];
+    error?: string;
+  };
+}
+
+export async function deleteProfileAvatarApi(
+  id: string
+): Promise<{ ok: boolean; profile?: FamilyProfile; profiles?: FamilyProfile[]; error?: string }> {
+  const res = await fetch(`/api/profiles/${encodeURIComponent(id)}/avatar`, {
+    method: 'DELETE',
+  });
+  return (await res.json()) as {
+    ok: boolean;
+    profile?: FamilyProfile;
+    profiles?: FamilyProfile[];
+    error?: string;
+  };
+}
+
 export interface SystemUpdateStatus {
   ok: boolean;
   appName?: string;

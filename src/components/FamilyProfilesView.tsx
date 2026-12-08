@@ -40,10 +40,12 @@ import {
 import {
   createFamilyProfileApi,
   deleteFamilyProfileApi,
+  deleteProfileAvatarApi,
   deleteProfileBackgroundApi,
   fetchAdminTodoListsApi,
   fetchHubDataApi,
   updateFamilyProfileApi,
+  uploadProfileAvatarApi,
   uploadProfileBackgroundApi,
 } from '../api';
 import { getProfileInitials, getRoleLabel, ProfileAvatar } from './ProfileSwitcher';
@@ -387,6 +389,7 @@ export function FamilyProfilesView({
       name: profile.name,
       displayName: profile.displayName || profile.name,
       avatar: profile.avatar ?? '',
+      avatarImageUrl: profile.avatarImageUrl,
       initials: profile.initials ?? getProfileInitials(profile),
       color: profile.color,
       backgroundImageUrl: profile.backgroundImageUrl,
@@ -1073,8 +1076,97 @@ export function FamilyProfilesView({
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div>
                       <label className="mb-1.5 block text-[11px] font-semibold text-slate-400 uppercase">
-                        {lang === 'de' ? 'Avatar (Emoji oder Initialen)' : 'Avatar (Emoji or Initials)'}
+                        {lang === 'de' ? 'Profilfoto (rund) & Fallback-Avatar' : 'Profile Photo (Circle) & Fallback Avatar'}
                       </label>
+                      {form.id && (
+                        <div className="mb-3 flex flex-wrap items-center gap-3 rounded-2xl border border-slate-800 bg-slate-950/60 p-3">
+                          <ProfileAvatar
+                            profile={{
+                              name: form.name || 'OH',
+                              displayName: form.displayName || form.name || 'OH',
+                              avatar: form.avatar,
+                              avatarImageUrl: form.avatarImageUrl,
+                              initials: form.initials,
+                              color: form.color,
+                            }}
+                            size="lg"
+                          />
+                          <div className="flex flex-wrap items-center gap-2">
+                            <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-500/25">
+                              <ImagePlus className="h-3.5 w-3.5" />
+                              <span>{lang === 'de' ? 'Profilfoto hochladen' : 'Upload Photo'}</span>
+                              <input
+                                type="file"
+                                accept="image/jpeg,image/png,image/webp"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const file = e.target.files?.[0];
+                                  e.target.value = '';
+                                  if (!file || !form.id) return;
+                                  if (file.size > 3 * 1024 * 1024) {
+                                    setFormError(
+                                      lang === 'de'
+                                        ? 'Das Profilfoto darf maximal 3 MB groß sein.'
+                                        : 'Profile photo must be 3 MB or smaller.'
+                                    );
+                                    return;
+                                  }
+                                  setFormError('');
+                                  const reader = new FileReader();
+                                  reader.onload = async () => {
+                                    const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+                                    if (!dataUrl || !form.id) return;
+                                    const res = await uploadProfileAvatarApi(form.id, dataUrl);
+                                    if (!res.ok) {
+                                      setFormError(
+                                        res.error ||
+                                          (lang === 'de' ? 'Upload fehlgeschlagen.' : 'Upload failed.')
+                                      );
+                                      return;
+                                    }
+                                    if (res.profile) {
+                                      setForm((prev) =>
+                                        prev
+                                          ? { ...prev, avatarImageUrl: res.profile?.avatarImageUrl }
+                                          : prev
+                                      );
+                                    }
+                                    if (res.profiles) onProfilesChanged(res.profiles);
+                                  };
+                                  reader.readAsDataURL(file);
+                                }}
+                              />
+                            </label>
+                            {form.avatarImageUrl && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (!form.id) return;
+                                  setFormError('');
+                                  const res = await deleteProfileAvatarApi(form.id);
+                                  if (!res.ok) {
+                                    setFormError(
+                                      res.error ||
+                                        (lang === 'de'
+                                          ? 'Profilfoto konnte nicht entfernt werden.'
+                                          : 'Could not remove profile photo.')
+                                    );
+                                    return;
+                                  }
+                                  setForm((prev) =>
+                                    prev ? { ...prev, avatarImageUrl: undefined } : prev
+                                  );
+                                  if (res.profiles) onProfilesChanged(res.profiles);
+                                }}
+                                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-1.5 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/20"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                <span>{lang === 'de' ? 'Foto entfernen' : 'Remove Photo'}</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
                       <div className="flex flex-wrap gap-1.5">
                         {AVATAR_EMOJIS.map((em) => (
                           <button

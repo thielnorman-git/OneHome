@@ -117,7 +117,7 @@ import { MediaMiniPlayer } from './components/MediaMiniPlayer';
 import { useMediaPlayback } from './context/MediaPlaybackContext';
 import { MealsRecipesView } from './components/MealsRecipesView';
 import { MyProfileView } from './components/MyProfileView';
-import { PinPadModal, ProfileSwitcher } from './components/ProfileSwitcher';
+import { PinPadModal, ProfileAvatar, ProfileSwitcher } from './components/ProfileSwitcher';
 import { ProfileGateModal } from './components/ProfileGateModal';
 import { PantryShoppingView } from './components/PantryShoppingView';
 import { fetchInventoryApi } from './api';
@@ -1128,31 +1128,7 @@ export default function App() {
     return () => registerOpenMediaView(null);
   }, [kioskMode, registerOpenMediaView]);
 
-  const getTabBadge = (id: NavTab): number | undefined => {
-    if (id === 'smarthome') return snapshot?.stats.smartHomeCount;
-    if (id === 'devices') return snapshot?.stats.totalDevices;
-    if (id === 'services') return (snapshot?.services ?? []).filter((s) => !hiddenServiceIds.includes(s.id)).length;
-    if (id === 'calendars')
-      return (snapshot?.calendarEvents ?? []).filter((e) => {
-        if (e.sourceType === 'webuntis') return false;
-        if (!enabledRegularCalIds.has(e.sourceId)) return false;
-        if (visibleCalendarIds.length > 0 && !visibleCalendarIds.includes(e.sourceId)) return false;
-        return new Date(e.end).getTime() >= Date.now();
-      }).length;
-    if (id === 'timetables')
-      return (snapshot?.calendarEvents ?? []).filter(
-        (e) => e.sourceType === 'webuntis' && new Date(e.end).getTime() >= Date.now()
-      ).length;
-    if (id === 'transit') return transitFeed?.alerts.length;
-    if (id === 'todos')
-      return hub.todoLists.reduce((acc, l) => acc + l.items.filter((i) => !i.done).length, 0);
-    if (id === 'meals')
-      return (hub.savedRecipes?.length ?? 0) + Object.keys(hub.mealCalendar ?? {}).length;
-    if (id === 'shopping') return hub.shoppingList.filter((i) => !i.checked).length;
-    if (id === 'family') return familyProfiles.length;
-    if (id === 'automations') return snapshot?.automations.filter((r) => r.enabled).length;
-    return undefined;
-  };
+  const getTabBadge = (_id: NavTab): number | undefined => undefined;
 
   const ColorModeIcon = colorMode === 'light' ? Sun : colorMode === 'system' ? Monitor : Moon;
 
@@ -1583,43 +1559,40 @@ export default function App() {
                 </button>
 
                 {familyProfiles.length > 0 && (
-                  <div className="hidden items-center gap-1.5 sm:flex">
+                  <div className="hidden items-center gap-2 sm:flex">
                     {familyProfiles.map((prof) => {
                       const isCurrent = activeProfile?.id === prof.id;
-                      const openCount = (hub.todoLists ?? []).reduce((sum, list) => {
-                        const assignedToProfile =
-                          (prof.assignedTodoListIds ?? []).includes(list.id);
-                        return (
-                          sum +
-                          list.items.filter((it) => {
-                            if (it.done) return false;
-                            const ids = it.assignedUserIds ?? [];
-                            if (ids.length > 0) return ids.includes(prof.id);
-                            return assignedToProfile;
-                          }).length
-                        );
-                      }, 0);
+                      let assignedTotal = 0;
+                      let assignedDone = 0;
+                      for (const list of hub.todoLists ?? []) {
+                        const listAssigned = (prof.assignedTodoListIds ?? []).includes(list.id);
+                        for (const it of list.items) {
+                          const ids = it.assignedUserIds ?? [];
+                          const belongs = ids.length > 0 ? ids.includes(prof.id) : listAssigned;
+                          if (!belongs) continue;
+                          assignedTotal += 1;
+                          const userCompletion = it.completionsByUser?.[prof.id];
+                          const isDone =
+                            it.done ||
+                            userCompletion?.status === 'done' ||
+                            userCompletion?.status === 'pending_approval';
+                          if (isDone) assignedDone += 1;
+                        }
+                      }
+                      const progressRatio = assignedTotal > 0 ? assignedDone / assignedTotal : 0;
                       return (
                         <button
                           key={prof.id}
                           type="button"
                           onClick={() => requestSelectProfile(prof.id)}
-                          title={prof.displayName}
-                          className={`relative flex h-10 w-10 items-center justify-center rounded-full text-sm font-bold transition ${
+                          title={`${prof.displayName}${assignedTotal > 0 ? ` (${assignedDone}/${assignedTotal})` : ''}`}
+                          className={`relative inline-flex items-center justify-center rounded-full transition ${
                             isCurrent
-                              ? 'ring-2 ring-cyan-400 ring-offset-2 ring-offset-slate-900'
+                              ? 'scale-105 ring-2 ring-cyan-400/70 ring-offset-2 ring-offset-slate-900'
                               : 'opacity-85 hover:opacity-100'
                           }`}
-                          style={{ backgroundColor: prof.color || '#3b82f6' }}
                         >
-                          <span className="oh-avatar-badge">
-                            {prof.avatar || prof.displayName.slice(0, 1).toUpperCase()}
-                          </span>
-                          {openCount > 0 && (
-                            <span className="oh-avatar-badge absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-slate-700 px-1 font-mono text-[10px] font-bold leading-none shadow-xs">
-                              {openCount > 99 ? '99+' : openCount}
-                            </span>
-                          )}
+                          <ProfileAvatar profile={prof} size="md" progress={progressRatio} />
                         </button>
                       );
                     })}

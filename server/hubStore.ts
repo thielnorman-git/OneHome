@@ -122,6 +122,9 @@ export function normalizeProfile(raw: Partial<FamilyProfile> & { role?: unknown 
     avatar: typeof raw.avatar === 'string' ? raw.avatar.trim() : '',
     initials: String(raw.initials ?? '').trim().slice(0, 3).toUpperCase() || deriveInitials(displayName),
     color: typeof raw.color === 'string' && raw.color.startsWith('#') ? raw.color : '#06b6d4',
+    ...(typeof raw.avatarImageUrl === 'string' && raw.avatarImageUrl.startsWith('/api/profile-avatars/')
+      ? { avatarImageUrl: raw.avatarImageUrl.trim() }
+      : {}),
     ...(typeof raw.backgroundImageUrl === 'string' && raw.backgroundImageUrl.startsWith('/api/profile-backgrounds/')
       ? { backgroundImageUrl: raw.backgroundImageUrl.trim() }
       : {}),

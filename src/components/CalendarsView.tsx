@@ -309,9 +309,6 @@ export function CalendarsView({
           >
             <Layers className="h-3.5 w-3.5 text-cyan-400" />
             <span>{lang === 'de' ? 'Alle Kalender' : 'All Calendars'}</span>
-            <span className="rounded-md bg-slate-800/90 px-1.5 py-0.5 font-mono text-[10px] text-slate-300 tabular-nums">
-              {events.length}
-            </span>
           </button>
 
           {sources.map((src) => {

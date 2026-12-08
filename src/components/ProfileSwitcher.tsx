@@ -23,32 +23,94 @@ export function getRoleLabel(role: FamilyRole, lang: 'de' | 'en'): string {
 function ProfileAvatarSwiss({
   profile,
   size = 'md',
+  progress,
 }: {
-  profile: Pick<FamilyProfile, 'name' | 'displayName' | 'avatar' | 'initials' | 'color' | 'hasPin'>;
+  profile: Pick<
+    FamilyProfile,
+    'name' | 'displayName' | 'avatar' | 'avatarImageUrl' | 'initials' | 'color' | 'hasPin'
+  >;
   size?: 'xs' | 'sm' | 'md' | 'lg';
+  progress?: number;
 }) {
+  const px = size === 'xs' ? 24 : size === 'sm' ? 32 : size === 'lg' ? 52 : 40;
   const dims =
     size === 'xs'
-      ? 'h-5 w-5 text-[10px] rounded-[2px]'
+      ? 'h-6 w-6 text-[10px]'
       : size === 'sm'
-        ? 'h-7 w-7 text-[11px] rounded-[2px]'
+        ? 'h-8 w-8 text-[11px]'
         : size === 'lg'
-          ? 'h-12 w-12 text-lg rounded-[2px]'
-          : 'h-9 w-9 text-xs rounded-[2px]';
+          ? 'h-[52px] w-[52px] text-lg'
+          : 'h-10 w-10 text-xs';
+  const hasPhoto = Boolean(profile.avatarImageUrl);
   const hasEmoji = Boolean(profile.avatar && profile.avatar.trim());
   const initials = getProfileInitials(profile);
+  const showRing = typeof progress === 'number' && Number.isFinite(progress);
+  const clamped = showRing ? Math.max(0, Math.min(1, progress!)) : 0;
+  const strokeW = size === 'lg' ? 3.5 : 3;
+  const radius = (px - strokeW) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const dashOffset = circumference * (1 - clamped);
 
   return (
-    <div
-      className={`oh-avatar-badge relative flex shrink-0 items-center justify-center font-mono font-semibold text-white ${dims}`}
-      style={{
-        backgroundColor: hasEmoji ? `${profile.color}24` : `${profile.color}dd`,
-        border: `1px solid ${profile.color}`,
-      }}
-    >
-      <span>{hasEmoji ? profile.avatar : initials}</span>
-      {profile.hasPin && size !== 'xs' && (
-        <span className="absolute -right-1 -bottom-1 flex h-3.5 w-3.5 items-center justify-center rounded-[2px] border border-zinc-900 bg-amber-500 text-zinc-950">
+    <div className={`relative inline-flex shrink-0 items-center justify-center rounded-full ${dims}`}>
+      {showRing && (
+        <svg
+          width={px}
+          height={px}
+          viewBox={`0 0 ${px} ${px}`}
+          className="pointer-events-none absolute inset-0 -rotate-90"
+          aria-hidden="true"
+        >
+          <circle
+            cx={px / 2}
+            cy={px / 2}
+            r={radius}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={strokeW}
+            className="text-slate-700/35"
+          />
+          {clamped > 0 && (
+            <circle
+              cx={px / 2}
+              cy={px / 2}
+              r={radius}
+              fill="none"
+              stroke={profile.color || '#38bdf8'}
+              strokeWidth={strokeW}
+              strokeLinecap="round"
+              strokeDasharray={circumference}
+              strokeDashoffset={dashOffset}
+              className="transition-all duration-300"
+            />
+          )}
+        </svg>
+      )}
+      <div
+        className={`oh-avatar-badge relative flex items-center justify-center overflow-hidden rounded-full font-mono font-semibold text-white ${
+          showRing ? 'h-[calc(100%-6px)] w-[calc(100%-6px)]' : 'h-full w-full'
+        }`}
+        style={{
+          backgroundColor: hasPhoto
+            ? 'transparent'
+            : hasEmoji
+              ? `${profile.color}24`
+              : `${profile.color}dd`,
+          border: showRing ? 'none' : `1.5px solid ${profile.color}`,
+        }}
+      >
+        {hasPhoto ? (
+          <img
+            src={profile.avatarImageUrl}
+            alt={profile.displayName || profile.name}
+            className="h-full w-full rounded-full object-cover"
+          />
+        ) : (
+          <span>{hasEmoji ? profile.avatar : initials}</span>
+        )}
+      </div>
+      {profile.hasPin && size !== 'xs' && !showRing && (
+        <span className="absolute -right-0.5 -bottom-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full border border-zinc-900 bg-amber-500 text-zinc-950">
           <Lock className="h-2 w-2" />
         </span>
       )}

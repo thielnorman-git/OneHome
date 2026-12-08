@@ -3055,6 +3055,8 @@ app.put('/api/profiles/:id', async (req, res) => {
     avatar: payload.avatar !== undefined ? payload.avatar : target.avatar,
     initials: payload.initials !== undefined ? payload.initials : deriveInitials(displayName),
     color: payload.color ?? target.color,
+    avatarImageUrl:
+      payload.avatarImageUrl !== undefined ? payload.avatarImageUrl : target.avatarImageUrl,
     backgroundImageUrl:
       payload.backgroundImageUrl !== undefined ? payload.backgroundImageUrl : target.backgroundImageUrl,
     role: nextRole,
@@ -3249,6 +3251,7 @@ app.delete('/api/profiles/:id', async (req, res) => {
     familyProfiles: persistedRemaining,
   });
   await removeProfileBackgroundFiles(id);
+  await removeProfileAvatarFiles(id);
   if (currentSettings.dashboardPrefs?.activeProfileId === id) {
     currentSettings = await saveSettings({
       ...currentSettings,
@@ -3384,6 +3387,7 @@ app.post('/api/profiles/:id/background', express.json({ limit: '5mb' }), async (
 
   await fs.promises.mkdir(PROFILE_BG_DIR, { recursive: true });
   await removeProfileBackgroundFiles(id);
+  await removeProfileAvatarFiles(id);
   const filename = `${safeProfileBgKey(id)}.${verified.ext}`;
   const fullPath = path.join(PROFILE_BG_DIR, filename);
   await fs.promises.writeFile(fullPath, buf);
@@ -3433,6 +3437,7 @@ app.delete('/api/profiles/:id/background', async (req, res) => {
   }
 
   await removeProfileBackgroundFiles(id);
+  await removeProfileAvatarFiles(id);
   const updated = normalizeProfile({
     ...target,
     backgroundImageUrl: undefined,
@@ -3447,6 +3452,163 @@ app.delete('/api/profiles/:id/background', async (req, res) => {
   });
 
   logEvent('info', 'profiles', `Removed background photo for profile "${updated.displayName}"`);
+  res.json({
+    ok: true,
+    profile: sanitizeProfileForClient(updated),
+    profiles: (currentHubData.familyProfiles ?? []).map(sanitizeProfileForClient),
+  });
+});
+
+// ── Per-Profile Circular Avatar Photo Storage & RBAC Endpoints ──────────────
+const PROFILE_AVATAR_DIR = path.resolve(process.cwd(), 'data', 'profile-avatars');
+
+function safeProfileAvatarKey(profileId: string): string {
+  return `avatar-${profileId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64)}`;
+}
+
+async function removeProfileAvatarFiles(profileId: string): Promise<void> {
+  const prefix = safeProfileAvatarKey(profileId);
+  for (const ext of ['jpg', 'png', 'webp']) {
+    const filePath = path.join(PROFILE_AVATAR_DIR, `${prefix}.${ext}`);
+    try {
+      await fs.promises.unlink(filePath);
+    } catch {
+      // ignore missing file
+    }
+  }
+}
+
+app.get('/api/profile-avatars/:filename', async (req, res) => {
+  const filename = String(req.params.filename ?? '');
+  if (!/^avatar-[a-zA-Z0-9_-]+\.(jpg|png|webp)$/.test(filename)) {
+    res.status(400).json({ ok: false, error: 'Invalid filename.' });
+    return;
+  }
+  const fullPath = path.resolve(PROFILE_AVATAR_DIR, filename);
+  if (!fullPath.startsWith(PROFILE_AVATAR_DIR + path.sep)) {
+    res.status(403).json({ ok: false, error: 'Forbidden.' });
+    return;
+  }
+  try {
+    await fs.promises.access(fullPath, fs.constants.R_OK);
+    const ext = path.extname(filename).toLowerCase();
+    const contentType =
+      ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.sendFile(fullPath);
+  } catch {
+    res.status(404).json({ ok: false, error: 'Profile avatar photo not found.' });
+  }
+});
+
+app.post('/api/profiles/:id/avatar', express.json({ limit: '5mb' }), async (req, res) => {
+  const { id } = req.params;
+  const existing = currentHubData.familyProfiles ?? [];
+  const target = existing.find((p) => p.id === id);
+  if (!target) {
+    res.status(404).json({ ok: false, error: 'Profile not found.' });
+    return;
+  }
+
+  const session = extractRequestSession(req, existing, !isAdminSessionExpired());
+  const actorIsGodAdmin =
+    session.isAdmin ||
+    Boolean(session.profile && (session.profile.role === 'admin' || session.profile.permissions.canAccessAdmin));
+  const actorIsSelf = Boolean(session.profile && session.profile.id === target.id);
+  if (!actorIsGodAdmin && !actorIsSelf) {
+    res.status(403).json({
+      ok: false,
+      error: 'Forbidden: Nur Admins oder das eigene Profil dürfen das Profilfoto ändern.',
+    });
+    return;
+  }
+
+  const rawDataUrl = typeof req.body?.dataUrl === 'string' ? req.body.dataUrl.trim() : '';
+  const match = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(rawDataUrl);
+  if (!match) {
+    res.status(400).json({ ok: false, error: 'Ungültiges Bildformat. Erlaubt sind JPG, PNG oder WebP.' });
+    return;
+  }
+
+  const mime = match[1].toLowerCase();
+  const buf = Buffer.from(match[2], 'base64');
+  if (!buf.length || buf.length > MAX_PROFILE_BG_BYTES) {
+    res.status(400).json({ ok: false, error: 'Bild ist zu groß (maximal 3 MB).' });
+    return;
+  }
+
+  const verified = detectImageExtension(mime, buf);
+  if (!verified) {
+    res.status(400).json({ ok: false, error: 'Bilddatei ist beschädigt oder entspricht nicht JPG/PNG/WebP.' });
+    return;
+  }
+
+  await fs.promises.mkdir(PROFILE_AVATAR_DIR, { recursive: true });
+  await removeProfileAvatarFiles(id);
+  const filename = `${safeProfileAvatarKey(id)}.${verified.ext}`;
+  const fullPath = path.join(PROFILE_AVATAR_DIR, filename);
+  await fs.promises.writeFile(fullPath, buf);
+
+  const avatarImageUrl = `/api/profile-avatars/${filename}?v=${Date.now()}`;
+  const updated = normalizeProfile({
+    ...target,
+    avatarImageUrl,
+    updatedAt: new Date().toISOString(),
+  });
+  const persistedProfiles = await saveProfilesStore(
+    existing.map((p) => (p.id === id ? updated : p))
+  );
+  currentHubData = await saveHubData({
+    ...currentHubData,
+    familyProfiles: persistedProfiles,
+  });
+
+  logEvent('info', 'profiles', `Updated circular avatar photo for profile "${updated.displayName}"`);
+  res.json({
+    ok: true,
+    profile: sanitizeProfileForClient(updated),
+    profiles: (currentHubData.familyProfiles ?? []).map(sanitizeProfileForClient),
+  });
+});
+
+app.delete('/api/profiles/:id/avatar', async (req, res) => {
+  const { id } = req.params;
+  const existing = currentHubData.familyProfiles ?? [];
+  const target = existing.find((p) => p.id === id);
+  if (!target) {
+    res.status(404).json({ ok: false, error: 'Profile not found.' });
+    return;
+  }
+
+  const session = extractRequestSession(req, existing, !isAdminSessionExpired());
+  const actorIsGodAdmin =
+    session.isAdmin ||
+    Boolean(session.profile && (session.profile.role === 'admin' || session.profile.permissions.canAccessAdmin));
+  const actorIsSelf = Boolean(session.profile && session.profile.id === target.id);
+  if (!actorIsGodAdmin && !actorIsSelf) {
+    res.status(403).json({
+      ok: false,
+      error: 'Forbidden: Nur Admins oder das eigene Profil dürfen das Profilfoto entfernen.',
+    });
+    return;
+  }
+
+  await removeProfileAvatarFiles(id);
+  const updated = normalizeProfile({
+    ...target,
+    avatarImageUrl: undefined,
+    updatedAt: new Date().toISOString(),
+  });
+  const persistedProfiles = await saveProfilesStore(
+    existing.map((p) => (p.id === id ? updated : p))
+  );
+  currentHubData = await saveHubData({
+    ...currentHubData,
+    familyProfiles: persistedProfiles,
+  });
+
+  logEvent('info', 'profiles', `Removed circular avatar photo for profile "${updated.displayName}"`);
   res.json({
     ok: true,
     profile: sanitizeProfileForClient(updated),

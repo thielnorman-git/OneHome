@@ -741,6 +741,8 @@ export interface FamilyProfile {
   avatar?: string;
   initials?: string;
   color: string;
+  /** Optional relative URL to a per-profile circular avatar photo stored under data/profile-avatars/ */
+  avatarImageUrl?: string;
   /** Optional relative URL to a per-profile background photo stored under data/profile-backgrounds/ */
   backgroundImageUrl?: string;
   role: FamilyRole;
@@ -770,6 +772,8 @@ export interface FamilyProfilePayload {
   avatar?: string;
   initials?: string;
   color: string;
+  /** Optional relative URL to a per-profile circular avatar photo stored under data/profile-avatars/ */
+  avatarImageUrl?: string;
   /** Optional relative URL to a per-profile background photo stored under data/profile-backgrounds/ */
   backgroundImageUrl?: string;
   role: FamilyRole;
