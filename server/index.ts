@@ -20,6 +20,7 @@ import type {
   TelemetryPoint,
   WebService,
 } from '../shared/types.js';
+import { getEffectiveTodoListIds } from '../shared/profilePermissions.js';
 import {
   DEFAULT_FAMILY_TASK_TEMPLATES,
   appendLedger,
@@ -1567,6 +1568,16 @@ app.put('/api/hub', async (req, res) => {
     nextProfiles = candidate;
   }
 
+  let nextTodoLists = currentHubData.todoLists;
+  if (Array.isArray(body.todoLists)) {
+    const validated = validateTodoListsWrite(currentHubData.todoLists, body.todoLists, session);
+    if (!validated.ok) {
+      res.status(403).json({ ok: false, error: validated.error });
+      return;
+    }
+    nextTodoLists = validated.todoLists;
+  }
+
   currentHubData = await saveHubData({
     mealPlan: Array.isArray(body.mealPlan) ? body.mealPlan : currentHubData.mealPlan,
     mealCalendar:
@@ -1576,19 +1587,224 @@ app.put('/api/hub', async (req, res) => {
     savedRecipes: Array.isArray(body.savedRecipes) ? body.savedRecipes : currentHubData.savedRecipes ?? [],
     shoppingList: Array.isArray(body.shoppingList) ? body.shoppingList : currentHubData.shoppingList,
     mediaPresets: Array.isArray(body.mediaPresets) ? body.mediaPresets : currentHubData.mediaPresets,
-    todoLists: Array.isArray(body.todoLists) ? body.todoLists : currentHubData.todoLists,
+    todoLists: nextTodoLists,
     familyProfiles: nextProfiles,
   });
   res.json({ ok: true, hub: sanitizeHubForClient(currentHubData) });
 });
 
 // ── To-Do Workflow, Four-Eyes Approval, Points, 5-Day Streaks & Treasure Chests ──
+function isStrictAdminSession(session: { isAdmin: boolean; profile: FamilyProfile | null }): boolean {
+  return Boolean(session.isAdmin || session.profile?.role === 'admin');
+}
+
 function isRewardsManager(session: { isAdmin: boolean; profile: FamilyProfile | null }): boolean {
   return Boolean(
     session.isAdmin ||
       session.profile?.role === 'admin' ||
       session.profile?.role === 'parent'
   );
+}
+
+function isProtectedTodoItem(
+  item: HubData['todoLists'][number]['items'][number],
+  profileId: string | undefined
+): boolean {
+  if (!profileId) return true;
+  if ((item.points ?? 0) > 0) return true;
+  if (item.requiresApproval) return true;
+  if (item.linkedChestId || item.unlocksBonusChestId) return true;
+  if (item.recurrence && item.recurrence !== 'once') return true;
+  if (item.assignedToProfileId && item.assignedToProfileId !== profileId) return true;
+  if (!item.createdByProfileId || item.createdByProfileId !== profileId) return true;
+  return false;
+}
+
+function sameTodoDays(a?: number[], b?: number[]): boolean {
+  const arrA = Array.isArray(a) ? [...a].sort((x, y) => x - y) : [];
+  const arrB = Array.isArray(b) ? [...b].sort((x, y) => x - y) : [];
+  return arrA.length === arrB.length && arrA.every((v, i) => v === arrB[i]);
+}
+
+function isTodoItemUnchanged(
+  prev: HubData['todoLists'][number]['items'][number],
+  next: HubData['todoLists'][number]['items'][number]
+): boolean {
+  return (
+    prev.title === next.title &&
+    (prev.points ?? 0) === (next.points ?? 0) &&
+    (prev.category ?? 'household') === (next.category ?? 'household') &&
+    (prev.recurrence ?? 'once') === (next.recurrence ?? 'once') &&
+    sameTodoDays(prev.recurrenceDays, next.recurrenceDays) &&
+    (prev.assignedToProfileId ?? '') === (next.assignedToProfileId ?? '') &&
+    Boolean(prev.requiresApproval) === Boolean(next.requiresApproval) &&
+    (prev.linkedChestId ?? '') === (next.linkedChestId ?? '') &&
+    (prev.unlocksBonusChestId ?? '') === (next.unlocksBonusChestId ?? '') &&
+    (prev.priority ?? 'normal') === (next.priority ?? 'normal') &&
+    (prev.dueDate ?? '') === (next.dueDate ?? '') &&
+    Boolean(prev.done) === Boolean(next.done) &&
+    (prev.status ?? (prev.done ? 'done' : 'open')) === (next.status ?? (next.done ? 'done' : 'open'))
+  );
+}
+
+function validateTodoListsWrite(
+  existingLists: HubData['todoLists'],
+  incomingLists: HubData['todoLists'],
+  session: { isAdmin: boolean; profile: FamilyProfile | null }
+): { ok: true; todoLists: HubData['todoLists'] } | { ok: false; error: string } {
+  if (isStrictAdminSession(session)) {
+    return { ok: true, todoLists: incomingLists };
+  }
+
+  const profile = session.profile;
+  if (!profile) {
+    return { ok: false, error: 'Forbidden: guest mode is read-only.' };
+  }
+
+  const allowedListIds = new Set(getEffectiveTodoListIds(profile));
+  const existingById = new Map(existingLists.map((l) => [l.id, l]));
+  const incomingById = new Map(incomingLists.map((l) => [l.id, l]));
+
+  // Non-admins may not create new lists
+  for (const inc of incomingLists) {
+    if (!existingById.has(inc.id)) {
+      return { ok: false, error: 'Forbidden: Nur Administratoren dürfen neue Aufgabenlisten erstellen.' };
+    }
+  }
+
+  const mergedLists: HubData['todoLists'] = [];
+
+  for (const existingList of existingLists) {
+    const incomingList = incomingById.get(existingList.id);
+    if (!incomingList) {
+      // If list wasn't visible to this profile, keep it intact; otherwise block list deletion
+      const isHiddenForProfile = allowedListIds.size > 0 && !allowedListIds.has(existingList.id);
+      if (isHiddenForProfile) {
+        mergedLists.push(existingList);
+        continue;
+      }
+      return { ok: false, error: 'Forbidden: Nur Administratoren dürfen Aufgabenlisten löschen.' };
+    }
+
+    if (incomingList.name !== existingList.name) {
+      return { ok: false, error: 'Forbidden: Nur Administratoren dürfen Aufgabenlisten umbenennen.' };
+    }
+
+    const existingItems = new Map(existingList.items.map((it) => [it.id, it]));
+    const incomingItems = new Map(incomingList.items.map((it) => [it.id, it]));
+
+    // Check deletions
+    for (const prev of existingList.items) {
+      if (!incomingItems.has(prev.id)) {
+        if (isProtectedTodoItem(prev, profile.id) || !profile.permissions.canEditTodos) {
+          return {
+            ok: false,
+            error: 'Forbidden: Nur Administratoren dürfen zugewiesene oder geschützte Aufgaben löschen.',
+          };
+        }
+      }
+    }
+
+    // Check edits and additions
+    const validatedItems: HubData['todoLists'][number]['items'] = [];
+    for (const next of incomingList.items) {
+      const prev = existingItems.get(next.id);
+      if (prev) {
+        if (isTodoItemUnchanged(prev, next)) {
+          validatedItems.push(prev);
+          continue;
+        }
+        if (isProtectedTodoItem(prev, profile.id)) {
+          return {
+            ok: false,
+            error: 'Forbidden: Nur Administratoren dürfen Aufgaben oder Münz-/Punktewerte bearbeiten.',
+          };
+        }
+        if (!profile.permissions.canEditTodos) {
+          return { ok: false, error: 'Forbidden: Keine Berechtigung zum Bearbeiten von Aufgaben.' };
+        }
+        if (Number(next.points ?? 0) !== 0) {
+          return {
+            ok: false,
+            error: 'Forbidden: Nur Administratoren dürfen Münz-/Punktewerte festlegen oder ändern.',
+          };
+        }
+        if (
+          (next.recurrence ?? 'once') !== 'once' ||
+          Boolean(next.requiresApproval) ||
+          Boolean(next.linkedChestId) ||
+          Boolean(next.unlocksBonusChestId) ||
+          (next.assignedToProfileId && next.assignedToProfileId !== profile.id)
+        ) {
+          return {
+            ok: false,
+            error: 'Forbidden: Nur Administratoren dürfen Zuweisung, Wiederholung oder Belohnungsregeln ändern.',
+          };
+        }
+        validatedItems.push({
+          ...prev,
+          title: String(next.title ?? '').trim() || prev.title,
+          category: next.category ?? prev.category,
+          priority: next.priority ?? prev.priority,
+          dueDate: next.dueDate || undefined,
+          points: 0,
+          recurrence: 'once',
+          recurrenceDays: undefined,
+          requiresApproval: false,
+          linkedChestId: undefined,
+          unlocksBonusChestId: undefined,
+          assignedToProfileId: profile.id,
+        });
+      } else {
+        // Newly added task by non-admin: only allowed as personal 0-point note task
+        if (!profile.permissions.canEditTodos) {
+          return { ok: false, error: 'Forbidden: Keine Berechtigung zum Erstellen von Aufgaben.' };
+        }
+        if (Number(next.points ?? 0) !== 0) {
+          return {
+            ok: false,
+            error: 'Forbidden: Nur Administratoren dürfen Münz-/Punktewerte festlegen.',
+          };
+        }
+        if (
+          (next.recurrence ?? 'once') !== 'once' ||
+          Boolean(next.requiresApproval) ||
+          Boolean(next.linkedChestId) ||
+          Boolean(next.unlocksBonusChestId) ||
+          (next.assignedToProfileId && next.assignedToProfileId !== profile.id)
+        ) {
+          return {
+            ok: false,
+            error: 'Forbidden: Nur Administratoren dürfen zugewiesene, wiederkehrende oder Belohnungs-Aufgaben erstellen.',
+          };
+        }
+        const title = String(next.title ?? '').trim();
+        if (!title) continue;
+        validatedItems.push({
+          id: next.id || `task-${Date.now()}`,
+          title,
+          done: false,
+          status: 'open',
+          priority: next.priority ?? 'normal',
+          category: next.category ?? 'personal',
+          points: 0,
+          recurrence: 'once',
+          requiresApproval: false,
+          assignedToProfileId: profile.id,
+          createdAt: next.createdAt || new Date().toISOString(),
+          createdByProfileId: profile.id,
+          createdByName: profile.displayName || profile.name,
+        });
+      }
+    }
+
+    mergedLists.push({
+      ...existingList,
+      items: validatedItems,
+    });
+  }
+
+  return { ok: true, todoLists: mergedLists };
 }
 
 async function awardCompletedTask(params: {
@@ -2115,6 +2331,27 @@ app.post('/api/todos/:listId/items/:itemId/reopen', async (req, res) => {
     res.status(404).json({ ok: false, error: 'Aufgabe nicht gefunden.' });
     return;
   }
+  const isCurrentlyDone = Boolean(item.done || item.status === 'done');
+  if (isCurrentlyDone && !isRewardsManager(session)) {
+    res.status(403).json({
+      ok: false,
+      error: 'Forbidden: Bereits erledigte Aufgaben dürfen nur von Admin oder Eltern wieder geöffnet werden.',
+    });
+    return;
+  }
+  if (
+    item.status === 'pending_approval' &&
+    !isRewardsManager(session) &&
+    item.completedByProfileId &&
+    session.profile?.id &&
+    item.completedByProfileId !== session.profile.id
+  ) {
+    res.status(403).json({
+      ok: false,
+      error: 'Forbidden: Nur eigene ausstehende Freigaben dürfen zurückgezogen werden.',
+    });
+    return;
+  }
   item.done = false;
   item.status = 'open';
   item.completedAt = undefined;
@@ -2128,8 +2365,8 @@ app.post('/api/todos/:listId/items/:itemId/reopen', async (req, res) => {
 
 app.post('/api/todos/seed-defaults', async (req, res) => {
   const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !isAdminSessionExpired());
-  if (!isRewardsManager(session)) {
-    res.status(403).json({ ok: false, error: 'Nur Admin oder Eltern dürfen Vorlagen importieren.' });
+  if (!isStrictAdminSession(session)) {
+    res.status(403).json({ ok: false, error: 'Forbidden: Nur Administratoren dürfen Vorlagen mit Münzwerten importieren.' });
     return;
   }
   const body = (req.body ?? {}) as { listId?: string };

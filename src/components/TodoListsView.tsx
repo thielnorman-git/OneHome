@@ -99,10 +99,28 @@ export function TodoListsView({
   onSaveTodoLists,
 }: TodoListsViewProps) {
   const { lang } = useI18n();
-  const isManager = Boolean(
-    !activeProfile || activeProfile.role === 'admin' || activeProfile.role === 'parent'
+  const isAdminUser = Boolean(
+    activeProfile ? activeProfile.role === 'admin' : profiles.length === 0
   );
-  const canEdit = !activeProfile || activeProfile.permissions.canEditTodos || isManager;
+  const isManager = Boolean(
+    activeProfile
+      ? activeProfile.role === 'admin' || activeProfile.role === 'parent'
+      : profiles.length === 0
+  );
+  const canCreatePersonalNote = Boolean(
+    isAdminUser || (activeProfile && activeProfile.permissions.canEditTodos)
+  );
+
+  const canModifyTask = (item: TodoItem): boolean => {
+    if (isAdminUser) return true;
+    if (!activeProfile || !activeProfile.permissions.canEditTodos) return false;
+    if ((item.points ?? 0) > 0) return false;
+    if (item.requiresApproval || item.linkedChestId || item.unlocksBonusChestId) return false;
+    if (item.recurrence && item.recurrence !== 'once') return false;
+    if (item.assignedToProfileId && item.assignedToProfileId !== activeProfile.id) return false;
+    if (!item.createdByProfileId || item.createdByProfileId !== activeProfile.id) return false;
+    return true;
+  };
 
   const [viewMode, setViewMode] = useState<'tasks' | 'rewards'>('tasks');
   const [activeListId, setActiveListId] = useState<string>(() => todoLists[0]?.id ?? '');
@@ -274,7 +292,7 @@ export function TodoListsView({
   }, [todoLists, activeList, statusFilter, categoryFilter, activeProfile]);
 
   const handleCreateList = async () => {
-    if (!canEdit) return;
+    if (!isAdminUser) return;
     const name = newListName.trim();
     if (!name) return;
     const created: TodoList = {
@@ -290,7 +308,7 @@ export function TodoListsView({
   };
 
   const handleDeleteList = async (id: string) => {
-    if (!canEdit) return;
+    if (!isAdminUser) return;
     const next = todoLists.filter((l) => l.id !== id);
     await onSaveTodoLists(next);
     if (activeListId === id) setActiveListId(next[0]?.id ?? '');
@@ -298,21 +316,37 @@ export function TodoListsView({
 
   const handleQuickAddTask = async () => {
     const title = quickTitle.trim();
-    if (!title || !activeList || !canEdit) return;
-    const item: TodoItem = {
-      id: `task-${Date.now()}`,
-      title,
-      done: false,
-      status: 'open',
-      priority: quickPoints >= 20 ? 'high' : 'normal',
-      category: quickCategory,
-      points: Math.max(0, Math.round(quickPoints)),
-      recurrence: quickRecurrence,
-      requiresApproval: false,
-      createdAt: new Date().toISOString(),
-      createdByProfileId: activeProfile?.id,
-      createdByName: activeProfile?.displayName || activeProfile?.name,
-    };
+    if (!title || !activeList || !canCreatePersonalNote) return;
+    const item: TodoItem = isAdminUser
+      ? {
+          id: `task-${Date.now()}`,
+          title,
+          done: false,
+          status: 'open',
+          priority: quickPoints >= 20 ? 'high' : 'normal',
+          category: quickCategory,
+          points: Math.max(0, Math.round(quickPoints)),
+          recurrence: quickRecurrence,
+          requiresApproval: false,
+          createdAt: new Date().toISOString(),
+          createdByProfileId: activeProfile?.id,
+          createdByName: activeProfile?.displayName || activeProfile?.name,
+        }
+      : {
+          id: `task-${Date.now()}`,
+          title,
+          done: false,
+          status: 'open',
+          priority: 'normal',
+          category: 'personal',
+          points: 0,
+          recurrence: 'once',
+          requiresApproval: false,
+          assignedToProfileId: activeProfile?.id,
+          createdAt: new Date().toISOString(),
+          createdByProfileId: activeProfile?.id,
+          createdByName: activeProfile?.displayName || activeProfile?.name,
+        };
     const next = todoLists.map((l) =>
       l.id === activeList.id ? { ...l, items: [item, ...l.items] } : l
     );
@@ -322,6 +356,7 @@ export function TodoListsView({
   };
 
   const handleSelectTemplate = (tplId: string) => {
+    if (!isAdminUser) return;
     setSelectedTemplateId(tplId);
     const tpl = templates.find((t) => t.id === tplId);
     if (!tpl) return;
@@ -332,7 +367,7 @@ export function TodoListsView({
   };
 
   const openNewTaskModal = () => {
-    if (!activeList) return;
+    if (!activeList || !isAdminUser) return;
     setTaskModal({
       listId: activeList.id,
       title: quickTitle.trim(),
@@ -350,52 +385,68 @@ export function TodoListsView({
   };
 
   const openEditTaskModal = (listId: string, item: TodoItem) => {
+    if (!canModifyTask(item)) return;
     setTaskModal({
       id: item.id,
       listId,
       title: item.title,
       category: item.category ?? 'household',
-      points: item.points ?? 10,
-      recurrence: item.recurrence ?? 'once',
+      points: isAdminUser ? item.points ?? 10 : 0,
+      recurrence: isAdminUser ? item.recurrence ?? 'once' : 'once',
       recurrenceDays: item.recurrenceDays ?? [6],
-      assignedToProfileId: item.assignedToProfileId ?? '',
-      requiresApproval: Boolean(item.requiresApproval),
+      assignedToProfileId: isAdminUser ? item.assignedToProfileId ?? '' : activeProfile?.id ?? '',
+      requiresApproval: isAdminUser ? Boolean(item.requiresApproval) : false,
       priority: item.priority ?? 'normal',
       dueDate: item.dueDate ?? '',
-      linkedChestId: item.linkedChestId ?? '',
-      unlocksBonusChestId: item.unlocksBonusChestId ?? '',
+      linkedChestId: isAdminUser ? item.linkedChestId ?? '' : '',
+      unlocksBonusChestId: isAdminUser ? item.unlocksBonusChestId ?? '' : '',
     });
   };
 
   const handleSaveTaskModal = async () => {
     if (!taskModal || !taskModal.title.trim()) return;
     const isEdit = Boolean(taskModal.id);
+    if (!isEdit && !isAdminUser) return;
     const nextLists = todoLists.map((l) => {
       if (l.id !== taskModal.listId) return l;
       if (isEdit) {
         return {
           ...l,
-          items: l.items.map((it) =>
-            it.id === taskModal.id
-              ? {
-                  ...it,
-                  title: taskModal.title.trim(),
-                  category: taskModal.category,
-                  points: Math.max(0, Math.round(taskModal.points)),
-                  recurrence: taskModal.recurrence,
-                  recurrenceDays:
-                    taskModal.recurrence === 'weekly' || taskModal.recurrence === 'daily'
-                      ? taskModal.recurrenceDays
-                      : undefined,
-                  assignedToProfileId: taskModal.assignedToProfileId || undefined,
-                  requiresApproval: isManager ? taskModal.requiresApproval : it.requiresApproval,
-                  priority: taskModal.priority,
-                  dueDate: taskModal.dueDate || undefined,
-                  linkedChestId: taskModal.linkedChestId || undefined,
-                  unlocksBonusChestId: isManager ? taskModal.unlocksBonusChestId || undefined : it.unlocksBonusChestId,
-                }
-              : it
-          ),
+          items: l.items.map((it) => {
+            if (it.id !== taskModal.id) return it;
+            if (!canModifyTask(it)) return it;
+            if (!isAdminUser) {
+              return {
+                ...it,
+                title: taskModal.title.trim(),
+                category: taskModal.category,
+                points: 0,
+                recurrence: 'once' as const,
+                recurrenceDays: undefined,
+                assignedToProfileId: activeProfile?.id,
+                requiresApproval: false,
+                linkedChestId: undefined,
+                unlocksBonusChestId: undefined,
+              };
+            }
+            return {
+              ...it,
+              title: taskModal.title.trim(),
+              category: taskModal.category,
+              points: Math.max(0, Math.round(taskModal.points)),
+              recurrence: taskModal.recurrence,
+              recurrenceDays:
+                taskModal.recurrence === 'weekly' || taskModal.recurrence === 'daily'
+                  ? taskModal.recurrenceDays
+                  : undefined,
+              assignedToProfileId: taskModal.assignedToProfileId || undefined,
+              requiresApproval: taskModal.requiresApproval,
+              priority: taskModal.priority,
+              dueDate: taskModal.dueDate || undefined,
+              linkedChestId: taskModal.linkedChestId || undefined,
+              unlocksBonusChestId: taskModal.unlocksBonusChestId || undefined,
+            };
+          }),
         };
       }
       const created: TodoItem = {
@@ -409,11 +460,11 @@ export function TodoListsView({
         recurrenceDays:
           taskModal.recurrence === 'weekly' ? taskModal.recurrenceDays : undefined,
         assignedToProfileId: taskModal.assignedToProfileId || undefined,
-        requiresApproval: isManager ? taskModal.requiresApproval : false,
+        requiresApproval: taskModal.requiresApproval,
         priority: taskModal.priority,
         dueDate: taskModal.dueDate || undefined,
         linkedChestId: taskModal.linkedChestId || undefined,
-        unlocksBonusChestId: isManager ? taskModal.unlocksBonusChestId || undefined : undefined,
+        unlocksBonusChestId: taskModal.unlocksBonusChestId || undefined,
         createdAt: new Date().toISOString(),
         createdByProfileId: activeProfile?.id,
         createdByName: activeProfile?.displayName || activeProfile?.name,
@@ -428,11 +479,16 @@ export function TodoListsView({
 
   const handleToggleTask = async (listId: string, item: TodoItem) => {
     const st = item.status ?? (item.done ? 'done' : 'open');
+    if (st === 'done' && !isManager) return;
     setBusyId(item.id);
     try {
       if (st === 'done' || st === 'pending_approval') {
         const res = await reopenTodoItemApi(listId, item.id);
-        if (res.ok && res.todoLists) {
+        if (!res.ok) {
+          showToast('err', res.error || (lang === 'de' ? 'Nicht erlaubt.' : 'Not allowed.'));
+          return;
+        }
+        if (res.todoLists) {
           await onSaveTodoLists(res.todoLists);
           if (res.rewards) setRewardsData(res.rewards);
         }
@@ -511,9 +567,10 @@ export function TodoListsView({
     }
   };
 
-  const handleDeleteTask = async (listId: string, itemId: string) => {
+  const handleDeleteTask = async (listId: string, item: TodoItem) => {
+    if (!canModifyTask(item)) return;
     const next = todoLists.map((l) =>
-      l.id === listId ? { ...l, items: l.items.filter((it) => it.id !== itemId) } : l
+      l.id === listId ? { ...l, items: l.items.filter((it) => it.id !== item.id) } : l
     );
     await onSaveTodoLists(next);
   };
@@ -777,7 +834,7 @@ export function TodoListsView({
                     {lang === 'de' ? 'Listen' : 'Lists'}
                   </h2>
                 </div>
-                {canEdit && (
+                {isAdminUser && (
                   <button
                     type="button"
                     onClick={() => setShowNewList((v) => !v)}
@@ -807,7 +864,7 @@ export function TodoListsView({
                 </div>
               )}
 
-              {showNewList && canEdit && (
+              {showNewList && isAdminUser && (
                 <div className="flex gap-2 rounded-2xl border border-slate-800 bg-slate-950/80 p-2.5">
                   <input
                     type="text"
@@ -853,7 +910,7 @@ export function TodoListsView({
                         <span className="rounded-lg bg-slate-900 px-2 py-0.5 font-mono text-[11px] text-slate-300 tabular-nums">
                           {openCount}
                         </span>
-                        {canEdit && todoLists.length > 1 && (
+                        {isAdminUser && todoLists.length > 1 && (
                           <button
                             type="button"
                             onClick={(e) => {
@@ -964,8 +1021,8 @@ export function TodoListsView({
               </select>
             </div>
 
-            {/* Quick-Add Bar with Template Selector */}
-            {canEdit && activeList && statusFilter !== 'approval' && (
+            {/* Quick-Add Bar (Admins: full task + coins; Non-Admins with canEditTodos: 0-pt personal note only) */}
+            {canCreatePersonalNote && activeList && statusFilter !== 'approval' && (
               <div className="space-y-2 rounded-2xl border border-slate-800/80 bg-slate-950/60 p-3">
                 <div className="flex flex-col gap-2 sm:flex-row">
                   <input
@@ -973,21 +1030,31 @@ export function TodoListsView({
                     value={quickTitle}
                     onChange={(e) => setQuickTitle(e.target.value)}
                     onKeyDown={(e) => e.key === 'Enter' && void handleQuickAddTask()}
-                    placeholder={lang === 'de' ? 'Neue Aufgabe eintippen…' : 'Add a task…'}
+                    placeholder={
+                      isAdminUser
+                        ? lang === 'de'
+                          ? 'Neue Aufgabe eintippen…'
+                          : 'Add a task…'
+                        : lang === 'de'
+                          ? 'Eigene Notiz-Aufgabe (0 Pkt.)…'
+                          : 'Personal note task (0 pts)…'
+                    }
                     className="flex-1 rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-cyan-500/60 focus:outline-none"
                   />
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <select
-                      value={quickPoints}
-                      onChange={(e) => setQuickPoints(Number(e.target.value))}
-                      className="rounded-xl border border-slate-800 bg-slate-900 px-2 py-2 font-mono text-xs text-amber-300"
-                    >
-                      {[5, 10, 15, 20, 30, 50].map((p) => (
-                        <option key={p} value={p}>
-                          +{p} Pkt.
-                        </option>
-                      ))}
-                    </select>
+                    {isAdminUser && (
+                      <select
+                        value={quickPoints}
+                        onChange={(e) => setQuickPoints(Number(e.target.value))}
+                        className="rounded-xl border border-slate-800 bg-slate-900 px-2 py-2 font-mono text-xs text-amber-300"
+                      >
+                        {[5, 10, 15, 20, 30, 50].map((p) => (
+                          <option key={p} value={p}>
+                            +{p} Pkt.
+                          </option>
+                        ))}
+                      </select>
+                    )}
                     <button
                       type="button"
                       onClick={() => void handleQuickAddTask()}
@@ -997,16 +1064,18 @@ export function TodoListsView({
                       <Plus className="h-3.5 w-3.5" />
                       <span>{lang === 'de' ? 'Hinzufügen' : 'Add'}</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={openNewTaskModal}
-                      className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-300 hover:border-cyan-500/40 hover:text-white"
-                    >
-                      {lang === 'de' ? 'Details' : 'Details'}
-                    </button>
+                    {isAdminUser && (
+                      <button
+                        type="button"
+                        onClick={openNewTaskModal}
+                        className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-300 hover:border-cyan-500/40 hover:text-white"
+                      >
+                        {lang === 'de' ? 'Details' : 'Details'}
+                      </button>
+                    )}
                   </div>
                 </div>
-                {templates.length > 0 && (
+                {isAdminUser && templates.length > 0 && (
                   <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
                     <span>{lang === 'de' ? 'Vorlage:' : 'Template:'}</span>
                     <select
@@ -1067,16 +1136,32 @@ export function TodoListsView({
                       <div className="flex min-w-0 flex-1 items-start gap-3">
                         <button
                           type="button"
-                          disabled={busyId === item.id}
+                          disabled={busyId === item.id || (isDone && !isManager)}
                           onClick={() => void handleToggleTask(listId, item)}
                           className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border transition ${
                             isDone
-                              ? 'border-emerald-500 bg-emerald-500 text-slate-950'
+                              ? 'border-emerald-500 bg-emerald-500 text-slate-950 disabled:cursor-default'
                               : isPending
                                 ? 'border-amber-400 bg-amber-500/20 text-amber-300'
                                 : 'border-slate-600 bg-slate-900 hover:border-cyan-400'
                           }`}
-                          title={isDone ? (lang === 'de' ? 'Wieder öffnen' : 'Reopen') : lang === 'de' ? 'Abhaken' : 'Complete'}
+                          title={
+                            isDone
+                              ? isManager
+                                ? lang === 'de'
+                                  ? 'Wieder öffnen'
+                                  : 'Reopen'
+                                : lang === 'de'
+                                  ? 'Bereits erledigt'
+                                  : 'Completed'
+                              : isPending
+                                ? lang === 'de'
+                                  ? 'Zurückziehen'
+                                  : 'Undo'
+                                : lang === 'de'
+                                  ? 'Abhaken'
+                                  : 'Complete'
+                          }
                         >
                           {isDone ? <Check className="h-3.5 w-3.5" /> : isPending ? <Clock className="h-3.5 w-3.5" /> : null}
                         </button>
@@ -1164,7 +1249,7 @@ export function TodoListsView({
                             </button>
                           </>
                         )}
-                        {canEdit && (
+                        {canModifyTask(item) && (
                           <>
                             <button
                               type="button"
@@ -1176,7 +1261,7 @@ export function TodoListsView({
                             </button>
                             <button
                               type="button"
-                              onClick={() => void handleDeleteTask(listId, item.id)}
+                              onClick={() => void handleDeleteTask(listId, item)}
                               className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-800 hover:text-rose-400"
                               title={lang === 'de' ? 'Löschen' : 'Delete'}
                             >
@@ -1568,7 +1653,7 @@ export function TodoListsView({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className={isAdminUser ? 'grid grid-cols-2 gap-3' : ''}>
                 <div>
                   <label className="mb-1 block text-[11px] font-medium text-slate-300">
                     {lang === 'de' ? 'Kategorie' : 'Category'}
@@ -1585,96 +1670,98 @@ export function TodoListsView({
                     ))}
                   </select>
                 </div>
-                <div>
-                  <label className="mb-1 block text-[11px] font-medium text-slate-300">
-                    {lang === 'de' ? 'Punkte / Münzen' : 'Points / Coins'}
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={500}
-                    step={5}
-                    value={taskModal.points}
-                    onChange={(e) => setTaskModal({ ...taskModal, points: Math.max(0, Number(e.target.value) || 0) })}
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-amber-300"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="mb-1 block text-[11px] font-medium text-slate-300">
-                    {lang === 'de' ? 'Wiederholung' : 'Recurrence'}
-                  </label>
-                  <select
-                    value={taskModal.recurrence}
-                    onChange={(e) => setTaskModal({ ...taskModal, recurrence: e.target.value as TodoRecurrence })}
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"
-                  >
-                    {(Object.keys(RECURRENCE_META) as TodoRecurrence[]).map((r) => (
-                      <option key={r} value={r}>
-                        {lang === 'de' ? RECURRENCE_META[r].de : RECURRENCE_META[r].en}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11px] font-medium text-slate-300">
-                    {lang === 'de' ? 'Zuweisung' : 'Assignee'}
-                  </label>
-                  <select
-                    value={taskModal.assignedToProfileId}
-                    onChange={(e) => setTaskModal({ ...taskModal, assignedToProfileId: e.target.value })}
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"
-                  >
-                    <option value="">
-                      {lang === 'de' ? 'Alle / Wer zuerst schnappt' : 'All / First come'}
-                    </option>
-                    {profiles.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.displayName || p.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              {taskModal.recurrence === 'weekly' && (
-                <div>
-                  <label className="mb-1.5 block text-[11px] font-medium text-slate-300">
-                    {lang === 'de' ? 'Wochentage' : 'Weekdays'}
-                  </label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {weekdays.map((label, dayIdx) => {
-                      const active = taskModal.recurrenceDays.includes(dayIdx);
-                      return (
-                        <button
-                          key={dayIdx}
-                          type="button"
-                          onClick={() =>
-                            setTaskModal({
-                              ...taskModal,
-                              recurrenceDays: active
-                                ? taskModal.recurrenceDays.filter((d) => d !== dayIdx)
-                                : [...taskModal.recurrenceDays, dayIdx],
-                            })
-                          }
-                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
-                            active
-                              ? 'border-cyan-500/60 bg-cyan-500/20 text-cyan-200'
-                              : 'border-slate-800 bg-slate-950 text-slate-400'
-                          }`}
-                        >
-                          {label}
-                        </button>
-                      );
-                    })}
+                {isAdminUser && (
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-slate-300">
+                      {lang === 'de' ? 'Punkte / Münzen' : 'Points / Coins'}
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={500}
+                      step={5}
+                      value={taskModal.points}
+                      onChange={(e) => setTaskModal({ ...taskModal, points: Math.max(0, Number(e.target.value) || 0) })}
+                      className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-amber-300"
+                    />
                   </div>
-                </div>
-              )}
+                )}
+              </div>
 
-              {isManager && (
+              {isAdminUser && (
                 <>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-300">
+                        {lang === 'de' ? 'Wiederholung' : 'Recurrence'}
+                      </label>
+                      <select
+                        value={taskModal.recurrence}
+                        onChange={(e) => setTaskModal({ ...taskModal, recurrence: e.target.value as TodoRecurrence })}
+                        className="w-full rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"
+                      >
+                        {(Object.keys(RECURRENCE_META) as TodoRecurrence[]).map((r) => (
+                          <option key={r} value={r}>
+                            {lang === 'de' ? RECURRENCE_META[r].de : RECURRENCE_META[r].en}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-300">
+                        {lang === 'de' ? 'Zuweisung' : 'Assignee'}
+                      </label>
+                      <select
+                        value={taskModal.assignedToProfileId}
+                        onChange={(e) => setTaskModal({ ...taskModal, assignedToProfileId: e.target.value })}
+                        className="w-full rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"
+                      >
+                        <option value="">
+                          {lang === 'de' ? 'Alle / Wer zuerst schnappt' : 'All / First come'}
+                        </option>
+                        {profiles.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.displayName || p.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {taskModal.recurrence === 'weekly' && (
+                    <div>
+                      <label className="mb-1.5 block text-[11px] font-medium text-slate-300">
+                        {lang === 'de' ? 'Wochentage' : 'Weekdays'}
+                      </label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {weekdays.map((label, dayIdx) => {
+                          const active = taskModal.recurrenceDays.includes(dayIdx);
+                          return (
+                            <button
+                              key={dayIdx}
+                              type="button"
+                              onClick={() =>
+                                setTaskModal({
+                                  ...taskModal,
+                                  recurrenceDays: active
+                                    ? taskModal.recurrenceDays.filter((d) => d !== dayIdx)
+                                    : [...taskModal.recurrenceDays, dayIdx],
+                                })
+                              }
+                              className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
+                                active
+                                  ? 'border-cyan-500/60 bg-cyan-500/20 text-cyan-200'
+                                  : 'border-slate-800 bg-slate-950 text-slate-400'
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2.5">
                     <input
                       type="checkbox"
