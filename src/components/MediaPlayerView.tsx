@@ -688,7 +688,7 @@ export function MediaPlayerView({
   }, [spotifySdkReady, spotifySdkPaused, spotifySdkDurationMs]);
 
   const startSpotifySdkPlayback = useCallback(
-    async (uri: string, offsetTrackUri?: string) => {
+    async (uri: string, offset?: { position?: number; uri?: string }) => {
       if (!spotifySdkReady || !spotifySdkDeviceId) return false;
       try {
         await spotifySdkPlayerRef.current?.activateElement?.();
@@ -708,9 +708,11 @@ export function MediaPlayerView({
       const isTrack = uri.startsWith('spotify:track:') || uri.startsWith('spotify:episode:');
       const body: Record<string, unknown> = isTrack
         ? { uris: [uri] }
-        : offsetTrackUri
-          ? { context_uri: uri, offset: { uri: offsetTrackUri } }
-          : { context_uri: uri };
+        : typeof offset?.position === 'number'
+          ? { context_uri: uri, offset: { position: offset.position } }
+          : offset?.uri
+            ? { context_uri: uri, offset: { uri: offset.uri } }
+            : { context_uri: uri };
 
       const doPlay = async (bearer: string) =>
         fetch(`https://api.spotify.com/v1/me/player/play?device_id=${encodeURIComponent(spotifySdkDeviceId)}`, {
@@ -1125,13 +1127,11 @@ export function MediaPlayerView({
       setActivePreset(preset);
       setEmbedStopped(false);
       const uri = toSpotifyUri(preset.url);
-      if (hasSpotifyProfileAuth && uri) {
-        // Load cover + clickable tracklist for the selected playlist/album/artist/track
+      if (uri && (hasSpotifyProfileAuth || spotifySdkReady)) {
+        // Load cover + clickable tracklist in parallel
         setLoadingSpotifyContext(true);
         void fetchSpotifyContextApi(uri, activeProfile?.id)
-          .then((ctx) => {
-            if (ctx.ok) setSpotifyContext(ctx);
-          })
+          .then((ctx) => setSpotifyContext(ctx))
           .finally(() => setLoadingSpotifyContext(false));
         if (spotifySdkReady && spotifySdkDeviceId) {
           // Explicit user click => start full-length playback via Web Playback SDK
@@ -1492,6 +1492,28 @@ export function MediaPlayerView({
   const spotifyUri = currentMedia?.kind === 'spotify' ? toSpotifyUri(currentMedia.url) : null;
   const youtubeEmbed = currentMedia?.kind === 'youtube' ? toYouTubeEmbedUrl(currentMedia.url) : null;
   const activeLibrary = activeTab === 'spotify' ? spotifyLib : activeTab === 'youtube' ? youtubeLib : null;
+
+  // Ensure tracklist is loaded whenever a Spotify playlist/album is selected and SDK/OAuth is active (never auto-plays)
+  useEffect(() => {
+    if (activeTab !== 'spotify' || !spotifyUri || (!hasSpotifyProfileAuth && !spotifySdkReady)) {
+      return;
+    }
+    if (spotifyContext?.ok && spotifyContext.uri === spotifyUri && spotifyContext.tracks.length > 0) {
+      return;
+    }
+    let cancelled = false;
+    setLoadingSpotifyContext(true);
+    void fetchSpotifyContextApi(spotifyUri, activeProfile?.id)
+      .then((ctx) => {
+        if (!cancelled) setSpotifyContext(ctx);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingSpotifyContext(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, spotifyUri, hasSpotifyProfileAuth, spotifySdkReady, activeProfile?.id]);
 
   // Mount & synchronize Spotify Embed IFrame API controller (enables Play/Pause in Mini-Player)
   useEffect(() => {
@@ -2179,9 +2201,13 @@ export function MediaPlayerView({
                       <span>{lang === 'de' ? 'Trackliste wird geladen…' : 'Loading tracklist…'}</span>
                     </div>
                   ) : spotifyContext && spotifyContext.tracks.length > 0 ? (
-                    <div className="max-h-[250px] space-y-1 overflow-y-auto border-t border-slate-800/80 pt-2.5 pr-1">
+                    <div className="max-h-[260px] space-y-1 overflow-y-auto border-t border-slate-800/80 pt-2.5 pr-1">
                       {spotifyContext.tracks.map((tr, idx) => {
-                        const isCurrentTrack = Boolean(spotifySdkTrack?.uri && spotifySdkTrack.uri === tr.uri);
+                        const isCurrentTrack = Boolean(
+                          spotifySdkTrack &&
+                            ((spotifySdkTrack.uri && spotifySdkTrack.uri === tr.uri) ||
+                              spotifySdkTrack.name === tr.name)
+                        );
                         const mins = Math.floor(tr.durationMs / 60000);
                         const secs = String(Math.floor((tr.durationMs % 60000) / 1000)).padStart(2, '0');
                         return (
@@ -2190,8 +2216,11 @@ export function MediaPlayerView({
                             type="button"
                             onClick={() => {
                               const ctxUri = spotifyContext.uri || spotifyUri;
-                              if (ctxUri && !ctxUri.startsWith('spotify:track:')) {
-                                void startSpotifySdkPlayback(ctxUri, tr.uri);
+                              if (
+                                ctxUri &&
+                                (ctxUri.startsWith('spotify:playlist:') || ctxUri.startsWith('spotify:album:'))
+                              ) {
+                                void startSpotifySdkPlayback(ctxUri, { position: idx });
                               } else {
                                 void startSpotifySdkPlayback(tr.uri);
                               }
@@ -2217,6 +2246,12 @@ export function MediaPlayerView({
                           </button>
                         );
                       })}
+                    </div>
+                  ) : spotifyContext?.error ? (
+                    <div className="border-t border-slate-800/80 pt-2.5 text-[11px] text-slate-400">
+                      {lang === 'de'
+                        ? `Trackliste nicht verfügbar (${spotifyContext.error}).`
+                        : `Tracklist unavailable (${spotifyContext.error}).`}
                     </div>
                   ) : null}
                 </div>

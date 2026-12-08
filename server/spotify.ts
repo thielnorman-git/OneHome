@@ -1362,32 +1362,50 @@ export async function fetchSpotifyContextTracks(
   const headers = { Authorization: `Bearer ${token}` };
   try {
     if (type === 'playlist') {
-      const res = await fetch(
-        `${SPOTIFY_API}/playlists/${encodeURIComponent(id)}?fields=name,description,images,owner(display_name),tracks.items(track(id,uri,name,duration_ms,external_urls,artists(name),album(name,images)))`,
-        { headers, cache: 'no-store', signal: AbortSignal.timeout(7000) }
-      );
-      if (!res.ok) {
-        return { response: { ok: false, tracks: [], error: `Spotify HTTP ${res.status}` }, refreshed };
-      }
-      const data = (await res.json()) as {
-        name?: string;
-        owner?: { display_name?: string } | null;
-        images?: Array<{ url?: string }> | null;
-        tracks?: {
-          items?: Array<{
-            track?: {
-              id?: string;
-              uri?: string;
-              name?: string;
-              duration_ms?: number;
-              external_urls?: { spotify?: string } | null;
-              artists?: Array<{ name?: string }> | null;
-              album?: { name?: string; images?: Array<{ url?: string }> | null } | null;
-            } | null;
-          } | null>;
+      const [metaRes, tracksRes] = await Promise.all([
+        fetch(
+          `${SPOTIFY_API}/playlists/${encodeURIComponent(id)}?fields=name,images,owner(display_name)`,
+          { headers, cache: 'no-store', signal: AbortSignal.timeout(7000) }
+        ).catch(() => null),
+        fetch(`${SPOTIFY_API}/playlists/${encodeURIComponent(id)}/tracks?limit=100`, {
+          headers,
+          cache: 'no-store',
+          signal: AbortSignal.timeout(7000),
+        }).catch(() => null),
+      ]);
+
+      if (!tracksRes || !tracksRes.ok) {
+        return {
+          response: {
+            ok: false,
+            tracks: [],
+            error: `Spotify HTTP ${tracksRes?.status ?? 'network'}`,
+          },
+          refreshed,
         };
+      }
+
+      const metaData = metaRes?.ok
+        ? ((await metaRes.json().catch(() => ({}))) as {
+            name?: string;
+            owner?: { display_name?: string } | null;
+            images?: Array<{ url?: string }> | null;
+          })
+        : {};
+      const tracksData = (await tracksRes.json()) as {
+        items?: Array<{
+          track?: {
+            id?: string;
+            uri?: string;
+            name?: string;
+            duration_ms?: number;
+            external_urls?: { spotify?: string } | null;
+            artists?: Array<{ name?: string }> | null;
+            album?: { name?: string; images?: Array<{ url?: string }> | null } | null;
+          } | null;
+        } | null>;
       };
-      const tracks: SpotifyTrackItem[] = (data.tracks?.items ?? [])
+      const tracks: SpotifyTrackItem[] = (tracksData.items ?? [])
         .map((it) => it?.track)
         .filter((tr): tr is NonNullable<typeof tr> => Boolean(tr?.id && tr?.name && tr?.uri))
         .slice(0, 100)
@@ -1408,11 +1426,14 @@ export async function fetchSpotifyContextTracks(
         response: {
           ok: true,
           uri: `spotify:playlist:${id}`,
-          title: data.name || 'Spotify Playlist',
-          subtitle: data.owner?.display_name
-            ? `${tracks.length} Tracks · ${data.owner.display_name}`
+          title: metaData.name || 'Spotify Playlist',
+          subtitle: metaData.owner?.display_name
+            ? `${tracks.length} Tracks · ${metaData.owner.display_name}`
             : `${tracks.length} Tracks`,
-          artwork: (Array.isArray(data.images) ? data.images[0]?.url : '') || tracks[0]?.artwork || '',
+          artwork:
+            (Array.isArray(metaData.images) ? metaData.images[0]?.url : '') ||
+            tracks[0]?.artwork ||
+            '',
           tracks,
         },
         refreshed,
@@ -1420,37 +1441,55 @@ export async function fetchSpotifyContextTracks(
     }
 
     if (type === 'album') {
-      const res = await fetch(`${SPOTIFY_API}/albums/${encodeURIComponent(id)}`, {
-        headers,
-        cache: 'no-store',
-        signal: AbortSignal.timeout(7000),
-      });
-      if (!res.ok) {
-        return { response: { ok: false, tracks: [], error: `Spotify HTTP ${res.status}` }, refreshed };
-      }
-      const data = (await res.json()) as {
-        name?: string;
-        artists?: Array<{ name?: string }> | null;
-        images?: Array<{ url?: string }> | null;
-        tracks?: {
-          items?: Array<{
-            id?: string;
-            uri?: string;
-            name?: string;
-            duration_ms?: number;
-            external_urls?: { spotify?: string } | null;
-            artists?: Array<{ name?: string }> | null;
-          } | null>;
+      const [metaRes, tracksRes] = await Promise.all([
+        fetch(`${SPOTIFY_API}/albums/${encodeURIComponent(id)}`, {
+          headers,
+          cache: 'no-store',
+          signal: AbortSignal.timeout(7000),
+        }).catch(() => null),
+        fetch(`${SPOTIFY_API}/albums/${encodeURIComponent(id)}/tracks?limit=50`, {
+          headers,
+          cache: 'no-store',
+          signal: AbortSignal.timeout(7000),
+        }).catch(() => null),
+      ]);
+
+      if (!tracksRes || !tracksRes.ok) {
+        return {
+          response: {
+            ok: false,
+            tracks: [],
+            error: `Spotify HTTP ${tracksRes?.status ?? 'network'}`,
+          },
+          refreshed,
         };
+      }
+
+      const metaData = metaRes?.ok
+        ? ((await metaRes.json().catch(() => ({}))) as {
+            name?: string;
+            artists?: Array<{ name?: string }> | null;
+            images?: Array<{ url?: string }> | null;
+          })
+        : {};
+      const tracksData = (await tracksRes.json()) as {
+        items?: Array<{
+          id?: string;
+          uri?: string;
+          name?: string;
+          duration_ms?: number;
+          external_urls?: { spotify?: string } | null;
+          artists?: Array<{ name?: string }> | null;
+        } | null>;
       };
-      const albumArt = (Array.isArray(data.images) ? data.images[0]?.url : '') || '';
-      const albumArtists = (Array.isArray(data.artists) ? data.artists : [])
+      const albumArt = (Array.isArray(metaData.images) ? metaData.images[0]?.url : '') || '';
+      const albumArtists = (Array.isArray(metaData.artists) ? metaData.artists : [])
         .map((a) => a?.name)
         .filter(Boolean)
         .join(', ');
-      const tracks: SpotifyTrackItem[] = (data.tracks?.items ?? [])
+      const tracks: SpotifyTrackItem[] = (tracksData.items ?? [])
         .filter((tr): tr is NonNullable<typeof tr> => Boolean(tr?.id && tr?.name && tr?.uri))
-        .slice(0, 100)
+        .slice(0, 50)
         .map((tr) => ({
           id: tr.id!,
           uri: tr.uri!,
@@ -1460,7 +1499,7 @@ export async function fetchSpotifyContextTracks(
               .map((a) => a?.name)
               .filter(Boolean)
               .join(', ') || albumArtists,
-          albumName: data.name,
+          albumName: metaData.name,
           durationMs: tr.duration_ms ?? 0,
           artwork: albumArt,
           url: tr.external_urls?.spotify || `https://open.spotify.com/track/${tr.id}`,
@@ -1469,7 +1508,7 @@ export async function fetchSpotifyContextTracks(
         response: {
           ok: true,
           uri: `spotify:album:${id}`,
-          title: data.name || 'Spotify Album',
+          title: metaData.name || 'Spotify Album',
           subtitle: albumArtists || `${tracks.length} Tracks`,
           artwork: albumArt,
           tracks,
