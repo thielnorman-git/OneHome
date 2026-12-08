@@ -100,7 +100,6 @@ import {
   normalizeNavLayout,
   normalizeTabStyle,
   persistNavPrefsToStorage,
-  resolveColorMode,
 } from './theme';
 import { OverviewView, type NavTab } from './components/OverviewView';
 import { SmartHomeView, type SmartHomeDrillView } from './components/SmartHomeView';
@@ -180,12 +179,9 @@ export default function App() {
   });
   const [designPreset, setDesignPreset] = useState<DesignPreset>(() => getInitialDesignPreset());
   const [colorMode, setColorMode] = useState<ColorMode>(() => getInitialColorMode());
-  const [resolvedMode, setResolvedMode] = useState<'light' | 'dark'>(() =>
-    resolveColorMode(getInitialColorMode())
-  );
   const [uiStyle, setUiStyle] = useState<UiStyle>(() => getInitialUiStyle());
   const classicUi = uiStyle === 'classic';
-  const isDaylightPastel = designPreset === 'daylight_pastel' && resolvedMode === 'light';
+  const isDaylightPastel = designPreset === 'daylight_pastel';
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [daylightClock, setDaylightClock] = useState<string>(() =>
     new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })
@@ -399,10 +395,10 @@ export default function App() {
   }, [tab]);
 
   useEffect(() => {
-    setResolvedMode(applyThemeToDocument(designPreset, colorMode));
+    applyThemeToDocument(designPreset, colorMode);
     if (colorMode !== 'system' || !window.matchMedia) return;
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    const onChange = () => setResolvedMode(applyThemeToDocument(designPreset, 'system'));
+    const onChange = () => applyThemeToDocument(designPreset, 'system');
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
   }, [designPreset, colorMode]);
@@ -1504,15 +1500,15 @@ export default function App() {
           kioskMode && snapshot
             ? 'pointer-events-none fixed right-0 bottom-0 -z-10 h-[220px] w-[360px] opacity-[0.02]'
             : isDaylightPastel
-              ? 'flex min-h-screen flex-col text-slate-800'
+              ? 'flex min-h-screen flex-col text-slate-100'
               : classicUi
                 ? 'flex min-h-screen flex-col text-slate-100'
                 : 'flex min-h-screen flex-col bg-zinc-950 text-zinc-100'
         }
       >
-        {/* Global Persistent Top Shell (Daylight Pastel / Classic / Swiss Grid) */}
+        {/* Global Persistent Top Shell (Daylight Pastel Light/Dark / Classic / Swiss Grid) */}
         {isDaylightPastel ? (
-          <header className="oh-header sticky top-0 z-40 border-b border-slate-200/90 backdrop-blur-md">
+          <header className="oh-header sticky top-0 z-40 border-b border-slate-800/90 backdrop-blur-md">
             <div className="mx-auto flex max-w-[1780px] flex-wrap items-center justify-between gap-2 px-3 py-2.5 sm:px-5">
               {/* Left: Mobile drawer button + OneHome Logo (Update/Info) + HH:MM | Name/Familie */}
               <div className="flex min-w-0 items-center gap-2.5 sm:gap-3.5">
@@ -1521,7 +1517,7 @@ export default function App() {
                   onClick={() => setMobileNavOpen(true)}
                   aria-label={lang === 'de' ? 'Menü öffnen' : 'Open navigation menu'}
                   aria-expanded={mobileNavOpen}
-                  className="oh-mobile-trigger shrink-0 rounded-xl border border-slate-200 bg-white text-slate-700 shadow-xs transition hover:border-blue-300 hover:bg-blue-50/60"
+                  className="oh-mobile-trigger shrink-0 rounded-xl border border-slate-800 bg-slate-900 text-slate-200 shadow-xs transition hover:border-cyan-500/50 hover:text-white"
                 >
                   <Menu className="h-5 w-5" />
                 </button>
@@ -1529,32 +1525,32 @@ export default function App() {
                   type="button"
                   onClick={() => setUpdateModalOpen(true)}
                   title={lang === 'de' ? 'OneHome · Version & GitHub-Update prüfen' : 'OneHome · Version & GitHub Update Check'}
-                  className="flex min-h-[40px] items-center gap-2 rounded-2xl px-1.5 text-left transition hover:bg-slate-100/80"
+                  className="flex min-h-[40px] items-center gap-2 rounded-2xl px-1.5 text-left transition hover:bg-slate-800/40"
                 >
                   <span className="oh-avatar-badge flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-sky-500 to-indigo-500 shadow-xs">
                     <Activity className="h-5 w-5" />
                   </span>
                   <div className="min-w-0 leading-tight">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-sm font-bold tracking-tight text-slate-900 sm:text-base">
+                      <span className="text-sm font-bold tracking-tight text-slate-100 sm:text-base">
                         OneHome
                       </span>
-                      <span className="hidden text-[11px] text-slate-500 2xl:inline">
+                      <span className="hidden text-[11px] text-slate-400 2xl:inline">
                         ... just another Family Hub
                       </span>
                     </div>
-                    <div className="flex items-center gap-1.5 text-xs text-slate-600">
-                      <span className="font-mono font-semibold tabular-nums text-slate-800">
+                    <div className="flex items-center gap-1.5 text-xs text-slate-400">
+                      <span className="font-mono font-semibold tabular-nums text-slate-200">
                         {daylightClock}
                       </span>
-                      <span className="text-slate-300">|</span>
-                      <span className="truncate font-medium">
+                      <span className="text-slate-600">|</span>
+                      <span className="truncate font-medium text-slate-300">
                         {activeProfile?.displayName || (lang === 'de' ? 'Familie' : 'Family')}
                       </span>
                     </div>
                   </div>
                 </button>
-                <span className="hidden rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600 xl:inline-flex">
+                <span className="hidden rounded-full border border-slate-800 bg-slate-950 px-2.5 py-1 text-xs font-medium text-slate-300 xl:inline-flex">
                   {activeTitle}
                 </span>
               </div>
@@ -1570,9 +1566,9 @@ export default function App() {
                       ? `Farbmodus: ${colorMode === 'dark' ? 'Dunkel' : colorMode === 'light' ? 'Hell' : 'Auto / System'} (Klick zum Wechseln)`
                       : `Color Mode: ${colorMode} (click to switch)`
                   }
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:border-blue-300 hover:bg-blue-50/50 hover:text-slate-900"
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-cyan-500/50 hover:text-white"
                 >
-                  <ColorModeIcon className="h-4 w-4 text-amber-500" />
+                  <ColorModeIcon className="h-4 w-4 text-amber-400" />
                   <span className="hidden xl:inline">
                     {colorMode === 'dark'
                       ? lang === 'de'
@@ -1611,7 +1607,7 @@ export default function App() {
                           title={prof.displayName}
                           className={`relative flex h-10 w-10 items-center justify-center rounded-full text-sm font-bold transition ${
                             isCurrent
-                              ? 'ring-2 ring-blue-500 ring-offset-2 ring-offset-white'
+                              ? 'ring-2 ring-cyan-400 ring-offset-2 ring-offset-slate-900'
                               : 'opacity-85 hover:opacity-100'
                           }`}
                           style={{ backgroundColor: prof.color || '#3b82f6' }}
@@ -1620,7 +1616,7 @@ export default function App() {
                             {prof.avatar || prof.displayName.slice(0, 1).toUpperCase()}
                           </span>
                           {openCount > 0 && (
-                            <span className="oh-avatar-badge absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-slate-800 px-1 font-mono text-[10px] font-bold leading-none shadow-xs">
+                            <span className="oh-avatar-badge absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-slate-700 px-1 font-mono text-[10px] font-bold leading-none shadow-xs">
                               {openCount > 99 ? '99+' : openCount}
                             </span>
                           )}
@@ -1635,9 +1631,9 @@ export default function App() {
                   type="button"
                   onClick={() => setKioskMode(true)}
                   title={t('action.kiosk')}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:border-blue-300 hover:bg-blue-50/50 hover:text-slate-900"
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-cyan-500/50 hover:text-white"
                 >
-                  <Maximize2 className="h-4 w-4 text-slate-600" />
+                  <Maximize2 className="h-4 w-4 text-slate-400" />
                   <span className="hidden md:inline">{t('action.kiosk')}</span>
                 </button>
 
@@ -1646,7 +1642,7 @@ export default function App() {
                   type="button"
                   onClick={() => (isAdmin ? openAdminArea('settings') : selectTab('profile'))}
                   title={lang === 'de' ? 'Einstellungen, Sprache & Design' : 'Settings, Language & Design'}
-                  className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:border-blue-300 hover:bg-blue-50/50 hover:text-slate-900"
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-300 transition hover:border-cyan-500/50 hover:text-white"
                 >
                   <Settings className="h-4 w-4" />
                 </button>
@@ -1656,7 +1652,7 @@ export default function App() {
                     type="button"
                     onClick={() => handleLogout()}
                     title={lang === 'de' ? 'Abmelden' : 'Logout'}
-                    className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-rose-200 bg-rose-50/70 text-rose-600 transition hover:bg-rose-100"
+                    className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-rose-500/35 bg-rose-500/10 text-rose-300 transition hover:bg-rose-500/20"
                   >
                     <LogOut className="h-4 w-4" />
                   </button>

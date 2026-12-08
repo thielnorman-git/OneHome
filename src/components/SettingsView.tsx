@@ -1619,19 +1619,15 @@ export function SettingsView({
                   key={preset.id}
                   type="button"
                   onClick={() => {
-                    const nextColorMode: ColorMode =
-                      preset.id === 'daylight_pastel' ? 'light' : currentMode;
                     setForm({
                       ...form,
                       dashboardPrefs: {
                         ...form.dashboardPrefs,
                         designPreset: preset.id,
-                        colorMode: nextColorMode,
                       },
                     });
                     void onUpdateAppearance?.({
                       designPreset: preset.id,
-                      colorMode: nextColorMode,
                     });
                   }}
                   className={`flex flex-col justify-between rounded-2xl border p-3.5 text-left transition ${
