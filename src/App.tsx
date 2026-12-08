@@ -126,6 +126,7 @@ import { AdminCenterView, type AdminSection } from './components/AdminCenterView
 import { CommandPalette } from './components/CommandPalette';
 import { KioskView } from './components/KioskView';
 import { SystemUpdateModal } from './components/SystemUpdateModal';
+import { ProfileSelfEditModal } from './components/ProfileSelfEditModal';
 
 const PRIMARY_NAV_ITEMS: Array<{
   id: NavTab;
@@ -183,6 +184,7 @@ export default function App() {
   const classicUi = uiStyle === 'classic';
   const isDaylightPastel = designPreset === 'daylight_pastel';
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [profileEditOpen, setProfileEditOpen] = useState(false);
   const [daylightClock, setDaylightClock] = useState<string>(() =>
     new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })
   );
@@ -1584,7 +1586,7 @@ export default function App() {
                         <button
                           key={prof.id}
                           type="button"
-                          onClick={() => requestSelectProfile(prof.id)}
+                          onClick={() => (isCurrent ? setProfileEditOpen(true) : requestSelectProfile(prof.id))}
                           title={`${prof.displayName}${assignedTotal > 0 ? ` (${assignedDone}/${assignedTotal})` : ''}`}
                           className={`relative inline-flex items-center justify-center rounded-full transition ${
                             isCurrent
@@ -1613,7 +1615,7 @@ export default function App() {
                 {/* Settings / Profile Gear */}
                 <button
                   type="button"
-                  onClick={() => (isAdmin ? openAdminArea('settings') : selectTab('profile'))}
+                  onClick={() => (isAdmin ? openAdminArea('settings') : void openAdminAuthModal('settings'))}
                   title={lang === 'de' ? 'Einstellungen, Sprache & Design' : 'Settings, Language & Design'}
                   className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-300 transition hover:border-cyan-500/50 hover:text-white"
                 >
@@ -1727,7 +1729,7 @@ export default function App() {
               {/* Settings Gear Icon */}
               <button
                 type="button"
-                onClick={() => (isAdmin ? openAdminArea('settings') : selectTab('profile'))}
+                onClick={() => (isAdmin ? openAdminArea('settings') : void openAdminAuthModal('settings'))}
                 title={lang === 'de' ? 'Einstellungen, Sprache & Design' : 'Settings, Language & Design'}
                 className="inline-flex h-[38px] w-[38px] items-center justify-center rounded-xl border border-slate-700 bg-slate-900 text-slate-300 transition hover:border-cyan-500/40 hover:text-white"
               >
@@ -1869,7 +1871,7 @@ export default function App() {
               {/* Settings Gear Icon */}
               <button
                 type="button"
-                onClick={() => (isAdmin ? openAdminArea('settings') : selectTab('profile'))}
+                onClick={() => (isAdmin ? openAdminArea('settings') : void openAdminAuthModal('settings'))}
                 title={lang === 'de' ? 'Einstellungen, Sprache & Design' : 'Settings, Language & Design'}
                 className="inline-flex h-[36px] w-[36px] items-center justify-center rounded-[2px] border border-zinc-800 bg-zinc-900 text-zinc-300 transition-colors hover:border-zinc-600 hover:text-zinc-100"
               >
@@ -2939,6 +2941,14 @@ export default function App() {
           onCancel={() => setPendingPinPrompt(null)}
         />
       )}
+      <ProfileSelfEditModal
+        open={profileEditOpen}
+        profile={activeProfile}
+        onClose={() => setProfileEditOpen(false)}
+        onProfilesChanged={handleProfilesChanged}
+        onOpenPersonalSettings={() => selectTab('profile')}
+      />
+
       {/* OneHome Version & GitHub System Update Modal (No Backdrop Close) */}
       <SystemUpdateModal
         open={updateModalOpen}
