@@ -1159,8 +1159,7 @@ body {
   backdrop-filter: blur(2px);
 }
 
-:root[data-color-mode="light"] .oh-profile-bg-scrim,
-:root[data-theme-preset="daylight_pastel"] .oh-profile-bg-scrim {
+:root[data-color-mode="light"] .oh-profile-bg-scrim {
   background: linear-gradient(
     125deg,
     rgba(255, 255, 255, 0.86) 0%,
