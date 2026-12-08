@@ -766,6 +766,10 @@ export interface FamilyProfilePayload {
   assignedCalendarIds: string[];
   assignedTimetableIds: string[];
   assignedTodoListIds: string[];
+  /** Admin-only bidirectional sync: individual task IDs assigned to this profile via item.assignedUserIds */
+  assignedTaskIds?: string[];
+  /** Admin-only flag to apply `assignedTaskIds` onto todoLists[*].items[*].assignedUserIds */
+  syncTodoAssignments?: boolean;
   mealWishes: string[];
   personalSettings?: FamilyProfilePersonalSettings;
   adminOverrides?: ProfileAdminOverrides;

@@ -705,6 +705,7 @@ export function AdminCenterView({
           calendarSources={calendarSources}
           todoLists={todoLists}
           onProfilesChanged={onProfilesChanged}
+          onTodoListsChanged={onTodoListsChanged}
           onRequestSelectProfile={onSwitchToProfile}
         />
       )}

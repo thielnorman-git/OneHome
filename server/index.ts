@@ -2672,6 +2672,39 @@ app.get('/api/profiles', (_req, res) => {
   });
 });
 
+function applyProfileTaskAssignments(
+  todoLists: HubData['todoLists'],
+  profileId: string,
+  desiredTaskIds: string[]
+): HubData['todoLists'] {
+  const desiredSet = new Set(desiredTaskIds.map((x) => String(x).trim()).filter(Boolean));
+  return todoLists.map((list) => ({
+    ...list,
+    items: (list.items ?? []).map((item) => {
+      const currentIds = getTaskAssignedUserIds(item);
+      const hadProfile = currentIds.includes(profileId);
+      const wantsProfile = desiredSet.has(item.id);
+      if (hadProfile === wantsProfile) return item;
+
+      const nextIds = wantsProfile
+        ? [...currentIds, profileId]
+        : currentIds.filter((uid) => uid !== profileId);
+
+      const nextMode =
+        nextIds.length > 1
+          ? item.assignmentMode ?? 'individual'
+          : undefined;
+
+      return {
+        ...item,
+        assignedUserIds: nextIds.length > 0 ? nextIds : undefined,
+        assignedToProfileId: nextIds.length === 1 ? nextIds[0] : undefined,
+        assignmentMode: nextMode,
+      };
+    }),
+  }));
+}
+
 app.post('/api/profiles', async (req, res) => {
   const payload = (req.body ?? {}) as Partial<FamilyProfilePayload>;
   const name = String(payload.name ?? '').trim();
@@ -2681,6 +2714,19 @@ app.post('/api/profiles', async (req, res) => {
     return;
   }
   const existing = currentHubData.familyProfiles ?? [];
+  const session = extractRequestSession(req, existing, !isAdminSessionExpired());
+  const wantsTaskAssignment = Boolean(
+    payload.syncTodoAssignments ||
+      (Array.isArray(payload.assignedTaskIds) && payload.assignedTaskIds.length > 0) ||
+      (Array.isArray(payload.assignedTodoListIds) && payload.assignedTodoListIds.length > 0)
+  );
+  if (wantsTaskAssignment && existing.length > 0 && !isStrictAdminSession(session)) {
+    res.status(403).json({
+      ok: false,
+      error: 'Forbidden: Nur Administratoren dürfen Aufgaben oder Aufgabenlisten zuweisen.',
+    });
+    return;
+  }
   const normName = name.toLowerCase();
   if (existing.some((p) => p.name.trim().toLowerCase() === normName)) {
     res.status(409).json({ ok: false, error: `A profile named "${name}" already exists.` });
@@ -2715,16 +2761,23 @@ app.post('/api/profiles', async (req, res) => {
     updatedAt: new Date().toISOString(),
   });
 
+  const nextTodoLists =
+    payload.syncTodoAssignments && Array.isArray(payload.assignedTaskIds)
+      ? applyProfileTaskAssignments(currentHubData.todoLists, created.id, payload.assignedTaskIds)
+      : currentHubData.todoLists;
+
   const persistedProfiles = await saveProfilesStore([...existing, created]);
   currentHubData = await saveHubData({
     ...currentHubData,
     familyProfiles: persistedProfiles,
+    todoLists: nextTodoLists,
   });
   logEvent('info', 'profiles', `Created family profile "${created.displayName}" (${created.role})`);
   res.status(201).json({
     ok: true,
     profile: sanitizeProfileForClient(created),
     profiles: (currentHubData.familyProfiles ?? []).map(sanitizeProfileForClient),
+    todoLists: currentHubData.todoLists,
   });
 });
 
@@ -2739,12 +2792,26 @@ app.put('/api/profiles/:id', async (req, res) => {
   }
 
   const session = extractRequestSession(req, existing, !isAdminSessionExpired());
+  const actorIsStrictAdmin = isStrictAdminSession(session);
   const actorIsGodAdmin =
     session.isAdmin ||
     Boolean(session.profile && (session.profile.role === 'admin' || session.profile.permissions.canAccessAdmin));
 
   if (!canManageTargetProfile(session.profile, actorIsGodAdmin, target)) {
     res.status(403).json({ ok: false, error: 'Forbidden: insufficient permissions to edit this profile.' });
+    return;
+  }
+
+  // Strictly enforce Admin-only control over task list & individual task assignments
+  const todoListIdsChanged =
+    Array.isArray(payload.assignedTodoListIds) &&
+    !sameStringList(payload.assignedTodoListIds, target.assignedTodoListIds ?? []);
+  const wantsTaskSync = Boolean(payload.syncTodoAssignments || Array.isArray(payload.assignedTaskIds));
+  if ((todoListIdsChanged || wantsTaskSync) && !actorIsStrictAdmin) {
+    res.status(403).json({
+      ok: false,
+      error: 'Forbidden: Nur Administratoren dürfen Aufgabenlisten oder Aufgaben in Profilen zuweisen.',
+    });
     return;
   }
 
@@ -2832,18 +2899,25 @@ app.put('/api/profiles/:id', async (req, res) => {
     updatedAt: new Date().toISOString(),
   });
 
+  const nextTodoLists =
+    actorIsStrictAdmin && payload.syncTodoAssignments && Array.isArray(payload.assignedTaskIds)
+      ? applyProfileTaskAssignments(currentHubData.todoLists, id, payload.assignedTaskIds)
+      : currentHubData.todoLists;
+
   const persistedProfiles = await saveProfilesStore(
     existing.map((p) => (p.id === id ? updated : p))
   );
   currentHubData = await saveHubData({
     ...currentHubData,
     familyProfiles: persistedProfiles,
+    todoLists: nextTodoLists,
   });
   logEvent('info', 'profiles', `Updated family profile "${updated.displayName}" (${updated.role})`);
   res.json({
     ok: true,
     profile: sanitizeProfileForClient(updated),
     profiles: (currentHubData.familyProfiles ?? []).map(sanitizeProfileForClient),
+    todoLists: currentHubData.todoLists,
   });
 });
 
@@ -2885,14 +2959,28 @@ app.patch('/api/profiles/:id/personal', async (req, res) => {
     }
   }
 
+  // Non-admins may NOT manipulate their assigned task lists via self-service PATCH
+  if (
+    Array.isArray(body.assignedTodoListIds) &&
+    !isStrictAdminSession(session) &&
+    !sameStringList(body.assignedTodoListIds, target.assignedTodoListIds ?? [])
+  ) {
+    res.status(403).json({
+      ok: false,
+      error: 'Forbidden: Nur Administratoren dürfen zugewiesene Aufgabenlisten ändern.',
+    });
+    return;
+  }
+
   // Always preserve Admin & Parent enforced to-do lists
   const enforcedTodos = [
     ...(target.adminOverrides?.enforcedTodoListIds ?? []),
     ...(target.role === 'member' ? (target.parentOverrides?.enforcedTodoListIds ?? []) : []),
   ];
-  const nextTodoIds = Array.isArray(body.assignedTodoListIds)
-    ? Array.from(new Set([...body.assignedTodoListIds, ...enforcedTodos].filter(Boolean)))
-    : target.assignedTodoListIds;
+  const nextTodoIds =
+    Array.isArray(body.assignedTodoListIds) && isStrictAdminSession(session)
+      ? Array.from(new Set([...body.assignedTodoListIds, ...enforcedTodos].filter(Boolean)))
+      : target.assignedTodoListIds;
 
   // Clamp userPreferences strictly within Admin & Parent allowed, non-enforced modules
   const nextUserPreferences =

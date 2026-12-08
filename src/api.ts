@@ -825,25 +825,49 @@ export async function syncBringItemsApi(
 
 export async function createFamilyProfileApi(
   payload: FamilyProfilePayload
-): Promise<{ ok: boolean; profile?: FamilyProfile; profiles?: FamilyProfile[]; error?: string }> {
+): Promise<{
+  ok: boolean;
+  profile?: FamilyProfile;
+  profiles?: FamilyProfile[];
+  todoLists?: import('@shared/types').TodoList[];
+  error?: string;
+}> {
   const res = await fetch('/api/profiles', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  return (await res.json()) as { ok: boolean; profile?: FamilyProfile; profiles?: FamilyProfile[]; error?: string };
+  return (await res.json()) as {
+    ok: boolean;
+    profile?: FamilyProfile;
+    profiles?: FamilyProfile[];
+    todoLists?: import('@shared/types').TodoList[];
+    error?: string;
+  };
 }
 
 export async function updateFamilyProfileApi(
   id: string,
   payload: Partial<FamilyProfilePayload>
-): Promise<{ ok: boolean; profile?: FamilyProfile; profiles?: FamilyProfile[]; error?: string }> {
+): Promise<{
+  ok: boolean;
+  profile?: FamilyProfile;
+  profiles?: FamilyProfile[];
+  todoLists?: import('@shared/types').TodoList[];
+  error?: string;
+}> {
   const res = await fetch(`/api/profiles/${encodeURIComponent(id)}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  return (await res.json()) as { ok: boolean; profile?: FamilyProfile; profiles?: FamilyProfile[]; error?: string };
+  return (await res.json()) as {
+    ok: boolean;
+    profile?: FamilyProfile;
+    profiles?: FamilyProfile[];
+    todoLists?: import('@shared/types').TodoList[];
+    error?: string;
+  };
 }
 
 export async function deleteFamilyProfileApi(

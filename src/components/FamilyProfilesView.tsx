@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Calendar,
@@ -24,6 +24,8 @@ import type {
   FamilyProfilePayload,
   FamilyRole,
   ProfileModuleKey,
+  TodoCategory,
+  TodoItem,
   TodoList,
 } from '@shared/types';
 import {
@@ -38,6 +40,7 @@ import {
 import {
   createFamilyProfileApi,
   deleteFamilyProfileApi,
+  fetchHubDataApi,
   updateFamilyProfileApi,
 } from '../api';
 import { getProfileInitials, getRoleLabel, ProfileAvatar } from './ProfileSwitcher';
@@ -49,7 +52,23 @@ interface FamilyProfilesViewProps {
   calendarSources: CalendarSource[];
   todoLists: TodoList[];
   onProfilesChanged: (next: FamilyProfile[]) => void;
+  onTodoListsChanged?: (next: TodoList[]) => void;
   onRequestSelectProfile: (profileId: string | '') => void;
+}
+
+const TODO_CATEGORY_LABELS: Record<TodoCategory, { de: string; en: string }> = {
+  household: { de: 'Haushalt', en: 'Household' },
+  kitchen: { de: 'Küche & Müll', en: 'Kitchen & Trash' },
+  school: { de: 'Schule & Lernen', en: 'School & Study' },
+  personal: { de: 'Eigener Bereich', en: 'Own Space' },
+  special: { de: 'Besonderes', en: 'Special' },
+};
+
+function getTodoItemAssigneeIds(item: TodoItem): string[] {
+  if (Array.isArray(item.assignedUserIds) && item.assignedUserIds.length > 0) {
+    return Array.from(new Set(item.assignedUserIds.filter(Boolean)));
+  }
+  return item.assignedToProfileId ? [item.assignedToProfileId] : [];
 }
 
 const AVATAR_EMOJIS = ['', '👨', '👩', '👧', '👦', '🧒', '👶', '👴', '👵', '👨‍👩‍👧‍👦', '🦊', '🐱', '⭐'];
@@ -142,6 +161,7 @@ function createBlankForm(): ProfileFormState {
     assignedCalendarIds: [],
     assignedTimetableIds: [],
     assignedTodoListIds: [],
+    assignedTaskIds: [],
     mealWishes: [],
     adminOverrides: {
       lockedModules: [],
@@ -158,11 +178,14 @@ export function FamilyProfilesView({
   calendarSources,
   todoLists,
   onProfilesChanged,
+  onTodoListsChanged,
   onRequestSelectProfile,
 }: FamilyProfilesViewProps) {
   const { lang } = useI18n();
   const [form, setForm] = useState<ProfileFormState | null>(null);
   const [editorTab, setEditorTab] = useState<'identity' | 'permissions' | 'assignments'>('identity');
+  const [liveTodoLists, setLiveTodoLists] = useState<TodoList[]>(todoLists);
+  const [taskCategoryFilter, setTaskCategoryFilter] = useState<TodoCategory | 'all'>('all');
   const [wishInput, setWishInput] = useState('');
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
@@ -183,9 +206,38 @@ export function FamilyProfilesView({
     () => calendarSources.filter((c) => c.type === 'webuntis'),
     [calendarSources]
   );
+  useEffect(() => {
+    setLiveTodoLists(todoLists);
+  }, [todoLists]);
+
   const adminCount = useMemo(() => profiles.filter((p) => p.role === 'admin').length, [profiles]);
+  const isStrictAdmin = !activeProfile || activeProfile.role === 'admin';
   const isGodAdmin = !activeProfile || activeProfile.role === 'admin' || Boolean(activeProfile.permissions.canAccessAdmin);
   const canManage = isGodAdmin || Boolean(activeProfile?.permissions.canManageProfiles || (activeProfile?.role === 'parent' && activeProfile.permissions.canManageMembers !== false));
+
+  const profileNameMap = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const p of profiles) m.set(p.id, p.displayName || p.name);
+    return m;
+  }, [profiles]);
+
+  const allLiveTasks = useMemo(
+    () =>
+      liveTodoLists.flatMap((list) =>
+        (list.items ?? []).map((item) => ({
+          listId: list.id,
+          listName: list.name,
+          listColor: list.color,
+          item,
+        }))
+      ),
+    [liveTodoLists]
+  );
+
+  const filteredLiveTasks = useMemo(() => {
+    if (taskCategoryFilter === 'all') return allLiveTasks;
+    return allLiveTasks.filter(({ item }) => (item.category ?? 'household') === taskCategoryFilter);
+  }, [allLiveTasks, taskCategoryFilter]);
 
   const permissionDefs: Array<{
     key: keyof FamilyPermissions;
@@ -276,12 +328,25 @@ export function FamilyProfilesView({
     setBannerError('');
     setFormError('');
     setWishInput('');
+    setTaskCategoryFilter('all');
     setEditorTab('identity');
     setForm(createBlankForm());
+    void fetchHubDataApi()
+      .then((hub) => {
+        if (!Array.isArray(hub.todoLists)) return;
+        setLiveTodoLists(hub.todoLists);
+        onTodoListsChanged?.(hub.todoLists);
+      })
+      .catch(() => undefined);
   };
 
   const openEdit = (profile: FamilyProfile) => {
     setBannerError('');
+    const assignedTaskIds = liveTodoLists
+      .flatMap((l) => l.items ?? [])
+      .filter((it) => getTodoItemAssigneeIds(it).includes(profile.id))
+      .map((it) => it.id);
+    setTaskCategoryFilter('all');
     setFormError('');
     setWishInput('');
     setEditorTab('identity');
@@ -300,6 +365,7 @@ export function FamilyProfilesView({
       assignedCalendarIds: [...profile.assignedCalendarIds],
       assignedTimetableIds: [...profile.assignedTimetableIds],
       assignedTodoListIds: [...profile.assignedTodoListIds],
+      assignedTaskIds,
       mealWishes: [...profile.mealWishes],
       adminOverrides: {
         lockedModules: [...(profile.adminOverrides?.lockedModules ?? [])],
@@ -315,6 +381,19 @@ export function FamilyProfilesView({
         enforcedTodoListIds: [...(profile.parentOverrides?.enforcedTodoListIds ?? [])],
       },
     });
+    // Hydrate latest lists & tasks from backend so newly created lists/tasks are always available
+    void fetchHubDataApi()
+      .then((hub) => {
+        if (!Array.isArray(hub.todoLists)) return;
+        setLiveTodoLists(hub.todoLists);
+        onTodoListsChanged?.(hub.todoLists);
+        const freshTaskIds = hub.todoLists
+          .flatMap((l) => l.items ?? [])
+          .filter((it) => getTodoItemAssigneeIds(it).includes(profile.id))
+          .map((it) => it.id);
+        setForm((prev) => (prev && prev.id === profile.id ? { ...prev, assignedTaskIds: freshTaskIds } : prev));
+      })
+      .catch(() => undefined);
   };
 
   const handleRoleChange = (nextRole: FamilyRole) => {
@@ -341,10 +420,29 @@ export function FamilyProfilesView({
     id: string
   ) => {
     if (!form) return;
+    if (field === 'assignedTodoListIds' && !isStrictAdmin) return;
     const set = new Set(form[field]);
     if (set.has(id)) set.delete(id);
     else set.add(id);
     setForm({ ...form, [field]: Array.from(set) });
+  };
+
+  const toggleTaskId = (taskId: string) => {
+    if (!form || !isStrictAdmin) return;
+    const set = new Set(form.assignedTaskIds ?? []);
+    if (set.has(taskId)) set.delete(taskId);
+    else set.add(taskId);
+    setForm({ ...form, assignedTaskIds: Array.from(set) });
+  };
+
+  const toggleBulkTaskIds = (taskIds: string[], select: boolean) => {
+    if (!form || !isStrictAdmin) return;
+    const set = new Set(form.assignedTaskIds ?? []);
+    for (const tid of taskIds) {
+      if (select) set.add(tid);
+      else set.delete(tid);
+    }
+    setForm({ ...form, assignedTaskIds: Array.from(set) });
   };
 
   const addWish = () => {
@@ -400,6 +498,12 @@ export function FamilyProfilesView({
       assignedCalendarIds: form.assignedCalendarIds,
       assignedTimetableIds: form.assignedTimetableIds,
       assignedTodoListIds: form.assignedTodoListIds,
+      ...(isStrictAdmin
+        ? {
+            assignedTaskIds: form.assignedTaskIds ?? [],
+            syncTodoAssignments: true,
+          }
+        : {}),
       mealWishes: form.mealWishes,
       adminOverrides: form.adminOverrides,
       parentOverrides: form.parentOverrides,
@@ -421,6 +525,10 @@ export function FamilyProfilesView({
         return;
       }
       onProfilesChanged(res.profiles);
+      if (res.todoLists) {
+        setLiveTodoLists(res.todoLists);
+        onTodoListsChanged?.(res.todoLists);
+      }
       setForm(null);
     } finally {
       setSaving(false);
@@ -1462,32 +1570,245 @@ export function FamilyProfilesView({
                     )}
                   </div>
 
-                  {/* To-Do Lists */}
-                  <div>
-                    <label className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold text-slate-400 uppercase">
-                      <CheckSquare className="h-3.5 w-3.5 text-emerald-400" />
-                      <span>{lang === 'de' ? 'Zugeordnete Aufgaben-Listen' : 'Assigned Task Lists'}</span>
-                    </label>
-                    <div className="flex flex-wrap gap-2">
-                      {todoLists.map((l) => {
-                        const on = form.assignedTodoListIds.includes(l.id);
-                        return (
+                  {/* Task Lists & Individual Tasks (Admin-only bidirectional sync with Aufgaben/ToDos) */}
+                  <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-300 uppercase">
+                        <CheckSquare className="h-3.5 w-3.5 text-emerald-400" />
+                        <span>
+                          {lang === 'de'
+                            ? 'Aufgabenlisten & Einzelaufgaben verknüpfen'
+                            : 'Link Task Lists & Individual Tasks'}
+                        </span>
+                      </label>
+                      {!isStrictAdmin && (
+                        <span className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-200">
+                          <Lock className="h-3 w-3" />
+                          {lang === 'de' ? 'Nur Admin' : 'Admin only'}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* 1) Whole Task Lists (incl. future tasks added to these lists) */}
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] text-slate-400">
+                        {lang === 'de'
+                          ? 'Ganze Aufgabenlisten (inkl. künftig neuer Aufgaben dieser Liste):'
+                          : 'Whole task lists (including future tasks added to these lists):'}
+                      </div>
+                      {liveTodoLists.length === 0 ? (
+                        <p className="text-xs text-slate-500">
+                          {lang === 'de' ? 'Noch keine Aufgabenlisten vorhanden.' : 'No task lists available yet.'}
+                        </p>
+                      ) : (
+                        <div className="flex flex-wrap gap-2">
+                          {liveTodoLists.map((l) => {
+                            const on = form.assignedTodoListIds.includes(l.id);
+                            const listTaskIds = (l.items ?? []).map((it) => it.id);
+                            const assignedInList = listTaskIds.filter((tid) =>
+                              (form.assignedTaskIds ?? []).includes(tid)
+                            ).length;
+                            const allListTasksAssigned =
+                              listTaskIds.length > 0 && assignedInList === listTaskIds.length;
+                            return (
+                              <div
+                                key={l.id}
+                                className={`inline-flex items-center gap-1 rounded-xl border p-1 transition ${
+                                  on
+                                    ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
+                                    : 'border-slate-800 bg-slate-900/70 text-slate-400'
+                                }`}
+                              >
+                                <button
+                                  type="button"
+                                  disabled={!isStrictAdmin}
+                                  onClick={() => {
+                                    if (!isStrictAdmin) return;
+                                    const nextListIds = on
+                                      ? form.assignedTodoListIds.filter((x) => x !== l.id)
+                                      : [...form.assignedTodoListIds, l.id];
+                                    const nextTasks = new Set(form.assignedTaskIds ?? []);
+                                    if (!on) {
+                                      for (const tid of listTaskIds) nextTasks.add(tid);
+                                    }
+                                    setForm({
+                                      ...form,
+                                      assignedTodoListIds: nextListIds,
+                                      assignedTaskIds: Array.from(nextTasks),
+                                    });
+                                  }}
+                                  className="inline-flex items-center gap-1.5 px-2 py-1 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-60"
+                                >
+                                  <span
+                                    className="h-2 w-2 shrink-0 rounded-full"
+                                    style={{ backgroundColor: l.color }}
+                                  />
+                                  <span>{l.name}</span>
+                                  <span className="font-mono text-[10px] opacity-75">
+                                    ({listTaskIds.length})
+                                  </span>
+                                  {on && <Check className="h-3 w-3 text-emerald-300" />}
+                                </button>
+                                {isStrictAdmin && listTaskIds.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleBulkTaskIds(listTaskIds, !allListTasksAssigned)}
+                                    title={
+                                      allListTasksAssigned
+                                        ? lang === 'de'
+                                          ? 'Alle Aufgaben dieser Liste abwählen'
+                                          : 'Unassign all tasks in this list'
+                                        : lang === 'de'
+                                          ? 'Alle Aufgaben dieser Liste zuweisen'
+                                          : 'Assign all tasks in this list'
+                                    }
+                                    className="rounded-lg border border-slate-700/80 bg-slate-950/80 px-1.5 py-0.5 text-[10px] text-slate-300 hover:border-cyan-500/40 hover:text-white"
+                                  >
+                                    {allListTasksAssigned
+                                      ? lang === 'de'
+                                        ? 'Keine'
+                                        : 'None'
+                                      : lang === 'de'
+                                        ? 'Alle'
+                                        : 'All'}
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 2) Individual Tasks & Category Multi-Select (Bidirectional with assignedUserIds) */}
+                    {allLiveTasks.length > 0 && (
+                      <div className="space-y-2 border-t border-slate-800/80 pt-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] text-slate-400">
+                            {lang === 'de'
+                              ? `Einzelne Aufgaben & Kategorien (${(form.assignedTaskIds ?? []).length} zugewiesen):`
+                              : `Individual tasks & categories (${(form.assignedTaskIds ?? []).length} assigned):`}
+                          </span>
+                          {isStrictAdmin && filteredLiveTasks.length > 0 && (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  toggleBulkTaskIds(
+                                    filteredLiveTasks.map((t) => t.item.id),
+                                    true
+                                  )
+                                }
+                                className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-cyan-200 hover:border-cyan-500/50"
+                              >
+                                {lang === 'de' ? 'Alle in Ansicht' : 'Select shown'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  toggleBulkTaskIds(
+                                    filteredLiveTasks.map((t) => t.item.id),
+                                    false
+                                  )
+                                }
+                                className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-0.5 text-[10px] text-slate-400 hover:text-white"
+                              >
+                                {lang === 'de' ? 'Abwählen' : 'Clear'}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Category filter pills */}
+                        <div className="flex flex-wrap gap-1">
                           <button
-                            key={l.id}
                             type="button"
-                            onClick={() => toggleId('assignedTodoListIds', l.id)}
-                            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
-                              on
-                                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
-                                : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
+                            onClick={() => setTaskCategoryFilter('all')}
+                            className={`rounded-lg border px-2 py-0.5 text-[10px] font-medium transition ${
+                              taskCategoryFilter === 'all'
+                                ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                                : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
                             }`}
                           >
-                            <span className="h-2 w-2 rounded-full" style={{ backgroundColor: l.color }} />
-                            <span>{l.name}</span>
+                            {lang === 'de' ? 'Alle Kategorien' : 'All categories'}
                           </button>
-                        );
-                      })}
-                    </div>
+                          {(Object.keys(TODO_CATEGORY_LABELS) as TodoCategory[]).map((cat) => (
+                            <button
+                              key={cat}
+                              type="button"
+                              onClick={() => setTaskCategoryFilter(cat)}
+                              className={`rounded-lg border px-2 py-0.5 text-[10px] font-medium transition ${
+                                taskCategoryFilter === cat
+                                  ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                                  : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
+                              }`}
+                            >
+                              {lang === 'de' ? TODO_CATEGORY_LABELS[cat].de : TODO_CATEGORY_LABELS[cat].en}
+                            </button>
+                          ))}
+                        </div>
+
+                        {/* Scrollable task checkboxes */}
+                        <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+                          {filteredLiveTasks.length === 0 ? (
+                            <p className="py-2 text-center text-[11px] text-slate-500">
+                              {lang === 'de'
+                                ? 'Keine Aufgaben in dieser Kategorie.'
+                                : 'No tasks in this category.'}
+                            </p>
+                          ) : (
+                            filteredLiveTasks.map(({ listId, listName, listColor, item }) => {
+                              const checked = (form.assignedTaskIds ?? []).includes(item.id);
+                              const otherAssignees = getTodoItemAssigneeIds(item)
+                                .filter((uid) => uid !== form.id)
+                                .map((uid) => profileNameMap.get(uid) || uid);
+                              return (
+                                <label
+                                  key={`${listId}-${item.id}`}
+                                  className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs transition ${
+                                    isStrictAdmin ? 'cursor-pointer' : 'cursor-not-allowed opacity-75'
+                                  } ${
+                                    checked
+                                      ? 'border-emerald-500/40 bg-emerald-500/10 text-white'
+                                      : 'border-slate-800 bg-slate-900/60 text-slate-300 hover:border-slate-700'
+                                  }`}
+                                >
+                                  <span className="flex min-w-0 items-center gap-2">
+                                    <input
+                                      type="checkbox"
+                                      disabled={!isStrictAdmin}
+                                      checked={checked}
+                                      onChange={() => toggleTaskId(item.id)}
+                                      className="h-3.5 w-3.5 shrink-0 accent-emerald-500 disabled:opacity-50"
+                                    />
+                                    <span className="truncate font-medium">{item.title}</span>
+                                    {(item.points ?? 0) > 0 && (
+                                      <span className="shrink-0 rounded-full border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-300">
+                                        +{item.points} Pkt.
+                                      </span>
+                                    )}
+                                  </span>
+                                  <span className="flex shrink-0 items-center gap-1.5 text-[10px] text-slate-400">
+                                    {otherAssignees.length > 0 && (
+                                      <span className="hidden rounded bg-slate-950 px-1.5 py-0.5 text-slate-400 sm:inline">
+                                        + {otherAssignees.join(', ')}
+                                      </span>
+                                    )}
+                                    <span className="inline-flex items-center gap-1 rounded bg-slate-950 px-1.5 py-0.5">
+                                      <span
+                                        className="h-1.5 w-1.5 rounded-full"
+                                        style={{ backgroundColor: listColor }}
+                                      />
+                                      <span className="max-w-[90px] truncate">{listName}</span>
+                                    </span>
+                                  </span>
+                                </label>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {/* Meal Wishes */}
