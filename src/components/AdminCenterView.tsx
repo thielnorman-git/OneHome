@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -35,6 +35,7 @@ import type {
   TodoList,
 } from '@shared/types';
 import { useI18n } from '../i18n';
+import { fetchRewardsApi } from '../api';
 import { NetworkDevicesView } from './NetworkDevicesView';
 import { ServicesDashboardsView } from './ServicesDashboardsView';
 import { AutomationsView } from './AutomationsView';
@@ -136,6 +137,23 @@ export function AdminCenterView({
   const [pwdError, setPwdError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [syncingCal, setSyncingCal] = useState(false);
+  const [rewardsBadge, setRewardsBadge] = useState<number | undefined>(undefined);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    let cancelled = false;
+    void fetchRewardsApi()
+      .then((res) => {
+        if (cancelled || !res.ok || !res.rewards) return;
+        const openVouchers = (res.rewards.vouchers ?? []).filter((v) => !v.redeemed).length;
+        const activeRewards = (res.rewards.rewards ?? []).filter((r) => r.active).length;
+        setRewardsBadge(openVouchers > 0 ? openVouchers : activeRewards);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdmin, section]);
 
   const profileBlocked = Boolean(activeProfile && !activeProfile.permissions.canAccessAdmin);
 
@@ -192,6 +210,7 @@ export function AdminCenterView({
           ? 'Bronze-/Silber-/Gold-Truhen, 5-Tage-Streak-Bonus, Belohnungs-Pool, Gutscheine & Aufgaben-Verknüpfung'
           : 'Bronze/Silver/Gold chests, 5-day streak bonus, reward pool, vouchers & task links',
       icon: Gift,
+      badge: rewardsBadge,
       accent: 'text-amber-400 bg-amber-500/15 border-amber-500/30',
     },
     {
@@ -400,6 +419,12 @@ export function AdminCenterView({
       badge: profiles.length,
     },
     {
+      id: 'rewards',
+      label: lang === 'de' ? 'Belohnungen & Schatztruhen' : 'Rewards & Chests',
+      icon: Gift,
+      badge: rewardsBadge,
+    },
+    {
       id: 'cameras',
       label: lang === 'de' ? 'Kameras' : 'Cameras',
       icon: Video,
@@ -490,11 +515,11 @@ export function AdminCenterView({
           </div>
         </div>
 
-        {/* Always-visible wrapped Admin Sub-Tabs (never clipped by horizontal overflow) */}
+        {/* Responsive Admin Sub-Tabs: single clean row on 15.4" desktop, horizontally scrollable on mobile/tablet */}
         <div
           role="tablist"
           aria-label="Admin Sections"
-          className="mt-4 flex flex-wrap items-center gap-1.5 border-t border-slate-800/80 pt-3.5"
+          className="mt-4 flex flex-nowrap items-center gap-1.5 overflow-x-auto border-t border-slate-800/80 pt-3.5 pb-1 md:flex-wrap md:overflow-visible md:pb-0"
         >
           {subTabs.map((item) => {
             const Icon = item.icon;
@@ -506,7 +531,7 @@ export function AdminCenterView({
                 aria-selected={active}
                 type="button"
                 onClick={() => onSelectSection(item.id)}
-                className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 py-2 text-xs font-semibold transition ${
                   active
                     ? 'border-amber-400/60 bg-amber-500/20 text-amber-200 shadow-sm'
                     : 'border-slate-800 bg-slate-950/70 text-slate-400 hover:border-slate-700 hover:text-slate-100'
