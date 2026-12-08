@@ -670,22 +670,21 @@ export function MealsRecipesView({
       const detailsText =
         res.deductedDetails && res.deductedDetails.length > 0
           ? res.deductedDetails
-              .slice(0, 4)
               .map((d) => `-${d.deducted} ${d.unit} ${d.name}`)
               .join(', ')
           : lang === 'de'
-            ? `${res.deductedCount ?? 0} Zutat(en) abgezogen`
-            : `deducted ${res.deductedCount ?? 0} item(s)`;
+            ? 'Keine zählbaren Bestandsartikel abgezogen'
+            : 'No counted pantry items deducted';
       const msg =
         lang === 'de'
-          ? `Gekocht (${params.chosenPortions} Port.): ${detailsText}`
-          : `Cooked (${params.chosenPortions} serv.): ${detailsText}`;
+          ? `Erledigt (${params.chosenPortions} Port.): ${detailsText}`
+          : `Done (${params.chosenPortions} serv.): ${detailsText}`;
 
       if (params.inModal) {
         setRecipeActionMsg({ ok: true, text: msg });
       }
       setPantryActionMsg(msg);
-      setTimeout(() => setPantryActionMsg(null), 4000);
+      setTimeout(() => setPantryActionMsg(null), 7000);
     } finally {
       setBusyRecipeKey(null);
     }
@@ -971,6 +970,21 @@ export function MealsRecipesView({
           </button>
         )}
       </div>
+
+      {pantryActionMsg && (
+        <div
+          className={`flex items-center justify-between gap-2 border px-4 py-2.5 text-xs ${
+            isSwiss
+              ? 'rounded-[2px] border-emerald-400/40 bg-emerald-400/10 text-emerald-300'
+              : 'rounded-2xl border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
+          }`}
+        >
+          <span>{pantryActionMsg}</span>
+          <button type="button" onClick={() => setPantryActionMsg(null)} className="shrink-0 hover:text-white">
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
       {feedback && (
         <div
@@ -1572,7 +1586,7 @@ export function MealsRecipesView({
 
                                     {entry.cookedSlots?.[s.slot] ? (
                                       <span className="shrink-0 rounded-md bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-300 ring-1 ring-emerald-500/40">
-                                        ✓ {lang === 'de' ? 'Gekocht' : 'Cooked'}
+                                        ✓ {lang === 'de' ? 'Erledigt' : 'Done'}
                                       </span>
                                     ) : (
                                       <button
@@ -1599,8 +1613,8 @@ export function MealsRecipesView({
                                         }}
                                         title={
                                           lang === 'de'
-                                            ? 'Klicken wenn gekocht: Bestand abziehen & Status auf Gekocht setzen'
-                                            : 'Click when cooked: deduct stock & mark Cooked'
+                                            ? 'Auf Erledigt setzen & Bestand abziehen'
+                                            : 'Mark as Done & deduct stock'
                                         }
                                         className="inline-flex shrink-0 items-center gap-1 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] font-medium text-zinc-200 transition hover:border-amber-400/50 hover:text-white disabled:opacity-50"
                                       >
@@ -2057,11 +2071,6 @@ export function MealsRecipesView({
               </p>
             ) : (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {pantryActionMsg && (
-                  <div className="col-span-full rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
-                    {pantryActionMsg}
-                  </div>
-                )}
                 {filteredSavedRecipes.map((rec, i) => {
                   const recKey = rec.id ?? `${rec.title}-${i}`;
                   const baseServings = Math.max(1, parseInt(rec.servings ?? '2', 10) || 2);
@@ -2200,7 +2209,7 @@ export function MealsRecipesView({
                           }`}
                         >
                           {cookedRecipeKeys.has(recKey) ? (
-                            <span>✓ {lang === 'de' ? 'Gekocht' : 'Cooked'}</span>
+                            <span>✓ {lang === 'de' ? 'Erledigt' : 'Done'}</span>
                           ) : (
                             <>
                               <ChefHat className="h-3 w-3 text-zinc-400" />
@@ -2661,7 +2670,7 @@ export function MealsRecipesView({
                               }`}
                             >
                               {isSlotCooked || cookedRecipeKeys.has(activeRecipeModal.recipe.id || 'modal-cook') ? (
-                                <span>✓ {lang === 'de' ? 'Gekocht' : 'Cooked'}</span>
+                                <span>✓ {lang === 'de' ? 'Erledigt' : 'Done'}</span>
                               ) : (
                                 <>
                                   <ChefHat className="h-3.5 w-3.5 text-zinc-400" />
@@ -2971,7 +2980,7 @@ export function MealsRecipesView({
         </div>
       )}
 
-      {/* Confirmation Pop-up: "Gericht als gekocht verbuchen" (selective ingredient deduction) */}
+      {/* Confirmation Pop-up: "Mahlzeit als erledigt verbuchen" (Backdrop Click-to-Close strictly disabled) */}
       {pendingCookDialog && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
@@ -2983,7 +2992,7 @@ export function MealsRecipesView({
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h3 className="text-sm font-bold text-white">
-                  {lang === 'de' ? 'Gericht als gekocht verbuchen' : 'Mark Dish as Cooked'}
+                  {lang === 'de' ? 'Mahlzeit als erledigt verbuchen' : 'Mark Meal as Done'}
                 </h3>
                 <p className="mt-0.5 text-xs text-slate-400">{pendingCookDialog.title}</p>
               </div>
@@ -2998,7 +3007,7 @@ export function MealsRecipesView({
 
             <div className="flex items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-900/70 px-3 py-2">
               <span className="text-xs font-medium text-slate-300">
-                {lang === 'de' ? 'Gekochte Portionen:' : 'Cooked servings:'}
+                {lang === 'de' ? 'Portionen:' : 'Servings:'}
               </span>
               <select
                 value={pendingCookDialog.chosenPortions}
@@ -3100,7 +3109,7 @@ export function MealsRecipesView({
                 }}
                 className="min-h-[40px] rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
               >
-                ✓ {lang === 'de' ? 'Gekocht & Bestand abziehen' : 'Mark Cooked & Deduct'}
+                ✓ {lang === 'de' ? 'Erledigt & Bestand abziehen' : 'Mark Done & Deduct'}
               </button>
             </div>
           </div>

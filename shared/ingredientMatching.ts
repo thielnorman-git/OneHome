@@ -40,9 +40,12 @@ export const PIECE_WEIGHT_GRAMS: Record<string, number> = {
 const PLURAL_SINGULAR_MAP: Record<string, string> = {
   zwiebeln: 'zwiebel',
   schalotten: 'schalotte',
+  lauchzwiebeln: 'lauchzwiebel',
+  fruehlingszwiebeln: 'fruehlingszwiebel',
   knoblauchzehen: 'knoblauch',
   knoblauchzehe: 'knoblauch',
   kartoffeln: 'kartoffel',
+  suesskartoffeln: 'suesskartoffel',
   tomaten: 'tomate',
   fleischtomaten: 'tomate',
   fleischtomate: 'tomate',
@@ -67,6 +70,31 @@ const PLURAL_SINGULAR_MAP: Record<string, string> = {
   nudeln: 'nudel',
   champignons: 'champignon',
   pilze: 'pilz',
+  fladenbrote: 'fladenbrot',
+  brote: 'brot',
+  wraps: 'wrap',
+  tortillas: 'tortilla',
+  pitas: 'pita',
+  oliven: 'olive',
+  peperonis: 'peperoni',
+  chilis: 'chili',
+  bohnen: 'bohne',
+  erbsen: 'erbse',
+  linsen: 'linse',
+  kichererbsen: 'kichererbse',
+  mandeln: 'mandel',
+  nuesse: 'nuss',
+  beeren: 'beere',
+  erdbeeren: 'erdbeere',
+  himbeeren: 'himbeere',
+  heidelbeeren: 'heidelbeere',
+  trauben: 'traube',
+  birnen: 'birne',
+  orangen: 'orange',
+  avocados: 'avocado',
+  steaks: 'steak',
+  schlagsahne: 'sahne',
+  kochsahne: 'sahne',
   onions: 'onion',
   potatoes: 'potato',
   tomatoes: 'tomato',
@@ -156,9 +184,31 @@ const STOP_WORDS = new Set([
   'bedarf',
   'etwas',
   'wenig',
+  'etwa',
+  'ungefaehr',
   'evtl',
   'optional',
   'ca',
+  'tk',
+  'tiefkuehl',
+  'tiefgekuehlt',
+  'gefroren',
+  'gefrorene',
+  'gefrorener',
+  'gefrorenes',
+  'aufgetaut',
+  'halbiert',
+  'geviertelt',
+  'entkernt',
+  'natur',
+  'fettarm',
+  'ungesuesst',
+  'schuss',
+  'handvoll',
+  'kopf',
+  'koepfe',
+  'knolle',
+  'knollen',
   'zehe',
   'zehen',
   'stange',
@@ -201,8 +251,8 @@ export function normalizeIngredientKey(raw: string): string {
 
   const cleaned = beforeComma
     .trim()
-    .replace(/\((?:n|s|e|es|en)\)/gi, '')
-    .replace(/\/(?:n|s|e|es|en)\b/gi, '')
+    .replace(/\((?:n|s|e|es|en|er)\)/gi, '')
+    .replace(/\/(?:n|s|e|es|en|er)\b/gi, '')
     .toLowerCase()
     .replace(/[ä]/g, 'ae')
     .replace(/[ö]/g, 'oe')
@@ -219,7 +269,13 @@ export function normalizeIngredientKey(raw: string): string {
 
   const mapped = effectiveTokens.map((tok) => {
     if (PLURAL_SINGULAR_MAP[tok]) return PLURAL_SINGULAR_MAP[tok];
-    if (tok.endsWith('filets')) return tok.slice(0, -1);
+    if (tok.endsWith('filets') && tok.length > 6) return tok.slice(0, -1);
+    if (tok.endsWith('brote') && tok.length > 5) return tok.slice(0, -1);
+    if (tok.endsWith('tomaten') && tok.length > 7) return tok.slice(0, -1);
+    if (tok.endsWith('zwiebeln') && tok.length > 8) return tok.slice(0, -1);
+    if (tok.endsWith('kartoffeln') && tok.length > 10) return tok.slice(0, -1);
+    if (tok.endsWith('gurken') && tok.length > 6) return tok.slice(0, -1);
+    if (tok.endsWith('paprikas') && tok.length > 8) return tok.slice(0, -1);
     return tok;
   });
 
@@ -285,6 +341,212 @@ export function mergeDuplicateIngredients(ingredients: string[]): string[] {
   });
 }
 
+/**
+ * Words that change the identity of a compound product so single-word ingredients
+ * (e.g. "knoblauch") never falsely match spices, sauces, oils, powders, or mixes
+ * (e.g. "chili knoblauch gewuerz", "knoblauch pulver", "knoblauch sauce").
+ */
+const COMPOUND_DIFFERENTIATORS = new Set([
+  'gewuerz',
+  'gewuerzmischung',
+  'mischung',
+  'pulver',
+  'granulat',
+  'salz',
+  'pfeffer',
+  'oel',
+  'sauce',
+  'sosse',
+  'sose',
+  'dip',
+  'creme',
+  'paste',
+  'mark',
+  'bruehe',
+  'fond',
+  'essig',
+  'flocken',
+  'extrakt',
+  'aroma',
+  'saft',
+  'sirup',
+  'ketchup',
+  'mayonnaise',
+  'dressing',
+  'marinade',
+  'butter',
+  'kaese',
+  'brot',
+  'chips',
+  'suppe',
+  'chili',
+  'curry',
+  'kraeuter',
+  'zimt',
+  'vanille',
+  'honig',
+  'senf',
+  'schokolade',
+  'zucker',
+  'mehl',
+  'tee',
+  'kaffee',
+  'wein',
+  'bier',
+  'essenz',
+]);
+
+export type CulinaryUnitKind = 'el' | 'tl' | 'becher' | 'prise' | 'scheibe';
+
+export interface ParsedRecipeIngredient {
+  quantity: number | null;
+  unit: InventoryUnit | null;
+  culinaryUnit?: CulinaryUnitKind;
+  isSmallAmount?: boolean;
+  name: string;
+  normalizedKey: string;
+}
+
+function parseLeadingAmountToken(raw: string): { value: number; rest: string } | null {
+  const s = raw.trim();
+  // Mixed fraction e.g. "1 1/2 ..." or "1 ½ ..."
+  const mixedUnicode = s.match(/^(\d+)\s*([½¼¾⅓⅔])\s*(?:x|×)?\s*(.*)$/i);
+  if (mixedUnicode) {
+    const fracMap: Record<string, number> = { '½': 0.5, '¼': 0.25, '¾': 0.75, '⅓': 0.33, '⅔': 0.67 };
+    return {
+      value: parseInt(mixedUnicode[1], 10) + (fracMap[mixedUnicode[2]] ?? 0),
+      rest: mixedUnicode[3].trim(),
+    };
+  }
+  const mixedSlash = s.match(/^(\d+)\s+(\d+)\/(\d+)\s*(?:x|×)?\s*(.*)$/i);
+  if (mixedSlash && Number(mixedSlash[3]) > 0) {
+    return {
+      value: parseInt(mixedSlash[1], 10) + parseInt(mixedSlash[2], 10) / parseInt(mixedSlash[3], 10),
+      rest: mixedSlash[4].trim(),
+    };
+  }
+  const unicodeFrac = s.match(/^([½¼¾⅓⅔])\s*(?:x|×)?\s*(.*)$/i);
+  if (unicodeFrac) {
+    const fracMap: Record<string, number> = { '½': 0.5, '¼': 0.25, '¾': 0.75, '⅓': 0.33, '⅔': 0.67 };
+    return { value: fracMap[unicodeFrac[1]] ?? 0.5, rest: unicodeFrac[2].trim() };
+  }
+  const slashFrac = s.match(/^(\d+)\/(\d+)\s*(?:x|×)?\s*(.*)$/i);
+  if (slashFrac && Number(slashFrac[2]) > 0) {
+    return {
+      value: parseInt(slashFrac[1], 10) / parseInt(slashFrac[2], 10),
+      rest: slashFrac[3].trim(),
+    };
+  }
+  // Range e.g. "2-3 ..." -> take upper/average sensibly (average rounded to 0.5)
+  const rangeMatch = s.match(/^(\d+(?:[.,]\d+)?)\s*[-–]\s*(\d+(?:[.,]\d+)?)\s*(?:x|×)?\s*(.*)$/i);
+  if (rangeMatch) {
+    const a = parseFloat(rangeMatch[1].replace(',', '.'));
+    const b = parseFloat(rangeMatch[2].replace(',', '.'));
+    if (Number.isFinite(a) && Number.isFinite(b)) {
+      return { value: Math.round(((a + b) / 2) * 100) / 100, rest: rangeMatch[3].trim() };
+    }
+  }
+  const numMatch = s.match(/^(\d+(?:[.,]\d+)?)\s*(?:x|×)?\s*(.*)$/i);
+  if (numMatch) {
+    const val = parseFloat(numMatch[1].replace(',', '.'));
+    if (Number.isFinite(val)) {
+      return { value: val, rest: numMatch[2].trim() };
+    }
+  }
+  return null;
+}
+
+/**
+ * Unified recipe ingredient line parser shared between backend pantry deduction and frontend preview.
+ * Handles leading fillers ("ca. 200 ml", "etwas Sahne"), fractions ("½ Gurke"),
+ * parenthetical plurals ("4 kleine Fladenbrot(e)"), culinary units ("2 EL Joghurt", "1 Becher Sahne"),
+ * and items without a leading number ("Dönerfleisch TK").
+ */
+export function parseRecipeIngredient(line: string): ParsedRecipeIngredient {
+  const cleaned = line.trim().replace(/\s+/g, ' ');
+  if (!cleaned) {
+    return { quantity: null, unit: null, name: '', normalizedKey: '' };
+  }
+
+  // Detect small-amount filler prefix ("etwas Sahne", "wenig Milch", "ein Schuss Sahne")
+  const smallAmountMatch = cleaned.match(/^(?:etwas|wenig|ein\s+schuss|1\s+schuss|nach\s+geschmack|nach\s+bedarf)\s+(.+)$/i);
+  if (smallAmountMatch) {
+    const rest = smallAmountMatch[1].trim();
+    return {
+      quantity: null,
+      unit: null,
+      isSmallAmount: true,
+      name: rest,
+      normalizedKey: normalizeIngredientKey(rest),
+    };
+  }
+
+  // Strip approximate prefixes before a number ("ca. 200 g ...", "etwa 2 ...")
+  const withoutApprox = cleaned.replace(/^(?:ca\.?|etwa|ungefähr|ungefaehr|evtl\.?|optional|gut|knapp)\s+/i, '');
+  const amountParsed = parseLeadingAmountToken(withoutApprox);
+  if (!amountParsed || !amountParsed.rest) {
+    return {
+      quantity: null,
+      unit: null,
+      name: cleaned,
+      normalizedKey: normalizeIngredientKey(cleaned),
+    };
+  }
+
+  const unitMatch = amountParsed.rest.match(
+    /^(kg|g|gr\.?|gramm|ml|l|liter|stück|stueck|stk\.?|packung(?:en)?|pck\.?|pkg\.?|sack|säcke|saecke|netz(?:e)?|beutel|dose(?:n)?|glas|gläser|glaeser|flasche(?:n)?|bund|kasten|becher|el|tl|prise(?:n)?|msp\.?|messerspitze(?:n)?|zehe(?:\/n|\(n\)|n)?|scheibe(?:\/n|\(n\)|n)?|stange(?:\/n|\(n\)|n)?|kopf|köpfe|koepfe|knolle(?:\/n|\(n\)|n)?)\s+(.+)$/i
+  );
+
+  const uRaw = unitMatch ? unitMatch[1].toLowerCase() : '';
+  const restName = unitMatch ? unitMatch[2].trim() : amountParsed.rest;
+
+  let unit: InventoryUnit | null = 'Stk.';
+  let culinaryUnit: CulinaryUnitKind | undefined;
+
+  if (uRaw) {
+    if (/^(kg)$/.test(uRaw)) unit = 'kg';
+    else if (/^(g|gr\.?|gramm)$/.test(uRaw)) unit = 'g';
+    else if (/^(ml)$/.test(uRaw)) unit = 'ml';
+    else if (/^(l|liter)$/.test(uRaw)) unit = 'l';
+    else if (/^(pack|pck|pkg)/.test(uRaw)) unit = 'Packung';
+    else if (/^(sack|säck|saeck)/.test(uRaw)) unit = 'Sack';
+    else if (/^netz/.test(uRaw)) unit = 'Netz';
+    else if (/^beutel/.test(uRaw)) unit = 'Beutel';
+    else if (/^dose/.test(uRaw)) unit = 'Dose';
+    else if (/^(glas|gläs|glaes)/.test(uRaw)) unit = 'Glas';
+    else if (/^flasch/.test(uRaw)) unit = 'Flasche';
+    else if (/^bund/.test(uRaw)) unit = 'Bund';
+    else if (/^kasten/.test(uRaw)) unit = 'Kasten';
+    else if (/^el$/.test(uRaw)) {
+      unit = null;
+      culinaryUnit = 'el';
+    } else if (/^tl$/.test(uRaw)) {
+      unit = null;
+      culinaryUnit = 'tl';
+    } else if (/^becher$/.test(uRaw)) {
+      unit = null;
+      culinaryUnit = 'becher';
+    } else if (/^(prise|msp|messerspitze)/.test(uRaw)) {
+      unit = null;
+      culinaryUnit = 'prise';
+    } else if (/^scheibe/.test(uRaw)) {
+      unit = 'Stk.';
+      culinaryUnit = 'scheibe';
+    } else {
+      // Stk., Zehe(n), Stange(n), Kopf, Knolle -> piece
+      unit = 'Stk.';
+    }
+  }
+
+  return {
+    quantity: amountParsed.value,
+    unit,
+    ...(culinaryUnit ? { culinaryUnit } : {}),
+    name: restName,
+    normalizedKey: normalizeIngredientKey(restName),
+  };
+}
+
 export function isExactIngredientMatch(keyA: string, keyB: string): boolean {
   const a = keyA.trim();
   const b = keyB.trim();
@@ -300,11 +562,82 @@ export function isExactIngredientMatch(keyA: string, keyB: string): boolean {
   // Same word set regardless of order (e.g. "passierte tomate" === "tomate passiert")
   if (setA.size === setB.size && tokensA.every((t) => setB.has(t))) return true;
 
-  // Single-word whole-token match only for words >= 4 chars (e.g. "tomate" in "rispen tomate", never "ei" in "rotwein")
-  if (tokensA.length === 1 && tokensA[0].length >= 4 && setB.has(tokensA[0])) return true;
-  if (tokensB.length === 1 && tokensB[0].length >= 4 && setA.has(tokensB[0])) return true;
+  // Safe 1-token <-> 2-token qualifier match ONLY (never 3+ tokens like "chili knoblauch gewuerz",
+  // and never when the extra token changes identity like "pulver", "gewuerz", "sauce", "salz", "chili"!)
+  if (tokensA.length === 1 && tokensB.length === 2 && tokensA[0].length >= 4 && setB.has(tokensA[0])) {
+    const extra = tokensB.find((t) => t !== tokensA[0]) ?? '';
+    if (extra && !COMPOUND_DIFFERENTIATORS.has(extra)) return true;
+  }
+  if (tokensB.length === 1 && tokensA.length === 2 && tokensB[0].length >= 4 && setA.has(tokensB[0])) {
+    const extra = tokensA.find((t) => t !== tokensB[0]) ?? '';
+    if (extra && !COMPOUND_DIFFERENTIATORS.has(extra)) return true;
+  }
 
   return false;
+}
+
+/**
+ * Ranks all pantry items and returns the best match for `parsedKey`:
+ * 1. Exact key equality (checking both stored `normalizedKey` and fresh `normalizeIngredientKey(name)`)
+ * 2. Exact same token set regardless of order
+ * 3. Safe 1-token <-> 2-token match (blocking spice/sauce/compound collisions)
+ * Within the same tier: prefers `quantity` items with `quantity > 0` over exhausted or `staple` items.
+ */
+export function findBestPantryMatch<
+  T extends {
+    name: string;
+    normalizedKey: string;
+    trackingMode: string;
+    quantity: number;
+    inStock: boolean;
+  },
+>(pantry: T[], parsedKey: string): { item: T; index: number } | null {
+  const target = parsedKey.trim();
+  if (!target) return null;
+  const targetTokens = target.split(' ').filter(Boolean);
+  const targetSet = new Set(targetTokens);
+
+  let best: { item: T; index: number; score: number } | null = null;
+
+  for (let i = 0; i < pantry.length; i++) {
+    const item = pantry[i];
+    const freshKey = normalizeIngredientKey(item.name);
+    const storedKey = (item.normalizedKey || '').trim();
+    const candidates = freshKey && freshKey !== storedKey ? [freshKey, storedKey] : [freshKey || storedKey];
+
+    let tier = 0;
+    for (const cand of candidates) {
+      if (!cand) continue;
+      if (cand === target) {
+        tier = Math.max(tier, 300);
+        break;
+      }
+      const cTokens = cand.split(' ').filter(Boolean);
+      const cSet = new Set(cTokens);
+      if (cSet.size === targetSet.size && cTokens.every((t) => targetSet.has(t))) {
+        tier = Math.max(tier, 200);
+      } else if (isExactIngredientMatch(cand, target)) {
+        tier = Math.max(tier, 100);
+      }
+    }
+
+    if (tier === 0) continue;
+
+    // Tie-breakers within same match tier
+    let bonus = 0;
+    if (item.trackingMode === 'quantity') {
+      bonus += item.quantity > 0 ? 30 : 10;
+    } else if (item.inStock) {
+      bonus += 20;
+    }
+
+    const score = tier + bonus;
+    if (!best || score > best.score) {
+      best = { item, index: i, score };
+    }
+  }
+
+  return best ? { item: best.item, index: best.index } : null;
 }
 
 /**

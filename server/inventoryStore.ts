@@ -54,9 +54,12 @@ export function normalizeInventoryUnit(raw?: string): InventoryUnit {
 
 import {
   convertIngredientQuantity,
+  findBestPantryMatch,
   isExactIngredientMatch,
   normalizeIngredientKey,
+  parseRecipeIngredient,
   sanitizeCatalogProductName,
+  type CulinaryUnitKind,
 } from '../shared/ingredientMatching.js';
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 export const INVENTORY_FILE = path.join(DATA_DIR, 'inventory.json');
@@ -678,39 +681,114 @@ export function importKitchenBasicsIntoPantry(
 }
 
 /**
- * Parses a recipe ingredient line like "500 g Spaghetti", "2 Eier", "1,5 l Milch", or "Salz".
+ * Parses a recipe ingredient line via the unified shared parser.
  */
 export function parseRecipeIngredientLine(line: string): {
   quantity: number | null;
   unit: InventoryUnit | null;
+  culinaryUnit?: CulinaryUnitKind;
+  isSmallAmount?: boolean;
   name: string;
   normalizedKey: string;
 } {
-  const cleaned = line.trim().replace(/\s+/g, ' ');
-  const m = cleaned.match(
-    /^(\d+(?:[.,]\d+)?)\s*(kg|g|gr|ml|l|liter|stück|stk\.?|packung|packungen|pck\.?|pkg\.?|sack|säcke|netz|netze|beutel|dose|dosen|glas|gläser|flasche|flaschen|bund|kasten|becher|el|tl|prise|prisen)?\s+(.+)$/i
-  );
-  if (!m) {
-    return {
-      quantity: null,
-      unit: null,
-      name: cleaned,
-      normalizedKey: normalizeInventoryKey(cleaned),
-    };
-  }
-  const qty = parseFloat(m[1].replace(',', '.'));
-  const uRaw = (m[2] ?? '').toLowerCase();
-  const restName = m[3].trim();
-  let unit: InventoryUnit | null = 'Stk.';
-  if (/^(el|tl|prise)/.test(uRaw)) unit = null;
-  else if (uRaw) unit = normalizeInventoryUnit(uRaw);
+  return parseRecipeIngredient(line);
+}
 
-  return {
-    quantity: Number.isFinite(qty) ? qty : null,
-    unit,
-    name: restName,
-    normalizedKey: normalizeInventoryKey(restName),
-  };
+function resolveRequiredAmountInTargetUnit(params: {
+  parsed: ReturnType<typeof parseRecipeIngredient>;
+  target: PantryItem;
+  factor: number;
+  catalogEntry?: ProductCatalogEntry;
+}): number {
+  const { parsed, target, factor, catalogEntry } = params;
+  const targetUnit: InventoryUnit = target.unit === 'Stück' ? 'Stk.' : target.unit;
+  const isWeight = targetUnit === 'g' || targetUnit === 'kg';
+  const isVolume = targetUnit === 'ml' || targetUnit === 'l';
+
+  // 1. Small-amount filler word without explicit number (e.g. "etwas Sahne", "wenig Milch")
+  if (parsed.quantity === null && parsed.isSmallAmount) {
+    if (targetUnit === 'g' || targetUnit === 'ml') return Math.round(50 * factor * 100) / 100;
+    if (targetUnit === 'kg' || targetUnit === 'l') return Math.round(0.05 * factor * 100) / 100;
+    return 1;
+  }
+
+  // 2. Missing leading number (e.g. "Dönerfleisch TK") -> package default or clean 1 unit
+  if (parsed.quantity === null) {
+    const defaults = inferPantryDefaults(target.name);
+    const contentAmt = catalogEntry?.packageContentAmount ?? defaults.packageContentAmount;
+    const contentUnit = catalogEntry?.packageContentUnit ?? defaults.packageContentUnit;
+    if ((isWeight || isVolume) && contentAmt && contentUnit) {
+      const conv = convertUnit(contentAmt * factor, contentUnit, targetUnit, target.normalizedKey);
+      if (conv !== null) return Math.round(conv * 100) / 100;
+    }
+    return Math.round(1 * factor * 100) / 100;
+  }
+
+  const scaledQty = parsed.quantity * factor;
+
+  // 3. Culinary units (EL, TL, Becher, Prise, Scheibe)
+  if (parsed.culinaryUnit) {
+    if (parsed.culinaryUnit === 'el') {
+      const gramsOrMl = scaledQty * 15;
+      if (isWeight) return convertUnit(gramsOrMl, 'g', targetUnit, target.normalizedKey) ?? gramsOrMl;
+      if (isVolume) return convertUnit(gramsOrMl, 'ml', targetUnit, target.normalizedKey) ?? gramsOrMl;
+      return Math.max(0.1, Math.round(scaledQty * 0.1 * 100) / 100);
+    }
+    if (parsed.culinaryUnit === 'tl') {
+      const gramsOrMl = scaledQty * 5;
+      if (isWeight) return convertUnit(gramsOrMl, 'g', targetUnit, target.normalizedKey) ?? gramsOrMl;
+      if (isVolume) return convertUnit(gramsOrMl, 'ml', targetUnit, target.normalizedKey) ?? gramsOrMl;
+      return Math.max(0.05, Math.round(scaledQty * 0.05 * 100) / 100);
+    }
+    if (parsed.culinaryUnit === 'becher') {
+      const gramsOrMl = scaledQty * 200;
+      if (isWeight) return convertUnit(gramsOrMl, 'g', targetUnit, target.normalizedKey) ?? gramsOrMl;
+      if (isVolume) return convertUnit(gramsOrMl, 'ml', targetUnit, target.normalizedKey) ?? gramsOrMl;
+      return Math.round(scaledQty * 100) / 100;
+    }
+    if (parsed.culinaryUnit === 'prise') {
+      if (targetUnit === 'g') return Math.max(1, Math.round(scaledQty));
+      if (targetUnit === 'kg') return 0.001;
+      return 0.1;
+    }
+    if (parsed.culinaryUnit === 'scheibe') {
+      if (isWeight) {
+        const grams = scaledQty * 25;
+        return convertUnit(grams, 'g', targetUnit, target.normalizedKey) ?? grams;
+      }
+      return Math.round(scaledQty * 100) / 100;
+    }
+  }
+
+  let reqQty = scaledQty;
+  let reqUnit: InventoryUnit = parsed.unit ?? targetUnit;
+
+  // 4. Container/package unit conversion (e.g. "1 Packung Nudeln" -> 500 g)
+  if (isPackageUnit(reqUnit) && !isPackageUnit(targetUnit)) {
+    const defaults = inferPantryDefaults(target.name);
+    const contentAmt = catalogEntry?.packageContentAmount ?? defaults.packageContentAmount;
+    const contentUnit = catalogEntry?.packageContentUnit ?? defaults.packageContentUnit;
+    if (contentAmt && contentUnit) {
+      reqQty = reqQty * contentAmt;
+      reqUnit = contentUnit;
+    }
+  }
+
+  // Reverse conversion: recipe in g/ml, pantry in Packung/Beutel with known packageContentAmount
+  if (!isPackageUnit(reqUnit) && isPackageUnit(targetUnit)) {
+    const defaults = inferPantryDefaults(target.name);
+    const contentAmt = catalogEntry?.packageContentAmount ?? defaults.packageContentAmount;
+    const contentUnit = catalogEntry?.packageContentUnit ?? defaults.packageContentUnit;
+    if (contentAmt && contentUnit) {
+      const inContentUnit = convertUnit(reqQty, reqUnit, contentUnit, target.normalizedKey);
+      if (inContentUnit !== null && contentAmt > 0) {
+        return Math.round((inContentUnit / contentAmt) * 100) / 100;
+      }
+    }
+  }
+
+  const converted = convertUnit(reqQty, reqUnit, targetUnit, target.normalizedKey);
+  return converted !== null ? converted : reqQty;
 }
 
 /**
@@ -737,7 +815,8 @@ export function evaluateRecipeAgainstPantry(
     if (!parsed.normalizedKey) continue;
     totalCount += 1;
 
-    const hit = pantry.find((item) => isExactIngredientMatch(item.normalizedKey, parsed.normalizedKey));
+    const matched = findBestPantryMatch(pantry, parsed.normalizedKey);
+    const hit = matched?.item;
 
     if (!hit) {
       missingIngredients.push({
@@ -757,10 +836,7 @@ export function evaluateRecipeAgainstPantry(
       continue;
     }
 
-    const reqQty = (parsed.quantity ?? 1) * factor;
-    const reqUnit = parsed.unit ?? hit.unit;
-    const conv = convertUnit(reqQty, reqUnit, hit.unit, hit.normalizedKey);
-    const needed = conv !== null ? conv : reqQty;
+    const needed = resolveRequiredAmountInTargetUnit({ parsed, target: hit, factor });
     if (hit.quantity >= needed - 0.001) {
       matchedCount += 1;
     } else {
@@ -784,8 +860,9 @@ export function evaluateRecipeAgainstPantry(
 }
 
 /**
- * Deducts recipe ingredients proportionally from pantry (`quantity` items only, min 0; `staple` items stay `inStock: true`).
- * Supports `1000 g = 1 kg`, `1000 ml = 1 l`, and package/container unit conversion via the self-learning Product Catalog.
+ * Deducts recipe ingredients proportionally from pantry (`quantity` items with stock > 0, min 0; `staple` items stay `inStock: true`).
+ * Uses ranked exact matching (`findBestPantryMatch`) to avoid spice/compound collisions (e.g. `Knoblauch` vs `Chili Knoblauch Gewürz`),
+ * handles missing quantities, plurals/parentheses, culinary units, and package conversions.
  */
 export function deductRecipeIngredientsFromPantry(
   current: PantryItem[],
@@ -809,34 +886,30 @@ export function deductRecipeIngredientsFromPantry(
     const parsed = parseRecipeIngredientLine(rawLine);
     if (!parsed.normalizedKey) continue;
 
-    // Strict normalizedKey matching (never false substring hits like "ei" in "rotwein")
-    const idx = next.findIndex((item) => isExactIngredientMatch(item.normalizedKey, parsed.normalizedKey));
-    if (idx < 0) continue;
+    // Ranked exact match (prevents "Knoblauch" hitting "Chili Knoblauch Gewürz" and prefers stocked quantity items)
+    const matched = findBestPantryMatch(next, parsed.normalizedKey);
+    if (!matched) continue;
 
+    const idx = matched.index;
     const target = next[idx];
-    // Staple items are NOT deducted when cooking — they remain `inStock: true`
+    // Staple items ("Basis") are NOT deducted when completing a meal — they remain `inStock: true`
     if (target.trackingMode === 'staple') continue;
 
-    let reqQty = (parsed.quantity ?? 1) * factor;
-    let reqUnit: InventoryUnit = parsed.unit ?? target.unit;
-
-    // If recipe specifies a container unit (e.g. "1 Packung Nudeln") and catalog knows its base content -> convert!
-    if (isPackageUnit(reqUnit)) {
-      const cat = catalogByKey.get(target.normalizedKey);
-      const defaults = inferPantryDefaults(target.name);
-      const contentAmt = cat?.packageContentAmount ?? defaults.packageContentAmount;
-      const contentUnit = cat?.packageContentUnit ?? defaults.packageContentUnit;
-      if (contentAmt && contentUnit) {
-        reqQty = reqQty * contentAmt;
-        reqUnit = contentUnit;
-      }
-    }
-
-    const converted = convertUnit(reqQty, reqUnit, target.unit, target.normalizedKey);
-    const deductAmt = converted !== null ? converted : reqQty;
     const prevQty = Math.max(0, target.quantity);
+    if (prevQty <= 0) continue;
+
+    const catalogEntry =
+      catalogByKey.get(target.normalizedKey) ??
+      catalogByKey.get(normalizeIngredientKey(target.name));
+    const deductAmt = Math.max(
+      0,
+      resolveRequiredAmountInTargetUnit({ parsed, target, factor, catalogEntry })
+    );
+    if (deductAmt <= 0) continue;
+
     const remaining = Math.max(0, Math.round((prevQty - deductAmt) * 100) / 100);
     const actualDeducted = Math.round((prevQty - remaining) * 100) / 100;
+    if (actualDeducted <= 0) continue;
 
     next[idx] = {
       ...target,
@@ -845,12 +918,22 @@ export function deductRecipeIngredientsFromPantry(
       updatedAt: nowIso,
     };
     deductedCount += 1;
-    deductedDetails.push({
-      name: target.name,
-      deducted: actualDeducted > 0 ? actualDeducted : Math.round(deductAmt * 100) / 100,
-      remaining,
-      unit: target.unit === 'Stück' ? 'Stk.' : target.unit,
-    });
+
+    const displayUnit: InventoryUnit = target.unit === 'Stück' ? 'Stk.' : target.unit;
+    const existingDetail = deductedDetails.find(
+      (d) => d.name === target.name && d.unit === displayUnit
+    );
+    if (existingDetail) {
+      existingDetail.deducted = Math.round((existingDetail.deducted + actualDeducted) * 100) / 100;
+      existingDetail.remaining = remaining;
+    } else {
+      deductedDetails.push({
+        name: target.name,
+        deducted: actualDeducted,
+        remaining,
+        unit: displayUnit,
+      });
+    }
   }
 
   return { nextItems: next, deductedCount, deductedDetails };

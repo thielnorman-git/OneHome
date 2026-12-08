@@ -33,8 +33,8 @@ import {
 import { useI18n } from '../i18n';
 import {
   convertIngredientQuantity,
-  isExactIngredientMatch,
-  normalizeIngredientKey,
+  findBestPantryMatch,
+  parseRecipeIngredient,
 } from '@shared/ingredientMatching';
 
 interface InventoryViewProps {
@@ -94,10 +94,6 @@ export function computeFreshness(item: PantryItem): { status: FreshnessStatus; a
   return { status: 'green', ageDays };
 }
 
-function normalizeKey(name: string): string {
-  return normalizeIngredientKey(name);
-}
-
 function convertUnits(
   qty: number,
   from: InventoryUnit,
@@ -105,38 +101,6 @@ function convertUnits(
   normalizedKey?: string
 ): number | null {
   return convertIngredientQuantity(qty, from, to, normalizedKey);
-}
-
-function parseIngredient(line: string): {
-  qty: number | null;
-  unit: InventoryUnit | null;
-  name: string;
-  key: string;
-} {
-  const cleaned = line.trim().replace(/\s+/g, ' ');
-  const m = cleaned.match(
-    /^(\d+(?:[.,]\d+)?)\s*(kg|g|gr|ml|l|liter|stück|stk\.?|packung|packungen|pck\.?|pkg\.?|sack|säcke|netz|netze|beutel|dose|dosen|glas|gläser|flasche|flaschen|bund|kasten|becher|el|tl|prise|prisen)?\s+(.+)$/i
-  );
-  if (!m) return { qty: null, unit: null, name: cleaned, key: normalizeKey(cleaned) };
-  const qty = parseFloat(m[1].replace(',', '.'));
-  const uRaw = (m[2] ?? '').toLowerCase();
-  const rest = m[3].trim();
-  let unit: InventoryUnit | null = 'Stk.';
-  if (uRaw === 'kg') unit = 'kg';
-  else if (uRaw === 'g' || uRaw === 'gr') unit = 'g';
-  else if (uRaw === 'ml') unit = 'ml';
-  else if (uRaw === 'l' || uRaw === 'liter') unit = 'l';
-  else if (/^(pack|pck|pkg|becher)/.test(uRaw)) unit = 'Packung';
-  else if (/^sack|säck/.test(uRaw)) unit = 'Sack';
-  else if (/^netz/.test(uRaw)) unit = 'Netz';
-  else if (/^beutel/.test(uRaw)) unit = 'Beutel';
-  else if (/^dose/.test(uRaw)) unit = 'Dose';
-  else if (/^glas|gläs/.test(uRaw)) unit = 'Glas';
-  else if (/^flasch/.test(uRaw)) unit = 'Flasche';
-  else if (/^bund/.test(uRaw)) unit = 'Bund';
-  else if (/^kasten/.test(uRaw)) unit = 'Kasten';
-  else if (/^(el|tl|prise)/.test(uRaw)) unit = null;
-  return { qty: Number.isFinite(qty) ? qty : null, unit, name: rest, key: normalizeKey(rest) };
 }
 
 export interface EvaluatedIngredient {
@@ -163,13 +127,14 @@ export function evaluateRecipeMatch(
   let matchedCount = 0;
 
   for (const raw of ingredients) {
-    const parsed = parseIngredient(raw);
-    if (!parsed.key) continue;
-    const hit = pantry.find((p) => isExactIngredientMatch(p.normalizedKey, parsed.key));
+    const parsed = parseRecipeIngredient(raw);
+    if (!parsed.normalizedKey) continue;
+    const matched = findBestPantryMatch(pantry, parsed.normalizedKey);
+    const hit = matched?.item;
     if (!hit) {
       const mQty =
-        parsed.qty && parsed.unit
-          ? `${Math.round(parsed.qty * portionFactor * 10) / 10} ${parsed.unit}`
+        parsed.quantity && parsed.unit
+          ? `${Math.round(parsed.quantity * portionFactor * 10) / 10} ${parsed.unit}`
           : undefined;
       missing.push({ name: parsed.name, quantity: mQty });
       perIngredient.push({ raw, name: parsed.name, status: 'missing', missingQty: mQty });
@@ -185,11 +150,51 @@ export function evaluateRecipeMatch(
       }
       continue;
     }
-    const needQty = (parsed.qty ?? 1) * portionFactor;
-    const needUnit = parsed.unit ?? hit.unit;
-    const conv = convertUnits(needQty, needUnit, hit.unit, hit.normalizedKey);
-    const required = conv !== null ? conv : needQty;
     const displayUnit = hit.unit === 'Stück' ? 'Stk.' : hit.unit;
+    const isWeight = displayUnit === 'g' || displayUnit === 'kg';
+    const isVolume = displayUnit === 'ml' || displayUnit === 'l';
+    let required: number;
+    if (parsed.quantity === null && parsed.isSmallAmount) {
+      required =
+        displayUnit === 'g' || displayUnit === 'ml'
+          ? Math.round(50 * portionFactor * 100) / 100
+          : displayUnit === 'kg' || displayUnit === 'l'
+            ? Math.round(0.05 * portionFactor * 100) / 100
+            : 1;
+    } else if (parsed.quantity === null) {
+      required = Math.round(1 * portionFactor * 100) / 100;
+    } else if (parsed.culinaryUnit === 'el') {
+      const base = parsed.quantity * portionFactor * 15;
+      required = isWeight
+        ? convertUnits(base, 'g', displayUnit, hit.normalizedKey) ?? base
+        : isVolume
+          ? convertUnits(base, 'ml', displayUnit, hit.normalizedKey) ?? base
+          : Math.max(0.1, Math.round(parsed.quantity * portionFactor * 0.1 * 100) / 100);
+    } else if (parsed.culinaryUnit === 'tl') {
+      const base = parsed.quantity * portionFactor * 5;
+      required = isWeight
+        ? convertUnits(base, 'g', displayUnit, hit.normalizedKey) ?? base
+        : isVolume
+          ? convertUnits(base, 'ml', displayUnit, hit.normalizedKey) ?? base
+          : Math.max(0.05, Math.round(parsed.quantity * portionFactor * 0.05 * 100) / 100);
+    } else if (parsed.culinaryUnit === 'becher') {
+      const base = parsed.quantity * portionFactor * 200;
+      required = isWeight
+        ? convertUnits(base, 'g', displayUnit, hit.normalizedKey) ?? base
+        : isVolume
+          ? convertUnits(base, 'ml', displayUnit, hit.normalizedKey) ?? base
+          : Math.round(parsed.quantity * portionFactor * 100) / 100;
+    } else if (parsed.culinaryUnit === 'prise') {
+      required = displayUnit === 'g' ? Math.max(1, Math.round(parsed.quantity * portionFactor)) : displayUnit === 'kg' ? 0.001 : 0.1;
+    } else if (parsed.culinaryUnit === 'scheibe' && isWeight) {
+      const base = parsed.quantity * portionFactor * 25;
+      required = convertUnits(base, 'g', displayUnit, hit.normalizedKey) ?? base;
+    } else {
+      const needQty = parsed.quantity * portionFactor;
+      const needUnit = parsed.unit ?? displayUnit;
+      const conv = convertUnits(needQty, needUnit, displayUnit, hit.normalizedKey);
+      required = conv !== null ? conv : needQty;
+    }
     if (hit.quantity >= required - 0.001) {
       matchedCount += 1;
       perIngredient.push({
@@ -212,7 +217,13 @@ export function evaluateRecipeMatch(
     } else {
       const mQty = `${Math.max(0.1, Math.round(required * 10) / 10)} ${displayUnit}`;
       missing.push({ name: hit.name, quantity: mQty });
-      perIngredient.push({ raw, name: hit.name, status: 'missing', missingQty: mQty });
+      perIngredient.push({
+        raw,
+        name: hit.name,
+        status: 'missing',
+        stockLabel: `0 ${displayUnit}`,
+        missingQty: mQty,
+      });
     }
   }
 
