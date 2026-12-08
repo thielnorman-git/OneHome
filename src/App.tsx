@@ -104,6 +104,7 @@ import {
   normalizeNavLayout,
   normalizeTabStyle,
   persistNavPrefsToStorage,
+  resolveColorMode,
 } from './theme';
 import { OverviewView, type NavTab } from './components/OverviewView';
 import { SmartHomeView, type SmartHomeDrillView } from './components/SmartHomeView';
@@ -130,6 +131,7 @@ import type { PantryItem } from '@shared/types';
 import { AdminCenterView, type AdminSection } from './components/AdminCenterView';
 import { CommandPalette } from './components/CommandPalette';
 import { KioskView } from './components/KioskView';
+import { SystemUpdateModal } from './components/SystemUpdateModal';
 
 const PRIMARY_NAV_ITEMS: Array<{
   id: NavTab;
@@ -183,9 +185,13 @@ export default function App() {
   });
   const [designPreset, setDesignPreset] = useState<DesignPreset>(() => getInitialDesignPreset());
   const [colorMode, setColorMode] = useState<ColorMode>(() => getInitialColorMode());
+  const [resolvedMode, setResolvedMode] = useState<'light' | 'dark'>(() =>
+    resolveColorMode(getInitialColorMode())
+  );
   const [uiStyle, setUiStyle] = useState<UiStyle>(() => getInitialUiStyle());
   const classicUi = uiStyle === 'classic';
-  const isDaylightPastel = designPreset === 'daylight_pastel';
+  const isDaylightPastel = designPreset === 'daylight_pastel' && resolvedMode === 'light';
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [daylightClock, setDaylightClock] = useState<string>(() =>
     new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })
   );
@@ -398,10 +404,10 @@ export default function App() {
   }, [tab]);
 
   useEffect(() => {
-    applyThemeToDocument(designPreset, colorMode);
+    setResolvedMode(applyThemeToDocument(designPreset, colorMode));
     if (colorMode !== 'system' || !window.matchMedia) return;
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    const onChange = () => applyThemeToDocument(designPreset, 'system');
+    const onChange = () => setResolvedMode(applyThemeToDocument(designPreset, 'system'));
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
   }, [designPreset, colorMode]);
@@ -1497,6 +1503,7 @@ export default function App() {
             selectTab('media');
           }}
           onRequestSelectProfile={requestSelectProfile}
+          onOpenUpdateModal={() => setUpdateModalOpen(true)}
           onUpdateKioskLayout={handleUpdateKioskLayout}
           onUpdateKioskHiddenRooms={handleUpdateKioskHiddenRooms}
           onToggleCalendarVisibility={(id) => void handleToggleCalendarVisibility(id)}
@@ -1522,7 +1529,7 @@ export default function App() {
         {isDaylightPastel ? (
           <header className="oh-header sticky top-0 z-40 border-b border-slate-200/90 backdrop-blur-md">
             <div className="mx-auto flex max-w-[1780px] flex-wrap items-center justify-between gap-2 px-3 py-2.5 sm:px-5">
-              {/* Left: Mobile drawer button + HH:MM | Name/Familie */}
+              {/* Left: Mobile drawer button + OneHome Logo (Update/Info) + HH:MM | Name/Familie */}
               <div className="flex min-w-0 items-center gap-2.5 sm:gap-3.5">
                 <button
                   type="button"
@@ -1535,24 +1542,65 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => selectTab('overview')}
+                  onClick={() => setUpdateModalOpen(true)}
+                  title={lang === 'de' ? 'OneHome · Version & GitHub-Update prüfen' : 'OneHome · Version & GitHub Update Check'}
                   className="flex min-h-[40px] items-center gap-2 rounded-2xl px-1.5 text-left transition hover:bg-slate-100/80"
                 >
-                  <span className="font-mono text-lg font-bold tracking-tight text-slate-900 tabular-nums sm:text-xl">
-                    {daylightClock}
+                  <span className="oh-avatar-badge flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-sky-500 to-indigo-500 shadow-xs">
+                    <Activity className="h-5 w-5" />
                   </span>
-                  <span className="text-slate-300">|</span>
-                  <span className="truncate text-base font-semibold text-slate-800 sm:text-lg">
-                    {activeProfile?.displayName || (lang === 'de' ? 'Familie' : 'Family')}
-                  </span>
+                  <div className="min-w-0 leading-tight">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-sm font-bold tracking-tight text-slate-900 sm:text-base">
+                        OneHome
+                      </span>
+                      <span className="hidden text-[11px] text-slate-500 2xl:inline">
+                        ... just another Family Hub
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 text-xs text-slate-600">
+                      <span className="font-mono font-semibold tabular-nums text-slate-800">
+                        {daylightClock}
+                      </span>
+                      <span className="text-slate-300">|</span>
+                      <span className="truncate font-medium">
+                        {activeProfile?.displayName || (lang === 'de' ? 'Familie' : 'Family')}
+                      </span>
+                    </div>
+                  </div>
                 </button>
-                <span className="hidden rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600 lg:inline-flex">
+                <span className="hidden rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600 xl:inline-flex">
                   {activeTitle}
                 </span>
               </div>
 
-              {/* Right: Round Family Avatars with subtle task counts + Quick Actions + Settings */}
+              {/* Right: Sun/Moon/Auto + Family Profile Avatars + Kiosk + Settings Gear */}
               <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                {/* Sun / Moon / Auto Color Mode Toggle */}
+                <button
+                  type="button"
+                  onClick={cycleColorMode}
+                  title={
+                    lang === 'de'
+                      ? `Farbmodus: ${colorMode === 'dark' ? 'Dunkel' : colorMode === 'light' ? 'Hell' : 'Auto / System'} (Klick zum Wechseln)`
+                      : `Color Mode: ${colorMode} (click to switch)`
+                  }
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:border-blue-300 hover:bg-blue-50/50 hover:text-slate-900"
+                >
+                  <ColorModeIcon className="h-4 w-4 text-amber-500" />
+                  <span className="hidden xl:inline">
+                    {colorMode === 'dark'
+                      ? lang === 'de'
+                        ? 'Dunkel'
+                        : 'Dark'
+                      : colorMode === 'light'
+                        ? lang === 'de'
+                          ? 'Hell'
+                          : 'Light'
+                        : 'Auto'}
+                  </span>
+                </button>
+
                 {familyProfiles.length > 0 && (
                   <div className="hidden items-center gap-1.5 sm:flex">
                     {familyProfiles.map((prof) => {
@@ -1597,36 +1645,6 @@ export default function App() {
                   </div>
                 )}
 
-                <button
-                  type="button"
-                  onClick={() => setPaletteOpen(true)}
-                  title={lang === 'de' ? 'Schnellsuche (Ctrl+K)' : 'Quick Search (Ctrl+K)'}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:border-blue-300 hover:bg-blue-50/50 hover:text-slate-900"
-                >
-                  <Command className="h-4 w-4 text-blue-600" />
-                  <span className="hidden lg:inline">{lang === 'de' ? 'Suche' : 'Search'}</span>
-                </button>
-
-                {/* Quick Switch back to Dark Standard Preset */}
-                <button
-                  type="button"
-                  onClick={() =>
-                    void handleUpdateAppearance({
-                      designPreset: 'default',
-                      colorMode: 'dark',
-                    })
-                  }
-                  title={
-                    lang === 'de'
-                      ? 'Zurück zum dunklen Design wechseln'
-                      : 'Switch back to Dark design'
-                  }
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:border-blue-300 hover:bg-blue-50/50 hover:text-slate-900"
-                >
-                  <Moon className="h-4 w-4 text-slate-600" />
-                  <span className="hidden xl:inline">{lang === 'de' ? 'Dunkel' : 'Dark'}</span>
-                </button>
-
                 {/* Kiosk Mode */}
                 <button
                   type="button"
@@ -1642,7 +1660,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => (isAdmin ? openAdminArea('settings') : selectTab('profile'))}
-                  title={lang === 'de' ? 'Einstellungen & Design' : 'Settings & Design'}
+                  title={lang === 'de' ? 'Einstellungen, Sprache & Design' : 'Settings, Language & Design'}
                   className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:border-blue-300 hover:bg-blue-50/50 hover:text-slate-900"
                 >
                   <Settings className="h-4 w-4" />
@@ -1677,52 +1695,63 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => selectTab('overview')}
-                className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-cyan-400 to-indigo-500 text-slate-950 shadow-lg shadow-cyan-500/20 xl:flex"
+                onClick={() => setUpdateModalOpen(true)}
+                title={lang === 'de' ? 'OneHome · Version & GitHub-Update prüfen' : 'OneHome · Version & GitHub Update Check'}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-cyan-400 to-indigo-500 text-slate-950 shadow-lg shadow-cyan-500/20 transition hover:brightness-110"
               >
                 <Activity className="h-5 w-5" />
               </button>
-              <div className="min-w-0">
+              <button
+                type="button"
+                onClick={() => setUpdateModalOpen(true)}
+                className="min-w-0 text-left"
+              >
                 <div className="flex items-center gap-2">
-                  <span className="truncate text-sm font-bold tracking-tight text-white sm:text-base xl:hidden">
-                    {activeTitle}
+                  <span className="truncate text-sm font-bold tracking-tight text-white sm:text-base">
+                    OneHome
                   </span>
-                  <span className="hidden text-base font-bold tracking-tight text-white xl:inline">OneHome</span>
                   <span className="hidden text-[11px] text-slate-400 xl:inline">
                     ... just another Family Hub
                   </span>
                 </div>
                 <div className="flex items-center gap-2 text-[11px] text-slate-400">
                   <span className="font-medium text-slate-300">{activeTitle}</span>
-                  <span>·</span>
-                  <span>
+                  <span className="hidden sm:inline">·</span>
+                  <span className="hidden sm:inline">
                     {snapshot?.scan.running
                       ? `${snapshot.scan.phase} (${snapshot.scan.percent}%)`
                       : snapshot?.scan.completedAt
                         ? `Live · ${new Date(snapshot.scan.completedAt).toLocaleTimeString(i18nValue.locale)}`
                         : 'Initializing…'}
                   </span>
-                  {snapshot?.scan.subnet && (
-                    <code className="hidden rounded bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-400 xl:inline">
-                      {snapshot.scan.subnet}
-                    </code>
-                  )}
                 </div>
-              </div>
+              </button>
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+              {/* Quick Color Mode Toggle (Sun / Moon / Auto) */}
               <button
                 type="button"
-                onClick={() => setPaletteOpen(true)}
-                title={lang === 'de' ? 'Schnellsuche (Ctrl+K)' : 'Quick Search (Ctrl+K)'}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900/80 px-2.5 py-1.5 text-xs text-slate-300 hover:border-cyan-500/40 hover:text-white"
+                onClick={cycleColorMode}
+                title={
+                  lang === 'de'
+                    ? `Farbmodus: ${colorMode === 'dark' ? 'Dunkel' : colorMode === 'light' ? 'Hell' : 'System / Auto'} (Klick zum Wechseln)`
+                    : `Color Mode: ${colorMode} (click to switch)`
+                }
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:border-cyan-500/40 hover:text-white"
               >
-                <Command className="h-3.5 w-3.5 text-cyan-400" />
-                <span className="hidden md:inline">{lang === 'de' ? 'Suche' : 'Search'}</span>
-                <kbd className="hidden rounded bg-slate-800 px-1 py-0.5 font-mono text-[10px] text-slate-400 lg:inline">
-                  Ctrl+K
-                </kbd>
+                <ColorModeIcon className="h-4 w-4 text-cyan-400" />
+                <span className="hidden xl:inline">
+                  {colorMode === 'dark'
+                    ? lang === 'de'
+                      ? 'Dunkel'
+                      : 'Dark'
+                    : colorMode === 'light'
+                      ? lang === 'de'
+                        ? 'Hell'
+                        : 'Light'
+                      : 'Auto'}
+                </span>
               </button>
 
               {/* Global Family Profile Switcher */}
@@ -1739,102 +1768,36 @@ export default function App() {
                 />
               )}
 
+              {/* Kiosk Mode */}
+              <button
+                type="button"
+                onClick={() => setKioskMode(true)}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800"
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">{t('action.kiosk')}</span>
+              </button>
+
+              {/* Settings Gear Icon */}
+              <button
+                type="button"
+                onClick={() => (isAdmin ? openAdminArea('settings') : selectTab('profile'))}
+                title={lang === 'de' ? 'Einstellungen, Sprache & Design' : 'Settings, Language & Design'}
+                className="inline-flex h-[38px] w-[38px] items-center justify-center rounded-xl border border-slate-700 bg-slate-900 text-slate-300 transition hover:border-cyan-500/40 hover:text-white"
+              >
+                <Settings className="h-4 w-4" />
+              </button>
+
               {/* Unified Logout Button (Classic) */}
               {(activeProfile || isAdmin) && (
                 <button
                   type="button"
                   onClick={() => handleLogout()}
                   title={lang === 'de' ? 'Abmelden (Profil & Admin zurücksetzen)' : 'Logout (Reset Profile & Admin)'}
-                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-xs font-semibold text-rose-200 transition hover:border-rose-400/60 hover:bg-rose-500/20"
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-xs font-semibold text-rose-200 transition hover:border-rose-400/60 hover:bg-rose-500/20"
                 >
                   <LogOut className="h-3.5 w-3.5" />
                   <span className="hidden lg:inline">{lang === 'de' ? 'Abmelden' : 'Logout'}</span>
-                </button>
-              )}
-
-              {/* Quick Color Mode Toggle (Dark / Light / System) */}
-              <button
-                type="button"
-                onClick={cycleColorMode}
-                title={
-                  lang === 'de'
-                    ? `Farbmodus: ${colorMode === 'dark' ? 'Dunkel' : colorMode === 'light' ? 'Hell' : 'System / Auto'} (Klick zum Wechseln)`
-                    : `Color Mode: ${colorMode} (click to switch)`
-                }
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:border-cyan-500/40 hover:text-white"
-              >
-                <ColorModeIcon className="h-3.5 w-3.5 text-cyan-400" />
-                <span className="hidden xl:inline">
-                  {colorMode === 'dark'
-                    ? lang === 'de'
-                      ? 'Dunkel'
-                      : 'Dark'
-                    : colorMode === 'light'
-                      ? lang === 'de'
-                        ? 'Hell'
-                        : 'Light'
-                      : 'Auto'}
-                </span>
-              </button>
-
-              {/* Design Style Switch (Classic -> Swiss Grid) */}
-              <button
-                type="button"
-                onClick={cycleUiStyle}
-                title={
-                  lang === 'de'
-                    ? 'Design: Klassisch (Klick wechselt zu Swiss Grid)'
-                    : 'Design: Classic (click to switch to Swiss Grid)'
-                }
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:border-cyan-500/40 hover:text-white"
-              >
-                <Palette className="h-3.5 w-3.5 text-cyan-400" />
-                <span className="hidden sm:inline">{lang === 'de' ? 'Klassisch' : 'Classic'}</span>
-              </button>
-
-              {/* DE / EN Language Switcher */}
-              <div className="flex rounded-xl border border-slate-800 bg-slate-900 p-0.5 text-[10px] font-bold">
-                <button
-                  type="button"
-                  onClick={() => void setLang('de')}
-                  className={`rounded-lg px-2 py-1 transition ${
-                    lang === 'de' ? 'bg-cyan-500 text-slate-950' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  DE
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void setLang('en')}
-                  className={`rounded-lg px-2 py-1 transition ${
-                    lang === 'en' ? 'bg-cyan-500 text-slate-950' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  EN
-                </button>
-              </div>
-
-              {/* Kiosk Mode */}
-              <button
-                type="button"
-                onClick={() => setKioskMode(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800"
-              >
-                <Maximize2 className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">{t('action.kiosk')}</span>
-              </button>
-
-              {isAdmin && (
-                <button
-                  type="button"
-                  onClick={handleScan}
-                  disabled={snapshot?.scan.running}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-60"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${snapshot?.scan.running ? 'animate-spin' : ''}`} />
-                  <span className="hidden sm:inline">
-                    {snapshot?.scan.running ? t('action.scanning') : t('action.scan')}
-                  </span>
                 </button>
               )}
             </div>
@@ -1887,21 +1850,23 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => selectTab('overview')}
-                className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border border-amber-500/60 bg-zinc-900 text-amber-400 transition-colors hover:bg-amber-500 hover:text-zinc-950 xl:flex"
+                onClick={() => setUpdateModalOpen(true)}
+                title={lang === 'de' ? 'OneHome · Version & GitHub-Update prüfen' : 'OneHome · Version & GitHub Update Check'}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] border border-amber-500/60 bg-zinc-900 text-amber-400 transition-colors hover:bg-amber-500 hover:text-zinc-950"
               >
                 <Activity className="h-4 w-4" />
               </button>
-              <div className="min-w-0">
+              <button
+                type="button"
+                onClick={() => setUpdateModalOpen(true)}
+                className="min-w-0 text-left"
+              >
                 <div className="flex items-center gap-2.5">
-                  <span className="truncate text-sm font-semibold tracking-wide text-zinc-100 xl:hidden">
-                    {activeTitle}
-                  </span>
-                  <span className="hidden text-sm font-semibold tracking-wider text-zinc-100 uppercase xl:inline">
+                  <span className="text-sm font-semibold tracking-wider text-zinc-100 uppercase">
                     OneHome
                   </span>
-                  <span className="hidden h-3 w-px bg-zinc-800 xl:inline-block" />
-                  <span className="hidden text-[11px] font-medium tracking-wide text-zinc-400 xl:inline">
+                  <span className="hidden h-3 w-px bg-zinc-800 sm:inline-block" />
+                  <span className="hidden truncate text-[11px] font-medium tracking-wide text-zinc-400 sm:inline">
                     {activeTitle}
                   </span>
                 </div>
@@ -1924,30 +1889,35 @@ export default function App() {
                           : 'INIT'}
                     </span>
                   </span>
-                  {snapshot?.scan.subnet && (
-                    <>
-                      <span className="text-zinc-700">/</span>
-                      <code className="hidden text-[10px] text-zinc-500 xl:inline">
-                        {snapshot.scan.subnet}
-                      </code>
-                    </>
-                  )}
+                  <span className="hidden text-zinc-500 xl:inline">· ... just another Family Hub</span>
                 </div>
-              </div>
+              </button>
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
+              {/* Quick Color Mode Toggle (Sun / Moon / Auto) */}
               <button
                 type="button"
-                onClick={() => setPaletteOpen(true)}
-                title={lang === 'de' ? 'Schnellsuche (Ctrl+K)' : 'Quick Search (Ctrl+K)'}
-                className="inline-flex items-center gap-1.5 rounded-[2px] border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-300 transition-colors hover:border-zinc-600 hover:text-zinc-100"
+                onClick={cycleColorMode}
+                title={
+                  lang === 'de'
+                    ? `Farbmodus: ${colorMode === 'dark' ? 'Dunkel' : colorMode === 'light' ? 'Hell' : 'System / Auto'}`
+                    : `Color Mode: ${colorMode}`
+                }
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-[2px] border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:border-zinc-600 hover:text-zinc-100"
               >
-                <Command className="h-3.5 w-3.5 text-amber-400" />
-                <span className="hidden md:inline">{lang === 'de' ? 'Suche' : 'Search'}</span>
-                <kbd className="hidden border border-zinc-700 bg-zinc-950 px-1 py-0.5 font-mono text-[10px] leading-none text-zinc-400 lg:inline">
-                  ⌘K
-                </kbd>
+                <ColorModeIcon className="h-3.5 w-3.5 text-amber-400" />
+                <span className="hidden xl:inline">
+                  {colorMode === 'dark'
+                    ? lang === 'de'
+                      ? 'Dunkel'
+                      : 'Dark'
+                    : colorMode === 'light'
+                      ? lang === 'de'
+                        ? 'Hell'
+                        : 'Light'
+                      : 'Auto'}
+                </span>
               </button>
 
               {/* Global Family Profile Switcher */}
@@ -1964,102 +1934,36 @@ export default function App() {
                 />
               )}
 
+              {/* Kiosk Mode */}
+              <button
+                type="button"
+                onClick={() => setKioskMode(true)}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-[2px] border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:border-zinc-600 hover:text-zinc-100"
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">{t('action.kiosk')}</span>
+              </button>
+
+              {/* Settings Gear Icon */}
+              <button
+                type="button"
+                onClick={() => (isAdmin ? openAdminArea('settings') : selectTab('profile'))}
+                title={lang === 'de' ? 'Einstellungen, Sprache & Design' : 'Settings, Language & Design'}
+                className="inline-flex h-[36px] w-[36px] items-center justify-center rounded-[2px] border border-zinc-800 bg-zinc-900 text-zinc-300 transition-colors hover:border-zinc-600 hover:text-zinc-100"
+              >
+                <Settings className="h-4 w-4" />
+              </button>
+
               {/* Unified Logout Button (Swiss) */}
               {(activeProfile || isAdmin) && (
                 <button
                   type="button"
                   onClick={() => handleLogout()}
                   title={lang === 'de' ? 'Abmelden (Profil & Admin zurücksetzen)' : 'Logout (Reset Profile & Admin)'}
-                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-[2px] border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-xs font-medium text-rose-300 transition-colors hover:border-rose-400/60 hover:bg-rose-500/20 hover:text-rose-100"
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-[2px] border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-xs font-medium text-rose-300 transition-colors hover:border-rose-400/60 hover:bg-rose-500/20 hover:text-rose-100"
                 >
                   <LogOut className="h-3.5 w-3.5" />
                   <span className="hidden lg:inline">{lang === 'de' ? 'Abmelden' : 'Logout'}</span>
-                </button>
-              )}
-
-              {/* Quick Color Mode Toggle */}
-              <button
-                type="button"
-                onClick={cycleColorMode}
-                title={
-                  lang === 'de'
-                    ? `Farbmodus: ${colorMode === 'dark' ? 'Dunkel' : colorMode === 'light' ? 'Hell' : 'System / Auto'}`
-                    : `Color Mode: ${colorMode}`
-                }
-                className="inline-flex items-center gap-1.5 rounded-[2px] border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:border-zinc-600 hover:text-zinc-100"
-              >
-                <ColorModeIcon className="h-3.5 w-3.5 text-amber-400" />
-                <span className="hidden xl:inline">
-                  {colorMode === 'dark'
-                    ? lang === 'de'
-                      ? 'Dunkel'
-                      : 'Dark'
-                    : colorMode === 'light'
-                      ? lang === 'de'
-                        ? 'Hell'
-                        : 'Light'
-                      : 'Auto'}
-                </span>
-              </button>
-
-              {/* Design Style Switch (Swiss Grid -> Classic) */}
-              <button
-                type="button"
-                onClick={cycleUiStyle}
-                title={
-                  lang === 'de'
-                    ? 'Design: Swiss Grid (Klick wechselt zu Klassisch)'
-                    : 'Design: Swiss Grid (click to switch to Classic)'
-                }
-                className="inline-flex items-center gap-1.5 rounded-[2px] border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:border-zinc-600 hover:text-zinc-100"
-              >
-                <Palette className="h-3.5 w-3.5 text-amber-400" />
-                <span className="hidden sm:inline">Swiss</span>
-              </button>
-
-              {/* DE / EN Language Switcher */}
-              <div className="flex rounded-[2px] border border-zinc-800 bg-zinc-900 font-mono text-[10px] font-semibold">
-                <button
-                  type="button"
-                  onClick={() => void setLang('de')}
-                  className={`px-2 py-1.5 transition-colors ${
-                    lang === 'de' ? 'bg-amber-500 text-zinc-950' : 'text-zinc-400 hover:text-zinc-100'
-                  }`}
-                >
-                  DE
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void setLang('en')}
-                  className={`border-l border-zinc-800 px-2 py-1.5 transition-colors ${
-                    lang === 'en' ? 'bg-amber-500 text-zinc-950' : 'text-zinc-400 hover:text-zinc-100'
-                  }`}
-                >
-                  EN
-                </button>
-              </div>
-
-              {/* Kiosk Mode */}
-              <button
-                type="button"
-                onClick={() => setKioskMode(true)}
-                className="inline-flex items-center gap-1.5 rounded-[2px] border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:border-zinc-600 hover:text-zinc-100"
-              >
-                <Maximize2 className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">{t('action.kiosk')}</span>
-              </button>
-
-              {isAdmin && (
-                <button
-                  type="button"
-                  onClick={handleScan}
-                  disabled={snapshot?.scan.running}
-                  className="inline-flex items-center gap-1.5 rounded-[2px] border border-amber-500 bg-amber-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 transition-colors hover:bg-amber-400 disabled:opacity-50"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${snapshot?.scan.running ? 'animate-spin' : ''}`} />
-                  <span className="hidden sm:inline">
-                    {snapshot?.scan.running ? t('action.scanning') : t('action.scan')}
-                  </span>
                 </button>
               )}
             </div>
@@ -3122,6 +3026,13 @@ export default function App() {
           onCancel={() => setPendingPinPrompt(null)}
         />
       )}
+      {/* OneHome Version & GitHub System Update Modal (No Backdrop Close) */}
+      <SystemUpdateModal
+        open={updateModalOpen}
+        isAdmin={isAdmin && !kioskMode}
+        onClose={() => setUpdateModalOpen(false)}
+        onRequestAdminUnlock={handleOpenAdminProfilePrompt}
+      />
       </UiStyleContext.Provider>
     </I18nContext.Provider>
   );

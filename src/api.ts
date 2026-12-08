@@ -925,6 +925,36 @@ export async function deleteProfileBackgroundApi(
   };
 }
 
+export interface SystemUpdateStatus {
+  ok: boolean;
+  appName?: string;
+  subtitle?: string;
+  branch?: string;
+  currentCommit?: string;
+  remoteCommit?: string;
+  behindCount?: number;
+  updateAvailable?: boolean;
+  latestMessage?: string;
+  canUpdate?: boolean;
+  checkedAt?: string;
+  error?: string;
+}
+
+export async function fetchSystemUpdateStatusApi(): Promise<SystemUpdateStatus> {
+  const res = await fetch('/api/system/update-status');
+  return (await res.json()) as SystemUpdateStatus;
+}
+
+export async function triggerSystemUpdateApi(): Promise<{
+  ok: boolean;
+  started?: boolean;
+  message?: string;
+  error?: string;
+}> {
+  const res = await fetch('/api/system/update', { method: 'POST' });
+  return (await res.json()) as { ok: boolean; started?: boolean; message?: string; error?: string };
+}
+
 export async function verifyFamilyProfilePinApi(
   id: string,
   pin: string

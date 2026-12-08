@@ -1,5 +1,5 @@
 import type { CalendarEvent, CalendarSource, WebUntisSourceExtras } from '../shared/types.js';
-import { fetchGoogleOAuthEvents } from './googleCalendar.js';
+import { fetchGoogleOAuthEvents, isPublicGoogleCalendarId } from './googleCalendar.js';
 import { fetchWebUntisSource } from './webuntis.js';
 
 function unfoldIcsLines(raw: string): string[] {
@@ -378,6 +378,39 @@ export async function syncAllCalendars(sources: CalendarSource[]): Promise<{
         }
       } else if (src.type === 'google_oauth') {
         const res = await fetchGoogleOAuthEvents(src);
+        if (res.error && isPublicGoogleCalendarId(src.googleCalendarId)) {
+          // Automatic public ICS fallback for public Google holiday calendars (e.g. Feiertage in Deutschland)
+          const publicIcsUrl = `https://calendar.google.com/calendar/ical/${encodeURIComponent(
+            src.googleCalendarId!.trim()
+          )}/public/basic.ics`;
+          try {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 8000);
+            const icsRes = await fetch(publicIcsUrl, {
+              headers: { 'User-Agent': 'OneHome/2.0', Accept: 'text/calendar, text/plain, */*' },
+              redirect: 'follow',
+              signal: controller.signal,
+            });
+            clearTimeout(timer);
+            if (icsRes.ok) {
+              const icsText = await icsRes.text();
+              if (icsText.includes('BEGIN:VCALENDAR')) {
+                const fallbackEvents = parseIcsFeed(icsText, src);
+                allEvents.push(...fallbackEvents);
+                updatedSources.push({
+                  ...src,
+                  ...res.updatedSourcePatch,
+                  lastSynced: now,
+                  eventCount: fallbackEvents.length,
+                  error: undefined,
+                });
+                return;
+              }
+            }
+          } catch {
+            // fall through to original OAuth error
+          }
+        }
         allEvents.push(...res.events);
         updatedSources.push({
           ...src,

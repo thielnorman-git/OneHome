@@ -736,9 +736,9 @@ body {
    - Works consistently across Classic & Swiss UI styles and Kiosk mode
    - Tuned for 15.6" wall displays (1280px–1920px), iPad & iPhone safe areas
    ═══════════════════════════════════════════════════════════════════════════ */
-:root[data-theme-preset="daylight_pastel"],
-:root[data-ui-style="classic"][data-theme-preset="daylight_pastel"],
-:root:not([data-ui-style="classic"])[data-theme-preset="daylight_pastel"] {
+:root[data-theme-preset="daylight_pastel"][data-color-mode="light"],
+:root[data-ui-style="classic"][data-theme-preset="daylight_pastel"][data-color-mode="light"],
+:root:not([data-ui-style="classic"])[data-theme-preset="daylight_pastel"][data-color-mode="light"] {
   /* Restore friendly rounded geometry even when Swiss UI style is selected */
   --radius-xs: 0.375rem;
   --radius-sm: 0.5rem;
@@ -831,44 +831,44 @@ body {
   --oh-font-size: 15.5px;
 }
 
-:root[data-theme-preset="daylight_pastel"] body {
+:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] body {
   background-image: var(--oh-bg-gradient);
 }
 
-:root[data-theme-preset="daylight_pastel"] .np-card {
+:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .np-card {
   border-radius: 1.25rem;
   background: var(--oh-card-bg);
   border: 1px solid var(--oh-card-border);
   box-shadow: var(--oh-card-shadow);
 }
 
-:root[data-theme-preset="daylight_pastel"] .np-bento-tile {
+:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .np-bento-tile {
   border-radius: 1rem;
   background: var(--oh-tile-bg);
   border: 1px solid var(--oh-tile-border);
 }
 
-:root[data-theme-preset="daylight_pastel"] .text-white {
+:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .text-white {
   color: #0f172a;
 }
 
-:root[data-theme-preset="daylight_pastel"] .oh-avatar-badge,
-:root[data-theme-preset="daylight_pastel"] .oh-daylight-fab {
+:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .oh-avatar-badge,
+:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .oh-daylight-fab {
   color: #ffffff !important;
 }
 
-:root[data-theme-preset="daylight_pastel"] .bg-cyan-500,
-:root[data-theme-preset="daylight_pastel"] .bg-amber-500,
-:root[data-theme-preset="daylight_pastel"] .bg-amber-400,
-:root[data-theme-preset="daylight_pastel"] .bg-emerald-500 {
+:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .bg-cyan-500,
+:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .bg-amber-500,
+:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .bg-amber-400,
+:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .bg-emerald-500 {
   color: #0f172a;
 }
 
-:root[data-theme-preset="daylight_pastel"] .bg-black\/70,
-:root[data-theme-preset="daylight_pastel"] .bg-black\/75,
-:root[data-theme-preset="daylight_pastel"] .bg-black\/60,
-:root[data-theme-preset="daylight_pastel"] .bg-black\/65,
-:root[data-theme-preset="daylight_pastel"] .bg-slate-950\/80 {
+:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .bg-black\/70,
+:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .bg-black\/75,
+:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .bg-black\/60,
+:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .bg-black\/65,
+:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .bg-slate-950\/80 {
   background-color: rgba(15, 23, 42, 0.38);
 }
 

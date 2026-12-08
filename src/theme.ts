@@ -39,12 +39,12 @@ export function resolveColorMode(mode: ColorMode): 'light' | 'dark' {
 export function applyThemeToDocument(preset: DesignPreset, colorMode: ColorMode): 'light' | 'dark' {
   const safePreset = normalizeDesignPreset(preset);
   const safeMode = normalizeColorMode(colorMode);
-  const resolved: 'light' | 'dark' =
-    safePreset === 'daylight_pastel' ? 'light' : resolveColorMode(safeMode);
+  const resolved: 'light' | 'dark' = resolveColorMode(safeMode);
   if (typeof document !== 'undefined') {
     const root = document.documentElement;
     root.dataset.themePreset = safePreset;
     root.dataset.colorMode = resolved;
+    root.dataset.theme = resolved;
     root.classList.toggle('dark', resolved === 'dark');
     root.style.colorScheme = resolved;
   }

@@ -1,3 +1,4 @@
+import { execFile, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -641,6 +642,35 @@ function rescheduleAutoScan(): void {
 
 let scanGeneration = 0;
 
+async function persistRefreshedCalendarTokens(
+  updatedSources: IntegrationSettings['calendars']
+): Promise<void> {
+  const byId = new Map(updatedSources.map((s) => [s.id, s]));
+  let changed = false;
+  const nextCalendars = currentSettings.calendars.map((orig) => {
+    const upd = byId.get(orig.id);
+    if (!upd || orig.type !== 'google_oauth') return orig;
+    if (
+      (upd.accessToken && upd.accessToken !== orig.accessToken) ||
+      (upd.tokenExpiry && upd.tokenExpiry !== orig.tokenExpiry)
+    ) {
+      changed = true;
+      return {
+        ...orig,
+        accessToken: upd.accessToken ?? orig.accessToken,
+        tokenExpiry: upd.tokenExpiry ?? orig.tokenExpiry,
+      };
+    }
+    return orig;
+  });
+  if (changed) {
+    currentSettings = await saveSettings({
+      ...currentSettings,
+      calendars: nextCalendars,
+    });
+  }
+}
+
 async function performFullRefresh(force = false): Promise<void> {
   if (scanProgress.running && !force) return;
   const myGen = ++scanGeneration;
@@ -808,6 +838,7 @@ async function performFullRefresh(force = false): Promise<void> {
 
     const services = mergeServices(lan.services, cfgServices);
     const devices = await mergeAndTrackDevices(applyTrustedFlags(lan.devices), lan.subnet);
+    await persistRefreshedCalendarTokens(cal.updatedSources);
 
     scanProgress = {
       running: false,
@@ -868,6 +899,128 @@ async function performFullRefresh(force = false): Promise<void> {
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, mode: snapshot.mode, scanning: scanProgress.running });
+});
+
+function runGitCmd(args: string[], timeoutMs = 8000): Promise<string | null> {
+  return new Promise((resolve) => {
+    execFile('git', args, { cwd: process.cwd(), timeout: timeoutMs }, (err, stdout) => {
+      if (err) {
+        resolve(null);
+        return;
+      }
+      resolve(String(stdout ?? '').trim());
+    });
+  });
+}
+
+app.get('/api/system/update-status', async (req, res) => {
+  const session = extractRequestSession(
+    req,
+    currentHubData.familyProfiles ?? [],
+    !isAdminSessionExpired()
+  );
+  const canUpdate = isStrictAdminSession(session);
+  const checkedAt = new Date().toISOString();
+
+  let currentCommit = (await runGitCmd(['rev-parse', '--short', 'HEAD'], 4000)) ?? undefined;
+  let currentFull = (await runGitCmd(['rev-parse', 'HEAD'], 4000)) ?? undefined;
+  let branch = (await runGitCmd(['rev-parse', '--abbrev-ref', 'HEAD'], 4000)) ?? 'main';
+  let remoteCommit: string | undefined;
+  let behindCount = 0;
+  let latestMessage: string | undefined;
+  let error: string | undefined;
+
+  const fetched = await runGitCmd(['fetch', 'origin', 'main', '--quiet'], 8000);
+  if (fetched !== null) {
+    remoteCommit = (await runGitCmd(['rev-parse', '--short', 'origin/main'], 4000)) ?? undefined;
+    const countRaw = await runGitCmd(['rev-list', '--count', 'HEAD..origin/main'], 4000);
+    behindCount = countRaw ? Math.max(0, Number(countRaw) || 0) : 0;
+    latestMessage = (await runGitCmd(['log', '-1', '--pretty=%s', 'origin/main'], 4000)) ?? undefined;
+  } else {
+    // Fallback: query GitHub public commits API for thielnorman-git/OneHome
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 7000);
+      const ghRes = await fetch('https://api.github.com/repos/thielnorman-git/OneHome/commits/main', {
+        headers: { 'User-Agent': 'OneHome/2.0', Accept: 'application/vnd.github+json' },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (ghRes.ok) {
+        const ghJson = (await ghRes.json()) as { sha?: string; commit?: { message?: string } };
+        if (ghJson.sha) {
+          remoteCommit = ghJson.sha.slice(0, 7);
+          latestMessage = ghJson.commit?.message?.split('\n')[0];
+          if (currentFull && !ghJson.sha.startsWith(currentFull) && currentCommit !== remoteCommit) {
+            behindCount = 1;
+          }
+        }
+      } else {
+        error = `GitHub API HTTP ${ghRes.status}`;
+      }
+    } catch (err) {
+      error = err instanceof Error ? err.message : 'GitHub nicht erreichbar';
+    }
+  }
+
+  const updateAvailable =
+    behindCount > 0 || Boolean(currentCommit && remoteCommit && currentCommit !== remoteCommit);
+
+  res.json({
+    ok: true,
+    appName: 'OneHome',
+    subtitle: '... just another Family Hub',
+    branch,
+    currentCommit,
+    remoteCommit,
+    behindCount,
+    updateAvailable,
+    latestMessage,
+    canUpdate,
+    checkedAt,
+    ...(error ? { error } : {}),
+  });
+});
+
+app.post('/api/system/update', (req, res) => {
+  const session = extractRequestSession(
+    req,
+    currentHubData.familyProfiles ?? [],
+    !isAdminSessionExpired()
+  );
+  if (!isStrictAdminSession(session)) {
+    res.status(403).json({
+      ok: false,
+      error: 'Forbidden: Nur ein entsperrter Administrator darf ein System-Update auslösen.',
+    });
+    return;
+  }
+
+  const scriptPath = path.resolve(process.cwd(), 'scripts', 'update-rpi.sh');
+  if (!fs.existsSync(scriptPath)) {
+    res.status(404).json({ ok: false, error: 'Update-Skript ./scripts/update-rpi.sh nicht gefunden.' });
+    return;
+  }
+
+  try {
+    const child = spawn('bash', [scriptPath, '--prune'], {
+      cwd: process.cwd(),
+      detached: true,
+      stdio: 'ignore',
+    });
+    child.unref();
+    logEvent('info', 'system', 'Admin triggered OneHome system update (./scripts/update-rpi.sh --prune)');
+    res.json({
+      ok: true,
+      started: true,
+      message: 'System-Update gestartet. OneHome wird neu gebaut und startet automatisch neu.',
+    });
+  } catch (err) {
+    res.status(500).json({
+      ok: false,
+      error: err instanceof Error ? err.message : 'Update-Skript konnte nicht gestartet werden.',
+    });
+  }
 });
 
 app.get('/api/events', (req, res) => {
@@ -1116,6 +1269,7 @@ app.delete('/api/calendars/sources/:id', async (req, res) => {
 
 app.post('/api/calendars/sync', async (_req, res) => {
   const cal = await syncAllCalendars(currentSettings.calendars);
+  await persistRefreshedCalendarTokens(cal.updatedSources);
   const nextBase = {
     ...snapshot,
     calendarEvents: cal.events,

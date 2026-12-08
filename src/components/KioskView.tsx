@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   ArrowDown,
   ArrowLeft,
   ArrowRight,
@@ -221,6 +222,7 @@ interface KioskViewProps {
   onMediaStop?: () => void;
   onOpenMediaFromKiosk?: () => void;
   onRequestSelectProfile: (profileId: string | '') => void;
+  onOpenUpdateModal?: () => void;
   onUpdateKioskLayout?: (next: KioskModuleConfig[]) => Promise<void>;
   onUpdateKioskHiddenRooms?: (next: string[]) => Promise<void>;
   onToggleCalendarVisibility: (id: string) => void;
@@ -248,6 +250,7 @@ export function KioskView({
   onMediaStop,
   onOpenMediaFromKiosk,
   onRequestSelectProfile,
+  onOpenUpdateModal,
   onUpdateKioskLayout,
   onUpdateKioskHiddenRooms,
   onToggleCalendarVisibility,
@@ -524,15 +527,26 @@ export function KioskView({
     <div className="oh-kiosk-shell select-none sm:p-6">
       {/* Kiosk Top Bar */}
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-slate-800/80 pb-4">
-        <div>
-          <div className="font-mono text-4xl font-bold tracking-tight text-white tabular-nums sm:text-5xl">
-            {now.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}
-            <span className="ml-1.5 text-xl font-normal text-slate-500">
-              {String(now.getSeconds()).padStart(2, '0')}
-            </span>
-          </div>
-          <div className="mt-0.5 text-sm text-slate-400">
-            OneHome · {now.toLocaleDateString(locale, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}
+        <div className="flex items-center gap-4">
+          <button
+            type="button"
+            onClick={() => onOpenUpdateModal?.()}
+            title="OneHome · System & Updates"
+            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-cyan-400 to-indigo-500 text-slate-950 shadow-lg shadow-cyan-500/20 transition hover:brightness-110"
+          >
+            <Activity className="h-6 w-6" />
+          </button>
+          <div>
+            <div className="font-mono text-4xl font-bold tracking-tight text-white tabular-nums sm:text-5xl">
+              {now.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}
+              <span className="ml-1.5 text-xl font-normal text-slate-500">
+                {String(now.getSeconds()).padStart(2, '0')}
+              </span>
+            </div>
+            <div className="mt-0.5 text-sm text-slate-400">
+              <strong className="font-semibold text-white">OneHome</strong> · ... just another Family Hub ·{' '}
+              {now.toLocaleDateString(locale, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}
+            </div>
           </div>
         </div>
 

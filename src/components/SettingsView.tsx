@@ -78,7 +78,7 @@ export function SettingsView({
   onSaveSettings,
   onUpdateAppearance,
 }: SettingsViewProps) {
-  const { lang } = useI18n();
+  const { lang, setLang } = useI18n();
   const [activeSettingsTab, setActiveSettingsTab] = useState<
     'design' | 'smarthome' | 'calendars' | 'media' | 'transit' | 'services' | 'system'
   >('design');
@@ -1458,6 +1458,31 @@ export function SettingsView({
 
         {/* 2. Registerkarten / Tab Style */}
         <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+              {lang === 'de' ? 'Sprache / Language' : 'Language / Sprache'}
+            </div>
+            <div className="flex rounded-xl border border-slate-800 bg-slate-950 p-0.5 text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => void setLang('de')}
+                className={`min-h-[34px] rounded-lg px-3 py-1 transition ${
+                  lang === 'de' ? 'bg-cyan-500 text-slate-950' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Deutsch (DE)
+              </button>
+              <button
+                type="button"
+                onClick={() => void setLang('en')}
+                className={`min-h-[34px] rounded-lg px-3 py-1 transition ${
+                  lang === 'en' ? 'bg-cyan-500 text-slate-950' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                English (EN)
+              </button>
+            </div>
+          </div>
           <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
             {lang === 'de' ? '2. Registerkarten- / Tab-Stil' : '2. Tab / Navigation Style'}
           </div>

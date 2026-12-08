@@ -185,23 +185,34 @@ interface GoogleEventItem {
   end?: { dateTime?: string; date?: string };
 }
 
+export function isPublicGoogleCalendarId(calId?: string): boolean {
+  if (!calId) return false;
+  const lower = calId.trim().toLowerCase();
+  return (
+    lower.includes('#holiday@group.v.calendar.google.com') ||
+    lower.endsWith('@holiday.calendar.google.com')
+  );
+}
+
 export async function fetchGoogleOAuthEvents(source: CalendarSource): Promise<{
   events: CalendarEvent[];
   updatedSourcePatch?: Partial<CalendarSource>;
   error?: string;
+  needsReconnect?: boolean;
 }> {
   let token = source.accessToken?.trim() ?? '';
   let updatedPatch: Partial<CalendarSource> | undefined;
+  let alreadyRefreshed = false;
 
-  if (
-    (!token || (source.tokenExpiry && source.tokenExpiry < Date.now() + 60_000)) &&
-    source.refreshToken &&
-    source.clientId
-  ) {
+  const tryRefreshToken = async (): Promise<{ ok: boolean; error?: string; invalidGrant?: boolean }> => {
+    if (!source.refreshToken?.trim() || !source.clientId?.trim()) {
+      return { ok: false, error: 'Kein Refresh-Token vorhanden.' };
+    }
+    alreadyRefreshed = true;
     const refreshed = await refreshGoogleAccessToken({
-      refreshToken: source.refreshToken,
-      clientId: source.clientId,
-      clientSecret: source.clientSecret,
+      refreshToken: source.refreshToken.trim(),
+      clientId: source.clientId.trim(),
+      clientSecret: source.clientSecret?.trim(),
     });
     if (refreshed.accessToken) {
       token = refreshed.accessToken;
@@ -209,15 +220,41 @@ export async function fetchGoogleOAuthEvents(source: CalendarSource): Promise<{
         accessToken: refreshed.accessToken,
         tokenExpiry: refreshed.tokenExpiry,
       };
-    } else if (!token) {
-      return { events: [], error: refreshed.error || 'Could not refresh Google OAuth token' };
+      return { ok: true };
+    }
+    const errText = (refreshed.error ?? '').toLowerCase();
+    const invalidGrant =
+      errText.includes('invalid_grant') ||
+      errText.includes('expired') ||
+      errText.includes('revoked') ||
+      errText.includes('400') ||
+      errText.includes('401');
+    return { ok: false, error: refreshed.error, invalidGrant };
+  };
+
+  // Proactively refresh before expiry (90s buffer) or when accessToken is empty
+  if (
+    (!token || (source.tokenExpiry && source.tokenExpiry < Date.now() + 90_000)) &&
+    source.refreshToken &&
+    source.clientId
+  ) {
+    const r = await tryRefreshToken();
+    if (!r.ok && !token) {
+      return {
+        events: [],
+        needsReconnect: true,
+        error: r.invalidGrant
+          ? 'Google-Konto-Verbindung abgelaufen oder widerrufen — bitte in den Einstellungen „Google-Konto neu verbinden“ klicken.'
+          : r.error || 'Google OAuth Token konnte nicht erneuert werden — bitte „Google-Konto neu verbinden“.',
+      };
     }
   }
 
   if (!token) {
     return {
       events: [],
-      error: 'Missing Google OAuth token — open Google Calendar Setup Agent to re-authorize.',
+      needsReconnect: true,
+      error: 'Kein gültiges Google-OAuth-Token — bitte in den Einstellungen „Google-Konto neu verbinden“ klicken.',
     };
   }
 
@@ -225,7 +262,7 @@ export async function fetchGoogleOAuthEvents(source: CalendarSource): Promise<{
   const timeMin = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
   const timeMax = new Date(Date.now() + 45 * 24 * 60 * 60 * 1000).toISOString();
 
-  try {
+  const performFetch = async (bearer: string) => {
     const url = new URL(`${GOOGLE_CAL_API}/calendars/${encodeURIComponent(calId)}/events`);
     url.searchParams.set('singleEvents', 'true');
     url.searchParams.set('orderBy', 'startTime');
@@ -235,22 +272,49 @@ export async function fetchGoogleOAuthEvents(source: CalendarSource): Promise<{
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
-    const res = await fetch(url.toString(), {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
+    try {
+      const res = await fetch(url.toString(), {
+        headers: { Authorization: `Bearer ${bearer}` },
+        signal: controller.signal,
+      });
+      const json = (await res.json()) as {
+        items?: GoogleEventItem[];
+        error?: { message?: string };
+      };
+      return { res, json };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
 
-    const json = (await res.json()) as {
-      items?: GoogleEventItem[];
-      error?: { message?: string };
-    };
+  try {
+    let { res, json } = await performFetch(token);
+
+    // Automatic reactive refresh + single retry on HTTP 401
+    if (res.status === 401 && !alreadyRefreshed && source.refreshToken && source.clientId) {
+      const r = await tryRefreshToken();
+      if (r.ok) {
+        ({ res, json } = await performFetch(token));
+      } else {
+        return {
+          events: [],
+          needsReconnect: true,
+          error: r.invalidGrant
+            ? 'Google-Konto-Verbindung abgelaufen oder widerrufen — bitte in den Einstellungen „Google-Konto neu verbinden“ klicken.'
+            : r.error || 'Google-Autorisierung (HTTP 401) — bitte „Google-Konto neu verbinden“.',
+        };
+      }
+    }
 
     if (!res.ok) {
+      const isAuthErr = res.status === 401 || res.status === 403;
       return {
         events: [],
         updatedSourcePatch: updatedPatch,
-        error: json.error?.message || `Google Calendar API HTTP ${res.status}`,
+        needsReconnect: isAuthErr,
+        error: isAuthErr
+          ? 'Google-Autorisierung abgelaufen (HTTP 401) — bitte in den Einstellungen „Google-Konto neu verbinden“ klicken.'
+          : json.error?.message || `Google Calendar API HTTP ${res.status}`,
       };
     }
 
