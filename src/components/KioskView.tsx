@@ -61,6 +61,7 @@ import { ProfileSwitcher } from './ProfileSwitcher';
 import { toLocalDateKey } from './calendar/calendarUtils';
 import { findCatalogMatch } from '../data/foodCatalog';
 import { useI18n } from '../i18n';
+import { usePointerReorder } from '../hooks/usePointerReorder';
 
 export const DEFAULT_KIOSK_LAYOUT: KioskModuleConfig[] = [
   { id: 'weather', visible: true, colSpan: 3, size: 'lg' },
@@ -263,7 +264,6 @@ export function KioskView({
   const [selectedEvent, setSelectedEvent] = useState<CalendarEvent | null>(null);
   const [showCustomize, setShowCustomize] = useState(false);
   const [editGridMode, setEditGridMode] = useState(false);
-  const [dragModuleId, setDragModuleId] = useState<KioskModuleId | null>(null);
   const [embeddedTarget, setEmbeddedTarget] = useState<{ url: string; title: string } | null>(null);
   const [dimmerRoom, setDimmerRoom] = useState<string | null>(null);
   const [roomBrightnessDraft, setRoomBrightnessDraft] = useState<Record<string, number>>({});
@@ -353,17 +353,27 @@ export function KioskView({
     void onUpdateKioskLayout?.(next);
   };
 
-  const dropModule = (targetId: KioskModuleId) => {
-    if (!dragModuleId || dragModuleId === targetId) return;
-    const fromIdx = layout.findIndex((m) => m.id === dragModuleId);
+  const reorderModules = (sourceId: KioskModuleId, targetId: KioskModuleId) => {
+    if (sourceId === targetId) return;
+    const fromIdx = layout.findIndex((m) => m.id === sourceId);
     const toIdx = layout.findIndex((m) => m.id === targetId);
     if (fromIdx < 0 || toIdx < 0) return;
     const next = [...layout];
     const [moved] = next.splice(fromIdx, 1);
     next.splice(toIdx, 0, moved);
-    setDragModuleId(null);
     void onUpdateKioskLayout?.(next);
   };
+
+  const {
+    draggingId: draggingKioskId,
+    overId: overKioskId,
+    getHandleProps: getKioskHandleProps,
+    getItemProps: getKioskItemProps,
+  } = usePointerReorder<KioskModuleId>({
+    enabled: editGridMode,
+    onReorder: reorderModules,
+    dataAttr: 'data-kiosk-module-id',
+  });
 
   const toggleHiddenRoom = (roomName: string) => {
     const set = new Set(kioskHiddenRooms);
@@ -606,29 +616,40 @@ export function KioskView({
 
           const wrapTile = (mod: KioskModuleConfig, vIdx: number, modSize: WidgetSize, inner: React.ReactNode) => {
             const spanClass = kioskGridSpanClass(modSize);
+            const isDraggingThis = draggingKioskId === mod.id;
+            const isOverThis = overKioskId === mod.id;
             return (
               <div
                 key={mod.id}
-                draggable={editGridMode}
-                onDragStart={() => editGridMode && setDragModuleId(mod.id)}
-                onDragOver={(e) => editGridMode && e.preventDefault()}
-                onDrop={() => editGridMode && dropModule(mod.id)}
-                className={`${spanClass} flex flex-col`}
+                {...(editGridMode ? getKioskItemProps(mod.id) : {})}
+                className={`${spanClass} flex flex-col transition-all ${
+                  isDraggingThis
+                    ? 'scale-[0.99] rounded-3xl opacity-65 ring-2 ring-amber-400/80'
+                    : isOverThis
+                      ? 'rounded-3xl ring-2 ring-cyan-400/80'
+                      : ''
+                }`}
               >
                 {editGridMode && (
-                  <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/50 bg-slate-900/95 px-2.5 py-1.5 text-[11px]">
-                    <span className="inline-flex cursor-grab items-center gap-1.5 font-mono text-[10px] font-semibold tracking-wider text-amber-300 uppercase">
-                      <GripVertical className="h-3.5 w-3.5" />
+                  <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-400/50 bg-slate-900/95 px-2.5 py-1.5 text-[11px]">
+                    <div
+                      {...getKioskHandleProps(mod.id)}
+                      role="button"
+                      tabIndex={0}
+                      title={lang === 'de' ? 'Ziehen zum Verschieben' : 'Drag to reorder'}
+                      className="inline-flex min-h-[38px] cursor-grab items-center gap-1.5 rounded-xl px-2 py-1 font-mono text-[11px] font-semibold tracking-wider text-amber-300 uppercase select-none active:cursor-grabbing"
+                    >
+                      <GripVertical className="h-4 w-4 shrink-0" />
                       <span>{getKioskModuleLabel(mod.id, lang)}</span>
-                    </span>
-                    <div className="flex items-center gap-1">
-                      <div className="mr-1 flex overflow-hidden rounded-lg border border-slate-700 bg-slate-950 font-mono text-[10px]">
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <div className="mr-1 flex overflow-hidden rounded-lg border border-slate-700 bg-slate-950 font-mono text-[11px]">
                         {(['sm', 'md', 'lg'] as const).map((sz) => (
                           <button
                             key={sz}
                             type="button"
                             onClick={() => setModuleSize(mod.id, sz)}
-                            className={`px-2 py-0.5 font-semibold transition ${
+                            className={`min-h-[38px] min-w-[34px] px-2.5 py-1 font-semibold transition ${
                               modSize === sz ? 'bg-amber-400 text-slate-950' : 'text-slate-400 hover:text-white'
                             }`}
                           >
@@ -640,25 +661,27 @@ export function KioskView({
                         type="button"
                         disabled={vIdx === 0}
                         onClick={() => moveVisibleModule(mod.id, -1)}
-                        className="rounded-lg border border-slate-700 bg-slate-950 p-1 text-slate-300 disabled:opacity-30"
+                        title={lang === 'de' ? 'Nach vorne' : 'Move earlier'}
+                        className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-slate-700 bg-slate-950 text-slate-300 transition active:scale-95 disabled:opacity-30"
                       >
-                        <ArrowLeft className="h-3 w-3" />
+                        <ArrowLeft className="h-4 w-4" />
                       </button>
                       <button
                         type="button"
                         disabled={vIdx === visibleModules.length - 1}
                         onClick={() => moveVisibleModule(mod.id, 1)}
-                        className="rounded-lg border border-slate-700 bg-slate-950 p-1 text-slate-300 disabled:opacity-30"
+                        title={lang === 'de' ? 'Nach hinten' : 'Move later'}
+                        className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-slate-700 bg-slate-950 text-slate-300 transition active:scale-95 disabled:opacity-30"
                       >
-                        <ArrowRight className="h-3 w-3" />
+                        <ArrowRight className="h-4 w-4" />
                       </button>
                       <button
                         type="button"
                         onClick={() => updateModule(mod.id, { visible: false })}
                         title={lang === 'de' ? 'Widget ausblenden' : 'Hide widget'}
-                        className="rounded-lg border border-slate-700 bg-slate-950 p-1 text-slate-400 hover:text-rose-400"
+                        className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-slate-700 bg-slate-950 text-slate-400 transition hover:text-rose-400 active:scale-95"
                       >
-                        <EyeOff className="h-3 w-3" />
+                        <EyeOff className="h-4 w-4" />
                       </button>
                     </div>
                   </div>

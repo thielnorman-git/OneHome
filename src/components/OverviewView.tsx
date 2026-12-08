@@ -51,6 +51,7 @@ import { toLocalDateKey } from './calendar/calendarUtils';
 import { SHOPPING_CATEGORIES, findCatalogMatch } from '../data/foodCatalog';
 import { useI18n } from '../i18n';
 import { useUiStyle } from '../uiStyle';
+import { usePointerReorder } from '../hooks/usePointerReorder';
 
 export type NavTab =
   | 'overview'
@@ -351,7 +352,6 @@ export function OverviewView({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<CalendarEvent | null>(null);
   const [customizeMode, setCustomizeMode] = useState(false);
-  const [dragId, setDragId] = useState<OverviewWidgetId | null>(null);
   const [busyRoomKey, setBusyRoomKey] = useState<string | null>(null);
   const [sceneRoomFilter, setSceneRoomFilter] = useState<string>('all');
   const [showAllScenes, setShowAllScenes] = useState(false);
@@ -456,17 +456,27 @@ export function OverviewView({
     saveLayout(next, Array.from(hiddenSet), sizesMap);
   };
 
-  const dropWidget = (targetId: OverviewWidgetId) => {
-    if (!dragId || dragId === targetId) return;
-    const from = orderedIds.indexOf(dragId);
+  const reorderWidgets = (sourceId: OverviewWidgetId, targetId: OverviewWidgetId) => {
+    if (sourceId === targetId) return;
+    const from = orderedIds.indexOf(sourceId);
     const to = orderedIds.indexOf(targetId);
     if (from < 0 || to < 0) return;
     const next = [...orderedIds];
     const [item] = next.splice(from, 1);
     next.splice(to, 0, item);
-    setDragId(null);
     saveLayout(next, Array.from(hiddenSet), sizesMap);
   };
+
+  const {
+    draggingId: draggingWidgetId,
+    overId: overWidgetId,
+    getHandleProps: getWidgetHandleProps,
+    getItemProps: getWidgetItemProps,
+  } = usePointerReorder<OverviewWidgetId>({
+    enabled: customizeMode,
+    onReorder: reorderWidgets,
+    dataAttr: 'data-overview-widget-id',
+  });
 
   // ── Data Derivations ───────────────────────────────────────────────────────
   const hiddenSvcSet = new Set(hiddenServiceIds);
@@ -718,14 +728,20 @@ export function OverviewView({
             : 'rounded-2xl border-cyan-500/40 bg-cyan-500/[0.08]'
         }`}
       >
-        <span className="inline-flex cursor-grab items-center gap-1.5 font-mono text-[10px] font-medium tracking-wider text-amber-400 uppercase">
-          <GripVertical className="h-3.5 w-3.5" />
+        <div
+          {...getWidgetHandleProps(id)}
+          role="button"
+          tabIndex={0}
+          title={lang === 'de' ? 'Ziehen zum Verschieben' : 'Drag to reorder'}
+          className="inline-flex min-h-[38px] cursor-grab items-center gap-1.5 rounded-xl px-2 py-1 font-mono text-[11px] font-semibold tracking-wider text-amber-400 uppercase select-none active:cursor-grabbing"
+        >
+          <GripVertical className="h-4 w-4 shrink-0" />
           <span>{WIDGET_META[id][lang]}</span>
-        </span>
+        </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1.5">
           {/* S / M / L Size Switcher */}
-          <div className="mr-1 flex border border-zinc-700 bg-zinc-950 font-mono text-[10px]">
+          <div className="mr-1 flex overflow-hidden rounded-lg border border-zinc-700 bg-zinc-950 font-mono text-[11px]">
             {(
               [
                 { s: 'sm' as const, label: 'S', titleDe: 'Klein (Einfach)', titleEn: 'Small (Simple)' },
@@ -738,7 +754,7 @@ export function OverviewView({
                 type="button"
                 title={lang === 'de' ? opt.titleDe : opt.titleEn}
                 onClick={() => setWidgetSize(id, opt.s)}
-                className={`border-r border-zinc-800 px-2 py-0.5 font-semibold transition last:border-r-0 ${
+                className={`min-h-[38px] min-w-[34px] border-r border-zinc-800 px-2.5 py-1 font-semibold transition last:border-r-0 ${
                   size === opt.s
                     ? 'bg-amber-400 text-zinc-950'
                     : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100'
@@ -754,27 +770,27 @@ export function OverviewView({
             disabled={idx === 0}
             onClick={() => moveWidget(id, -1)}
             title={lang === 'de' ? 'Nach vorne' : 'Move earlier'}
-            className="rounded-[2px] border border-zinc-700 bg-zinc-950 p-1 text-zinc-300 hover:border-amber-400 hover:text-amber-400 disabled:opacity-30"
+            className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-zinc-700 bg-zinc-950 text-zinc-300 transition hover:border-amber-400 hover:text-amber-400 active:scale-95 disabled:opacity-30"
           >
-            <ArrowLeft className="h-3 w-3" />
+            <ArrowLeft className="h-4 w-4" />
           </button>
           <button
             type="button"
             disabled={idx === visibleOrderedIds.length - 1}
             onClick={() => moveWidget(id, 1)}
             title={lang === 'de' ? 'Nach hinten' : 'Move later'}
-            className="rounded-[2px] border border-zinc-700 bg-zinc-950 p-1 text-zinc-300 hover:border-amber-400 hover:text-amber-400 disabled:opacity-30"
+            className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-zinc-700 bg-zinc-950 text-zinc-300 transition hover:border-amber-400 hover:text-amber-400 active:scale-95 disabled:opacity-30"
           >
-            <ArrowRight className="h-3 w-3" />
+            <ArrowRight className="h-4 w-4" />
           </button>
           <button
             type="button"
             disabled={visibleOrderedIds.length <= 1}
             onClick={() => toggleWidgetVisibility(id)}
             title={lang === 'de' ? 'Widget entfernen' : 'Remove widget'}
-            className="rounded-[2px] border border-zinc-700 bg-zinc-950 p-1 text-zinc-400 hover:border-rose-500 hover:text-rose-400 disabled:opacity-30"
+            className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-zinc-700 bg-zinc-950 text-zinc-400 transition hover:border-rose-500 hover:text-rose-400 active:scale-95 disabled:opacity-30"
           >
-            <EyeOff className="h-3 w-3" />
+            <EyeOff className="h-4 w-4" />
           </button>
         </div>
       </div>
@@ -821,15 +837,16 @@ export function OverviewView({
   // ── Adaptive Widget Renderer (sm = Simple, md = Normal, lg = Detailed) ─────
   const renderWidget = (id: OverviewWidgetId, idx: number) => {
     const size = sizesMap[id] ?? DEFAULT_WIDGET_SIZES[id];
-    const wrapClass = `${colSpanClass(size)} flex flex-col`;
-    const dragProps = customizeMode
-      ? {
-          draggable: true,
-          onDragStart: () => setDragId(id),
-          onDragOver: (e: React.DragEvent) => e.preventDefault(),
-          onDrop: () => dropWidget(id),
-        }
-      : {};
+    const isDraggingThis = draggingWidgetId === id;
+    const isOverThis = overWidgetId === id;
+    const wrapClass = `${colSpanClass(size)} flex flex-col ${
+      isDraggingThis
+        ? 'opacity-65 scale-[0.99] ring-2 ring-amber-400/70 rounded-2xl'
+        : isOverThis
+          ? 'ring-2 ring-cyan-400/80 rounded-2xl'
+          : ''
+    }`;
+    const dragProps = customizeMode ? getWidgetItemProps(id) : {};
 
     let content: React.ReactNode = null;
 
