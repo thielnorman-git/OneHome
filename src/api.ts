@@ -823,6 +823,23 @@ export async function syncBringItemsApi(
 
 // ── Family Profiles CRUD & PIN Verification ──────────────────────────────────
 
+export async function fetchAdminTodoListsApi(): Promise<{
+  ok: boolean;
+  todoLists?: import('@shared/types').TodoList[];
+  error?: string;
+}> {
+  const res = await fetch(`/api/admin/todo-lists?t=${Date.now()}`, {
+    cache: 'no-store',
+    headers: getActiveProfileHeaders(),
+  });
+  if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+  return (await res.json()) as {
+    ok: boolean;
+    todoLists?: import('@shared/types').TodoList[];
+    error?: string;
+  };
+}
+
 export async function createFamilyProfileApi(
   payload: FamilyProfilePayload
 ): Promise<{

@@ -2625,6 +2625,21 @@ app.post('/api/todos/:listId/items/:itemId/reopen', async (req, res) => {
   res.json({ ok: true, todoLists: currentHubData.todoLists, rewards: currentRewards });
 });
 
+// Admin-only unfiltered list of ALL current To-Do lists & tasks (used by Admin Family Profile Editor)
+app.get('/api/admin/todo-lists', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !isAdminSessionExpired());
+  if (!isStrictAdminSession(session)) {
+    res.status(403).json({ ok: false, error: 'Forbidden: Nur Administratoren dürfen alle Aufgabenlisten abrufen.' });
+    return;
+  }
+  const reset = resetRecurringTasksForToday(currentHubData.todoLists);
+  if (reset.changed) {
+    currentHubData = await saveHubData({ ...currentHubData, todoLists: reset.lists });
+  }
+  res.json({ ok: true, todoLists: currentHubData.todoLists });
+});
+
 app.post('/api/todos/seed-defaults', async (req, res) => {
   const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !isAdminSessionExpired());
   if (!isStrictAdminSession(session)) {
@@ -2827,8 +2842,9 @@ app.put('/api/profiles/:id', async (req, res) => {
     return;
   }
 
-  // Only Admin (God Mode) may change roles; Parent editing a member always keeps role='member'
-  const nextRole = actorIsGodAdmin ? (payload.role ?? target.role) : target.role;
+  // Only Admin (God Mode) may change roles — and NEVER alter role when omitted from partial update payload
+  const nextRole =
+    actorIsGodAdmin && payload.role !== undefined ? payload.role : target.role;
   const adminCountAfter = existing.filter((p) => (p.id === id ? nextRole === 'admin' : p.role === 'admin')).length;
   if (adminCountAfter < 1) {
     res.status(400).json({ ok: false, error: 'Cannot downgrade the last Admin profile.' });

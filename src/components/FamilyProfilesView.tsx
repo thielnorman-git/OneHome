@@ -40,6 +40,7 @@ import {
 import {
   createFamilyProfileApi,
   deleteFamilyProfileApi,
+  fetchAdminTodoListsApi,
   fetchHubDataApi,
   updateFamilyProfileApi,
 } from '../api';
@@ -183,6 +184,7 @@ export function FamilyProfilesView({
 }: FamilyProfilesViewProps) {
   const { lang } = useI18n();
   const [form, setForm] = useState<ProfileFormState | null>(null);
+  const [initialForm, setInitialForm] = useState<ProfileFormState | null>(null);
   const [editorTab, setEditorTab] = useState<'identity' | 'permissions' | 'assignments'>('identity');
   const [liveTodoLists, setLiveTodoLists] = useState<TodoList[]>(todoLists);
   const [taskCategoryFilter, setTaskCategoryFilter] = useState<TodoCategory | 'all'>('all');
@@ -206,14 +208,47 @@ export function FamilyProfilesView({
     () => calendarSources.filter((c) => c.type === 'webuntis'),
     [calendarSources]
   );
+  const isStrictAdmin = !activeProfile || activeProfile.role === 'admin';
+  const isGodAdmin = !activeProfile || activeProfile.role === 'admin' || Boolean(activeProfile.permissions.canAccessAdmin);
+  const canManage = isGodAdmin || Boolean(activeProfile?.permissions.canManageProfiles || (activeProfile?.role === 'parent' && activeProfile.permissions.canManageMembers !== false));
+
+  const hydrateAllTodoLists = async (targetProfileId?: string) => {
+    const adminRes = isStrictAdmin ? await fetchAdminTodoListsApi().catch(() => null) : null;
+    const lists =
+      adminRes?.ok && Array.isArray(adminRes.todoLists)
+        ? adminRes.todoLists
+        : await fetchHubDataApi()
+            .then((h) => (Array.isArray(h.todoLists) ? h.todoLists : null))
+            .catch(() => null);
+    if (!lists) return;
+    setLiveTodoLists(lists);
+    onTodoListsChanged?.(lists);
+    if (targetProfileId) {
+      const freshTaskIds = lists
+        .flatMap((l) => l.items ?? [])
+        .filter((it) => getTodoItemAssigneeIds(it).includes(targetProfileId))
+        .map((it) => it.id);
+      setForm((prev) =>
+        prev && prev.id === targetProfileId ? { ...prev, assignedTaskIds: freshTaskIds } : prev
+      );
+      setInitialForm((prev) =>
+        prev && prev.id === targetProfileId ? { ...prev, assignedTaskIds: freshTaskIds } : prev
+      );
+    }
+  };
+
   useEffect(() => {
     setLiveTodoLists(todoLists);
   }, [todoLists]);
 
+  useEffect(() => {
+    if (isStrictAdmin) {
+      void hydrateAllTodoLists();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isStrictAdmin]);
+
   const adminCount = useMemo(() => profiles.filter((p) => p.role === 'admin').length, [profiles]);
-  const isStrictAdmin = !activeProfile || activeProfile.role === 'admin';
-  const isGodAdmin = !activeProfile || activeProfile.role === 'admin' || Boolean(activeProfile.permissions.canAccessAdmin);
-  const canManage = isGodAdmin || Boolean(activeProfile?.permissions.canManageProfiles || (activeProfile?.role === 'parent' && activeProfile.permissions.canManageMembers !== false));
 
   const profileNameMap = useMemo(() => {
     const m = new Map<string, string>();
@@ -330,14 +365,9 @@ export function FamilyProfilesView({
     setWishInput('');
     setTaskCategoryFilter('all');
     setEditorTab('identity');
+    setInitialForm(null);
     setForm(createBlankForm());
-    void fetchHubDataApi()
-      .then((hub) => {
-        if (!Array.isArray(hub.todoLists)) return;
-        setLiveTodoLists(hub.todoLists);
-        onTodoListsChanged?.(hub.todoLists);
-      })
-      .catch(() => undefined);
+    void hydrateAllTodoLists();
   };
 
   const openEdit = (profile: FamilyProfile) => {
@@ -350,7 +380,7 @@ export function FamilyProfilesView({
     setFormError('');
     setWishInput('');
     setEditorTab('identity');
-    setForm({
+    const nextState: ProfileFormState = {
       id: profile.id,
       name: profile.name,
       displayName: profile.displayName || profile.name,
@@ -380,24 +410,17 @@ export function FamilyProfilesView({
         enforcedCalendarIds: [...(profile.parentOverrides?.enforcedCalendarIds ?? [])],
         enforcedTodoListIds: [...(profile.parentOverrides?.enforcedTodoListIds ?? [])],
       },
-    });
-    // Hydrate latest lists & tasks from backend so newly created lists/tasks are always available
-    void fetchHubDataApi()
-      .then((hub) => {
-        if (!Array.isArray(hub.todoLists)) return;
-        setLiveTodoLists(hub.todoLists);
-        onTodoListsChanged?.(hub.todoLists);
-        const freshTaskIds = hub.todoLists
-          .flatMap((l) => l.items ?? [])
-          .filter((it) => getTodoItemAssigneeIds(it).includes(profile.id))
-          .map((it) => it.id);
-        setForm((prev) => (prev && prev.id === profile.id ? { ...prev, assignedTaskIds: freshTaskIds } : prev));
-      })
-      .catch(() => undefined);
+    };
+    setInitialForm(JSON.parse(JSON.stringify(nextState)) as ProfileFormState);
+    setForm(nextState);
+    // Hydrate ALL current lists & tasks unfiltered from backend so newly created lists/tasks always appear
+    void hydrateAllTodoLists(profile.id);
   };
 
   const handleRoleChange = (nextRole: FamilyRole) => {
     if (!form) return;
+    // Never overwrite custom per-profile permissions when clicking the already active role
+    if (nextRole === form.role) return;
     // Prevent downgrading the last admin
     if (form.id && form.role === 'admin' && nextRole !== 'admin' && adminCount <= 1) {
       setFormError(
@@ -487,7 +510,58 @@ export function FamilyProfilesView({
       return;
     }
 
-    const payload: FamilyProfilePayload = {
+    const isEdit = Boolean(form.id && initialForm);
+    const sameList = (a?: string[], b?: string[]) => {
+      const sa = [...(a ?? [])].sort();
+      const sb = [...(b ?? [])].sort();
+      return sa.length === sb.length && sa.every((v, i) => v === sb[i]);
+    };
+
+    // For edits, send ONLY fields actually changed in the modal so role/permissions/other fields are never unintentionally overwritten
+    const editPayload: Partial<FamilyProfilePayload> = {};
+    if (isEdit && initialForm) {
+      if (trimmedName !== initialForm.name.trim()) editPayload.name = trimmedName;
+      if (trimmedDisplay !== ((initialForm.displayName || '').trim() || initialForm.name.trim())) {
+        editPayload.displayName = trimmedDisplay;
+      }
+      if ((form.avatar ?? '') !== (initialForm.avatar ?? '')) editPayload.avatar = form.avatar ?? '';
+      const nextInitials = (form.initials || '').trim().slice(0, 3).toUpperCase() || undefined;
+      const prevInitials = (initialForm.initials || '').trim().slice(0, 3).toUpperCase() || undefined;
+      if (nextInitials !== prevInitials) editPayload.initials = nextInitials;
+      if (form.color !== initialForm.color) editPayload.color = form.color;
+      if (form.role !== initialForm.role) editPayload.role = form.role;
+      if (JSON.stringify(form.permissions) !== JSON.stringify(initialForm.permissions)) {
+        editPayload.permissions = form.permissions;
+      }
+      if (!sameList(form.assignedCalendarIds, initialForm.assignedCalendarIds)) {
+        editPayload.assignedCalendarIds = form.assignedCalendarIds;
+      }
+      if (!sameList(form.assignedTimetableIds, initialForm.assignedTimetableIds)) {
+        editPayload.assignedTimetableIds = form.assignedTimetableIds;
+      }
+      if (!sameList(form.mealWishes, initialForm.mealWishes)) {
+        editPayload.mealWishes = form.mealWishes;
+      }
+      if (JSON.stringify(form.adminOverrides ?? {}) !== JSON.stringify(initialForm.adminOverrides ?? {})) {
+        editPayload.adminOverrides = form.adminOverrides;
+      }
+      if (JSON.stringify(form.parentOverrides ?? {}) !== JSON.stringify(initialForm.parentOverrides ?? {})) {
+        editPayload.parentOverrides = form.parentOverrides;
+      }
+      if (isStrictAdmin) {
+        if (!sameList(form.assignedTodoListIds, initialForm.assignedTodoListIds)) {
+          editPayload.assignedTodoListIds = form.assignedTodoListIds;
+        }
+        if (!sameList(form.assignedTaskIds, initialForm.assignedTaskIds)) {
+          editPayload.assignedTaskIds = form.assignedTaskIds ?? [];
+          editPayload.syncTodoAssignments = true;
+        }
+      }
+      if (form.pinAction === 'set') editPayload.pin = (form.pin ?? '').trim();
+      else if (form.pinAction === 'clear') editPayload.pin = '';
+    }
+
+    const createPayload: FamilyProfilePayload = {
       name: trimmedName,
       displayName: trimmedDisplay,
       avatar: form.avatar ?? '',
@@ -497,7 +571,7 @@ export function FamilyProfilesView({
       permissions: form.permissions,
       assignedCalendarIds: form.assignedCalendarIds,
       assignedTimetableIds: form.assignedTimetableIds,
-      assignedTodoListIds: form.assignedTodoListIds,
+      assignedTodoListIds: isStrictAdmin ? form.assignedTodoListIds : [],
       ...(isStrictAdmin
         ? {
             assignedTaskIds: form.assignedTaskIds ?? [],
@@ -518,8 +592,8 @@ export function FamilyProfilesView({
     setFormError('');
     try {
       const res = form.id
-        ? await updateFamilyProfileApi(form.id, payload)
-        : await createFamilyProfileApi(payload);
+        ? await updateFamilyProfileApi(form.id, editPayload)
+        : await createFamilyProfileApi(createPayload);
       if (!res.ok || !res.profiles) {
         setFormError(res.error || (lang === 'de' ? 'Speichern fehlgeschlagen.' : 'Failed to save profile.'));
         return;
@@ -529,6 +603,7 @@ export function FamilyProfilesView({
         setLiveTodoLists(res.todoLists);
         onTodoListsChanged?.(res.todoLists);
       }
+      setInitialForm(null);
       setForm(null);
     } finally {
       setSaving(false);
@@ -1630,6 +1705,8 @@ export function FamilyProfilesView({
                                     const nextTasks = new Set(form.assignedTaskIds ?? []);
                                     if (!on) {
                                       for (const tid of listTaskIds) nextTasks.add(tid);
+                                    } else {
+                                      for (const tid of listTaskIds) nextTasks.delete(tid);
                                     }
                                     setForm({
                                       ...form,

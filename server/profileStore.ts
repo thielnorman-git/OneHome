@@ -365,9 +365,10 @@ export function filterHubForProfile(
   }
 
   const effectiveTodos = new Set(getEffectiveTodoListIds(profile));
+  // Admins always see ALL task lists (including newly created lists) so nothing is hidden in Aufgaben or Profile Admin
   const todoLists = !eff.visible.todos
     ? []
-    : effectiveTodos.size === 0
+    : profile.role === 'admin' || effectiveTodos.size === 0
       ? hub.todoLists ?? []
       : (hub.todoLists ?? []).filter((t) => effectiveTodos.has(t.id));
 
