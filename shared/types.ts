@@ -964,6 +964,16 @@ export type TodoCategory = 'household' | 'kitchen' | 'school' | 'personal' | 'sp
 export type TodoRecurrence = 'once' | 'daily' | 'weekly' | 'bonus';
 export type TodoTaskStatus = 'open' | 'pending_approval' | 'done';
 
+export type TodoAssignmentMode = 'individual' | 'first_wins';
+
+export interface TodoUserCompletion {
+  status: TodoTaskStatus;
+  completedAt?: string;
+  completedByName?: string;
+  approvedByProfileId?: string;
+  approvedAt?: string;
+}
+
 export interface TodoItem {
   id: string;
   title: string;
@@ -975,8 +985,17 @@ export interface TodoItem {
   recurrence?: TodoRecurrence;
   /** Weekdays 0 (Sun) .. 6 (Sat) when recurrence === 'weekly' */
   recurrenceDays?: number[];
-  /** Empty/undefined = All / First come first served; otherwise specific profile ID */
+  /** Legacy single assignee (kept synced when assignedUserIds has 1 entry) */
   assignedToProfileId?: string;
+  /** Multi-assignee profile IDs (empty/undefined = All / open to everyone) */
+  assignedUserIds?: string[];
+  /**
+   * 'individual' (default for multiple assignees): each assigned member completes independently via completionsByUser.
+   * 'first_wins': first assigned member to complete finishes the task for everyone and receives the coins.
+   */
+  assignmentMode?: TodoAssignmentMode;
+  /** Per-member status map for 'individual' multi-assignee tasks */
+  completionsByUser?: Record<string, TodoUserCompletion>;
   /** Four-eyes approval: member marks pending_approval; parent/admin approves & awards points */
   requiresApproval?: boolean;
   /** Optional target chest progress hint */

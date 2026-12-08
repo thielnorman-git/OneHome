@@ -387,6 +387,35 @@ export function seedDefaultFamilyTasksIfNeeded(todoLists: TodoList[]): { lists: 
   return { lists: next, changed: true };
 }
 
+export function getTaskAssignedUserIds(item: {
+  assignedUserIds?: string[];
+  assignedToProfileId?: string;
+}): string[] {
+  if (Array.isArray(item.assignedUserIds) && item.assignedUserIds.length > 0) {
+    return Array.from(new Set(item.assignedUserIds.map((id) => String(id).trim()).filter(Boolean)));
+  }
+  const legacy = item.assignedToProfileId ? String(item.assignedToProfileId).trim() : '';
+  return legacy ? [legacy] : [];
+}
+
+export function getTaskAssignmentMode(item: {
+  assignedUserIds?: string[];
+  assignedToProfileId?: string;
+  assignmentMode?: 'individual' | 'first_wins';
+}): 'individual' | 'first_wins' {
+  if (item.assignmentMode === 'first_wins') return 'first_wins';
+  if (item.assignmentMode === 'individual') return 'individual';
+  return getTaskAssignedUserIds(item).length > 1 ? 'individual' : 'first_wins';
+}
+
+export function isIndividualMultiTask(item: {
+  assignedUserIds?: string[];
+  assignedToProfileId?: string;
+  assignmentMode?: 'individual' | 'first_wins';
+}): boolean {
+  return getTaskAssignedUserIds(item).length > 1 && getTaskAssignmentMode(item) === 'individual';
+}
+
 /**
  * Auto-resets completed recurring tasks ('daily' / 'weekly') on a new day without wiping points or history.
  */
@@ -400,9 +429,20 @@ export function resetRecurringTasksForToday(
 
   const lists = todoLists.map((list) => {
     const items = list.items.map((it) => {
-      if (!it.done && it.status !== 'done') return it;
+      const hasPerUserCompletions =
+        Boolean(it.completionsByUser) && Object.keys(it.completionsByUser ?? {}).length > 0;
+      if (!it.done && it.status !== 'done' && !hasPerUserCompletions) return it;
+      const completionDates = Object.values(it.completionsByUser ?? {})
+        .map((c) => (c.completedAt ? c.completedAt.slice(0, 10) : ''))
+        .filter(Boolean)
+        .sort();
+      const latestUserDate = completionDates[completionDates.length - 1] ?? '';
+      const last =
+        it.lastResetDate ||
+        (it.completedAt ? it.completedAt.slice(0, 10) : '') ||
+        latestUserDate;
+
       if (it.recurrence === 'daily') {
-        const last = it.lastResetDate || (it.completedAt ? it.completedAt.slice(0, 10) : '');
         if (last && last < today) {
           changed = true;
           return {
@@ -414,12 +454,12 @@ export function resetRecurringTasksForToday(
             completedByName: undefined,
             approvedAt: undefined,
             approvedByProfileId: undefined,
+            completionsByUser: undefined,
             lastResetDate: today,
           };
         }
       } else if (it.recurrence === 'weekly') {
         const days = Array.isArray(it.recurrenceDays) && it.recurrenceDays.length > 0 ? it.recurrenceDays : [6];
-        const last = it.lastResetDate || (it.completedAt ? it.completedAt.slice(0, 10) : '');
         if (days.includes(weekday) && last && last < today) {
           changed = true;
           return {
@@ -431,6 +471,7 @@ export function resetRecurringTasksForToday(
             completedByName: undefined,
             approvedAt: undefined,
             approvedByProfileId: undefined,
+            completionsByUser: undefined,
             lastResetDate: today,
           };
         }
@@ -484,34 +525,47 @@ export function evaluateMemberStreak(params: {
   }
 
   const allItems = todoLists.flatMap((l) => l.items ?? []);
+
+  const isDoneForProfileToday = (it: TodoList['items'][number]): boolean => {
+    const ids = getTaskAssignedUserIds(it);
+    if (isIndividualMultiTask(it)) {
+      const entry = it.completionsByUser?.[profileId];
+      return Boolean(
+        entry &&
+          entry.status === 'done' &&
+          (!entry.completedAt || entry.completedAt.slice(0, 10) === today)
+      );
+    }
+    if (!(it.done || it.status === 'done')) return false;
+    if (it.completedAt && it.completedAt.slice(0, 10) !== today) return false;
+    if (ids.length === 1 && ids[0] === profileId) return true;
+    return it.completedByProfileId === profileId;
+  };
+
+  // Explicit personal daily tasks (single-assigned to this member OR multi-assigned in 'individual' mode)
   const relevantDailyTasks = allItems.filter((it) => {
     if (it.recurrence !== 'daily') return false;
     if (Array.isArray(it.recurrenceDays) && it.recurrenceDays.length > 0 && !it.recurrenceDays.includes(weekday)) {
       return false;
     }
-    return it.assignedToProfileId === profileId;
+    const ids = getTaskAssignedUserIds(it);
+    if (!ids.includes(profileId)) return false;
+    return ids.length === 1 || isIndividualMultiTask(it);
   });
 
   let dayQualified = false;
   if (relevantDailyTasks.length > 0) {
     // Member has explicit daily tasks assigned -> all of them must be done (and approved) today
-    dayQualified = relevantDailyTasks.every((it) => it.done || it.status === 'done');
+    dayQualified = relevantDailyTasks.every((it) => isDoneForProfileToday(it));
   } else if (store.streakRule.onlyDailyTasks) {
-    // Member has no personal daily tasks -> completing at least one shared/daily task today qualifies
+    // Member has no personal daily tasks -> completing at least one shared/first_wins/daily task today qualifies
     dayQualified = allItems.some(
       (it) =>
-        (it.done || it.status === 'done') &&
-        it.completedByProfileId === profileId &&
-        (!it.completedAt || it.completedAt.slice(0, 10) === today) &&
+        isDoneForProfileToday(it) &&
         (it.recurrence === 'daily' || it.recurrence === 'weekly' || !it.recurrence)
     );
   } else {
-    dayQualified = allItems.some(
-      (it) =>
-        (it.done || it.status === 'done') &&
-        it.completedByProfileId === profileId &&
-        (!it.completedAt || it.completedAt.slice(0, 10) === today)
-    );
+    dayQualified = allItems.some((it) => isDoneForProfileToday(it));
   }
 
   if (!dayQualified) {

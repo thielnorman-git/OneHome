@@ -1392,7 +1392,8 @@ export async function completeTodoItemApi(
 
 export async function approveTodoItemApi(
   listId: string,
-  itemId: string
+  itemId: string,
+  profileId?: string
 ): Promise<{
   ok: boolean;
   pointsAwarded?: number;
@@ -1404,7 +1405,11 @@ export async function approveTodoItemApi(
 }> {
   const res = await fetch(
     `/api/todos/${encodeURIComponent(listId)}/items/${encodeURIComponent(itemId)}/approve`,
-    { method: 'POST', headers: getActiveProfileHeaders() }
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getActiveProfileHeaders() },
+      body: JSON.stringify(profileId ? { profileId } : {}),
+    }
   );
   return (await res.json()) as {
     ok: boolean;
@@ -1419,7 +1424,8 @@ export async function approveTodoItemApi(
 
 export async function rejectTodoItemApi(
   listId: string,
-  itemId: string
+  itemId: string,
+  profileId?: string
 ): Promise<{
   ok: boolean;
   todoLists?: import('@shared/types').TodoList[];
@@ -1428,7 +1434,11 @@ export async function rejectTodoItemApi(
 }> {
   const res = await fetch(
     `/api/todos/${encodeURIComponent(listId)}/items/${encodeURIComponent(itemId)}/reject`,
-    { method: 'POST', headers: getActiveProfileHeaders() }
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getActiveProfileHeaders() },
+      body: JSON.stringify(profileId ? { profileId } : {}),
+    }
   );
   return (await res.json()) as {
     ok: boolean;
@@ -1440,7 +1450,8 @@ export async function rejectTodoItemApi(
 
 export async function reopenTodoItemApi(
   listId: string,
-  itemId: string
+  itemId: string,
+  profileId?: string
 ): Promise<{
   ok: boolean;
   todoLists?: import('@shared/types').TodoList[];
@@ -1449,7 +1460,11 @@ export async function reopenTodoItemApi(
 }> {
   const res = await fetch(
     `/api/todos/${encodeURIComponent(listId)}/items/${encodeURIComponent(itemId)}/reopen`,
-    { method: 'POST', headers: getActiveProfileHeaders() }
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getActiveProfileHeaders() },
+      body: JSON.stringify(profileId ? { profileId } : {}),
+    }
   );
   return (await res.json()) as {
     ok: boolean;

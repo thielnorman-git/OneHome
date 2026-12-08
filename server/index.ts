@@ -27,6 +27,9 @@ import {
   drawRewardFromChest,
   evaluateMemberStreak,
   getOrCreateAccount,
+  getTaskAssignedUserIds,
+  getTaskAssignmentMode,
+  isIndividualMultiTask,
   loadRewardsStore,
   resetRecurringTasksForToday,
   saveRewardsStore,
@@ -1606,6 +1609,34 @@ function isRewardsManager(session: { isAdmin: boolean; profile: FamilyProfile | 
   );
 }
 
+function sameStringList(a: string[], b: string[]): boolean {
+  const sa = [...a].sort();
+  const sb = [...b].sort();
+  return sa.length === sb.length && sa.every((v, i) => v === sb[i]);
+}
+
+function normalizeTodoItemAssignments(
+  item: HubData['todoLists'][number]['items'][number]
+): HubData['todoLists'][number]['items'][number] {
+  const ids = getTaskAssignedUserIds(item);
+  const mode = ids.length > 1 ? getTaskAssignmentMode(item) : 'first_wins';
+  return {
+    ...item,
+    assignedUserIds: ids.length > 0 ? ids : undefined,
+    assignedToProfileId: ids.length === 1 ? ids[0] : undefined,
+    assignmentMode: ids.length > 1 ? mode : undefined,
+  };
+}
+
+function syncAggregateIndividualStatus(item: HubData['todoLists'][number]['items'][number]): void {
+  const ids = getTaskAssignedUserIds(item);
+  const map = item.completionsByUser ?? {};
+  const allDone = ids.length > 0 && ids.every((uid) => map[uid]?.status === 'done');
+  const anyPending = ids.some((uid) => map[uid]?.status === 'pending_approval');
+  item.done = allDone;
+  item.status = allDone ? 'done' : anyPending ? 'pending_approval' : 'open';
+}
+
 function isProtectedTodoItem(
   item: HubData['todoLists'][number]['items'][number],
   profileId: string | undefined
@@ -1615,7 +1646,9 @@ function isProtectedTodoItem(
   if (item.requiresApproval) return true;
   if (item.linkedChestId || item.unlocksBonusChestId) return true;
   if (item.recurrence && item.recurrence !== 'once') return true;
-  if (item.assignedToProfileId && item.assignedToProfileId !== profileId) return true;
+  const ids = getTaskAssignedUserIds(item);
+  if (ids.length > 1 || (ids.length === 1 && ids[0] !== profileId)) return true;
+  if (item.assignmentMode && item.assignmentMode !== 'first_wins') return true;
   if (!item.createdByProfileId || item.createdByProfileId !== profileId) return true;
   return false;
 }
@@ -1636,7 +1669,9 @@ function isTodoItemUnchanged(
     (prev.category ?? 'household') === (next.category ?? 'household') &&
     (prev.recurrence ?? 'once') === (next.recurrence ?? 'once') &&
     sameTodoDays(prev.recurrenceDays, next.recurrenceDays) &&
-    (prev.assignedToProfileId ?? '') === (next.assignedToProfileId ?? '') &&
+    sameStringList(getTaskAssignedUserIds(prev), getTaskAssignedUserIds(next)) &&
+    getTaskAssignmentMode(prev) === getTaskAssignmentMode(next) &&
+    JSON.stringify(prev.completionsByUser ?? {}) === JSON.stringify(next.completionsByUser ?? {}) &&
     Boolean(prev.requiresApproval) === Boolean(next.requiresApproval) &&
     (prev.linkedChestId ?? '') === (next.linkedChestId ?? '') &&
     (prev.unlocksBonusChestId ?? '') === (next.unlocksBonusChestId ?? '') &&
@@ -1653,7 +1688,11 @@ function validateTodoListsWrite(
   session: { isAdmin: boolean; profile: FamilyProfile | null }
 ): { ok: true; todoLists: HubData['todoLists'] } | { ok: false; error: string } {
   if (isStrictAdminSession(session)) {
-    return { ok: true, todoLists: incomingLists };
+    const normalized = incomingLists.map((list) => ({
+      ...list,
+      items: (list.items ?? []).map((it) => normalizeTodoItemAssignments(it)),
+    }));
+    return { ok: true, todoLists: normalized };
   }
 
   const profile = session.profile;
@@ -1729,12 +1768,16 @@ function validateTodoListsWrite(
             error: 'Forbidden: Nur Administratoren dürfen Münz-/Punktewerte festlegen oder ändern.',
           };
         }
+        const nextAssigned = getTaskAssignedUserIds(next);
         if (
           (next.recurrence ?? 'once') !== 'once' ||
           Boolean(next.requiresApproval) ||
           Boolean(next.linkedChestId) ||
           Boolean(next.unlocksBonusChestId) ||
-          (next.assignedToProfileId && next.assignedToProfileId !== profile.id)
+          nextAssigned.length > 1 ||
+          (nextAssigned.length === 1 && nextAssigned[0] !== profile.id) ||
+          (next.assignmentMode && next.assignmentMode !== 'first_wins') ||
+          (next.completionsByUser && Object.keys(next.completionsByUser).length > 0)
         ) {
           return {
             ok: false,
@@ -1754,6 +1797,8 @@ function validateTodoListsWrite(
           linkedChestId: undefined,
           unlocksBonusChestId: undefined,
           assignedToProfileId: profile.id,
+          assignedUserIds: [profile.id],
+          assignmentMode: undefined,
         });
       } else {
         // Newly added task by non-admin: only allowed as personal 0-point note task
@@ -1766,12 +1811,16 @@ function validateTodoListsWrite(
             error: 'Forbidden: Nur Administratoren dürfen Münz-/Punktewerte festlegen.',
           };
         }
+        const nextAssigned = getTaskAssignedUserIds(next);
         if (
           (next.recurrence ?? 'once') !== 'once' ||
           Boolean(next.requiresApproval) ||
           Boolean(next.linkedChestId) ||
           Boolean(next.unlocksBonusChestId) ||
-          (next.assignedToProfileId && next.assignedToProfileId !== profile.id)
+          nextAssigned.length > 1 ||
+          (nextAssigned.length === 1 && nextAssigned[0] !== profile.id) ||
+          (next.assignmentMode && next.assignmentMode !== 'first_wins') ||
+          (next.completionsByUser && Object.keys(next.completionsByUser).length > 0)
         ) {
           return {
             ok: false,
@@ -1791,6 +1840,7 @@ function validateTodoListsWrite(
           recurrence: 'once',
           requiresApproval: false,
           assignedToProfileId: profile.id,
+          assignedUserIds: [profile.id],
           createdAt: next.createdAt || new Date().toISOString(),
           createdByProfileId: profile.id,
           createdByName: profile.displayName || profile.name,
@@ -2199,21 +2249,88 @@ app.post('/api/todos/:listId/items/:itemId/complete', async (req, res) => {
     res.status(404).json({ ok: false, error: 'Aufgabe nicht gefunden.' });
     return;
   }
+
+  const manager = isRewardsManager(session);
+  const assignedIds = getTaskAssignedUserIds(item);
+  const completerId =
+    (manager && body.profileId ? String(body.profileId).trim() : session.profile?.id) ||
+    assignedIds[0] ||
+    '';
+
+  if (assignedIds.length > 0 && completerId && !assignedIds.includes(completerId) && !manager) {
+    res.status(403).json({ ok: false, error: 'Diese Aufgabe ist anderen Familienmitgliedern zugewiesen.' });
+    return;
+  }
+
+  const completerProfile = (currentHubData.familyProfiles ?? []).find((p) => p.id === completerId);
+  const completerName = completerProfile?.displayName || completerProfile?.name || 'Familie';
+  const nowIso = new Date().toISOString();
+  const today = todayDateIso();
+
+  // Multi-assignee 'individual' mode: per-member completion & approval state
+  if (isIndividualMultiTask(item)) {
+    const targetId =
+      completerId && assignedIds.includes(completerId)
+        ? completerId
+        : assignedIds.find((uid) => item.completionsByUser?.[uid]?.status !== 'done') || assignedIds[0];
+    const targetProfile = (currentHubData.familyProfiles ?? []).find((p) => p.id === targetId);
+    const targetName = targetProfile?.displayName || targetProfile?.name || completerName;
+
+    const prevEntry = item.completionsByUser?.[targetId];
+    if (prevEntry?.status === 'done') {
+      res.json({ ok: true, todoLists: currentHubData.todoLists, rewards: currentRewards, pointsAwarded: 0 });
+      return;
+    }
+
+    item.completionsByUser = { ...(item.completionsByUser ?? {}) };
+
+    if (item.requiresApproval && !manager) {
+      item.completionsByUser[targetId] = {
+        status: 'pending_approval',
+        completedAt: nowIso,
+        completedByName: targetName,
+      };
+      syncAggregateIndividualStatus(item);
+      currentHubData = await saveHubData({ ...currentHubData, todoLists: currentHubData.todoLists });
+      res.json({
+        ok: true,
+        pendingApproval: true,
+        todoLists: currentHubData.todoLists,
+        rewards: currentRewards,
+        pointsAwarded: 0,
+      });
+      return;
+    }
+
+    item.completionsByUser[targetId] = {
+      status: 'done',
+      completedAt: nowIso,
+      completedByName: targetName,
+      ...(manager ? { approvedByProfileId: session.profile?.id, approvedAt: nowIso } : {}),
+    };
+    item.lastResetDate = today;
+    syncAggregateIndividualStatus(item);
+    currentHubData = await saveHubData({ ...currentHubData, todoLists: currentHubData.todoLists });
+
+    const award = targetId
+      ? await awardCompletedTask({ item, memberProfileId: targetId, actorProfile: session.profile })
+      : { pointsAwarded: 0, streakUpdated: false, bonusChestsGranted: [] };
+
+    res.json({
+      ok: true,
+      pendingApproval: false,
+      todoLists: currentHubData.todoLists,
+      rewards: currentRewards,
+      ...award,
+    });
+    return;
+  }
+
+  // Standard single-assignee OR 'first_wins' mode: first completion finishes for all
   if (item.done || item.status === 'done') {
     res.json({ ok: true, todoLists: currentHubData.todoLists, rewards: currentRewards, pointsAwarded: 0 });
     return;
   }
-
-  const manager = isRewardsManager(session);
-  const completerId =
-    (manager && body.profileId ? String(body.profileId).trim() : session.profile?.id) ||
-    item.assignedToProfileId ||
-    '';
-  const completerProfile = (currentHubData.familyProfiles ?? []).find((p) => p.id === completerId);
-  const completerName = completerProfile?.displayName || completerProfile?.name || 'Familie';
-
-  const nowIso = new Date().toISOString();
-  const today = todayDateIso();
 
   // Four-eyes approval: if active and completed by a non-manager (`member`), hold for parent/admin confirmation
   if (item.requiresApproval && !manager) {
@@ -2265,18 +2382,53 @@ app.post('/api/todos/:listId/items/:itemId/approve', async (req, res) => {
     return;
   }
   const { listId, itemId } = req.params;
+  const body = (req.body ?? {}) as { profileId?: string };
   const list = currentHubData.todoLists.find((l) => l.id === listId);
   const item = list?.items.find((it) => it.id === itemId);
   if (!list || !item) {
     res.status(404).json({ ok: false, error: 'Aufgabe nicht gefunden.' });
     return;
   }
+  const nowIso = new Date().toISOString();
+
+  if (isIndividualMultiTask(item)) {
+    const assignedIds = getTaskAssignedUserIds(item);
+    const targetId =
+      (body.profileId ? String(body.profileId).trim() : '') ||
+      assignedIds.find((uid) => item.completionsByUser?.[uid]?.status === 'pending_approval') ||
+      '';
+    if (!targetId) {
+      res.json({ ok: true, todoLists: currentHubData.todoLists, rewards: currentRewards, pointsAwarded: 0 });
+      return;
+    }
+    const prev = item.completionsByUser?.[targetId];
+    if (prev?.status === 'done') {
+      res.json({ ok: true, todoLists: currentHubData.todoLists, rewards: currentRewards, pointsAwarded: 0 });
+      return;
+    }
+    const memberProfile = (currentHubData.familyProfiles ?? []).find((p) => p.id === targetId);
+    item.completionsByUser = { ...(item.completionsByUser ?? {}) };
+    item.completionsByUser[targetId] = {
+      status: 'done',
+      completedAt: prev?.completedAt || nowIso,
+      completedByName: prev?.completedByName || memberProfile?.displayName || memberProfile?.name,
+      approvedByProfileId: session.profile?.id,
+      approvedAt: nowIso,
+    };
+    item.lastResetDate = todayDateIso();
+    syncAggregateIndividualStatus(item);
+    currentHubData = await saveHubData({ ...currentHubData, todoLists: currentHubData.todoLists });
+
+    const award = await awardCompletedTask({ item, memberProfileId: targetId, actorProfile: session.profile });
+    res.json({ ok: true, todoLists: currentHubData.todoLists, rewards: currentRewards, ...award });
+    return;
+  }
+
   if (item.done && item.status === 'done') {
     res.json({ ok: true, todoLists: currentHubData.todoLists, rewards: currentRewards, pointsAwarded: 0 });
     return;
   }
-  const memberId = item.completedByProfileId || item.assignedToProfileId || '';
-  const nowIso = new Date().toISOString();
+  const memberId = item.completedByProfileId || getTaskAssignedUserIds(item)[0] || '';
   item.done = true;
   item.status = 'done';
   item.approvedByProfileId = session.profile?.id;
@@ -2303,10 +2455,27 @@ app.post('/api/todos/:listId/items/:itemId/reject', async (req, res) => {
     return;
   }
   const { listId, itemId } = req.params;
+  const body = (req.body ?? {}) as { profileId?: string };
   const list = currentHubData.todoLists.find((l) => l.id === listId);
   const item = list?.items.find((it) => it.id === itemId);
   if (!list || !item) {
     res.status(404).json({ ok: false, error: 'Aufgabe nicht gefunden.' });
+    return;
+  }
+  if (isIndividualMultiTask(item)) {
+    const assignedIds = getTaskAssignedUserIds(item);
+    const targetId =
+      (body.profileId ? String(body.profileId).trim() : '') ||
+      assignedIds.find((uid) => item.completionsByUser?.[uid]?.status === 'pending_approval') ||
+      '';
+    if (targetId && item.completionsByUser?.[targetId]) {
+      const nextMap = { ...item.completionsByUser };
+      delete nextMap[targetId];
+      item.completionsByUser = Object.keys(nextMap).length > 0 ? nextMap : undefined;
+      syncAggregateIndividualStatus(item);
+    }
+    currentHubData = await saveHubData({ ...currentHubData, todoLists: currentHubData.todoLists });
+    res.json({ ok: true, todoLists: currentHubData.todoLists, rewards: currentRewards });
     return;
   }
   item.done = false;
@@ -2325,12 +2494,49 @@ app.post('/api/todos/:listId/items/:itemId/reopen', async (req, res) => {
     return;
   }
   const { listId, itemId } = req.params;
+  const body = (req.body ?? {}) as { profileId?: string };
   const list = currentHubData.todoLists.find((l) => l.id === listId);
   const item = list?.items.find((it) => it.id === itemId);
   if (!list || !item) {
     res.status(404).json({ ok: false, error: 'Aufgabe nicht gefunden.' });
     return;
   }
+
+  if (isIndividualMultiTask(item)) {
+    const manager = isRewardsManager(session);
+    const targetId =
+      (manager && body.profileId ? String(body.profileId).trim() : session.profile?.id) || '';
+    if (!targetId) {
+      if (!manager) {
+        res.status(403).json({ ok: false, error: 'Forbidden: Profil erforderlich.' });
+        return;
+      }
+      // Manager reopening entire task when no specific profileId given
+      item.completionsByUser = undefined;
+      syncAggregateIndividualStatus(item);
+      currentHubData = await saveHubData({ ...currentHubData, todoLists: currentHubData.todoLists });
+      res.json({ ok: true, todoLists: currentHubData.todoLists, rewards: currentRewards });
+      return;
+    }
+    const entry = item.completionsByUser?.[targetId];
+    if (entry?.status === 'done' && !manager) {
+      res.status(403).json({
+        ok: false,
+        error: 'Forbidden: Bereits erledigte Aufgaben dürfen nur von Admin oder Eltern wieder geöffnet werden.',
+      });
+      return;
+    }
+    if (entry && item.completionsByUser) {
+      const nextMap = { ...item.completionsByUser };
+      delete nextMap[targetId];
+      item.completionsByUser = Object.keys(nextMap).length > 0 ? nextMap : undefined;
+      syncAggregateIndividualStatus(item);
+    }
+    currentHubData = await saveHubData({ ...currentHubData, todoLists: currentHubData.todoLists });
+    res.json({ ok: true, todoLists: currentHubData.todoLists, rewards: currentRewards });
+    return;
+  }
+
   const isCurrentlyDone = Boolean(item.done || item.status === 'done');
   if (isCurrentlyDone && !isRewardsManager(session)) {
     res.status(403).json({
