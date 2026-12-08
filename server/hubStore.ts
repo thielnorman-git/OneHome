@@ -229,6 +229,8 @@ export function sanitizeProfileForClient(profile: FamilyProfile): FamilyProfile 
       hasSpotifyLibraryAuth: Boolean(spotifyRefreshToken?.trim() || spotifyAccessToken?.trim()),
       hasSpotifyStreamingScope:
         scopeSet.has('streaming') &&
+        scopeSet.has('playlist-read-private') &&
+        scopeSet.has('playlist-read-collaborative') &&
         scopeSet.has('user-read-playback-state') &&
         scopeSet.has('user-modify-playback-state'),
     };

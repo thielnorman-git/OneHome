@@ -1143,17 +1143,23 @@ export async function fetchSpotifyLibrary(
 }
 
 export async function getSpotifyPlaybackToken(
-  cfg: SpotifySettings
+  cfg: SpotifySettings,
+  forceRefresh = false
 ): Promise<{
   connected: boolean;
   accessToken?: string;
   accountName?: string;
-  refreshed?: { accessToken: string; tokenExpiry?: number };
+  refreshed?: { accessToken: string; refreshToken?: string; tokenExpiry?: number };
 }> {
-  let token = cfg.accessToken;
-  let refreshed: { accessToken: string; tokenExpiry?: number } | undefined;
+  let token = forceRefresh ? undefined : cfg.accessToken;
+  let refreshed: { accessToken: string; refreshToken?: string; tokenExpiry?: number } | undefined;
 
-  if ((!token || (cfg.tokenExpiry && cfg.tokenExpiry < Date.now() + 60_000)) && cfg.refreshToken && cfg.clientId?.trim() && cfg.clientSecret?.trim()) {
+  if (
+    (forceRefresh || !token || (cfg.tokenExpiry && cfg.tokenExpiry < Date.now() + 60_000)) &&
+    cfg.refreshToken &&
+    cfg.clientId?.trim() &&
+    cfg.clientSecret?.trim()
+  ) {
     try {
       const basic = Buffer.from(`${cfg.clientId.trim()}:${cfg.clientSecret.trim()}`).toString('base64');
       const res = await fetch('https://accounts.spotify.com/api/token', {
@@ -1169,11 +1175,16 @@ export async function getSpotifyPlaybackToken(
         signal: AbortSignal.timeout(5000),
       });
       if (res.ok) {
-        const json = (await res.json()) as { access_token?: string; expires_in?: number };
+        const json = (await res.json()) as {
+          access_token?: string;
+          refresh_token?: string;
+          expires_in?: number;
+        };
         if (json.access_token) {
           token = json.access_token;
           refreshed = {
             accessToken: json.access_token,
+            ...(json.refresh_token ? { refreshToken: json.refresh_token } : {}),
             tokenExpiry: json.expires_in ? Date.now() + json.expires_in * 1000 : undefined,
           };
         }
@@ -1329,9 +1340,34 @@ export async function searchAllMedia(params: {
   return { results, warnings };
 }
 
+async function parseSpotifyErrorMessage(res: Response | null): Promise<string> {
+  if (!res) return 'Spotify network error';
+  const prefix = `Spotify HTTP ${res.status}`;
+  try {
+    const text = await res.text();
+    if (!text.trim()) return prefix;
+    try {
+      const parsed = JSON.parse(text) as {
+        error?: { message?: string; status?: number } | string;
+        error_description?: string;
+      };
+      const detail =
+        typeof parsed.error === 'string'
+          ? parsed.error_description || parsed.error
+          : parsed.error?.message || parsed.error_description;
+      return detail ? `${prefix}: ${detail}` : prefix;
+    } catch {
+      const compact = text.replace(/\s+/g, ' ').trim().slice(0, 140);
+      return compact ? `${prefix}: ${compact}` : prefix;
+    }
+  } catch {
+    return prefix;
+  }
+}
+
 /**
  * Fetch cover, metadata, and clickable tracklist for a Spotify URI (playlist, album, artist, or track)
- * using the active profile's OAuth token (auto-refreshing if needed).
+ * strictly using the active profile's personal OAuth user accessToken (never Client Credentials!).
  */
 export async function fetchSpotifyContextTracks(
   cfg: SpotifySettings,
@@ -1349,9 +1385,10 @@ export async function fetchSpotifyContextTracks(
   const type = match[1].toLowerCase() as 'playlist' | 'album' | 'artist' | 'track';
   const id = match[2];
 
+  // Strictly require the active profile's personal user OAuth token (never Client Credentials)
   const tokRes = await getSpotifyPlaybackToken(cfg);
-  const token = tokRes.accessToken;
-  const refreshed = tokRes.refreshed;
+  let token = tokRes.accessToken;
+  let refreshed = tokRes.refreshed;
   if (!token) {
     return {
       response: { ok: false, tracks: [], error: 'Spotify-Freigabe im Profil erforderlich.' },
@@ -1359,69 +1396,127 @@ export async function fetchSpotifyContextTracks(
     };
   }
 
-  const headers = { Authorization: `Bearer ${token}` };
-  try {
-    if (type === 'playlist') {
-      const [metaRes, tracksRes] = await Promise.all([
-        fetch(
-          `${SPOTIFY_API}/playlists/${encodeURIComponent(id)}?fields=name,images,owner(display_name)`,
-          { headers, cache: 'no-store', signal: AbortSignal.timeout(7000) }
-        ).catch(() => null),
-        fetch(`${SPOTIFY_API}/playlists/${encodeURIComponent(id)}/tracks?limit=100`, {
-          headers,
+  const authedFetch = async (url: string): Promise<Response | null> => {
+    let res = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(7000),
+    }).catch(() => null);
+    if (res?.status === 401 && cfg.refreshToken) {
+      const retryTok = await getSpotifyPlaybackToken(cfg, true);
+      if (retryTok.accessToken) {
+        token = retryTok.accessToken;
+        refreshed = retryTok.refreshed ?? refreshed;
+        res = await fetch(url, {
+          headers: { Authorization: `Bearer ${token}` },
           cache: 'no-store',
           signal: AbortSignal.timeout(7000),
-        }).catch(() => null),
+        }).catch(() => null);
+      }
+    }
+    return res;
+  };
+
+  type RawPlaylistTrack = {
+    id?: string;
+    uri?: string;
+    name?: string;
+    duration_ms?: number;
+    external_urls?: { spotify?: string } | null;
+    artists?: Array<{ name?: string }> | null;
+    album?: { name?: string; images?: Array<{ url?: string }> | null } | null;
+  };
+
+  const mapPlaylistItems = (
+    rawItems: Array<{ track?: RawPlaylistTrack | null; item?: RawPlaylistTrack | null } | null> | undefined
+  ): SpotifyTrackItem[] =>
+    (rawItems ?? [])
+      .map((it) => it?.item ?? it?.track)
+      .filter((tr): tr is RawPlaylistTrack => Boolean(tr?.id && tr?.name && tr?.uri))
+      .slice(0, 100)
+      .map((tr) => ({
+        id: tr.id!,
+        uri: tr.uri!,
+        name: tr.name!,
+        artists: (Array.isArray(tr.artists) ? tr.artists : [])
+          .map((a) => a?.name)
+          .filter(Boolean)
+          .join(', '),
+        albumName: tr.album?.name,
+        durationMs: tr.duration_ms ?? 0,
+        artwork: (Array.isArray(tr.album?.images) ? tr.album!.images![0]?.url : '') || '',
+        url: tr.external_urls?.spotify || `https://open.spotify.com/track/${tr.id}`,
+      }));
+
+  try {
+    if (type === 'playlist') {
+      const [metaRes, itemsRes] = await Promise.all([
+        authedFetch(`${SPOTIFY_API}/playlists/${encodeURIComponent(id)}`),
+        authedFetch(`${SPOTIFY_API}/playlists/${encodeURIComponent(id)}/items?limit=100`),
       ]);
 
-      if (!tracksRes || !tracksRes.ok) {
+      let metaData: {
+        name?: string;
+        owner?: { display_name?: string } | null;
+        images?: Array<{ url?: string }> | null;
+        items?: { items?: Array<{ track?: RawPlaylistTrack | null; item?: RawPlaylistTrack | null } | null> };
+        tracks?: { items?: Array<{ track?: RawPlaylistTrack | null; item?: RawPlaylistTrack | null } | null> };
+      } = {};
+      if (metaRes?.ok) {
+        metaData = (await metaRes.json().catch(() => ({}))) as typeof metaData;
+      }
+
+      // 1) Try /playlists/{id}/items (Spotify 2026 Web API), 2) fallback to /playlists/{id}/tracks, 3) fallback to embedded playlist payload
+      let tracks: SpotifyTrackItem[] = [];
+      let lastFailedRes: Response | null = null;
+
+      if (itemsRes?.ok) {
+        const d = (await itemsRes.json().catch(() => ({}))) as {
+          items?: Array<{ track?: RawPlaylistTrack | null; item?: RawPlaylistTrack | null } | null>;
+        };
+        tracks = mapPlaylistItems(d.items);
+      } else {
+        lastFailedRes = itemsRes;
+        const legacyRes = await authedFetch(
+          `${SPOTIFY_API}/playlists/${encodeURIComponent(id)}/tracks?limit=100`
+        );
+        if (legacyRes?.ok) {
+          const d = (await legacyRes.json().catch(() => ({}))) as {
+            items?: Array<{ track?: RawPlaylistTrack | null; item?: RawPlaylistTrack | null } | null>;
+          };
+          tracks = mapPlaylistItems(d.items);
+        } else {
+          lastFailedRes = legacyRes ?? lastFailedRes;
+        }
+      }
+
+      if (tracks.length === 0) {
+        const embedded = mapPlaylistItems(metaData.items?.items ?? metaData.tracks?.items);
+        if (embedded.length > 0) tracks = embedded;
+      }
+
+      if (tracks.length === 0 && lastFailedRes && !metaRes?.ok) {
+        const errMsg = await parseSpotifyErrorMessage(lastFailedRes);
+        return {
+          response: { ok: false, tracks: [], error: errMsg },
+          refreshed,
+        };
+      }
+      if (tracks.length === 0 && lastFailedRes) {
+        const errMsg = await parseSpotifyErrorMessage(lastFailedRes);
         return {
           response: {
             ok: false,
+            uri: `spotify:playlist:${id}`,
+            title: metaData.name || 'Spotify Playlist',
+            artwork: (Array.isArray(metaData.images) ? metaData.images[0]?.url : '') || '',
             tracks: [],
-            error: `Spotify HTTP ${tracksRes?.status ?? 'network'}`,
+            error: errMsg,
           },
           refreshed,
         };
       }
 
-      const metaData = metaRes?.ok
-        ? ((await metaRes.json().catch(() => ({}))) as {
-            name?: string;
-            owner?: { display_name?: string } | null;
-            images?: Array<{ url?: string }> | null;
-          })
-        : {};
-      const tracksData = (await tracksRes.json()) as {
-        items?: Array<{
-          track?: {
-            id?: string;
-            uri?: string;
-            name?: string;
-            duration_ms?: number;
-            external_urls?: { spotify?: string } | null;
-            artists?: Array<{ name?: string }> | null;
-            album?: { name?: string; images?: Array<{ url?: string }> | null } | null;
-          } | null;
-        } | null>;
-      };
-      const tracks: SpotifyTrackItem[] = (tracksData.items ?? [])
-        .map((it) => it?.track)
-        .filter((tr): tr is NonNullable<typeof tr> => Boolean(tr?.id && tr?.name && tr?.uri))
-        .slice(0, 100)
-        .map((tr) => ({
-          id: tr.id!,
-          uri: tr.uri!,
-          name: tr.name!,
-          artists: (Array.isArray(tr.artists) ? tr.artists : [])
-            .map((a) => a?.name)
-            .filter(Boolean)
-            .join(', '),
-          albumName: tr.album?.name,
-          durationMs: tr.duration_ms ?? 0,
-          artwork: (Array.isArray(tr.album?.images) ? tr.album!.images![0]?.url : '') || '',
-          url: tr.external_urls?.spotify || `https://open.spotify.com/track/${tr.id}`,
-        }));
       return {
         response: {
           ok: true,
@@ -1442,25 +1537,14 @@ export async function fetchSpotifyContextTracks(
 
     if (type === 'album') {
       const [metaRes, tracksRes] = await Promise.all([
-        fetch(`${SPOTIFY_API}/albums/${encodeURIComponent(id)}`, {
-          headers,
-          cache: 'no-store',
-          signal: AbortSignal.timeout(7000),
-        }).catch(() => null),
-        fetch(`${SPOTIFY_API}/albums/${encodeURIComponent(id)}/tracks?limit=50`, {
-          headers,
-          cache: 'no-store',
-          signal: AbortSignal.timeout(7000),
-        }).catch(() => null),
+        authedFetch(`${SPOTIFY_API}/albums/${encodeURIComponent(id)}`),
+        authedFetch(`${SPOTIFY_API}/albums/${encodeURIComponent(id)}/tracks?limit=50`),
       ]);
 
       if (!tracksRes || !tracksRes.ok) {
+        const errMsg = await parseSpotifyErrorMessage(tracksRes);
         return {
-          response: {
-            ok: false,
-            tracks: [],
-            error: `Spotify HTTP ${tracksRes?.status ?? 'network'}`,
-          },
+          response: { ok: false, tracks: [], error: errMsg },
           refreshed,
         };
       }
@@ -1519,22 +1603,14 @@ export async function fetchSpotifyContextTracks(
 
     if (type === 'artist') {
       const [artistRes, topRes] = await Promise.all([
-        fetch(`${SPOTIFY_API}/artists/${encodeURIComponent(id)}`, {
-          headers,
-          cache: 'no-store',
-          signal: AbortSignal.timeout(7000),
-        }),
-        fetch(`${SPOTIFY_API}/artists/${encodeURIComponent(id)}/top-tracks?market=DE`, {
-          headers,
-          cache: 'no-store',
-          signal: AbortSignal.timeout(7000),
-        }),
+        authedFetch(`${SPOTIFY_API}/artists/${encodeURIComponent(id)}`),
+        authedFetch(`${SPOTIFY_API}/artists/${encodeURIComponent(id)}/top-tracks?market=DE`),
       ]);
-      const artistData = artistRes.ok
-        ? ((await artistRes.json()) as { name?: string; images?: Array<{ url?: string }> | null })
+      const artistData = artistRes?.ok
+        ? ((await artistRes.json().catch(() => ({}))) as { name?: string; images?: Array<{ url?: string }> | null })
         : {};
-      const topData = topRes.ok
-        ? ((await topRes.json()) as {
+      const topData = topRes?.ok
+        ? ((await topRes.json().catch(() => ({}))) as {
             tracks?: Array<{
               id?: string;
               uri?: string;
@@ -1575,13 +1651,10 @@ export async function fetchSpotifyContextTracks(
     }
 
     // Single track
-    const res = await fetch(`${SPOTIFY_API}/tracks/${encodeURIComponent(id)}`, {
-      headers,
-      cache: 'no-store',
-      signal: AbortSignal.timeout(7000),
-    });
-    if (!res.ok) {
-      return { response: { ok: false, tracks: [], error: `Spotify HTTP ${res.status}` }, refreshed };
+    const res = await authedFetch(`${SPOTIFY_API}/tracks/${encodeURIComponent(id)}`);
+    if (!res || !res.ok) {
+      const errMsg = await parseSpotifyErrorMessage(res);
+      return { response: { ok: false, tracks: [], error: errMsg }, refreshed };
     }
     const tr = (await res.json()) as {
       id?: string;
