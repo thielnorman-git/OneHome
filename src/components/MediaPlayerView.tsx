@@ -2858,13 +2858,17 @@ export function MediaPlayerView({
 
               {activeTab === 'spotify' &&
                 spotifyAccountConnected &&
-                spotifyLib?.needsUserAuth &&
+                (spotifyLib?.needsUserAuth || spotifyLib?.notice) &&
                 !(spotifyLib.errorMessage || spotifyLib.error) && (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-950/60 px-3 py-2 text-[11px] text-slate-400">
                     <span>
-                      {lang === 'de'
-                        ? 'Für deine persönlichen Playlists & Alben ist eine einmalige Spotify-Freigabe im Profil nötig.'
-                        : 'A one-time Spotify authorization in your profile is needed to load personal playlists & albums.'}
+                      {spotifyLib.notice
+                        ? lang === 'de'
+                          ? spotifyLib.notice
+                          : 'Renew Spotify authorization once in your profile to load saved albums & liked songs.'
+                        : lang === 'de'
+                          ? 'Für deine persönlichen Playlists & Alben ist eine einmalige Spotify-Freigabe im Profil nötig.'
+                          : 'A one-time Spotify authorization in your profile is needed to load personal playlists & albums.'}
                     </span>
                     {onOpenMyProfile && (
                       <button
@@ -2872,7 +2876,7 @@ export function MediaPlayerView({
                         onClick={onOpenMyProfile}
                         className="shrink-0 font-semibold text-emerald-300 underline decoration-emerald-500/40 underline-offset-2 hover:text-emerald-200"
                       >
-                        {lang === 'de' ? 'Im Profil freigeben' : 'Authorize in Profile'}
+                        {lang === 'de' ? 'Im Profil aktualisieren' : 'Update in Profile'}
                       </button>
                     )}
                   </div>

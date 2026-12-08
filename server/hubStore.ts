@@ -231,6 +231,7 @@ export function sanitizeProfileForClient(profile: FamilyProfile): FamilyProfile 
         scopeSet.has('streaming') &&
         scopeSet.has('playlist-read-private') &&
         scopeSet.has('playlist-read-collaborative') &&
+        scopeSet.has('user-library-read') &&
         scopeSet.has('user-read-playback-state') &&
         scopeSet.has('user-modify-playback-state'),
     };

@@ -19,15 +19,16 @@ const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36';
 
 export const SPOTIFY_OAUTH_SCOPES = [
-  'user-read-private',
+  'streaming',
   'user-read-email',
+  'user-read-private',
+  'user-read-playback-state',
+  'user-modify-playback-state',
   'playlist-read-private',
   'playlist-read-collaborative',
   'user-library-read',
+  'user-top-read',
   'user-read-recently-played',
-  'streaming',
-  'user-read-playback-state',
-  'user-modify-playback-state',
 ].join(' ');
 
 export function buildSpotifyAuthUrl(params: {
@@ -939,53 +940,10 @@ export async function fetchSpotifyLibrary(
       accountAvatar = Array.isArray(meData.images) ? meData.images[0]?.url : undefined;
     }
 
-    const got403 = [plRes, tracksRes, albumsRes, recentRes].some((r) => r?.status === 403);
+    const libraryRead403 = tracksRes?.status === 403 || albumsRes?.status === 403;
+    const playlists403 = plRes?.status === 403;
 
-    // Playlists: GET /v1/me/playlists -> data.items[] (null-safe images & uri/external_urls fallback)
-    const plData = await safeJson<{
-      items?: Array<{
-        id?: string;
-        name?: string;
-        uri?: string;
-        type?: string;
-        owner?: { display_name?: string } | null;
-        tracks?: { total?: number } | null;
-        external_urls?: { spotify?: string } | null;
-        images?: Array<{ url?: string }> | null;
-      } | null>;
-    }>(plRes);
-    if (plData && Array.isArray(plData.items)) {
-      const items: MediaSearchResult[] = plData.items
-        .filter((p): p is NonNullable<typeof p> => Boolean(p?.id && p?.name))
-        .map((p) => {
-          const url = p.external_urls?.spotify || `https://open.spotify.com/playlist/${p.id}`;
-          const uri = p.uri || `spotify:playlist:${p.id}`;
-          const artwork = (Array.isArray(p.images) ? p.images[0]?.url : '') || '';
-          const total = typeof p.tracks?.total === 'number' ? p.tracks.total : 0;
-          const owner = p.owner?.display_name || 'Spotify';
-          const subtitle = `${total} Tracks · ${owner}`;
-          flatItems.push({
-            id: p.id!,
-            name: p.name!,
-            uri,
-            type: 'playlist',
-            subtitle,
-            imageUrl: artwork,
-            url,
-          });
-          return {
-            id: `sp-lib-pl-${p.id}`,
-            kind: 'spotify',
-            title: p.name!,
-            subtitle,
-            url,
-            artwork,
-          };
-        });
-      if (items.length > 0) sections.push({ id: 'sp-playlists', title: 'Deine Playlists', items });
-    }
-
-    // Saved Tracks: GET /v1/me/tracks -> data.items[].track
+    // 1. Saved Tracks ("Lieblingssongs") placed FIRST at the top of the library
     const tracksData = await safeJson<{
       items?: Array<{
         track?: {
@@ -1023,7 +981,73 @@ export async function fetchSpotifyLibrary(
       if (items.length > 0) sections.push({ id: 'sp-liked', title: 'Lieblingssongs', items });
     }
 
-    // Saved Albums: GET /v1/me/albums -> data.items[].album
+    // 2. Owned & Followed Playlists: GET /v1/me/playlists?limit=50 (follows `next` pagination up to 4 pages)
+    type PlaylistPage = {
+      next?: string | null;
+      items?: Array<{
+        id?: string;
+        name?: string;
+        uri?: string;
+        type?: string;
+        owner?: { display_name?: string } | null;
+        tracks?: { total?: number } | null;
+        external_urls?: { spotify?: string } | null;
+        images?: Array<{ url?: string }> | null;
+      } | null>;
+    };
+    const plFirstPage = await safeJson<PlaylistPage>(plRes);
+    if (plFirstPage && Array.isArray(plFirstPage.items)) {
+      const allPlaylists: NonNullable<PlaylistPage['items']> = [...plFirstPage.items];
+      let nextUrl = plFirstPage.next ?? null;
+      let pageCount = 1;
+      while (nextUrl && pageCount < 4) {
+        pageCount += 1;
+        const pageRes = await fetch(nextUrl, {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: 'no-store',
+          signal: AbortSignal.timeout(5000),
+        }).catch(() => null);
+        const pageData = await safeJson<PlaylistPage>(pageRes);
+        if (!pageData || !Array.isArray(pageData.items) || pageData.items.length === 0) break;
+        allPlaylists.push(...pageData.items);
+        nextUrl = pageData.next ?? null;
+      }
+      const seenPlIds = new Set<string>();
+      const items: MediaSearchResult[] = allPlaylists
+        .filter((p): p is NonNullable<typeof p> => {
+          if (!p?.id || !p?.name || seenPlIds.has(p.id)) return false;
+          seenPlIds.add(p.id);
+          return true;
+        })
+        .map((p) => {
+          const url = p.external_urls?.spotify || `https://open.spotify.com/playlist/${p.id}`;
+          const uri = p.uri || `spotify:playlist:${p.id}`;
+          const artwork = (Array.isArray(p.images) ? p.images[0]?.url : '') || '';
+          const total = typeof p.tracks?.total === 'number' ? p.tracks.total : 0;
+          const owner = p.owner?.display_name || 'Spotify';
+          const subtitle = `${total} Tracks · ${owner}`;
+          flatItems.push({
+            id: p.id!,
+            name: p.name!,
+            uri,
+            type: 'playlist',
+            subtitle,
+            imageUrl: artwork,
+            url,
+          });
+          return {
+            id: `sp-lib-pl-${p.id}`,
+            kind: 'spotify',
+            title: p.name!,
+            subtitle,
+            url,
+            artwork,
+          };
+        });
+      if (items.length > 0) sections.push({ id: 'sp-playlists', title: 'Deine Playlists', items });
+    }
+
+    // 3. Saved Albums: GET /v1/me/albums?limit=50 -> data.items[].album
     const albumsData = await safeJson<{
       items?: Array<{
         album?: {
@@ -1072,7 +1096,7 @@ export async function fetchSpotifyLibrary(
       if (items.length > 0) sections.push({ id: 'sp-albums', title: 'Gespeicherte Alben', items });
     }
 
-    // Recently Played: GET /v1/me/player/recently-played -> data.items[].track
+    // 4. Recently Played: GET /v1/me/player/recently-played -> data.items[].track
     const recentData = await safeJson<{
       items?: Array<{
         track?: {
@@ -1110,19 +1134,28 @@ export async function fetchSpotifyLibrary(
       if (items.length > 0) sections.push({ id: 'sp-recent', title: 'Zuletzt gehört', items });
     }
 
-    const scopeErr =
-      'Spotify-Berechtigungen unvollständig (403). Bitte im Profil einmalig Spotify-Zugriff (playlist-read-private, user-library-read) freigeben.';
+    const got403 = playlists403 || libraryRead403 || recentRes?.status === 403;
+    const libraryScopeNotice =
+      libraryRead403 && !playlists403
+        ? 'Freigabe im Profil einmalig aktualisieren, um Alben & Lieblingssongs zu laden.'
+        : undefined;
+    const fullScopeErr =
+      playlists403 && sections.length === 0
+        ? 'Spotify-Berechtigungen unvollständig (403). Bitte im Profil einmalig Spotify-Zugriff freigeben.'
+        : undefined;
+
     return {
       response: {
-        ok: !got403 || sections.length > 0,
+        ok: !fullScopeErr,
         connected: true,
-        needsUserAuth: got403,
+        needsUserAuth: Boolean(fullScopeErr || libraryRead403),
         accountName,
         accountAvatar,
         insufficientScope: got403,
         sections,
         items: flatItems,
-        ...(got403 ? { error: scopeErr, errorMessage: scopeErr } : {}),
+        ...(libraryScopeNotice ? { notice: libraryScopeNotice } : {}),
+        ...(fullScopeErr ? { error: fullScopeErr, errorMessage: fullScopeErr } : {}),
       },
       refreshed,
     };
