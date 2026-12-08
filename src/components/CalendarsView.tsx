@@ -308,7 +308,7 @@ export function CalendarsView({
             }`}
           >
             <Layers className="h-3.5 w-3.5 text-cyan-400" />
-            <span>All Calendars</span>
+            <span>{lang === 'de' ? 'Alle Kalender' : 'All Calendars'}</span>
             <span className="rounded-md bg-slate-800/90 px-1.5 py-0.5 font-mono text-[10px] text-slate-300 tabular-nums">
               {events.length}
             </span>
@@ -563,15 +563,15 @@ export function CalendarsView({
             <button
               type="button"
               onClick={jumpToday}
-              className="rounded-lg px-3 py-1 text-xs font-semibold text-slate-200 transition hover:bg-slate-800 hover:text-cyan-300"
+              className="min-h-[36px] rounded-lg px-3 py-1 text-xs font-semibold text-slate-200 transition hover:bg-slate-800 hover:text-cyan-300"
             >
-              Today
+              {lang === 'de' ? 'Heute' : 'Today'}
             </button>
             <button
               type="button"
               onClick={() => stepPeriod(1)}
               className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
-              aria-label="Next period"
+              aria-label={lang === 'de' ? 'Nächster Zeitraum' : 'Next period'}
             >
               <ChevronRight className="h-4 w-4" />
             </button>
@@ -580,7 +580,7 @@ export function CalendarsView({
           <div className="flex items-center gap-2.5">
             <h2 className="text-base font-bold tracking-tight text-white sm:text-lg">{periodTitle}</h2>
             <span className="rounded-lg border border-slate-800 bg-slate-950 px-2 py-0.5 font-mono text-[11px] font-semibold text-cyan-300 tabular-nums">
-              W{isoWeek}
+              {lang === 'de' ? `KW ${isoWeek}` : `W${isoWeek}`}
             </span>
           </div>
         </div>
@@ -588,13 +588,13 @@ export function CalendarsView({
         {/* Right: Search, View Modes, Actions */}
         <div className="flex flex-wrap items-center gap-2">
           {/* Search */}
-          <div className="relative flex-1 sm:w-52 sm:flex-initial">
+          <div className="relative flex-1 sm:w-56 sm:flex-initial">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search subjects, rooms…"
+              placeholder={lang === 'de' ? 'Termine, Fächer, Räume suchen…' : 'Search events, subjects, rooms…'}
               className="w-full rounded-xl border border-slate-800 bg-slate-950 py-1.5 pr-7 pl-8 text-xs text-slate-100 placeholder-slate-500 focus:border-cyan-500/50 focus:outline-none"
             />
             {searchQuery && (
@@ -602,7 +602,7 @@ export function CalendarsView({
                 type="button"
                 onClick={() => setSearchQuery('')}
                 className="absolute top-1/2 right-2 -translate-y-1/2 text-slate-500 hover:text-slate-200"
-                aria-label="Clear search"
+                aria-label={lang === 'de' ? 'Suche löschen' : 'Clear search'}
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -611,41 +611,96 @@ export function CalendarsView({
 
           {/* Layout Switcher */}
           <div className="flex rounded-xl border border-slate-800 bg-slate-950 p-0.5 text-xs">
-            {VIEW_MODES.map(({ id, label, icon: Icon }) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setLayout(id)}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium transition ${
-                  layout === id
-                    ? 'bg-slate-800 text-cyan-300 shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">{label}</span>
-              </button>
-            ))}
+            {VIEW_MODES.map(({ id, label, icon: Icon }) => {
+              const localizedLabel =
+                lang === 'de'
+                  ? id === 'week'
+                    ? 'Woche'
+                    : id === 'month'
+                      ? 'Monat'
+                      : id === 'day'
+                        ? 'Tag'
+                        : 'Agenda'
+                  : label;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setLayout(id)}
+                  className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium transition ${
+                    layout === id
+                      ? 'bg-slate-800 text-cyan-300 shadow-sm'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">{localizedLabel}</span>
+                </button>
+              );
+            })}
           </div>
 
           <button
             type="button"
             onClick={handleSync}
             disabled={syncing}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-60"
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-60"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
-            <span>{syncing ? 'Syncing…' : 'Sync'}</span>
+            <span>
+              {syncing
+                ? lang === 'de'
+                  ? 'Synchronisiere…'
+                  : 'Syncing…'
+                : lang === 'de'
+                  ? 'Synchronisieren'
+                  : 'Sync'}
+            </span>
           </button>
         </div>
       </div>
 
-      {/* Sync Errors Banner */}
-      {sources.some((s) => s.error) && (
-        <div className="flex flex-col gap-1 rounded-2xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
-          {sources
-            .filter((s) => s.error)
-            .map((s) => (
+      {/* Sync Errors Banner (groups Google OAuth reconnect errors calmly into one actionable notice) */}
+      {sources.some((s) => s.error) && (() => {
+        const failed = sources.filter((s) => s.error);
+        const googleAuthFailed = failed.filter(
+          (s) =>
+            s.type === 'google_oauth' &&
+            /401|neu verbinden|abgelaufen|invalid authentication|oauth|token/i.test(s.error ?? '')
+        );
+        const otherFailed = failed.filter((s) => !googleAuthFailed.includes(s));
+        return (
+          <div className="flex flex-col gap-2 rounded-2xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+            {googleAuthFailed.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+                  <div>
+                    <div className="font-semibold">
+                      {lang === 'de'
+                        ? `Google-Kalender-Verbindung abgelaufen (${googleAuthFailed.length} Kalender)`
+                        : `Google Calendar authorization expired (${googleAuthFailed.length} calendars)`}
+                    </div>
+                    <div className="mt-0.5 text-[11px] opacity-85">
+                      {googleAuthFailed.map((s) => s.name).join(', ')}
+                    </div>
+                  </div>
+                </div>
+                {canManageCalendars && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGcalFormOpen(true);
+                      setGcalError('');
+                    }}
+                    className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border border-amber-400/50 bg-amber-500/20 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/30"
+                  >
+                    {lang === 'de' ? 'Google-Konto neu verbinden' : 'Reconnect Google Account'}
+                  </button>
+                )}
+              </div>
+            )}
+            {otherFailed.map((s) => (
               <div key={s.id} className="flex items-center gap-2">
                 <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
                 <span>
@@ -653,8 +708,9 @@ export function CalendarsView({
                 </span>
               </div>
             ))}
-        </div>
-      )}
+          </div>
+        );
+      })()}
 
       {/* Split Cockpit Workspace */}
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
@@ -667,12 +723,12 @@ export function CalendarsView({
                 {activeEvent ? (
                   <>
                     <Radio className="h-3.5 w-3.5 animate-pulse text-emerald-400" />
-                    <span className="text-emerald-300">Happening Now</span>
+                    <span className="text-emerald-300">{lang === 'de' ? 'Läuft gerade' : 'Happening Now'}</span>
                   </>
                 ) : (
                   <>
                     <Clock className="h-3.5 w-3.5 text-cyan-400" />
-                    <span>Next Up</span>
+                    <span>{lang === 'de' ? 'Als Nächstes' : 'Next Up'}</span>
                   </>
                 )}
               </span>

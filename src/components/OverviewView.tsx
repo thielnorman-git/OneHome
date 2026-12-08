@@ -352,6 +352,7 @@ export function OverviewView({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<CalendarEvent | null>(null);
   const [customizeMode, setCustomizeMode] = useState(false);
+  const [tabletTabId, setTabletTabId] = useState<OverviewWidgetId | null>(null);
   const [busyRoomKey, setBusyRoomKey] = useState<string | null>(null);
   const [sceneRoomFilter, setSceneRoomFilter] = useState<string>('all');
   const [showAllScenes, setShowAllScenes] = useState(false);
@@ -1880,9 +1881,60 @@ export function OverviewView({
         </div>
       )}
 
-      {/* 12-Column Responsive Adaptive Widget Grid */}
+      {/* Tablet Segment Tab Bar (768px–1199px, replaces vertical dashboard scrolling) */}
+      {!customizeMode && visibleOrderedIds.length > 1 && (
+        <div
+          role="tablist"
+          aria-label={lang === 'de' ? 'Dashboard-Bereiche' : 'Dashboard Sections'}
+          className="oh-tab-strip np-card hidden rounded-2xl p-1.5 md:flex xl:hidden"
+        >
+          {visibleOrderedIds.map((id) => {
+            const activeTab = (tabletTabId && visibleOrderedIds.includes(tabletTabId)
+              ? tabletTabId
+              : visibleOrderedIds[0]) === id;
+            return (
+              <button
+                key={id}
+                role="tab"
+                aria-selected={activeTab}
+                type="button"
+                onClick={() => setTabletTabId(id)}
+                className={`inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition ${
+                  activeTab
+                    ? 'bg-slate-800 text-white shadow-xs ring-1 ring-cyan-500/40'
+                    : 'text-slate-400 hover:bg-slate-900/60 hover:text-slate-200'
+                }`}
+              >
+                <span>{WIDGET_META[id][lang]}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* 12-Column Responsive Adaptive Widget Grid (Tablet shows active segment tab cleanly without vertical scrolling) */}
       <div className="grid grid-cols-1 gap-5 md:grid-cols-12">
-        {visibleOrderedIds.map((id, idx) => renderWidget(id, idx))}
+        {visibleOrderedIds.map((id, idx) => {
+          const activeTabletId =
+            tabletTabId && visibleOrderedIds.includes(tabletTabId)
+              ? tabletTabId
+              : visibleOrderedIds[0];
+          const hiddenOnTablet = !customizeMode && id !== activeTabletId;
+          return (
+            <div
+              key={id}
+              className={
+                hiddenOnTablet
+                  ? 'contents md:hidden xl:contents'
+                  : !customizeMode
+                    ? 'contents md:col-span-12 md:block xl:contents'
+                    : 'contents'
+              }
+            >
+              {renderWidget(id, idx)}
+            </div>
+          );
+        })}
       </div>
 
       {/* Admin Network Bar */}

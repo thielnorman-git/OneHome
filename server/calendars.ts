@@ -1,5 +1,9 @@
 import type { CalendarEvent, CalendarSource, WebUntisSourceExtras } from '../shared/types.js';
-import { fetchGoogleOAuthEvents, isPublicGoogleCalendarId } from './googleCalendar.js';
+import {
+  fetchGoogleOAuthEvents,
+  isPublicGoogleCalendarId,
+  refreshGoogleAccessToken,
+} from './googleCalendar.js';
 import { fetchWebUntisSource } from './webuntis.js';
 
 function unfoldIcsLines(raw: string): string[] {
@@ -319,8 +323,64 @@ export async function syncAllCalendars(sources: CalendarSource[]): Promise<{
   const webUntisData: WebUntisSourceExtras[] = [];
   const now = new Date().toISOString();
 
+  // Deduplicate Google OAuth2 token refreshes per (clientId, refreshToken) so syncing
+  // multiple calendars from the same Google account refreshes ONCE and shares the fresh token.
+  const sharedOAuthRefresh = new Map<
+    string,
+    Promise<{ accessToken?: string; tokenExpiry?: number; error?: string }>
+  >();
+  const getSharedRefreshedToken = (src: CalendarSource) => {
+    const rt = src.refreshToken?.trim();
+    const cid = src.clientId?.trim();
+    if (!rt || !cid) return null;
+    const key = `${cid}:${rt}`;
+    let promise = sharedOAuthRefresh.get(key);
+    if (!promise) {
+      promise = refreshGoogleAccessToken({
+        refreshToken: rt,
+        clientId: cid,
+        clientSecret: src.clientSecret?.trim(),
+      });
+      sharedOAuthRefresh.set(key, promise);
+    }
+    return promise;
+  };
+
+  // Pre-refresh any expiring Google OAuth accounts once before fetching all calendars in parallel
+  const refreshedTokenByKey = new Map<string, { accessToken: string; tokenExpiry?: number }>();
+  const oauthSourcesNeedingRefresh = sources.filter(
+    (s) =>
+      s.enabled &&
+      s.type === 'google_oauth' &&
+      s.refreshToken?.trim() &&
+      s.clientId?.trim() &&
+      (!s.accessToken?.trim() || (s.tokenExpiry && s.tokenExpiry < Date.now() + 90_000))
+  );
   await Promise.all(
-    sources.map(async (src) => {
+    oauthSourcesNeedingRefresh.map(async (s) => {
+      const key = `${s.clientId!.trim()}:${s.refreshToken!.trim()}`;
+      const p = getSharedRefreshedToken(s);
+      if (!p) return;
+      const res = await p;
+      if (res.accessToken) {
+        refreshedTokenByKey.set(key, {
+          accessToken: res.accessToken,
+          tokenExpiry: res.tokenExpiry,
+        });
+      }
+    })
+  );
+
+  await Promise.all(
+    sources.map(async (rawSrc) => {
+      let src = rawSrc;
+      if (src.type === 'google_oauth' && src.clientId?.trim() && src.refreshToken?.trim()) {
+        const key = `${src.clientId.trim()}:${src.refreshToken.trim()}`;
+        const fresh = refreshedTokenByKey.get(key);
+        if (fresh) {
+          src = { ...src, accessToken: fresh.accessToken, tokenExpiry: fresh.tokenExpiry };
+        }
+      }
       if (!src.enabled) {
         updatedSources.push({ ...src, eventCount: 0 });
         return;
