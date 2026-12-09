@@ -194,7 +194,8 @@ export function ShoppingListView({
 
   // Right sidebar tab: Food Catalog vs. Weekly Meals & Recipes
   const [sideTab, setSideTab] = useState<'catalog' | 'sources'>('catalog');
-  const [catalogCategory, setCatalogCategory] = useState<'POPULAR' | 'ALL' | ShoppingCategory>('POPULAR');
+  const [catalogCategory, setCatalogCategory] = useState<'POPULAR' | 'ALL' | ShoppingCategory>('ALL');
+  const [catalogSort, setCatalogSort] = useState<'alpha_asc' | 'alpha_desc' | 'category'>('alpha_asc');
   const [catalogSearch, setCatalogSearch] = useState('');
 
   // Bring! Sync & Auth Modal state
@@ -306,18 +307,34 @@ export function ShoppingListView({
   // Filtered Food Catalog for right-hand browser (includes self-learned products!)
   const filteredCatalog = useMemo(() => {
     const q = catalogSearch.trim().toLowerCase();
-    return mergedFoodCatalog.filter((item) => {
-      if (q) {
-        const hay = `${item.nameDe} ${item.nameEn} ${(item.aliases ?? []).join(' ')}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      } else if (catalogCategory === 'POPULAR') {
-        if (!item.popular) return false;
-      } else if (catalogCategory !== 'ALL') {
-        if (item.category !== catalogCategory) return false;
-      }
-      return true;
-    });
-  }, [catalogCategory, catalogSearch, mergedFoodCatalog]);
+    const catLabel = (cat: ShoppingCategory) => {
+      const found = SHOPPING_CATEGORIES.find((c) => c.id === cat);
+      return found ? (lang === 'de' ? found.labelDe : found.labelEn) : cat;
+    };
+    return mergedFoodCatalog
+      .filter((item) => {
+        if (catalogCategory === 'POPULAR') {
+          if (!q && !item.popular) return false;
+        } else if (catalogCategory !== 'ALL') {
+          if (item.category !== catalogCategory) return false;
+        }
+        if (q) {
+          const hay = `${item.nameDe} ${item.nameEn} ${(item.aliases ?? []).join(' ')}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        if (catalogSort === 'category') {
+          const cCmp = catLabel(a.category).localeCompare(catLabel(b.category), lang === 'de' ? 'de' : 'en');
+          if (cCmp !== 0) return cCmp;
+        }
+        const aName = lang === 'de' ? a.nameDe : a.nameEn;
+        const bName = lang === 'de' ? b.nameDe : b.nameEn;
+        const cmp = aName.localeCompare(bName, lang === 'de' ? 'de' : 'en');
+        return catalogSort === 'alpha_desc' ? -cmp : cmp;
+      });
+  }, [catalogCategory, catalogSearch, catalogSort, lang, mergedFoodCatalog]);
 
   // Current week planned UNCOOKED meals from today onwards, listed individually per slot
   const weekMealSources = useMemo(() => {
@@ -1395,54 +1412,42 @@ export function ShoppingListView({
               )}
             </div>
 
-            {/* Category Filter Chips */}
-            {!catalogSearch && (
-              <div className="flex flex-wrap gap-1">
-                <button
-                  type="button"
-                  onClick={() => setCatalogCategory('POPULAR')}
-                  className={`inline-flex items-center gap-1 border px-2 py-1 text-[10px] font-semibold transition ${
-                    isSwiss ? 'rounded-[2px]' : 'rounded-lg'
-                  } ${
-                    catalogCategory === 'POPULAR'
-                      ? 'border-amber-400/60 bg-amber-400/15 text-amber-300'
-                      : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  <Sparkles className="h-2.5 w-2.5" />
-                  {lang === 'de' ? 'Beliebt' : 'Popular'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCatalogCategory('ALL')}
-                  className={`border px-2 py-1 text-[10px] font-semibold transition ${
-                    isSwiss ? 'rounded-[2px]' : 'rounded-lg'
-                  } ${
-                    catalogCategory === 'ALL'
-                      ? 'border-amber-400/60 bg-amber-400/15 text-amber-300'
-                      : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  {lang === 'de' ? 'Alle' : 'All'}
-                </button>
-                {SHOPPING_CATEGORIES.filter((c) => c.id !== 'Other').map((c) => (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => setCatalogCategory(c.id)}
-                    className={`border px-2 py-1 text-[10px] font-medium transition ${
-                      isSwiss ? 'rounded-[2px]' : 'rounded-lg'
-                    } ${
-                      catalogCategory === c.id
-                        ? 'border-amber-400/60 bg-amber-400/15 text-amber-300'
-                        : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200'
-                    }`}
-                  >
-                    {c.icon} {lang === 'de' ? c.labelDe.split(' ')[0] : c.labelEn.split(' ')[0]}
-                  </button>
+            {/* Category Dropdown & Alphabetical/Category Sort Dropdown */}
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <select
+                value={catalogCategory}
+                onChange={(e) => setCatalogCategory(e.target.value as 'POPULAR' | 'ALL' | ShoppingCategory)}
+                aria-label={lang === 'de' ? 'Kategorie wählen' : 'Select category'}
+                className={`min-h-[36px] w-full border px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none ${
+                  isSwiss
+                    ? 'rounded-[2px] border-zinc-800 bg-zinc-950 focus:border-amber-400'
+                    : 'rounded-xl border-slate-800 bg-slate-950 focus:border-cyan-500'
+                }`}
+              >
+                <option value="ALL">{lang === 'de' ? 'Alle Kategorien' : 'All Categories'}</option>
+                <option value="POPULAR">{lang === 'de' ? '★ Beliebt' : '★ Popular'}</option>
+                {SHOPPING_CATEGORIES.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.icon} {lang === 'de' ? c.labelDe : c.labelEn}
+                  </option>
                 ))}
-              </div>
-            )}
+              </select>
+
+              <select
+                value={catalogSort}
+                onChange={(e) => setCatalogSort(e.target.value as 'alpha_asc' | 'alpha_desc' | 'category')}
+                aria-label={lang === 'de' ? 'Sortierung' : 'Sort order'}
+                className={`min-h-[36px] w-full border px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none ${
+                  isSwiss
+                    ? 'rounded-[2px] border-zinc-800 bg-zinc-950 focus:border-amber-400'
+                    : 'rounded-xl border-slate-800 bg-slate-950 focus:border-cyan-500'
+                }`}
+              >
+                <option value="alpha_asc">{lang === 'de' ? 'Alphabetisch (A–Z)' : 'Alphabetical (A–Z)'}</option>
+                <option value="alpha_desc">{lang === 'de' ? 'Alphabetisch (Z–A)' : 'Alphabetical (Z–A)'}</option>
+                <option value="category">{lang === 'de' ? 'Nach Kategorie' : 'By Category'}</option>
+              </select>
+            </div>
 
             {/* Bring!-Style 1-Click Tile Grid */}
             <div className="grid max-h-[540px] grid-cols-2 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-3">
