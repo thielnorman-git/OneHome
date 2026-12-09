@@ -155,6 +155,7 @@ export function PantryShoppingView({
           hub={hub}
           bring={bring}
           activeProfile={activeProfile}
+          pantryItems={pantryItems}
           onSaveHub={onSaveHub}
           onBringSettingsChanged={onBringSettingsChanged}
           onPantryChanged={onPantryChanged}
