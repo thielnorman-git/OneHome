@@ -6,6 +6,7 @@
 import { useState } from 'react';
 import { Info, Plus, Trash2 } from 'lucide-react';
 import type { IntegrationSettings } from '../../../shared/types';
+import { Dialog } from '../ui/Dialog';
 
 interface NetworkDiscoveryDialogProps {
   settings: Pick<IntegrationSettings, 'customSubnet' | 'scanPorts' | 'autoScanIntervalSec' | 'trustedMacs'>;
@@ -80,34 +81,39 @@ export function NetworkDiscoveryDialog({ settings, onSave, onClose }: NetworkDis
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-      <div className="w-full max-w-lg rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <h2 className="mb-1 text-lg font-bold text-white">Network Discovery Settings</h2>
+    <Dialog
+      onClose={onClose}
+      ariaLabelledBy="net-discovery-title"
+      panelClassName="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl"
+    >
+        <h2 id="net-discovery-title" className="mb-1 text-lg font-bold text-white">Network Discovery Settings</h2>
         <p className="mb-5 text-xs text-slate-400">Configure how NetworkPulse scans your local network.</p>
 
         {/* Subnet */}
         <div className="mb-4">
-          <label className="mb-1 flex items-center text-xs font-semibold uppercase tracking-wide text-slate-400">
+          <label htmlFor="net-custom-subnet" className="mb-1 flex items-center text-xs font-semibold uppercase tracking-wide text-slate-400">
             Custom Subnet (CIDR)
             <HelpTip text="Leave blank to auto-detect from your local network adapter. Example: 192.168.178.0/24 or 10.0.1.0/24" />
           </label>
           <input
+            id="net-custom-subnet"
             type="text"
             value={subnet}
             onChange={(e) => setSubnet(e.target.value)}
             placeholder="Auto-detect (leave blank)"
             className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 font-mono text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500"
           />
-          <p className="mt-1 text-xs text-slate-500">Leave blank to let NetworkPulse detect your subnet automatically.</p>
+          <p className="mt-1 text-xs text-slate-400">Leave blank to let NetworkPulse detect your subnet automatically.</p>
         </div>
 
         {/* Auto-scan interval */}
         <div className="mb-4">
-          <label className="mb-1 flex items-center text-xs font-semibold uppercase tracking-wide text-slate-400">
+          <label htmlFor="net-scan-interval" className="mb-1 flex items-center text-xs font-semibold uppercase tracking-wide text-slate-400">
             Auto-Scan Interval
             <HelpTip text="How often NetworkPulse automatically re-scans the network in the background." />
           </label>
           <select
+            id="net-scan-interval"
             value={intervalSec}
             onChange={(e) => setIntervalSec(Number(e.target.value))}
             className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500"
@@ -187,7 +193,6 @@ export function NetworkDiscoveryDialog({ settings, onSave, onClose }: NetworkDis
             Save
           </button>
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }

@@ -3,8 +3,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { MealRecipe, StructuredIngredient } from '../shared/types.js';
 import { parseRecipeIngredientLine } from './inventoryStore.js';
+import { getDataDir } from './dataDir.js';
+import { writeJsonAtomic } from './atomicFile.js';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const DATA_DIR = getDataDir();
 export const RECIPES_FILE = path.join(DATA_DIR, 'recipes.json');
 
 interface RecipesDiskFile {
@@ -93,13 +95,12 @@ export async function loadRecipesStore(legacyHubRecipes?: MealRecipe[]): Promise
 }
 
 export async function saveRecipesStore(recipes: MealRecipe[]): Promise<MealRecipe[]> {
-  await fs.mkdir(DATA_DIR, { recursive: true });
   const cleaned = recipes.map(cleanRecipeRecord);
   const payload: RecipesDiskFile = {
     version: 1,
     updatedAt: new Date().toISOString(),
     recipes: cleaned,
   };
-  await fs.writeFile(RECIPES_FILE, JSON.stringify(payload, null, 2), 'utf8');
+  await writeJsonAtomic(RECIPES_FILE, payload);
   return cleaned;
 }

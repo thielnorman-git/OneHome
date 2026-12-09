@@ -38,9 +38,11 @@ import {
   todayDateIso,
 } from './rewardsStore.js';
 import { loadSettings, saveSettings } from './configStore.js';
+import { getDataDir } from './dataDir.js';
 import {
   deriveInitials,
   hashProfilePin,
+  isLegacyProfilePinHash,
   loadHubData,
   normalizeProfile,
   sanitizeHubForClient,
@@ -60,8 +62,6 @@ import {
   searchAllMedia,
 } from './spotify.js';
 import {
-  buildYouTubeAuthUrl,
-  exchangeYouTubeCode,
   fetchYouTubeLibrary,
 } from './youtube.js';
 import {
@@ -73,7 +73,6 @@ import {
   syncTransitSocialFeeds,
 } from './transitSocial.js';
 import {
-  fetchBringListItems,
   importChefkochRecipe,
   listBringLists,
   reconcileBringWithShoppingList,
@@ -94,6 +93,7 @@ import {
   getCameraMotionState,
   getCameraRecordingState,
   getCameraStreamStats,
+  isAllowedFfmpegPath,
   listCameraRecordings,
   listMotionSnapshots,
   normalizeMotionConfig,
@@ -132,6 +132,10 @@ import { evaluateAutomations } from './automations.js';
 import { attemptHuePairing, discoverHueBridges } from './hueDiscovery.js';
 import { applyCleanupPurge, buildCleanupAudit } from './cleanup.js';
 import { isHttpsEnabled, loadOrCreateHttpsCert } from './httpsCert.js';
+import { createAuthRouter } from './routes/authRouter.js';
+import { createSmartHomeRouter } from './routes/smartHomeRouter.js';
+import { createSettingsWeatherRouter } from './routes/settingsWeatherRouter.js';
+import { createTransitRouter } from './routes/transitRouter.js';
 import {
   canManageTargetProfile,
   clampUserPreferences,
@@ -250,7 +254,13 @@ currentHubData = {
 }
 let liveHistory: TelemetryPoint[] = await loadHistory();
 let automationLogs: AutomationLogEntry[] = [];
-const sseClients = new Set<Response>();
+interface SseClientEntry {
+  res: Response;
+  profileId?: string;
+  isAdmin: boolean;
+}
+
+const sseClients = new Set<SseClientEntry>();
 
 let scanProgress: ScanProgress = {
   running: false,
@@ -291,14 +301,36 @@ function buildEmptySnapshot(): NetworkSnapshot {
   };
 }
 
+function escapeHtml(raw: unknown): string {
+  return String(raw ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function safeJsonForScript(obj: unknown): string {
+  return JSON.stringify(obj)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
 function broadcastSnapshot(): void {
   if (sseClients.size === 0) return;
-  const payload = `event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`;
-  for (const res of sseClients) {
+  const profiles = currentHubData.familyProfiles ?? [];
+  const adminStillActive = isAdminSessionActive();
+  for (const client of sseClients) {
     try {
-      res.write(payload);
+      const profile = client.profileId ? profiles.find((p) => p.id === client.profileId) ?? null : null;
+      const isAdmin = client.isAdmin && adminStillActive;
+      const filtered = filterSnapshotForProfile(snapshot, profile, isAdmin);
+      client.res.write(`event: snapshot\ndata: ${JSON.stringify(filtered)}\n\n`);
     } catch {
-      sseClients.delete(res);
+      sseClients.delete(client);
     }
   }
 }
@@ -925,7 +957,7 @@ function readHostWatcherStatus(): {
     message?: string;
   };
 } {
-  const dataDir = path.resolve(process.cwd(), 'data');
+  const dataDir = getDataDir();
   const readyPath = path.join(dataDir, '.update-worker-ready');
   const triggerPath = path.join(dataDir, '.update-requested');
   const resultPath = path.join(dataDir, '.update-last-result.json');
@@ -973,7 +1005,7 @@ app.get('/api/system/update-status', async (req, res) => {
   const session = extractRequestSession(
     req,
     currentHubData.familyProfiles ?? [],
-    !isAdminSessionExpired()
+    getActiveAdminSessionToken()
   );
   const canUpdate = isStrictAdminSession(session);
   const checkedAt = new Date().toISOString();
@@ -1060,7 +1092,7 @@ app.post('/api/system/update', async (req, res) => {
   const session = extractRequestSession(
     req,
     currentHubData.familyProfiles ?? [],
-    !isAdminSessionExpired()
+    getActiveAdminSessionToken()
   );
   if (!isStrictAdminSession(session)) {
     res.status(403).json({
@@ -1082,7 +1114,7 @@ app.post('/api/system/update', async (req, res) => {
         ? req.body.targetCommit.trim().slice(0, 40)
         : 'origin/main';
     try {
-      const triggerPath = path.resolve(process.cwd(), 'data', '.update-requested');
+      const triggerPath = path.join(getDataDir(), '.update-requested');
       await fs.promises.mkdir(path.dirname(triggerPath), { recursive: true });
       await fs.promises.writeFile(
         triggerPath,
@@ -1152,12 +1184,19 @@ app.post('/api/system/update', async (req, res) => {
 });
 
 app.get('/api/events', (req, res) => {
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
+  const clientEntry: SseClientEntry = {
+    res,
+    profileId: session.profileId,
+    isAdmin: session.isAdmin,
+  };
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
   res.flushHeaders();
-  res.write(`event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`);
-  sseClients.add(res);
+  const initialFiltered = filterSnapshotForProfile(snapshot, session.profile, session.isAdmin);
+  res.write(`event: snapshot\ndata: ${JSON.stringify(initialFiltered)}\n\n`);
+  sseClients.add(clientEntry);
   void refreshHueLightsLive();
 
   const keepAlive = setInterval(() => {
@@ -1165,29 +1204,30 @@ app.get('/api/events', (req, res) => {
       res.write(': ping\n\n');
     } catch {
       clearInterval(keepAlive);
-      sseClients.delete(res);
+      sseClients.delete(clientEntry);
     }
   }, 20000);
 
   req.on('close', () => {
     clearInterval(keepAlive);
-    sseClients.delete(res);
+    sseClients.delete(clientEntry);
   });
 });
 
 app.get('/api/snapshot', (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !isAdminSessionExpired());
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
   res.json(filterSnapshotForProfile(snapshot, session.profile, session.isAdmin));
 });
 
-app.post('/api/scan', (_req, res) => {
+app.post('/api/scan', (req, res) => {
+  if (!requireAdminProfile(req, res)) return;
   void performFullRefresh();
   res.json({ started: true, scan: scanProgress });
 });
 
 app.post('/api/calendars/events', async (req, res) => {
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, !isAdminSessionExpired());
+  const session = extractRequestSession(req, profiles, getActiveAdminSessionToken());
   const allowed =
     session.isAdmin ||
     Boolean(session.profile && (session.profile.role === 'admin' || session.profile.role === 'parent'));
@@ -1284,7 +1324,7 @@ app.post('/api/calendars/events', async (req, res) => {
 // Direct Google / iCal Calendar Source CRUD (Admin & Parent) with profile assignment + creator stamping
 app.post('/api/calendars/sources', async (req, res) => {
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, !isAdminSessionExpired());
+  const session = extractRequestSession(req, profiles, getActiveAdminSessionToken());
   const allowed =
     session.isAdmin ||
     Boolean(session.profile && (session.profile.role === 'admin' || session.profile.role === 'parent'));
@@ -1367,92 +1407,10 @@ app.post('/api/calendars/sources', async (req, res) => {
   });
 });
 
-app.put('/api/calendars/sources/:id', async (req, res) => {
-  const { id } = req.params;
-  const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, !isAdminSessionExpired());
-  const allowed =
-    session.isAdmin ||
-    Boolean(session.profile && (session.profile.role === 'admin' || session.profile.role === 'parent'));
-  if (!allowed) {
-    res.status(403).json({ ok: false, error: 'Forbidden.' });
-    return;
-  }
-
-  const existingSources = currentSettings.calendars ?? [];
-  const target = existingSources.find((s) => s.id === id);
-  if (!target) {
-    res.status(404).json({ ok: false, error: 'Calendar source not found.' });
-    return;
-  }
-
-  const body = (req.body ?? {}) as {
-    name?: string;
-    googleCalendarId?: string;
-    url?: string;
-    color?: string;
-    enabled?: boolean;
-    visible?: boolean;
-    assignProfileIds?: string[];
-  };
-  const nextGcalId =
-    body.googleCalendarId !== undefined ? String(body.googleCalendarId).trim() : target.googleCalendarId;
-  let nextUrl = body.url !== undefined ? String(body.url).trim() : target.url;
-  if (!nextUrl && nextGcalId) {
-    nextUrl = `https://calendar.google.com/calendar/ical/${encodeURIComponent(nextGcalId)}/public/basic.ics`;
-  }
-
-  const updatedSource: import('../shared/types.js').CalendarSource = {
-    ...target,
-    name: body.name !== undefined ? String(body.name).trim() || target.name : target.name,
-    color:
-      typeof body.color === 'string' && body.color.startsWith('#') ? body.color : target.color,
-    enabled: body.enabled !== undefined ? Boolean(body.enabled) : target.enabled,
-    visible: body.visible !== undefined ? Boolean(body.visible) : target.visible,
-    hidden: body.visible !== undefined ? !body.visible : target.hidden,
-    googleCalendarId: nextGcalId || undefined,
-    url: nextUrl || undefined,
-  };
-
-  currentSettings = await saveSettings({
-    ...currentSettings,
-    calendars: existingSources.map((s) => (s.id === id ? updatedSource : s)),
-  });
-
-  if (Array.isArray(body.assignProfileIds)) {
-    const assignSet = new Set(body.assignProfileIds);
-    const updatedProfiles = profiles.map((p) => {
-      const current = new Set(p.assignedCalendarIds ?? []);
-      if (assignSet.has(p.id)) current.add(id);
-      else current.delete(id);
-      return { ...p, assignedCalendarIds: Array.from(current) };
-    });
-    const persisted = await saveProfilesStore(updatedProfiles);
-    currentHubData = await saveHubData({ ...currentHubData, familyProfiles: persisted });
-  }
-
-  const cal = await syncAllCalendars(currentSettings.calendars);
-  const nextBase = {
-    ...snapshot,
-    calendarEvents: cal.events,
-    calendarSources: cal.updatedSources,
-    webUntisData: cal.webUntisData,
-  };
-  snapshot = { ...nextBase, stats: computeStats(nextBase) };
-  broadcastSnapshot();
-
-  res.json({
-    ok: true,
-    source: updatedSource,
-    sources: currentSettings.calendars,
-    profiles: (currentHubData.familyProfiles ?? []).map(sanitizeProfileForClient),
-  });
-});
-
 app.delete('/api/calendars/sources/:id', async (req, res) => {
   const { id } = req.params;
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, !isAdminSessionExpired());
+  const session = extractRequestSession(req, profiles, getActiveAdminSessionToken());
   const allowed =
     session.isAdmin ||
     Boolean(session.profile && (session.profile.role === 'admin' || session.profile.role === 'parent'));
@@ -1561,50 +1519,42 @@ app.get('/api/webuntis/:sourceId/export.ics', (req, res) => {
   res.send(ics);
 });
 
-app.post('/api/smarthome/:id/toggle', async (req, res) => {
-  const result = await performEntityActionOnSnapshot(req.params.id, { action: 'toggle' });
-  if (!result.ok) {
-    res.status(result.error === 'Entity not found' ? 404 : 400).json(result);
-    return;
+function requireSmartHomeAccess(req: express.Request, res: express.Response): boolean {
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
+  const allowed =
+    session.isAdmin ||
+    Boolean(session.profile && (session.profile.permissions.canManageSmartHome || session.profile.permissions.canAccessAdmin));
+  if (!allowed) {
+    res.status(403).json({ ok: false, error: 'Forbidden: Smart Home control permission required.' });
+    return false;
   }
-  res.json({ ok: true, newState: result.newState, snapshot });
-});
+  return true;
+}
 
-app.post('/api/smarthome/:id/action', async (req, res) => {
-  const body = req.body as SmartHomeActionRequest;
-  const result = await performEntityActionOnSnapshot(req.params.id, body);
-  if (!result.ok) {
-    res.status(result.error === 'Entity not found' ? 404 : 400).json(result);
-    return;
-  }
-  res.json({ ok: true, newState: result.newState, snapshot });
-});
-
-app.post('/api/smarthome/room/:room/lights', async (req, res) => {
-  const room = decodeURIComponent(req.params.room);
-  const { state, brightness } = req.body as { state?: 'on' | 'off'; brightness?: number };
-  const targets = snapshot.smartHome.filter(
-    (e) => e.controllable && e.domain === 'light' && (room === 'ALL' || e.room === room)
-  );
-  for (const t of targets) {
-    if (typeof brightness === 'number') {
-      const clamped = Math.max(0, Math.min(100, Math.round(brightness)));
-      await performEntityActionOnSnapshot(
-        t.id,
-        clamped === 0 ? { action: 'turn_off' } : { action: 'set_brightness', value: clamped }
-      );
-    } else {
-      const action = state === 'on' ? 'turn_on' : 'turn_off';
-      await performEntityActionOnSnapshot(t.id, { action });
-    }
-  }
-  if (targets.some((t) => t.source === 'hue')) {
-    scheduleHueLiveRefresh(250);
-  }
-  res.json({ ok: true, count: targets.length, snapshot });
-});
+// Smart Home, Hue, Bosch & Automations routes mounted via server/routes/smartHomeRouter.ts
+app.use(
+  createSmartHomeRouter({
+    getSettings: () => currentSettings,
+    saveSettings: async (next) => {
+      currentSettings = await saveSettings(next);
+      return currentSettings;
+    },
+    getSnapshot: () => snapshot,
+    getProfiles: () => currentHubData.familyProfiles ?? [],
+    getActiveAdminSessionToken,
+    requireAdminProfile,
+    requireSmartHomeAccess,
+    performEntityActionOnSnapshot,
+    scheduleHueLiveRefresh,
+    refreshHueLightsLive,
+    syncHueLiveMonitor,
+    performFullRefresh,
+    runAutomationPass,
+  })
+);
 
 app.post('/api/devices/:id/wol', async (req, res) => {
+  if (!requireAdminProfile(req, res)) return;
   const device = snapshot.devices.find((d) => d.id === req.params.id);
   if (!device) {
     res.status(404).json({ ok: false, error: 'Device not found' });
@@ -1623,6 +1573,7 @@ app.post('/api/devices/:id/wol', async (req, res) => {
 });
 
 app.post('/api/devices/:id/trust', async (req, res) => {
+  if (!requireAdminProfile(req, res)) return;
   const device = snapshot.devices.find((d) => d.id === req.params.id);
   if (!device || !device.mac) {
     res.status(404).json({ ok: false, error: 'Device or MAC not found' });
@@ -1657,6 +1608,7 @@ const VALID_DEVICE_CATEGORIES = new Set<DeviceCategory>([
 ]);
 
 app.patch('/api/devices/:id', async (req, res) => {
+  if (!requireAdminProfile(req, res)) return;
   const device = snapshot.devices.find((d) => d.id === req.params.id);
   if (!device) {
     res.status(404).json({ ok: false, error: 'Device not found' });
@@ -1701,67 +1653,6 @@ app.patch('/api/devices/:id', async (req, res) => {
   });
 });
 
-app.post('/api/automations/:id/run', async (req, res) => {
-  await runAutomationPass(req.params.id);
-  res.json({ ok: true, snapshot });
-});
-
-app.get('/api/hue/discover', async (_req, res) => {
-  const bridges = await discoverHueBridges(snapshot.devices, currentSettings.hue.bridgeIp);
-  res.json({ bridges });
-});
-
-app.post('/api/hue/pair', async (req, res) => {
-  const { bridgeIp } = req.body as {
-    bridgeIp?: string;
-  };
-  const targetIp = (bridgeIp || currentSettings.hue.bridgeIp || '').trim();
-  if (!targetIp) {
-    res.status(400).json({ status: 'error', message: 'No Hue Bridge IP provided or discovered.' });
-    return;
-  }
-
-  const result = await attemptHuePairing(targetIp);
-  if (result.status === 'paired' && result.apiKey) {
-    currentSettings = await saveSettings({
-      ...currentSettings,
-      hue: {
-        enabled: true,
-        bridgeIp: targetIp,
-        apiKey: result.apiKey,
-      },
-    });
-    syncHueLiveMonitor();
-    void performFullRefresh(true);
-    res.json({
-      status: 'paired',
-      bridgeIp: targetIp,
-      apiKey: result.apiKey,
-      message: result.message,
-      settings: currentSettings,
-    });
-    return;
-  }
-
-  res.json(result);
-});
-
-app.post('/api/hue/scenes/:id/activate', async (req, res) => {
-  const { groupId } = (req.body ?? {}) as { groupId?: string };
-  const result = await activateHueScene(req.params.id, groupId, currentSettings);
-  if (!result.ok) {
-    res.status(400).json(result);
-    return;
-  }
-  scheduleHueLiveRefresh(250);
-  res.json({ ok: true, snapshot });
-});
-
-app.post('/api/hue/refresh', async (_req, res) => {
-  const updated = await refreshHueLightsLive();
-  res.json({ ok: true, updated, snapshot });
-});
-
 // ── Google Calendar OAuth Setup Agent Endpoints ──────────────────────────────
 const pendingGoogleOAuth = new Map<
   string,
@@ -1804,11 +1695,11 @@ app.get('/api/google/oauth/callback', async (req, res) => {
 
   const renderPopupResult = (payload: Record<string, unknown>) => {
     const nonce = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const json = JSON.stringify({ type: 'np-google-oauth', nonce, ...payload });
+    const json = safeJsonForScript({ type: 'np-google-oauth', nonce, ...payload });
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.send(`<!doctype html><html><body style="background:#020617;color:#e2e8f0;font-family:sans-serif;padding:24px">
       <h3>${payload.ok ? 'Google Calendar Connected' : 'Authorization Failed'}</h3>
-      <p>${payload.ok ? 'You can close this window and return to OneHome.' : String(payload.error || 'Error')}</p>
+      <p>${payload.ok ? 'You can close this window and return to OneHome.' : escapeHtml(payload.error || 'Error')}</p>
       <script>
         (function() {
           var msg = ${json};
@@ -1817,7 +1708,7 @@ app.get('/api/google/oauth/callback', async (req, res) => {
           } catch (e) {}
           try {
             if (window.opener) {
-              window.opener.postMessage(msg, '*');
+              window.opener.postMessage(msg, window.location.origin);
             }
           } catch (e) {}
           setTimeout(function() { window.close(); }, 900);
@@ -1851,7 +1742,6 @@ app.get('/api/google/oauth/callback', async (req, res) => {
   renderPopupResult({
     ...exchanged,
     clientId: pending.clientId,
-    clientSecret: pending.clientSecret,
   });
 });
 
@@ -1861,77 +1751,101 @@ app.post('/api/google/calendars/list', async (req, res) => {
   res.json(result);
 });
 
-app.get('/api/bosch/discover', async (req, res) => {
-  const queryIp = typeof req.query.ip === 'string' ? req.query.ip.trim() : '';
-  const controllers = await discoverBoschControllers(
-    snapshot.devices,
-    queryIp || currentSettings.boschSmartHome.controllerIp
-  );
-  res.json({ controllers });
-});
-
-app.post('/api/bosch/pair', async (req, res) => {
-  const body = req.body as {
-    controllerIp?: string;
-    systemPassword?: string;
-    clientId?: string;
-    clientName?: string;
-    clientCertPem?: string;
-    clientKeyPem?: string;
-    forceNewCert?: boolean;
-  };
-
-  const result = await attemptBoschPairing({
-    controllerIp: body.controllerIp ?? currentSettings.boschSmartHome.controllerIp,
-    systemPassword: body.systemPassword ?? currentSettings.boschSmartHome.systemPassword,
-    clientId: body.clientId ?? currentSettings.boschSmartHome.clientId,
-    clientName: body.clientName ?? currentSettings.boschSmartHome.clientName,
-    clientCertPem: body.clientCertPem ?? currentSettings.boschSmartHome.clientCertPem,
-    clientKeyPem: body.clientKeyPem ?? currentSettings.boschSmartHome.clientKeyPem,
-    forceNewCert: body.forceNewCert,
-  });
-
-  if (result.status === 'paired' && result.clientCertPem && result.clientKeyPem) {
-    currentSettings = await saveSettings({
-      ...currentSettings,
-      boschSmartHome: {
-        ...currentSettings.boschSmartHome,
-        enabled: true,
-        controllerIp: (body.controllerIp ?? currentSettings.boschSmartHome.controllerIp).trim(),
-        systemPassword: body.systemPassword ?? currentSettings.boschSmartHome.systemPassword,
-        clientId: body.clientId ?? currentSettings.boschSmartHome.clientId,
-        clientName: body.clientName ?? currentSettings.boschSmartHome.clientName,
-        clientCertPem: result.clientCertPem,
-        clientKeyPem: result.clientKeyPem,
-        paired: true,
-      },
-    });
-    void performFullRefresh(true);
-    res.json({ ...result, settings: currentSettings });
-    return;
+function redactUrlCredentials(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    if (u.username || u.password) {
+      u.username = '';
+      u.password = '';
+      return u.toString();
+    }
+    return rawUrl;
+  } catch {
+    return rawUrl;
   }
+}
 
-  res.json(result);
-});
+function sanitizeSettingsForClient(
+  settings: IntegrationSettings,
+  isAdmin: boolean
+): IntegrationSettings {
+  if (isAdmin) return settings;
+  return {
+    ...settings,
+    dashboardPrefs: {
+      ...settings.dashboardPrefs,
+      adminPasswordHash: '',
+      adminPin: '',
+    },
+    homeAssistant: {
+      ...settings.homeAssistant,
+      token: '',
+    },
+    hue: {
+      ...settings.hue,
+      apiKey: '',
+    },
+    boschSmartHome: {
+      ...settings.boschSmartHome,
+      systemPassword: '',
+      clientKeyPem: '',
+    },
+    spotify: {
+      ...settings.spotify,
+      clientSecret: '',
+    },
+    youtube: {
+      ...settings.youtube,
+      clientSecret: '',
+      accessToken: '',
+      refreshToken: '',
+    },
+    bring: {
+      ...settings.bring,
+      password: '',
+      accessToken: '',
+      refreshToken: '',
+    },
+    transitSocial: settings.transitSocial
+      ? {
+          ...settings.transitSocial,
+          xBearerToken: '',
+          instagramAccessToken: '',
+        }
+      : settings.transitSocial,
+    calendars: (settings.calendars ?? []).map((cal) => ({
+      ...cal,
+      password: '',
+      googleClientSecret: '',
+      googleAccessToken: '',
+      googleRefreshToken: '',
+    })),
+    cameras: settings.cameras
+      ? {
+          ...settings.cameras,
+          ffmpegPath: '',
+          cameras: (settings.cameras.cameras ?? []).map((cam) => ({
+            ...cam,
+            mainStreamUrl: redactUrlCredentials(cam.mainStreamUrl),
+            subStreamUrl: cam.subStreamUrl ? redactUrlCredentials(cam.subStreamUrl) : cam.subStreamUrl,
+          })),
+        }
+      : settings.cameras,
+  };
+}
 
-app.get('/api/settings', (_req, res) => {
-  res.json(currentSettings);
-});
-
-app.get('/api/weather', async (req, res) => {
-  const force = req.query.force === '1';
-  const forecast = await fetchWeatherForecast(currentSettings.weather, force);
-  res.json({ ok: true, weather: forecast });
-});
-
-app.get('/api/weather/search', async (req, res) => {
-  const q = typeof req.query.q === 'string' ? req.query.q : '';
-  const results = await searchWeatherLocations(q);
-  res.json({ results });
-});
+app.use(
+  createSettingsWeatherRouter({
+    getSettings: () => currentSettings,
+    getProfiles: () => currentHubData.familyProfiles ?? [],
+    getActiveAdminSessionToken,
+    sanitizeSettingsForClient,
+    requireAdminProfile,
+  })
+);
 
 app.get('/api/hub', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !isAdminSessionExpired());
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
   const reset = resetRecurringTasksForToday(currentHubData.todoLists);
   if (reset.changed) {
     currentHubData = await saveHubData({ ...currentHubData, todoLists: reset.lists });
@@ -1941,7 +1855,7 @@ app.get('/api/hub', async (req, res) => {
 
 app.put('/api/hub', async (req, res) => {
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, !isAdminSessionExpired());
+  const session = extractRequestSession(req, profiles, getActiveAdminSessionToken());
   if (!session.isAdmin && !session.profile) {
     res.status(403).json({ ok: false, error: 'Forbidden: guest mode is read-only.' });
     return;
@@ -1964,7 +1878,10 @@ app.put('/api/hub', async (req, res) => {
     }
   }
   let nextProfiles = currentHubData.familyProfiles ?? [];
-  if (Array.isArray(body.familyProfiles)) {
+  const canEditProfilesViaHub = Boolean(
+    session.isAdmin || session.profile?.permissions.canManageProfiles || session.profile?.permissions.canAccessAdmin
+  );
+  if (Array.isArray(body.familyProfiles) && canEditProfilesViaHub) {
     const existingById = new Map((currentHubData.familyProfiles ?? []).map((p) => [p.id, p]));
     const candidate = body.familyProfiles.map((p) => {
       const prev = existingById.get(p.id);
@@ -1979,7 +1896,7 @@ app.put('/api/hub', async (req, res) => {
       res.status(400).json({ ok: false, error: 'At least one Admin/Parent profile must remain.' });
       return;
     }
-    nextProfiles = candidate;
+    nextProfiles = await saveProfilesStore(candidate);
   }
 
   let nextTodoLists = currentHubData.todoLists;
@@ -2027,6 +1944,23 @@ app.put('/api/hub', async (req, res) => {
     });
   }
 
+  const incomingKnownDevices =
+    body.knownDevices && typeof body.knownDevices === 'object' && !Array.isArray(body.knownDevices)
+      ? body.knownDevices
+      : currentHubData.knownDevices;
+  const incomingManualDevices = Array.isArray(body.manualDevices)
+    ? body.manualDevices
+    : currentHubData.manualDevices;
+  const incomingDeletedDeviceIds = Array.isArray(body.deletedDeviceIds)
+    ? body.deletedDeviceIds
+    : currentHubData.deletedDeviceIds;
+  const incomingIgnoredDeviceIds = Array.isArray(body.ignoredDeviceIds)
+    ? body.ignoredDeviceIds
+    : currentHubData.ignoredDeviceIds;
+  const incomingInventory = Array.isArray(body.inventory)
+    ? body.inventory
+    : currentHubData.inventory;
+
   currentHubData = await saveHubData({
     mealPlan: Array.isArray(body.mealPlan) ? body.mealPlan : currentHubData.mealPlan,
     mealCalendar:
@@ -2038,6 +1972,11 @@ app.put('/api/hub', async (req, res) => {
     mediaPresets: nextMediaPresets,
     todoLists: nextTodoLists,
     familyProfiles: nextProfiles,
+    ...(incomingKnownDevices ? { knownDevices: incomingKnownDevices } : {}),
+    ...(incomingManualDevices ? { manualDevices: incomingManualDevices } : {}),
+    ...(incomingDeletedDeviceIds ? { deletedDeviceIds: incomingDeletedDeviceIds } : {}),
+    ...(incomingIgnoredDeviceIds ? { ignoredDeviceIds: incomingIgnoredDeviceIds } : {}),
+    ...(incomingInventory ? { inventory: incomingInventory } : {}),
   });
   res.json({
     ok: true,
@@ -2392,7 +2331,7 @@ async function awardCompletedTask(params: {
 
 app.get('/api/rewards', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !isAdminSessionExpired());
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
   if (!session.isAdmin && !session.profile) {
     res.status(403).json({ ok: false, error: 'Forbidden: guest mode cannot access rewards.' });
     return;
@@ -2405,7 +2344,7 @@ app.get('/api/rewards', (req, res) => {
 });
 
 app.put('/api/rewards/config', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !isAdminSessionExpired());
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
   if (!isRewardsManager(session)) {
     res.status(403).json({ ok: false, error: 'Nur Admin oder Eltern dürfen Belohnungen & Schatztruhen konfigurieren.' });
     return;
@@ -2435,7 +2374,7 @@ app.put('/api/rewards/config', async (req, res) => {
 });
 
 app.post('/api/rewards/points/adjust', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !isAdminSessionExpired());
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
   if (!isRewardsManager(session)) {
     res.status(403).json({ ok: false, error: 'Nur Admin oder Eltern dürfen Punkte manuell anpassen.' });
     return;
@@ -2466,7 +2405,7 @@ app.post('/api/rewards/points/adjust', async (req, res) => {
 });
 
 app.post('/api/rewards/streak/adjust', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !isAdminSessionExpired());
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
   if (!isRewardsManager(session)) {
     res.status(403).json({ ok: false, error: 'Nur Admin oder Eltern dürfen den Streak korrigieren.' });
     return;
@@ -2491,7 +2430,7 @@ app.post('/api/rewards/streak/adjust', async (req, res) => {
 });
 
 app.post('/api/rewards/chests/open', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !isAdminSessionExpired());
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
   if (!session.profile && !session.isAdmin) {
     res.status(403).json({ ok: false, error: 'Bitte wähle zuerst ein Profil aus.' });
     return;
@@ -2607,7 +2546,7 @@ app.post('/api/rewards/chests/open', async (req, res) => {
 });
 
 app.post('/api/rewards/direct/redeem', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !isAdminSessionExpired());
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
   if (!session.profile && !session.isAdmin) {
     res.status(403).json({ ok: false, error: 'Bitte wähle zuerst ein Profil aus.' });
     return;
@@ -2666,7 +2605,7 @@ app.post('/api/rewards/direct/redeem', async (req, res) => {
 });
 
 app.post('/api/rewards/vouchers/:id/fulfill', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !isAdminSessionExpired());
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
   if (!isRewardsManager(session)) {
     res.status(403).json({ ok: false, error: 'Nur Admin oder Eltern dürfen Gutscheine abhaken.' });
     return;
@@ -2685,7 +2624,7 @@ app.post('/api/rewards/vouchers/:id/fulfill', async (req, res) => {
 });
 
 app.post('/api/todos/:listId/items/:itemId/complete', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !isAdminSessionExpired());
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
   if (!session.profile && !session.isAdmin) {
     res.status(403).json({ ok: false, error: 'Gastmodus ist schreibgeschützt.' });
     return;
@@ -2825,7 +2764,7 @@ app.post('/api/todos/:listId/items/:itemId/complete', async (req, res) => {
 });
 
 app.post('/api/todos/:listId/items/:itemId/approve', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !isAdminSessionExpired());
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
   if (!isRewardsManager(session)) {
     res.status(403).json({ ok: false, error: 'Nur Admin oder Eltern dürfen Aufgaben freigeben.' });
     return;
@@ -2898,7 +2837,7 @@ app.post('/api/todos/:listId/items/:itemId/approve', async (req, res) => {
 });
 
 app.post('/api/todos/:listId/items/:itemId/reject', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !isAdminSessionExpired());
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
   if (!isRewardsManager(session)) {
     res.status(403).json({ ok: false, error: 'Nur Admin oder Eltern dürfen Freigaben zurücksetzen.' });
     return;
@@ -2937,7 +2876,7 @@ app.post('/api/todos/:listId/items/:itemId/reject', async (req, res) => {
 });
 
 app.post('/api/todos/:listId/items/:itemId/reopen', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !isAdminSessionExpired());
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
   if (!session.profile && !session.isAdmin) {
     res.status(403).json({ ok: false, error: 'Gastmodus ist schreibgeschützt.' });
     return;
@@ -3021,7 +2960,7 @@ app.post('/api/todos/:listId/items/:itemId/reopen', async (req, res) => {
 // Admin-only unfiltered list of ALL current To-Do lists & tasks (used by Admin Family Profile Editor)
 app.get('/api/admin/todo-lists', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !isAdminSessionExpired());
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
   if (!isStrictAdminSession(session)) {
     res.status(403).json({ ok: false, error: 'Forbidden: Nur Administratoren dürfen alle Aufgabenlisten abrufen.' });
     return;
@@ -3034,7 +2973,7 @@ app.get('/api/admin/todo-lists', async (req, res) => {
 });
 
 app.post('/api/todos/seed-defaults', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !isAdminSessionExpired());
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
   if (!isStrictAdminSession(session)) {
     res.status(403).json({ ok: false, error: 'Forbidden: Nur Administratoren dürfen Vorlagen mit Münzwerten importieren.' });
     return;
@@ -3114,6 +3053,8 @@ function applyProfileTaskAssignments(
 }
 
 app.post('/api/profiles', async (req, res) => {
+  const existing = currentHubData.familyProfiles ?? [];
+  if (existing.length > 0 && !requireAdminProfile(req, res)) return;
   const payload = (req.body ?? {}) as Partial<FamilyProfilePayload>;
   const name = String(payload.name ?? '').trim();
   const displayName = String(payload.displayName ?? '').trim() || name;
@@ -3121,8 +3062,7 @@ app.post('/api/profiles', async (req, res) => {
     res.status(400).json({ ok: false, error: 'Profile name is required.' });
     return;
   }
-  const existing = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, existing, !isAdminSessionExpired());
+  const session = extractRequestSession(req, existing, getActiveAdminSessionToken());
   const wantsTaskAssignment = Boolean(
     payload.syncTodoAssignments ||
       (Array.isArray(payload.assignedTaskIds) && payload.assignedTaskIds.length > 0) ||
@@ -3199,7 +3139,7 @@ app.put('/api/profiles/:id', async (req, res) => {
     return;
   }
 
-  const session = extractRequestSession(req, existing, !isAdminSessionExpired());
+  const session = extractRequestSession(req, existing, getActiveAdminSessionToken());
   const actorIsStrictAdmin = isStrictAdminSession(session);
   const actorIsGodAdmin =
     session.isAdmin ||
@@ -3338,6 +3278,16 @@ app.put('/api/profiles/:id', async (req, res) => {
 // Strictly enforces Admin precedence: cannot modify permissions, adminOverrides, or disable Admin-enforced modules/lists.
 app.patch('/api/profiles/:id/personal', async (req, res) => {
   const { id } = req.params;
+  const existingForAuth = currentHubData.familyProfiles ?? [];
+  const personalSession = extractRequestSession(req, existingForAuth, getActiveAdminSessionToken());
+  const canEditPersonal =
+    personalSession.isAdmin ||
+    Boolean(personalSession.profile?.permissions.canManageProfiles || personalSession.profile?.permissions.canAccessAdmin) ||
+    Boolean(personalSession.profile && personalSession.profile.id === id);
+  if (!canEditPersonal) {
+    res.status(403).json({ ok: false, error: 'Forbidden: cannot modify another profile.' });
+    return;
+  }
   const body = (req.body ?? {}) as {
     personalSettings?: FamilyProfile['personalSettings'];
     mealWishes?: string[];
@@ -3352,7 +3302,7 @@ app.patch('/api/profiles/:id/personal', async (req, res) => {
     return;
   }
 
-  const session = extractRequestSession(req, existing, !isAdminSessionExpired());
+  const session = extractRequestSession(req, existing, getActiveAdminSessionToken());
 
   // Optional self-service PIN change — ONLY allowed if Admin delegated `canChangeOwnPin` or Admin session
   let nextPinHash = target.pinHash;
@@ -3465,6 +3415,7 @@ app.patch('/api/profiles/:id/personal', async (req, res) => {
 });
 
 app.delete('/api/profiles/:id', async (req, res) => {
+  if (!requireAdminProfile(req, res)) return;
   const { id } = req.params;
   const existing = currentHubData.familyProfiles ?? [];
   const target = existing.find((p) => p.id === id);
@@ -3502,7 +3453,7 @@ app.delete('/api/profiles/:id', async (req, res) => {
 });
 
 // ── Per-Profile Background Photo Storage & RBAC Endpoints ───────────────────
-const PROFILE_BG_DIR = path.resolve(process.cwd(), 'data', 'profile-backgrounds');
+const PROFILE_BG_DIR = path.join(getDataDir(), 'profile-backgrounds');
 const MAX_PROFILE_BG_BYTES = 3 * 1024 * 1024; // 3 MB
 
 function safeProfileBgKey(profileId: string): string {
@@ -3585,7 +3536,7 @@ app.post('/api/profiles/:id/background', express.json({ limit: '5mb' }), async (
     return;
   }
 
-  const session = extractRequestSession(req, existing, !isAdminSessionExpired());
+  const session = extractRequestSession(req, existing, getActiveAdminSessionToken());
   const actorIsGodAdmin =
     session.isAdmin ||
     Boolean(session.profile && (session.profile.role === 'admin' || session.profile.permissions.canAccessAdmin));
@@ -3620,7 +3571,6 @@ app.post('/api/profiles/:id/background', express.json({ limit: '5mb' }), async (
 
   await fs.promises.mkdir(PROFILE_BG_DIR, { recursive: true });
   await removeProfileBackgroundFiles(id);
-  await removeProfileAvatarFiles(id);
   const filename = `${safeProfileBgKey(id)}.${verified.ext}`;
   const fullPath = path.join(PROFILE_BG_DIR, filename);
   await fs.promises.writeFile(fullPath, buf);
@@ -3656,7 +3606,7 @@ app.delete('/api/profiles/:id/background', async (req, res) => {
     return;
   }
 
-  const session = extractRequestSession(req, existing, !isAdminSessionExpired());
+  const session = extractRequestSession(req, existing, getActiveAdminSessionToken());
   const actorIsGodAdmin =
     session.isAdmin ||
     Boolean(session.profile && (session.profile.role === 'admin' || session.profile.permissions.canAccessAdmin));
@@ -3670,7 +3620,6 @@ app.delete('/api/profiles/:id/background', async (req, res) => {
   }
 
   await removeProfileBackgroundFiles(id);
-  await removeProfileAvatarFiles(id);
   const updated = normalizeProfile({
     ...target,
     backgroundImageUrl: undefined,
@@ -3693,7 +3642,7 @@ app.delete('/api/profiles/:id/background', async (req, res) => {
 });
 
 // ── Per-Profile Circular Avatar Photo Storage & RBAC Endpoints ──────────────
-const PROFILE_AVATAR_DIR = path.resolve(process.cwd(), 'data', 'profile-avatars');
+const PROFILE_AVATAR_DIR = path.join(getDataDir(), 'profile-avatars');
 
 function safeProfileAvatarKey(profileId: string): string {
   return `avatar-${profileId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64)}`;
@@ -3744,7 +3693,7 @@ app.post('/api/profiles/:id/avatar', express.json({ limit: '5mb' }), async (req,
     return;
   }
 
-  const session = extractRequestSession(req, existing, !isAdminSessionExpired());
+  const session = extractRequestSession(req, existing, getActiveAdminSessionToken());
   const actorIsGodAdmin =
     session.isAdmin ||
     Boolean(session.profile && (session.profile.role === 'admin' || session.profile.permissions.canAccessAdmin));
@@ -3814,7 +3763,7 @@ app.delete('/api/profiles/:id/avatar', async (req, res) => {
     return;
   }
 
-  const session = extractRequestSession(req, existing, !isAdminSessionExpired());
+  const session = extractRequestSession(req, existing, getActiveAdminSessionToken());
   const actorIsGodAdmin =
     session.isAdmin ||
     Boolean(session.profile && (session.profile.role === 'admin' || session.profile.permissions.canAccessAdmin));
@@ -3849,10 +3798,11 @@ app.delete('/api/profiles/:id/avatar', async (req, res) => {
   });
 });
 
-app.post('/api/profiles/:id/verify-pin', (req, res) => {
+app.post('/api/profiles/:id/verify-pin', async (req, res) => {
   const { id } = req.params;
   const { pin } = (req.body ?? {}) as { pin?: string };
-  const target = (currentHubData.familyProfiles ?? []).find((p) => p.id === id);
+  const existing = currentHubData.familyProfiles ?? [];
+  const target = existing.find((p) => p.id === id);
   if (!target) {
     res.status(404).json({ ok: false, error: 'Profile not found.' });
     return;
@@ -3861,10 +3811,26 @@ app.post('/api/profiles/:id/verify-pin', (req, res) => {
     res.json({ ok: true });
     return;
   }
-  const valid = verifyProfilePin(String(pin ?? '').trim(), target.pinHash);
+  const cleanPin = String(pin ?? '').trim();
+  const valid = verifyProfilePin(cleanPin, target.pinHash);
   if (!valid) {
     res.status(401).json({ ok: false, error: 'Invalid 4-digit PIN.' });
     return;
+  }
+  // Seamlessly upgrade legacy unsalted SHA-256 PIN hash to salted scrypt on valid verification
+  if (isLegacyProfilePinHash(target.pinHash)) {
+    const upgraded = normalizeProfile({
+      ...target,
+      pinHash: hashProfilePin(cleanPin),
+      updatedAt: new Date().toISOString(),
+    });
+    const persistedProfiles = await saveProfilesStore(
+      existing.map((p) => (p.id === id ? upgraded : p))
+    );
+    currentHubData = await saveHubData({
+      ...currentHubData,
+      familyProfiles: persistedProfiles,
+    });
   }
   res.json({ ok: true });
 });
@@ -3878,7 +3844,7 @@ app.get('/api/recipes/chefkoch/search', async (req, res) => {
 
 app.post('/api/recipes/chefkoch/import', async (req, res) => {
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, !isAdminSessionExpired());
+  const session = extractRequestSession(req, profiles, getActiveAdminSessionToken());
   const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
   if (!eff.visible.meals || (!session.isAdmin && session.profile && !session.profile.permissions.canEditMeals)) {
     res.status(403).json({ ok: false, error: 'Forbidden: no permission to import recipes.' });
@@ -3894,7 +3860,7 @@ app.post('/api/recipes/chefkoch/import', async (req, res) => {
   // Immediately persist imported Chefkoch recipe as a full standalone local record in `data/recipes.json`
   if (saveToBook !== false) {
     const profiles = currentHubData.familyProfiles ?? [];
-    const session = extractRequestSession(req, profiles, !isAdminSessionExpired());
+    const session = extractRequestSession(req, profiles, getActiveAdminSessionToken());
     const creatorName =
       session.profile?.displayName || session.profile?.name || (session.isAdmin ? 'Admin' : undefined);
 
@@ -3985,6 +3951,7 @@ app.post('/api/bring/lists', async (req, res) => {
 });
 
 app.post('/api/bring/connect', async (req, res) => {
+  if (!requireAdminProfile(req, res)) return;
   const body = (req.body ?? {}) as {
     authProvider?: 'email' | 'apple' | 'google' | 'facebook' | 'token';
     email?: string;
@@ -4032,7 +3999,8 @@ app.post('/api/bring/connect', async (req, res) => {
   res.json({ ok: true, lists: result.lists, bring: currentSettings.bring });
 });
 
-app.post('/api/bring/disconnect', async (_req, res) => {
+app.post('/api/bring/disconnect', async (req, res) => {
+  if (!requireAdminProfile(req, res)) return;
   currentSettings = await saveSettings({
     ...currentSettings,
     bring: {
@@ -4049,33 +4017,6 @@ app.post('/api/bring/disconnect', async (_req, res) => {
   });
   logEvent('info', 'bring', 'Disconnected Bring! account');
   res.json({ ok: true, bring: currentSettings.bring });
-});
-
-app.post('/api/bring/pull', async (req, res) => {
-  const { listUuid } = (req.body ?? {}) as { listUuid?: string };
-  const cfg = {
-    ...currentSettings.bring,
-    listUuid: listUuid || currentSettings.bring.listUuid,
-  };
-  const result = await fetchBringListItems(cfg);
-  if (result.ok && result.auth && result.auth.access_token !== currentSettings.bring.accessToken) {
-    currentSettings = await saveSettings({
-      ...currentSettings,
-      bring: {
-        ...currentSettings.bring,
-        accessToken: result.auth.access_token,
-        refreshToken: result.auth.refresh_token || currentSettings.bring.refreshToken,
-        userUuid: result.auth.uuid,
-      },
-    });
-  }
-  res.json({
-    ok: result.ok,
-    purchase: result.purchase,
-    recently: result.recently,
-    listUuid: result.listUuid,
-    error: result.error,
-  });
 });
 
 let bringReconcileInFlight = false;
@@ -4216,7 +4157,7 @@ app.post('/api/bring/reconcile', async (req, res) => {
 
 function requireInventoryAccess(req: express.Request, res: express.Response) {
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, !isAdminSessionExpired());
+  const session = extractRequestSession(req, profiles, getActiveAdminSessionToken());
   const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
   if (!eff.visible.inventory) {
     res.status(403).json({ ok: false, error: 'Forbidden: no access to household inventory.' });
@@ -4370,7 +4311,7 @@ app.post('/api/inventory/book', async (req, res) => {
 
 app.get('/api/catalog', (req, res) => {
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, !isAdminSessionExpired());
+  const session = extractRequestSession(req, profiles, getActiveAdminSessionToken());
   const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
   if (!eff.visible.shopping && !eff.visible.inventory) {
     res.status(403).json({ ok: false, error: 'Forbidden.' });
@@ -4459,7 +4400,7 @@ app.post('/api/inventory/consume-recipe', async (req, res) => {
 // Live recipe list from `data/recipes.json` with automatic Pantry stock evaluation (`complete` | `partial` | `missing`)
 app.get('/api/recipes', (req, res) => {
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, !isAdminSessionExpired());
+  const session = extractRequestSession(req, profiles, getActiveAdminSessionToken());
   const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
   if (!eff.visible.meals) {
     res.status(403).json({ ok: false, error: 'Forbidden.' });
@@ -4478,38 +4419,10 @@ app.get('/api/recipes', (req, res) => {
   res.json({ ok: true, recipes });
 });
 
-// Create local recipe in `data/recipes.json`
-app.post('/api/recipes', async (req, res) => {
-  const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, !isAdminSessionExpired());
-  const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
-  if (!eff.visible.meals || (!session.isAdmin && session.profile && !session.profile.permissions.canEditMeals)) {
-    res.status(403).json({ ok: false, error: 'Forbidden.' });
-    return;
-  }
-  const body = (req.body ?? {}) as Partial<import('../shared/types.js').MealRecipe>;
-  const title = String(body.title ?? '').trim();
-  if (!title) {
-    res.status(400).json({ ok: false, error: 'Recipe title is required.' });
-    return;
-  }
-  const creatorName =
-    session.profile?.displayName || session.profile?.name || (session.isAdmin ? 'Admin' : undefined);
-  const created = cleanRecipeRecord({
-    ...body,
-    title,
-    createdByProfileId: session.profile?.id,
-    createdByName: creatorName,
-  });
-  currentRecipes = await saveRecipesStore([created, ...currentRecipes]);
-  currentHubData = await saveHubData({ ...currentHubData, savedRecipes: currentRecipes });
-  res.status(201).json({ ok: true, recipe: created, recipes: currentRecipes });
-});
-
 // Persistent Recipe Edit (`PUT /api/recipes/:id`) in `data/recipes.json` with normalizedKey recalculation & mealCalendar sync
 app.put('/api/recipes/:id', async (req, res) => {
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, !isAdminSessionExpired());
+  const session = extractRequestSession(req, profiles, getActiveAdminSessionToken());
   const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
   if (!eff.visible.meals || (!session.isAdmin && session.profile && !session.profile.permissions.canEditMeals)) {
     res.status(403).json({ ok: false, error: 'Forbidden.' });
@@ -4590,7 +4503,7 @@ app.put('/api/recipes/:id', async (req, res) => {
 // Persistent Recipe Delete (`DELETE /api/recipes/:id`) from `data/recipes.json`
 app.delete('/api/recipes/:id', async (req, res) => {
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, !isAdminSessionExpired());
+  const session = extractRequestSession(req, profiles, getActiveAdminSessionToken());
   const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
   if (!eff.visible.meals || (!session.isAdmin && session.profile && !session.profile.permissions.canEditMeals)) {
     res.status(403).json({ ok: false, error: 'Forbidden.' });
@@ -4608,7 +4521,7 @@ app.delete('/api/recipes/:id', async (req, res) => {
 // Transfer ONLY missing recipe ingredient differences to OneHome shopping list + Product Catalog + Bring!
 app.post('/api/shopping-list/from-recipe', async (req, res) => {
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, !isAdminSessionExpired());
+  const session = extractRequestSession(req, profiles, getActiveAdminSessionToken());
   const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
   if (!eff.visible.shopping) {
     res.status(403).json({ ok: false, error: 'Forbidden.' });
@@ -4727,18 +4640,43 @@ app.post('/api/bring/sync', async (req, res) => {
   });
 });
 
+const ADMIN_SCRYPT_PREFIX = 'scrypt$v1$';
+
 function hashAdminPassword(password: string): string {
-  return crypto.createHash('sha256').update(`np-admin-v1:${password}`).digest('hex');
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `${ADMIN_SCRYPT_PREFIX}${salt}$${derived}`;
+}
+
+function isLegacyAdminPasswordHash(storedHash?: string): boolean {
+  return Boolean(storedHash && !storedHash.startsWith(ADMIN_SCRYPT_PREFIX));
 }
 
 function verifyAdminPassword(password: string): boolean {
   const storedHash = currentSettings.dashboardPrefs.adminPasswordHash;
   if (storedHash) {
-    const candidate = hashAdminPassword(password);
+    if (storedHash.startsWith(ADMIN_SCRYPT_PREFIX)) {
+      const rest = storedHash.slice(ADMIN_SCRYPT_PREFIX.length);
+      const [salt, derivedHex] = rest.split('$');
+      if (!salt || !derivedHex) return false;
+      try {
+        const derived = crypto.scryptSync(password, salt, 64);
+        const stored = Buffer.from(derivedHex, 'hex');
+        if (derived.length !== stored.length) return false;
+        return crypto.timingSafeEqual(stored, derived);
+      } catch {
+        return false;
+      }
+    }
+    // Backward-compatible verification for legacy unsalted SHA-256 admin hashes
+    const legacyCandidate = crypto
+      .createHash('sha256')
+      .update(`np-admin-v1:${password}`)
+      .digest('hex');
     try {
-      return crypto.timingSafeEqual(Buffer.from(storedHash, 'hex'), Buffer.from(candidate, 'hex'));
+      return crypto.timingSafeEqual(Buffer.from(storedHash, 'hex'), Buffer.from(legacyCandidate, 'hex'));
     } catch {
-      return storedHash === candidate;
+      return storedHash === legacyCandidate;
     }
   }
   const legacyPin = currentSettings.dashboardPrefs.adminPin;
@@ -4753,6 +4691,7 @@ function hasAdminPassword(): boolean {
 }
 
 let adminSessionLastActivityMs = 0;
+let activeAdminSessionToken = '';
 
 function getAdminAutoLogoutMinutes(): number {
   const raw = currentSettings.dashboardPrefs?.adminAutoLogoutMinutes;
@@ -4767,145 +4706,51 @@ function isAdminSessionExpired(): boolean {
   return Date.now() - adminSessionLastActivityMs > mins * 60_000;
 }
 
-app.get('/api/admin/auth/status', (_req, res) => {
-  res.json({
-    configured: hasAdminPassword(),
-    autoLogoutMinutes: getAdminAutoLogoutMinutes(),
-    sessionExpired: isAdminSessionExpired(),
-  });
-});
+function isAdminSessionActive(): boolean {
+  return adminSessionLastActivityMs > 0 && activeAdminSessionToken.length > 0 && !isAdminSessionExpired();
+}
 
-app.post('/api/admin/auth/heartbeat', (_req, res) => {
-  if (isAdminSessionExpired()) {
-    adminSessionLastActivityMs = 0;
-    res.json({ ok: false, expired: true, timeoutMinutes: getAdminAutoLogoutMinutes() });
-    return;
-  }
-  if (adminSessionLastActivityMs > 0) {
-    adminSessionLastActivityMs = Date.now();
-  }
-  res.json({ ok: true, expired: false, timeoutMinutes: getAdminAutoLogoutMinutes() });
-});
+function getActiveAdminSessionToken(): string | null {
+  return isAdminSessionActive() ? activeAdminSessionToken : null;
+}
 
-app.get('/api/session', (req, res) => {
-  const expired = isAdminSessionExpired();
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !expired);
-  res.json({
-    ok: true,
-    profileId: session.profileId ?? '',
-    isAdmin: session.isAdmin,
-    expired,
-    timeoutMinutes: getAdminAutoLogoutMinutes(),
-  });
-});
-
-app.post('/api/session/profile', (req, res) => {
-  const { profileId } = (req.body ?? {}) as { profileId?: string };
-  const cleanId = typeof profileId === 'string' ? profileId.trim() : '';
-  const profile = cleanId
-    ? (currentHubData.familyProfiles ?? []).find((p) => p.id === cleanId) ?? null
-    : null;
-  if (cleanId && !profile) {
-    res.status(404).json({ ok: false, error: 'Profile not found.' });
-    return;
-  }
-  const keepAdmin = Boolean(
-    adminSessionLastActivityMs > 0 &&
-      !isAdminSessionExpired() &&
-      (!profile || profile.permissions.canAccessAdmin)
-  );
-  if (!keepAdmin) adminSessionLastActivityMs = 0;
-  setSessionCookies(res, cleanId, keepAdmin, HTTPS_ENABLED || req.secure);
-  res.json({ ok: true, profileId: cleanId, isAdmin: keepAdmin });
-});
-
-app.post('/api/admin/auth/logout', (req, res) => {
-  adminSessionLastActivityMs = 0;
-  setSessionCookies(res, '', false, HTTPS_ENABLED || req.secure);
-  res.json({ ok: true });
-});
-
-app.post('/api/admin/auth/unlock', async (req, res) => {
-  const { password } = (req.body ?? {}) as { password?: string };
-  const pwd = typeof password === 'string' ? password : '';
-
-  if (!hasAdminPassword()) {
-    if (pwd.trim().length < 4) {
-      res.status(400).json({ ok: false, error: 'Password must be at least 4 characters.' });
-      return;
-    }
-    currentSettings = await saveSettings({
-      ...currentSettings,
-      dashboardPrefs: {
-        ...currentSettings.dashboardPrefs,
-        adminPasswordHash: hashAdminPassword(pwd),
-        adminPin: '',
-      },
-    });
-    adminSessionLastActivityMs = Date.now();
-    logEvent('info', 'admin', 'Initial admin password configured');
-    res.json({ ok: true, configured: true });
-    return;
-  }
-
-  if (!verifyAdminPassword(pwd)) {
-    logEvent('warn', 'admin', 'Failed admin unlock attempt');
-    res.status(401).json({ ok: false, error: 'Invalid admin password.' });
-    return;
-  }
-
-  // Migrate legacy PIN to SHA-256 hash automatically
-  if (!currentSettings.dashboardPrefs.adminPasswordHash && currentSettings.dashboardPrefs.adminPin) {
-    currentSettings = await saveSettings({
-      ...currentSettings,
-      dashboardPrefs: {
-        ...currentSettings.dashboardPrefs,
-        adminPasswordHash: hashAdminPassword(pwd),
-        adminPin: '',
-      },
-    });
-  }
-
+function issueAdminSessionToken(): string {
   adminSessionLastActivityMs = Date.now();
-  setSessionCookies(res, '', true, HTTPS_ENABLED || req.secure);
-  res.json({ ok: true, configured: true });
-});
+  activeAdminSessionToken = crypto.randomBytes(32).toString('hex');
+  return activeAdminSessionToken;
+}
 
-app.post('/api/admin/auth/password', async (req, res) => {
-  const { currentPassword, newPassword } = (req.body ?? {}) as {
-    currentPassword?: string;
-    newPassword?: string;
-  };
-  const nextPwd = typeof newPassword === 'string' ? newPassword : '';
-  if (nextPwd.trim().length < 4) {
-    res.status(400).json({ ok: false, error: 'New password must be at least 4 characters.' });
-    return;
-  }
-  if (hasAdminPassword() && !verifyAdminPassword(typeof currentPassword === 'string' ? currentPassword : '')) {
-    res.status(401).json({ ok: false, error: 'Current password is incorrect.' });
-    return;
-  }
-  currentSettings = await saveSettings({
-    ...currentSettings,
-    dashboardPrefs: {
-      ...currentSettings.dashboardPrefs,
-      adminPasswordHash: hashAdminPassword(nextPwd),
-      adminPin: '',
+function clearAdminSessionState(): void {
+  adminSessionLastActivityMs = 0;
+  activeAdminSessionToken = '';
+}
+
+// Auth, Session & Admin Logs routes mounted via server/routes/authRouter.ts
+app.use(
+  createAuthRouter({
+    getSettings: () => currentSettings,
+    saveSettings: async (next) => {
+      currentSettings = await saveSettings(next);
+      return currentSettings;
     },
-  });
-  logEvent('info', 'admin', 'Admin password updated');
-  res.json({ ok: true });
-});
-
-app.get('/api/admin/logs', (_req, res) => {
-  res.json({ logs: getLogs() });
-});
-
-app.delete('/api/admin/logs', (_req, res) => {
-  clearLogs();
-  logEvent('info', 'admin', 'Debug logs cleared');
-  res.json({ ok: true, logs: getLogs() });
-});
+    getProfiles: () => currentHubData.familyProfiles ?? [],
+    isHttps: (req) => HTTPS_ENABLED || req.secure,
+    hasAdminPassword,
+    verifyAdminPassword,
+    hashAdminPassword,
+    isLegacyAdminPasswordHash,
+    getAdminAutoLogoutMinutes,
+    isAdminSessionExpired,
+    isAdminSessionActive,
+    getActiveAdminSessionToken,
+    touchAdminSession: () => {
+      if (adminSessionLastActivityMs > 0) adminSessionLastActivityMs = Date.now();
+    },
+    issueAdminSessionToken,
+    clearAdminSessionState,
+    requireAdminProfile,
+  })
+);
 
 // ── Spotify OAuth & Unified Media Search (Central App Creds + Strictly Isolated Per-Profile User Tokens) ──
 const pendingSpotifyOAuth = new Map<
@@ -4920,7 +4765,7 @@ function resolveSpotifyConfigForRequest(req: express.Request): {
   hasUserTokens: boolean;
 } {
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, !isAdminSessionExpired());
+  const session = extractRequestSession(req, profiles, getActiveAdminSessionToken());
   // Strictly resolve ONLY from the authenticated/active session profile (never fall back to admin/default/other profile!)
   const profile = session.profile;
 
@@ -5039,14 +4884,14 @@ app.get(['/api/spotify/callback', '/api/spotify/oauth/callback'], async (req, re
   const errParam = typeof req.query.error === 'string' ? req.query.error : '';
 
   const renderPopup = (payload: Record<string, unknown>) => {
-    const json = JSON.stringify({ type: 'np-spotify-oauth', ...payload });
+    const json = safeJsonForScript({ type: 'np-spotify-oauth', ...payload });
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.send(`<!doctype html><html><body style="background:#020617;color:#e2e8f0;font-family:sans-serif;padding:24px">
       <h3>${payload.ok ? 'Spotify-Bibliothek freigegeben' : 'Spotify-Autorisierung fehlgeschlagen'}</h3>
-      <p>${payload.ok ? 'Du kannst dieses Fenster schließen oder wirst automatisch zurückgeleitet.' : String(payload.error || 'Error')}</p>
+      <p>${payload.ok ? 'Du kannst dieses Fenster schließen oder wirst automatisch zurückgeleitet.' : escapeHtml(payload.error || 'Error')}</p>
       <script>
         if (window.opener) {
-          window.opener.postMessage(${json}, '*');
+          window.opener.postMessage(${json}, window.location.origin);
           setTimeout(() => window.close(), 700);
         } else {
           setTimeout(() => { window.location.href = '/?tab=media'; }, 900);
@@ -5093,7 +4938,12 @@ app.get(['/api/spotify/callback', '/api/spotify/oauth/callback'], async (req, re
     );
   }
 
-  renderPopup({ ...exchanged, profileId: pending.profileId });
+  renderPopup({
+    ok: exchanged.ok,
+    displayName: exchanged.displayName,
+    profileId: pending.profileId,
+    ...(exchanged.error ? { error: exchanged.error } : {}),
+  });
 });
 
 app.get('/api/spotify/library', async (req, res) => {
@@ -5209,7 +5059,8 @@ app.post('/api/spotify/disconnect', async (req, res) => {
   res.json({ ok: true });
 });
 
-app.post('/api/youtube/disconnect', async (_req, res) => {
+app.post('/api/youtube/disconnect', async (req, res) => {
+  if (!requireAdminProfile(req, res)) return;
   currentSettings = await saveSettings({
     ...currentSettings,
     youtube: {
@@ -5223,100 +5074,7 @@ app.post('/api/youtube/disconnect', async (_req, res) => {
   res.json({ ok: true });
 });
 
-// ── YouTube OAuth & Personal Library ─────────────────────────────────────────
-const pendingYouTubeOAuth = new Map<
-  string,
-  { clientId: string; clientSecret: string; redirectUri: string; createdAt: number }
->();
-
-app.post('/api/youtube/auth-url', (req, res) => {
-  const body = (req.body ?? {}) as {
-    clientId?: string;
-    clientSecret?: string;
-    redirectUri?: string;
-  };
-  // Automatically reuse existing Google Calendar OAuth app credentials if user didn't re-enter them
-  const existingGoogleCal = currentSettings.calendars.find((c) => c.clientId && c.clientSecret);
-  const clientId = (body.clientId || currentSettings.youtube.clientId || existingGoogleCal?.clientId || '').trim();
-  const clientSecret = (body.clientSecret || currentSettings.youtube.clientSecret || existingGoogleCal?.clientSecret || '').trim();
-  const redirectUri = (body.redirectUri || '').trim();
-
-  if (!clientId || !clientSecret || !redirectUri) {
-    res.status(400).json({
-      ok: false,
-      error: 'Google OAuth Client ID und Client Secret werden für den YouTube-Bibliothekszugriff benötigt.',
-    });
-    return;
-  }
-
-  const state = `yt_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
-  pendingYouTubeOAuth.set(state, { clientId, clientSecret, redirectUri, createdAt: Date.now() });
-  const authUrl = buildYouTubeAuthUrl({ clientId, redirectUri, state });
-  res.json({ ok: true, authUrl, state });
-});
-
-app.get('/api/youtube/oauth/callback', async (req, res) => {
-  const code = typeof req.query.code === 'string' ? req.query.code : '';
-  const state = typeof req.query.state === 'string' ? req.query.state : '';
-  const errParam = typeof req.query.error === 'string' ? req.query.error : '';
-
-  const renderPopup = (payload: Record<string, unknown>) => {
-    const json = JSON.stringify({ type: 'onehome-youtube-oauth', ...payload });
-    res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.send(`<!doctype html><html><body style="background:#020617;color:#e2e8f0;font-family:sans-serif;padding:24px">
-      <h3>${payload.ok ? 'YouTube-Konto verbunden' : 'YouTube-Anmeldung fehlgeschlagen'}</h3>
-      <p>${payload.ok ? 'Du kannst dieses Fenster schließen.' : String(payload.error || 'Fehler')}</p>
-      <script>
-        if (window.opener) window.opener.postMessage(${json}, '*');
-        setTimeout(() => window.close(), 900);
-      </script>
-    </body></html>`);
-  };
-
-  if (errParam) {
-    renderPopup({ ok: false, error: errParam });
-    return;
-  }
-  const pending = pendingYouTubeOAuth.get(state);
-  pendingYouTubeOAuth.delete(state);
-  if (!pending || !code) {
-    renderPopup({ ok: false, error: 'YouTube OAuth Status/Code fehlt oder abgelaufen.' });
-    return;
-  }
-
-  const exchanged = await exchangeYouTubeCode({
-    code,
-    clientId: pending.clientId,
-    clientSecret: pending.clientSecret,
-    redirectUri: pending.redirectUri,
-  });
-
-  if (exchanged.ok && exchanged.accessToken) {
-    currentSettings = await saveSettings({
-      ...currentSettings,
-      youtube: {
-        enabled: true,
-        clientId: pending.clientId,
-        clientSecret: pending.clientSecret,
-        accessToken: exchanged.accessToken,
-        refreshToken: exchanged.refreshToken ?? currentSettings.youtube.refreshToken,
-        tokenExpiry: exchanged.tokenExpiry,
-        channelTitle: exchanged.channelTitle,
-      },
-      dashboardPrefs: {
-        ...currentSettings.dashboardPrefs,
-        mediaAccounts: {
-          ...currentSettings.dashboardPrefs.mediaAccounts,
-          youtubeConnected: true,
-        },
-      },
-    });
-    logEvent('info', 'youtube', `Linked YouTube account (${exchanged.channelTitle ?? 'user'})`);
-  }
-
-  renderPopup({ ...exchanged, settings: currentSettings });
-});
-
+// ── YouTube Personal Library ──────────────────────────────────────────────────
 app.get('/api/youtube/library', async (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const { response, refreshed } = await fetchYouTubeLibrary(currentSettings.youtube);
@@ -5361,93 +5119,6 @@ app.post('/api/media/resolve', async (req, res) => {
   res.json(meta);
 });
 
-app.post('/api/settings/test', async (req, res) => {
-  const { target, payload } = req.body as {
-    target: 'homeAssistant' | 'hue' | 'boschSmartHome' | 'calendar';
-    payload: Record<string, unknown>;
-  };
-
-  try {
-    if (target === 'homeAssistant') {
-      const haUrl = String(payload.url ?? '').replace(/\/+$/, '');
-      const token = String(payload.token ?? '');
-      if (!haUrl || !token) {
-        res.json({ ok: false, message: 'URL and Long-Lived Access Token are required.' });
-        return;
-      }
-      const r = await fetch(`${haUrl}/api/`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      res.json({
-        ok: r.ok,
-        message: r.ok ? 'Connected to Home Assistant API' : `Home Assistant returned HTTP ${r.status}`,
-      });
-      return;
-    }
-
-    if (target === 'hue') {
-      const ip = String(payload.bridgeIp ?? '').trim();
-      const key = String(payload.apiKey ?? '').trim();
-      if (!ip || !key) {
-        res.json({ ok: false, message: 'Bridge IP and API Key are required. Use Discover & Pair to generate one.' });
-        return;
-      }
-      const r = await fetch(`http://${ip}/api/${key}/lights`);
-      if (!r.ok) {
-        res.json({ ok: false, message: `Hue Bridge returned HTTP ${r.status}` });
-        return;
-      }
-      const body = await r.json();
-      if (Array.isArray(body) && body[0]?.error) {
-        res.json({ ok: false, message: body[0].error.description || 'Unauthorized Hue API key' });
-        return;
-      }
-      const lightCount = body && typeof body === 'object' ? Object.keys(body).length : 0;
-      res.json({
-        ok: true,
-        message: `Connected to Hue Bridge (${lightCount} lights)`,
-      });
-      return;
-    }
-
-    if (target === 'boschSmartHome') {
-      const result = await testBoschConnection({
-        controllerIp: String(payload.controllerIp ?? ''),
-        clientCertPem: typeof payload.clientCertPem === 'string' ? payload.clientCertPem : undefined,
-        clientKeyPem: typeof payload.clientKeyPem === 'string' ? payload.clientKeyPem : undefined,
-      });
-      res.json(result);
-      return;
-    }
-
-    if (target === 'calendar') {
-      const source = payload as unknown as IntegrationSettings['calendars'][number];
-      const result = await syncAllCalendars([{ ...source, enabled: true }]);
-      const first = result.updatedSources[0];
-      const extras = result.webUntisData[0];
-      let okMsg = `Synced ${first?.eventCount ?? 0} events`;
-      if (extras) {
-        const parts = [`${first?.eventCount ?? 0} Einträge`];
-        if (extras.exams.length > 0) parts.push(`${extras.exams.length} Prüfungen`);
-        if (extras.homeworks.length > 0) parts.push(`${extras.homeworks.length} HA`);
-        if (extras.messages.length > 0) parts.push(`${extras.messages.length} Mitteilungen`);
-        if (extras.absences.length > 0) parts.push(`${extras.absences.length} Fehlzeiten`);
-        if (extras.classbookEntries.length > 0) parts.push(`${extras.classbookEntries.length} Klassenbuch`);
-        okMsg = `Synchronisiert: ${parts.join(' · ')}`;
-      }
-      res.json({
-        ok: !first?.error,
-        message: first?.error ? first.error : okMsg,
-      });
-      return;
-    }
-
-    res.status(400).json({ ok: false, message: 'Unknown test target' });
-  } catch (err) {
-    res.json({ ok: false, message: err instanceof Error ? err.message : 'Connection failed' });
-  }
-});
-
 function requireAdminProfile(req: express.Request, res: express.Response): boolean {
   if (isAdminSessionExpired()) {
     adminSessionLastActivityMs = 0;
@@ -5455,9 +5126,11 @@ function requireAdminProfile(req: express.Request, res: express.Response): boole
     res.status(401).json({ ok: false, expired: true, error: 'Admin session expired due to inactivity.' });
     return false;
   }
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], true);
-  if (session.profile && !session.profile.permissions.canAccessAdmin) {
-    res.status(403).json({ ok: false, error: 'Forbidden: insufficient profile permissions.' });
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
+  const isAuthorizedAdmin =
+    session.isAdmin || Boolean(session.profile && session.profile.permissions.canAccessAdmin);
+  if (!isAuthorizedAdmin) {
+    res.status(403).json({ ok: false, error: 'Forbidden: admin authentication required.' });
     return false;
   }
   if (adminSessionLastActivityMs > 0) adminSessionLastActivityMs = Date.now();
@@ -5563,86 +5236,21 @@ app.put('/api/settings', async (req, res) => {
   res.json({ ok: true, settings: currentSettings });
 });
 
-// ── Public Transit Social Feeds (X/Twitter & Instagram, strict ÖPNV filter) ─
-app.get('/api/transit', async (req, res) => {
-  const force = req.query.force === '1' || req.query.force === 'true';
-  const cached = await loadTransitCache();
-  const isStale = !cached.departures?.length && !cached.alerts.length;
-  if (force || isStale) {
-    const fresh = await syncTransitSocialFeeds(currentSettings.transitSocial);
-    res.json(fresh);
-    return;
-  }
-  res.json(cached);
-});
-
-app.get('/api/transit/stops', async (req, res) => {
-  const q = typeof req.query.q === 'string' ? req.query.q : '';
-  const stops = await searchBvgStops(q, currentSettings.transitSocial?.bvgApi?.baseUrl);
-  res.json({ ok: true, stops });
-});
-
-app.get('/api/transit/stop-departures', async (req, res) => {
-  const stopId = typeof req.query.stopId === 'string' ? req.query.stopId.trim() : '';
-  const stopName = typeof req.query.stopName === 'string' ? req.query.stopName.trim() : stopId;
-  if (!stopId) {
-    res.json({ ok: true, departures: [] });
-    return;
-  }
-  const departures = await fetchStopDepartures(
-    { id: stopId, name: stopName },
-    currentSettings.transitSocial?.bvgApi?.baseUrl,
-    currentSettings.transitSocial?.bvgApi?.durationMinutes ?? 60
-  );
-  res.json({ ok: true, departures });
-});
-
-app.post('/api/transit/refresh', async (_req, res) => {
-  const fresh = await syncTransitSocialFeeds(currentSettings.transitSocial);
-  logEvent(
-    'info',
-    'transit',
-    `Transit social sync: ${fresh.stats.relevantCount} relevant alerts (${fresh.stats.filteredOutCount} filtered out across ${fresh.stats.activeChannels} channels)`
-  );
-  res.json(fresh);
-});
-
-app.get('/api/transit/catalog', (req, res) => {
-  const q = typeof req.query.q === 'string' ? req.query.q : '';
-  const p = typeof req.query.platform === 'string' ? req.query.platform : 'all';
-  const platform =
-    p === 'bluesky' || p === 'mastodon' || p === 'x' || p === 'instagram' ? p : 'all';
-  res.json({ ok: true, results: searchTransitCatalog(q, platform) });
-});
-
-app.post('/api/transit/test-filter', (req, res) => {
-  const { text, filter } = (req.body ?? {}) as {
-    text?: string;
-    filter?: NonNullable<IntegrationSettings['transitSocial']>['filter'];
-  };
-  const cfg = filter ??
-    currentSettings.transitSocial?.filter ?? {
-      minRelevanceScore: 25,
-      includeKeywords: [],
-      excludeKeywords: [],
-      maxAgeHours: 72,
-    };
-  const result = evaluateTransitPost(String(text ?? ''), cfg);
-  res.json({ ok: true, result });
-});
+// Public Transit routes mounted via server/routes/transitRouter.ts
+app.use(createTransitRouter({ getSettings: () => currentSettings }));
 
 // ── Admin-Controlled RTSP Cameras (Live MJPEG, Snapshot & Lossless Recording) ─
 function extractCameraAuthCtx(
   req: express.Request
 ): { isAdmin: boolean; profileId?: string; profile?: FamilyProfile | null } {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], !isAdminSessionExpired());
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
   return { isAdmin: session.isAdmin, profileId: session.profileId, profile: session.profile };
 }
 
 app.get('/api/cameras', async (req, res) => {
   const ctx = extractCameraAuthCtx(req);
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, !isAdminSessionExpired());
+  const session = extractRequestSession(req, profiles, getActiveAdminSessionToken());
   const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
   if (!eff.visible.cameras) {
     res.status(403).json({ ok: false, error: 'Forbidden: no camera access.' });
@@ -5921,6 +5529,10 @@ app.delete('/api/cameras/:id/motion/snapshots', async (req, res) => {
 app.post('/api/cameras/test', async (req, res) => {
   if (!requireAdminProfile(req, res)) return;
   const { url, ffmpegPath } = (req.body ?? {}) as { url?: string; ffmpegPath?: string };
+  if (typeof ffmpegPath === 'string' && ffmpegPath.trim() && !isAllowedFfmpegPath(ffmpegPath)) {
+    res.status(400).json({ ok: false, error: 'Invalid ffmpegPath: only ffmpeg binaries are permitted.' });
+    return;
+  }
   const result = await testCameraConnection(
     String(url ?? ''),
     ffmpegPath ?? currentSettings.cameras?.ffmpegPath
@@ -5929,6 +5541,19 @@ app.post('/api/cameras/test', async (req, res) => {
 });
 
 // ── Safe Same-Window LAN Reverse Proxy (bypasses X-Frame-Options, gzip, WS & LAN self-signed certs) ─
+function canUseLanProxy(req: http.IncomingMessage): boolean {
+  const session = extractRequestSession(
+    req as express.Request,
+    currentHubData.familyProfiles ?? [],
+    getActiveAdminSessionToken()
+  );
+  if (session.isAdmin) return true;
+  if (!session.profile) return false;
+  return Boolean(
+    session.profile.permissions.canAccessAdmin || session.profile.permissions.canViewServices
+  );
+}
+
 function getAllowedProxyOrigins(): Set<string> {
   const allowed = new Set<string>();
   const rawUrls: string[] = [
@@ -5950,26 +5575,11 @@ function getAllowedProxyOrigins(): Set<string> {
 }
 
 app.use('/api/lan-proxy/:encodedOrigin', (req, res) => {
-  void handleLanProxyRequest(req, res, getAllowedProxyOrigins(), snapshot.devices);
-});
-
-// Referer-based fallback for root-relative SPA requests coming from inside a proxied LAN iframe
-app.use((req, res, next) => {
-  if (req.path.startsWith('/api/lan-proxy/')) return next();
-  const refOrigin = extractProxyOriginFromReferer(req.headers.referer);
-  if (!refOrigin) return next();
-  if (req.method === 'GET' && req.headers['sec-fetch-dest'] === 'iframe') {
-    res.redirect(307, `/api/lan-proxy/${refOrigin}${req.originalUrl}`);
+  if (!canUseLanProxy(req)) {
+    res.status(403).json({ ok: false, error: 'Forbidden: authentication required for LAN proxy.' });
     return;
   }
-  void handleLanProxyRequest(
-    req,
-    res,
-    getAllowedProxyOrigins(),
-    snapshot.devices,
-    refOrigin,
-    req.originalUrl
-  );
+  void handleLanProxyRequest(req, res, getAllowedProxyOrigins(), snapshot.devices);
 });
 
 const distDir = path.resolve(process.cwd(), 'dist');
@@ -6172,6 +5782,7 @@ app.get('/api/devices/ignored', (_req, res) => {
 });
 
 app.post('/api/devices/:id/ignore', async (req, res) => {
+  if (!requireAdminProfile(req, res)) return;
   const targetId = decodeURIComponent(req.params.id);
   const existing = snapshot.devices.find((d) => d.id === targetId || d.ip === targetId);
   const ipKey = existing?.ip || targetId.replace(/^(dev-|manual-)/, '');
@@ -6192,6 +5803,7 @@ app.post('/api/devices/:id/ignore', async (req, res) => {
 });
 
 app.post('/api/devices/unignore', async (req, res) => {
+  if (!requireAdminProfile(req, res)) return;
   const body = (req.body ?? {}) as { id?: string };
   const nextIgnored = body.id
     ? (currentHubData.ignoredDeviceIds ?? []).filter((x) => x !== body.id)
@@ -6253,7 +5865,13 @@ app.post('/api/cleanup/purge', async (req, res) => {
     currentSettings = await saveSettings(result.nextSettings);
   }
   if (result.hubChanged) {
-    currentHubData = await saveHubData(result.nextHub);
+    const persistedProfiles = result.nextHub.familyProfiles
+      ? await saveProfilesStore(result.nextHub.familyProfiles)
+      : currentHubData.familyProfiles;
+    currentHubData = await saveHubData({
+      ...result.nextHub,
+      familyProfiles: persistedProfiles,
+    });
   }
   if (result.snapshotChanged) {
     snapshot = { ...result.nextSnapshot, stats: computeStats(result.nextSnapshot) };
@@ -6273,12 +5891,39 @@ if (fs.existsSync(path.join(distDir, 'index.html'))) {
   app.use(express.static(distDir));
 }
 
+// Referer-based fallback (mounted AFTER all /api/* routes so it never intercepts OneHome APIs)
+app.use((req, res, next) => {
+  if (req.path.startsWith('/api/')) return next();
+  const refOrigin = extractProxyOriginFromReferer(req.headers.referer);
+  if (!refOrigin) return next();
+  if (!canUseLanProxy(req)) {
+    res.status(403).json({ ok: false, error: 'Forbidden: authentication required for LAN proxy.' });
+    return;
+  }
+  if (req.method === 'GET' && req.headers['sec-fetch-dest'] === 'iframe') {
+    res.redirect(307, `/api/lan-proxy/${refOrigin}${req.originalUrl}`);
+    return;
+  }
+  void handleLanProxyRequest(
+    req,
+    res,
+    getAllowedProxyOrigins(),
+    snapshot.devices,
+    refOrigin,
+    req.originalUrl
+  );
+});
+
 // Cookie-based fallback for chained ES module / XHR / iframe requests that miss OneHome's own dist/ files
 app.use((req, res, next) => {
-  if (req.path === '/' || req.path.startsWith('/api/lan-proxy/')) return next();
+  if (req.path === '/' || req.path.startsWith('/api/')) return next();
   if (req.headers['sec-fetch-dest'] === 'document') return next();
   const cookieOrigin = extractProxyOriginFromCookie(req.headers.cookie);
   if (!cookieOrigin) return next();
+  if (!canUseLanProxy(req)) {
+    res.status(403).json({ ok: false, error: 'Forbidden: authentication required for LAN proxy.' });
+    return;
+  }
   if (req.method === 'GET' && req.headers['sec-fetch-dest'] === 'iframe') {
     res.redirect(307, `/api/lan-proxy/${cookieOrigin}${req.originalUrl}`);
     return;
@@ -6344,9 +5989,10 @@ httpServer.listen(PORT, () => {
 httpServer.on('upgrade', (req, socket, head) => {
   const urlStr = req.url ?? '';
   if (
-    urlStr.startsWith('/api/lan-proxy/') ||
-    extractProxyOriginFromReferer(req.headers.referer) ||
-    extractProxyOriginFromCookie(req.headers.cookie)
+    (urlStr.startsWith('/api/lan-proxy/') ||
+      extractProxyOriginFromReferer(req.headers.referer) ||
+      extractProxyOriginFromCookie(req.headers.cookie)) &&
+    canUseLanProxy(req)
   ) {
     void handleLanProxyUpgrade(req, socket, head, getAllowedProxyOrigins(), snapshot.devices);
     return;

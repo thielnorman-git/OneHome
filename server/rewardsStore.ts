@@ -13,8 +13,10 @@ import type {
   TodoTaskTemplate,
   TreasureChestConfig,
 } from '../shared/types.js';
+import { getDataDir } from './dataDir.js';
+import { writeJsonAtomic } from './atomicFile.js';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const DATA_DIR = getDataDir();
 export const REWARDS_FILE = path.join(DATA_DIR, 'rewards.json');
 
 export const DEFAULT_FAMILY_TASK_TEMPLATES: TodoTaskTemplate[] = [
@@ -342,22 +344,35 @@ export async function loadRewardsStore(): Promise<RewardsStoreData> {
       bonusChests: Array.isArray(parsed.bonusChests) ? parsed.bonusChests : [],
       ledger: Array.isArray(parsed.ledger) ? parsed.ledger : [],
     };
-  } catch {
-    const initial = createDefaultRewardsStore();
-    await saveRewardsStore(initial);
-    return initial;
+  } catch (err: unknown) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === 'ENOENT') {
+      const initial = createDefaultRewardsStore();
+      await saveRewardsStore(initial);
+      return initial;
+    }
+    // Never silently overwrite a corrupt rewards.json — preserve a timestamped backup for recovery
+    try {
+      const backupPath = `${REWARDS_FILE}.corrupt.${Date.now()}`;
+      await fs.copyFile(REWARDS_FILE, backupPath);
+      console.error(
+        `[rewardsStore] Failed to parse ${REWARDS_FILE}; backed up corrupt file to ${backupPath} and fell back to in-memory defaults.`
+      );
+    } catch {
+      // ignore backup error if file cannot be read
+    }
+    return createDefaultRewardsStore();
   }
 }
 
 export async function saveRewardsStore(store: RewardsStoreData): Promise<RewardsStoreData> {
-  await fs.mkdir(DATA_DIR, { recursive: true });
   const payload: RewardsStoreData = {
     ...store,
     version: 1,
     updatedAt: new Date().toISOString(),
     ledger: (store.ledger ?? []).slice(0, 300),
   };
-  await fs.writeFile(REWARDS_FILE, JSON.stringify(payload, null, 2), 'utf8');
+  await writeJsonAtomic(REWARDS_FILE, payload);
   return payload;
 }
 

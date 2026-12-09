@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown } from 'lucide-react';
 import type { CalendarSource } from '@shared/types';
 import { useI18n } from '../i18n';
-import { useUiStyle } from '../uiStyle';
 
 interface CalendarFilterDropdownProps {
   sources: CalendarSource[];
@@ -16,8 +15,6 @@ export function CalendarFilterDropdown({
   onToggleCalendar,
 }: CalendarFilterDropdownProps) {
   const { lang } = useI18n();
-  const uiStyle = useUiStyle();
-  const isSwiss = uiStyle === 'swiss';
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -76,11 +73,7 @@ export function CalendarFilterDropdown({
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="listbox"
         aria-expanded={open}
-        className={`inline-flex min-h-[34px] items-center gap-1.5 border px-2.5 py-1 text-[11px] font-medium transition ${
-          isSwiss
-            ? 'rounded-[2px] border-zinc-700 bg-zinc-900 text-zinc-200 hover:border-zinc-500'
-            : 'rounded-xl border-slate-700 bg-slate-900 text-slate-200 hover:border-cyan-500/50'
-        }`}
+        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-[2px] border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:border-zinc-500"
       >
         {/* Active calendar color dots (max 4 dots to stay calm & compact) */}
         <span className="flex items-center -space-x-0.5">
@@ -100,11 +93,7 @@ export function CalendarFilterDropdown({
         <div
           role="listbox"
           aria-multiselectable="true"
-          className={`absolute right-0 z-40 mt-1.5 w-64 max-w-[85vw] overflow-hidden border shadow-xl ${
-            isSwiss
-              ? 'rounded-[2px] border-zinc-700 bg-zinc-950 text-zinc-100'
-              : 'rounded-2xl border-slate-700 bg-slate-950 text-slate-100'
-          }`}
+          className="absolute right-0 z-40 mt-1.5 w-64 max-w-[85vw] overflow-hidden rounded-[2px] border border-zinc-700 bg-zinc-950 text-zinc-100 shadow-xl"
         >
           {/* Header with Select / Deselect All */}
           <div className="flex items-center justify-between border-b border-slate-800 px-3 py-2 text-[11px]">

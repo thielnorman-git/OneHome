@@ -61,7 +61,10 @@ import {
   sanitizeCatalogProductName,
   type CulinaryUnitKind,
 } from '../shared/ingredientMatching.js';
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+import { getDataDir } from './dataDir.js';
+import { writeJsonAtomic } from './atomicFile.js';
+
+const DATA_DIR = getDataDir();
 export const INVENTORY_FILE = path.join(DATA_DIR, 'inventory.json');
 export const PRODUCT_CATALOG_FILE = path.join(DATA_DIR, 'productCatalog.json');
 
@@ -355,14 +358,13 @@ export async function loadInventoryStore(): Promise<PantryItem[]> {
 }
 
 export async function saveInventoryStore(items: PantryItem[]): Promise<PantryItem[]> {
-  await fs.mkdir(DATA_DIR, { recursive: true });
   const cleaned = items.map(cleanPantryItem);
   const payload: InventoryDiskFile = {
     version: 1,
     updatedAt: new Date().toISOString(),
     items: cleaned,
   };
-  await fs.writeFile(INVENTORY_FILE, JSON.stringify(payload, null, 2), 'utf8');
+  await writeJsonAtomic(INVENTORY_FILE, payload);
   return cleaned;
 }
 
@@ -473,14 +475,13 @@ export async function loadProductCatalogStore(): Promise<ProductCatalogEntry[]> 
 export async function saveProductCatalogStore(
   entries: ProductCatalogEntry[]
 ): Promise<ProductCatalogEntry[]> {
-  await fs.mkdir(DATA_DIR, { recursive: true });
   const cleaned = entries.map(cleanCatalogEntry);
   const payload: ProductCatalogDiskFile = {
     version: 1,
     updatedAt: new Date().toISOString(),
     entries: cleaned,
   };
-  await fs.writeFile(PRODUCT_CATALOG_FILE, JSON.stringify(payload, null, 2), 'utf8');
+  await writeJsonAtomic(PRODUCT_CATALOG_FILE, payload);
   return cleaned;
 }
 

@@ -555,7 +555,15 @@ export function NetworkDevicesView({
                     return (
                       <tr
                         key={dev.id}
+                        tabIndex={0}
+                        aria-selected={isSelected}
                         onClick={() => setSelectedId(dev.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setSelectedId(dev.id);
+                          }
+                        }}
                         className={`cursor-pointer transition hover:bg-slate-800/40 ${
                           isSelected ? 'bg-cyan-500/10' : ''
                         }`}

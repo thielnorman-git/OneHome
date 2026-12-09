@@ -114,7 +114,29 @@ export function ThermostatDial({ entity, onAction }: ThermostatDialProps) {
         <svg
           ref={svgRef}
           viewBox="0 0 220 205"
+          role="slider"
+          tabIndex={0}
+          aria-label={`${entity.name} ${lang === 'de' ? 'Zieltemperatur' : 'Target temperature'}`}
+          aria-valuemin={MIN_TEMP}
+          aria-valuemax={MAX_TEMP}
+          aria-valuenow={targetTemp}
+          aria-valuetext={`${targetTemp.toFixed(1)}°C`}
           className="h-48 w-full touch-none select-none"
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowUp' || e.key === 'ArrowRight') {
+              e.preventDefault();
+              stepTemp(0.5);
+            } else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') {
+              e.preventDefault();
+              stepTemp(-0.5);
+            } else if (e.key === 'Home') {
+              e.preventDefault();
+              onAction(entity.id, { action: 'set_temperature', value: MIN_TEMP });
+            } else if (e.key === 'End') {
+              e.preventDefault();
+              onAction(entity.id, { action: 'set_temperature', value: MAX_TEMP });
+            }
+          }}
           onPointerDown={(e) => {
             setDragging(true);
             (e.currentTarget as SVGSVGElement).setPointerCapture(e.pointerId);
@@ -207,19 +229,21 @@ export function ThermostatDial({ entity, onAction }: ThermostatDialProps) {
         <button
           type="button"
           onClick={() => stepTemp(-0.5)}
-          className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-700 bg-slate-900 text-slate-200 shadow transition hover:border-cyan-500/50 hover:bg-slate-800 active:scale-95"
+          aria-label={lang === 'de' ? 'Temperatur um 0,5 Grad senken' : 'Decrease temperature by 0.5 degrees'}
+          className="flex h-11 w-11 items-center justify-center rounded-full border border-slate-700 bg-slate-900 text-slate-200 shadow transition hover:border-cyan-500/50 hover:bg-slate-800 active:scale-95"
           title="-0.5°C"
         >
-          <Minus className="h-4 w-4" />
+          <Minus className="h-4 w-4" aria-hidden="true" />
         </button>
-        <span className="font-mono text-[11px] text-slate-500">0.5°C</span>
+        <span className="font-mono text-[11px] text-slate-400">0.5°C</span>
         <button
           type="button"
           onClick={() => stepTemp(0.5)}
-          className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-700 bg-slate-900 text-slate-200 shadow transition hover:border-orange-500/50 hover:bg-slate-800 active:scale-95"
+          aria-label={lang === 'de' ? 'Temperatur um 0,5 Grad erhöhen' : 'Increase temperature by 0.5 degrees'}
+          className="flex h-11 w-11 items-center justify-center rounded-full border border-slate-700 bg-slate-900 text-slate-200 shadow transition hover:border-orange-500/50 hover:bg-slate-800 active:scale-95"
           title="+0.5°C"
         >
-          <Plus className="h-4 w-4" />
+          <Plus className="h-4 w-4" aria-hidden="true" />
         </button>
       </div>
 
@@ -227,6 +251,7 @@ export function ThermostatDial({ entity, onAction }: ThermostatDialProps) {
       <div className="grid w-full grid-cols-3 gap-1.5 rounded-2xl border border-slate-800 bg-slate-900/90 p-1">
         <button
           type="button"
+          aria-pressed={isAuto}
           onClick={() => {
             onAction(entity.id, { action: 'set_mode', mode: 'AUTOMATIC' });
             if (isOff) onAction(entity.id, { action: 'set_temperature', value: 21 });
@@ -237,12 +262,13 @@ export function ThermostatDial({ entity, onAction }: ThermostatDialProps) {
               : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
           }`}
         >
-          <Sparkles className="h-4 w-4" />
+          <Sparkles className="h-4 w-4" aria-hidden="true" />
           <span>Auto</span>
         </button>
 
         <button
           type="button"
+          aria-pressed={isManualHeat}
           onClick={() => {
             onAction(entity.id, { action: 'set_mode', mode: 'MANUAL' });
             if (isOff) onAction(entity.id, { action: 'set_temperature', value: 21.5 });
@@ -253,12 +279,13 @@ export function ThermostatDial({ entity, onAction }: ThermostatDialProps) {
               : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
           }`}
         >
-          <Flame className="h-4 w-4" />
+          <Flame className="h-4 w-4" aria-hidden="true" />
           <span>{lang === 'de' ? 'Heizen' : 'Heat'}</span>
         </button>
 
         <button
           type="button"
+          aria-pressed={isOff}
           onClick={() => {
             onAction(entity.id, { action: 'set_mode', mode: 'MANUAL' });
             onAction(entity.id, { action: 'set_temperature', value: MIN_TEMP });
@@ -269,7 +296,7 @@ export function ThermostatDial({ entity, onAction }: ThermostatDialProps) {
               : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
           }`}
         >
-          <Power className="h-4 w-4" />
+          <Power className="h-4 w-4" aria-hidden="true" />
           <span>{lang === 'de' ? 'Aus' : 'Off'}</span>
         </button>
       </div>
@@ -279,6 +306,7 @@ export function ThermostatDial({ entity, onAction }: ThermostatDialProps) {
         <div className="mt-2.5 w-full">
           <button
             type="button"
+            aria-expanded={showAdvanced}
             onClick={() => setShowAdvanced((v) => !v)}
             className="flex w-full items-center justify-center gap-1.5 py-1 text-[11px] text-slate-400 hover:text-slate-200"
           >
@@ -328,6 +356,7 @@ export function ThermostatDial({ entity, onAction }: ThermostatDialProps) {
                 </div>
                 <input
                   type="range"
+                  aria-label={lang === 'de' ? 'Kalibrierung (Offset)' : 'Calibration Offset'}
                   min={-5}
                   max={5}
                   step={0.5}

@@ -9,6 +9,8 @@
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { getDataDir } from './dataDir.js';
+import { writeJsonAtomic } from './atomicFile.js';
 import type {
   CalendarEvent,
   CalendarSource,
@@ -1033,10 +1035,7 @@ async function readCacheFile(): Promise<WebUntisCacheFile> {
 
 async function writeCacheFile(cache: WebUntisCacheFile): Promise<void> {
   try {
-    await fs.mkdir(DATA_DIR, { recursive: true });
-    const tmp = `${CACHE_FILE}.tmp`;
-    await fs.writeFile(tmp, JSON.stringify(cache, null, 2), 'utf8');
-    await fs.rename(tmp, CACHE_FILE);
+    await writeJsonAtomic(path.join(getDataDir(), 'webuntis-cache.json'), cache);
   } catch {
     // Non-fatal: disk persistence failure must not break sync
   }

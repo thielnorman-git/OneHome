@@ -56,6 +56,7 @@ import { WeatherWidget } from './WeatherWidget';
 import { TransitAlertsCompactWidget } from './TransitAlertsView';
 import type { MediaPlaybackSnapshot } from './MediaPlayerView';
 import { EventDetailModal } from './calendar/EventDetailModal';
+import { Dialog } from './ui/Dialog';
 import { CalendarFilterDropdown } from './CalendarFilterDropdown';
 import { EmbeddedWebViewer } from './EmbeddedWebViewer';
 import { ProfileSwitcher } from './ProfileSwitcher';
@@ -433,17 +434,17 @@ export function KioskView({
     [snapshot.smartHome]
   );
 
-  // ── 3. Calendars (Today + Upcoming, incl. all active WebUntis calendars) ───
-  const enabledAllCalendarSources = useMemo(
+  // ── 3. Calendars (Today + Upcoming) ─────────────────────────────────────────
+  const enabledNonUntisSources = useMemo(
     () =>
       snapshot.calendarSources.filter(
-        (s) => s.enabled && s.visible !== false && !s.hidden
+        (s) => s.type !== 'webuntis' && s.enabled && s.visible !== false && !s.hidden
       ),
     [snapshot.calendarSources]
   );
-  const enabledAllCalendarIds = useMemo(
-    () => new Set(enabledAllCalendarSources.map((s) => s.id)),
-    [enabledAllCalendarSources]
+  const enabledNonUntisIds = useMemo(
+    () => new Set(enabledNonUntisSources.map((s) => s.id)),
+    [enabledNonUntisSources]
   );
   const enabledUntisIds = useMemo(
     () =>
@@ -459,13 +460,13 @@ export function KioskView({
     () =>
       snapshot.calendarEvents
         .filter((ev) => {
-          if (!enabledAllCalendarIds.has(ev.sourceId)) return false;
+          if (ev.sourceType === 'webuntis') return false;
+          if (!enabledNonUntisIds.has(ev.sourceId)) return false;
           if (activeCalFilter && !activeCalFilter.has(ev.sourceId)) return false;
           return new Date(ev.end).getTime() >= Date.now();
         })
-        .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime())
-        .slice(0, 14),
-    [snapshot.calendarEvents, enabledAllCalendarIds, activeCalFilter]
+        .slice(0, 6),
+    [snapshot.calendarEvents, enabledNonUntisIds, activeCalFilter]
   );
 
   // ── 4. Today's WebUntis Timetable (profile-aware) ───────────────────────────
@@ -573,6 +574,7 @@ export function KioskView({
           </div>
 
           <div
+            inert={!(controlsVisible || editGridMode) ? true : undefined}
             className={`flex items-center gap-2 transition-opacity duration-300 ${
               controlsVisible || editGridMode ? 'opacity-100' : 'pointer-events-none opacity-0'
             }`}
@@ -600,16 +602,34 @@ export function KioskView({
             <button
               type="button"
               onClick={() => setAutoHideControls((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-300 hover:bg-slate-800"
+              aria-label={
+                autoHideControls
+                  ? lang === 'de'
+                    ? 'Steuerleiste dauerhaft anzeigen'
+                    : 'Keep controls visible'
+                  : lang === 'de'
+                    ? 'Steuerleiste automatisch ausblenden'
+                    : 'Auto-hide controls'
+              }
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-300 hover:bg-slate-800"
             >
-              {autoHideControls ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              {autoHideControls ? <EyeOff className="h-3.5 w-3.5" aria-hidden="true" /> : <Eye className="h-3.5 w-3.5" aria-hidden="true" />}
             </button>
             <button
               type="button"
               onClick={toggleFullscreen}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-300 hover:bg-slate-800"
+              aria-label={
+                isFullscreen
+                  ? lang === 'de'
+                    ? 'Vollbild beenden'
+                    : 'Exit fullscreen'
+                  : lang === 'de'
+                    ? 'Vollbild aktivieren'
+                    : 'Enter fullscreen'
+              }
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-300 hover:bg-slate-800"
             >
-              {isFullscreen ? <Minimize className="h-3.5 w-3.5" /> : <Maximize className="h-3.5 w-3.5" />}
+              {isFullscreen ? <Minimize className="h-3.5 w-3.5" aria-hidden="true" /> : <Maximize className="h-3.5 w-3.5" aria-hidden="true" />}
             </button>
             <button
               type="button"
@@ -832,6 +852,7 @@ export function KioskView({
                                 </div>
                                 <input
                                   type="range"
+                                  aria-label={`${rm.room} ${lang === 'de' ? 'Helligkeit' : 'Brightness'}`}
                                   min={5}
                                   max={100}
                                   step={5}
@@ -1054,9 +1075,9 @@ export function KioskView({
                         {lang === 'de' ? 'Kalender-Tagesübersicht' : 'Today’s Calendar'}
                       </h3>
                     </div>
-                    {enabledAllCalendarSources.length > 0 && (
+                    {enabledNonUntisSources.length > 0 && (
                       <CalendarFilterDropdown
-                        sources={enabledAllCalendarSources}
+                        sources={enabledNonUntisSources}
                         visibleCalendarIds={visibleCalendarIds}
                         onToggleCalendar={onToggleCalendarVisibility}
                       />
@@ -1078,15 +1099,7 @@ export function KioskView({
                             <div className="flex min-w-0 items-center gap-2.5">
                               <span className="h-7 w-1 shrink-0 rounded-full" style={{ backgroundColor: ev.color }} />
                               <div className="min-w-0">
-                                <div
-                                  className={`truncate text-sm font-semibold ${
-                                    ev.meta?.code === 'cancelled'
-                                      ? 'text-rose-400 line-through'
-                                      : 'text-white'
-                                  }`}
-                                >
-                                  {ev.title}
-                                </div>
+                                <div className="truncate text-sm font-semibold text-white">{ev.title}</div>
                                 {modSize !== 'sm' && (
                                   <div className="truncate text-xs text-slate-400">
                                     {ev.sourceName}
@@ -1405,11 +1418,25 @@ export function KioskView({
                       {modSize !== 'sm' && (
                         (isRadio || isYt) && onMediaToggleMute && onMediaChangeVolume ? (
                           <div className="flex items-center gap-2">
-                            <button type="button" onClick={onMediaToggleMute} className="text-slate-400 hover:text-white">
-                              {mediaPlayback?.muted ? <VolumeX className="h-4 w-4 text-rose-300" /> : <Volume2 className="h-4 w-4" />}
+                            <button
+                              type="button"
+                              onClick={onMediaToggleMute}
+                              aria-label={
+                                mediaPlayback?.muted
+                                  ? lang === 'de'
+                                    ? 'Stummschaltung aufheben'
+                                    : 'Unmute'
+                                  : lang === 'de'
+                                    ? 'Stummschalten'
+                                    : 'Mute'
+                              }
+                              className="text-slate-400 hover:text-white"
+                            >
+                              {mediaPlayback?.muted ? <VolumeX className="h-4 w-4 text-rose-300" aria-hidden="true" /> : <Volume2 className="h-4 w-4" aria-hidden="true" />}
                             </button>
                             <input
                               type="range"
+                              aria-label={lang === 'de' ? 'Lautstärke' : 'Volume'}
                               min={0}
                               max={1}
                               step={0.05}
@@ -1526,16 +1553,15 @@ export function KioskView({
 
       {/* Kiosk Widget, Layout Presets & Room Customizer Modal */}
       {showCustomize && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+        <Dialog
+          onClose={() => setShowCustomize(false)}
+          ariaLabelledBy="kiosk-customize-title"
+          backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          panelClassName="flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-3xl border border-slate-700 bg-slate-900 shadow-2xl"
         >
-          <div
-            className="flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-3xl border border-slate-700 bg-slate-900 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
             <div className="flex items-center justify-between border-b border-slate-800 px-6 py-4">
               <div>
-                <h3 className="text-sm font-bold text-white">
+                <h3 id="kiosk-customize-title" className="text-sm font-bold text-white">
                   {lang === 'de' ? 'Kiosk-Layout, Widgets & Größen (S / M / L)' : 'Configure Kiosk Layout, Widgets & Sizes'}
                 </h3>
                 <p className="text-[11px] text-slate-400">
@@ -1544,8 +1570,13 @@ export function KioskView({
                     : 'S = Simple (1/3) · M = Normal (1/2) · L = Detailed (Full Width)'}
                 </p>
               </div>
-              <button type="button" onClick={() => setShowCustomize(false)} className="text-slate-400 hover:text-white">
-                <X className="h-4 w-4" />
+              <button
+                type="button"
+                onClick={() => setShowCustomize(false)}
+                aria-label={lang === 'de' ? 'Schließen' : 'Close'}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-800 hover:text-white"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
 
@@ -1664,8 +1695,7 @@ export function KioskView({
                 </div>
               )}
             </div>
-          </div>
-        </div>
+        </Dialog>
       )}
 
       {selectedEvent && (

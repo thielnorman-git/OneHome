@@ -1,8 +1,10 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { AutomationRule, IntegrationSettings } from '../shared/types.js';
+import { getDataDir } from './dataDir.js';
+import { writeJsonAtomic } from './atomicFile.js';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const DATA_DIR = getDataDir();
 const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
 
 export const DEFAULT_SCAN_PORTS = [
@@ -350,7 +352,6 @@ export async function loadSettings(): Promise<IntegrationSettings> {
 }
 
 export async function saveSettings(next: IntegrationSettings): Promise<IntegrationSettings> {
-  await fs.mkdir(DATA_DIR, { recursive: true });
-  await fs.writeFile(SETTINGS_FILE, JSON.stringify(next, null, 2), 'utf8');
+  await writeJsonAtomic(SETTINGS_FILE, next, { mode: 0o600 });
   return next;
 }

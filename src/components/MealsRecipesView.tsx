@@ -47,7 +47,6 @@ import {
   toLocalDateKey,
 } from './calendar/calendarUtils';
 import { useI18n } from '../i18n';
-import { useUiStyle } from '../uiStyle';
 import { evaluateRecipeMatch } from './InventoryView';
 import { mergeDuplicateIngredients } from '@shared/ingredientMatching';
 import {
@@ -150,8 +149,7 @@ export function MealsRecipesView({
     };
   }, []);
   const { t, lang, locale } = useI18n();
-  const uiStyle = useUiStyle();
-  const isSwiss = uiStyle === 'swiss';
+  const isSwiss = true;
 
   // Only 2 clean sub-tabs: Weekly/Monthly Meal Plan & Recipes/Chefkoch (legacy dummy weekly template removed)
   const [subTab, setSubTab] = useState<'planner' | 'recipes'>('planner');
@@ -2693,7 +2691,7 @@ export function MealsRecipesView({
                                   title={
                                     isAvailable
                                       ? lang === 'de'
-                                        ? 'In den Vorräten vorhanden'
+                                        ? 'Im Warenbestand vorhanden'
                                         : 'Available in pantry'
                                       : lang === 'de'
                                         ? 'Für Einkaufsliste auswählen'
@@ -2749,7 +2747,7 @@ export function MealsRecipesView({
                                       type="button"
                                       title={
                                         lang === 'de'
-                                          ? 'Direkt in die Vorräte übernehmen'
+                                          ? 'Direkt in den Warenbestand übernehmen'
                                           : 'Add directly to pantry stock'
                                       }
                                       onClick={async () => {
@@ -2767,7 +2765,7 @@ export function MealsRecipesView({
                                             ok: true,
                                             text:
                                               lang === 'de'
-                                                ? `„${row.name}“ in die Vorräte übernommen.`
+                                                ? `„${row.name}“ in den Warenbestand übernommen.`
                                                 : `Added "${row.name}" to pantry stock.`,
                                           });
                                         }
@@ -3007,7 +3005,7 @@ export function MealsRecipesView({
               <div className="space-y-2">
                 <p className="text-[11px] text-slate-400">
                   {lang === 'de'
-                    ? 'Von den Vorräten abziehen (weggelassene Zutaten einfach abwählen):'
+                    ? 'Vom Warenbestand abziehen (weggelassene Zutaten einfach abwählen):'
                     : 'Deduct from pantry stock (uncheck any skipped ingredients):'}
                 </p>
                 <div className="max-h-60 space-y-1.5 overflow-y-auto pr-1">

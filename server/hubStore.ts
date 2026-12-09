@@ -3,7 +3,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { FamilyPermissions, FamilyProfile, FamilyRole, HubData } from '../shared/types.js';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+import { getDataDir } from './dataDir.js';
+import { writeJsonAtomic } from './atomicFile.js';
+
+const DATA_DIR = getDataDir();
 const HUB_FILE = path.join(DATA_DIR, 'hub.json');
 
 export function deriveInitials(name: string): string {
@@ -88,17 +91,42 @@ export function defaultPermissionsForRole(role: FamilyRole): FamilyPermissions {
   };
 }
 
+const SCRYPT_PREFIX = 'scrypt$v1$';
+
 export function hashProfilePin(pin: string): string {
-  return crypto.createHash('sha256').update(`onehome-profile-pin-v1:${pin}`).digest('hex');
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(pin, salt, 64).toString('hex');
+  return `${SCRYPT_PREFIX}${salt}$${derived}`;
+}
+
+export function isLegacyProfilePinHash(pinHash?: string): boolean {
+  return Boolean(pinHash && !pinHash.startsWith(SCRYPT_PREFIX));
 }
 
 export function verifyProfilePin(pin: string, pinHash?: string): boolean {
   if (!pinHash) return true;
-  const candidate = hashProfilePin(pin);
+  if (pinHash.startsWith(SCRYPT_PREFIX)) {
+    const rest = pinHash.slice(SCRYPT_PREFIX.length);
+    const [salt, storedHex] = rest.split('$');
+    if (!salt || !storedHex) return false;
+    try {
+      const derived = crypto.scryptSync(pin, salt, 64);
+      const stored = Buffer.from(storedHex, 'hex');
+      if (derived.length !== stored.length) return false;
+      return crypto.timingSafeEqual(stored, derived);
+    } catch {
+      return false;
+    }
+  }
+  // Backward-compatible verification for legacy unsalted SHA-256 PIN hashes
+  const legacyCandidate = crypto
+    .createHash('sha256')
+    .update(`onehome-profile-pin-v1:${pin}`)
+    .digest('hex');
   try {
-    return crypto.timingSafeEqual(Buffer.from(pinHash, 'hex'), Buffer.from(candidate, 'hex'));
+    return crypto.timingSafeEqual(Buffer.from(pinHash, 'hex'), Buffer.from(legacyCandidate, 'hex'));
   } catch {
-    return pinHash === candidate;
+    return pinHash === legacyCandidate;
   }
 }
 
@@ -403,6 +431,13 @@ export async function loadHubData(): Promise<HubData> {
       mediaPresets: Array.isArray(parsed.mediaPresets) && parsed.mediaPresets.length ? parsed.mediaPresets : DEFAULT_HUB_DATA.mediaPresets,
       todoLists: Array.isArray(parsed.todoLists) ? parsed.todoLists : DEFAULT_HUB_DATA.todoLists,
       familyProfiles: normalizedProfiles,
+      ...(parsed.knownDevices && typeof parsed.knownDevices === 'object' && !Array.isArray(parsed.knownDevices)
+        ? { knownDevices: parsed.knownDevices }
+        : {}),
+      ...(Array.isArray(parsed.manualDevices) ? { manualDevices: parsed.manualDevices } : {}),
+      ...(Array.isArray(parsed.deletedDeviceIds) ? { deletedDeviceIds: parsed.deletedDeviceIds } : {}),
+      ...(Array.isArray(parsed.ignoredDeviceIds) ? { ignoredDeviceIds: parsed.ignoredDeviceIds } : {}),
+      ...(Array.isArray(parsed.inventory) ? { inventory: parsed.inventory } : {}),
     };
   } catch {
     return { ...structuredClone(DEFAULT_HUB_DATA), mealCalendar: {} };
@@ -410,7 +445,9 @@ export async function loadHubData(): Promise<HubData> {
 }
 
 export async function saveHubData(next: HubData): Promise<HubData> {
-  await fs.mkdir(DATA_DIR, { recursive: true });
-  await fs.writeFile(HUB_FILE, JSON.stringify(next, null, 2), 'utf8');
+  // Single Source of Truth: familyProfiles live exclusively in `data/profiles.json`.
+  // Strip `familyProfiles` when writing `data/hub.json` while returning the full in-memory object.
+  const { familyProfiles: _omittedProfiles, ...diskPayload } = next;
+  await writeJsonAtomic(HUB_FILE, diskPayload);
   return next;
 }

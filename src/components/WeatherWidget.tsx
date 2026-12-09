@@ -17,8 +17,6 @@ import {
 } from 'lucide-react';
 import type { WeatherForecastData, WidgetSize } from '@shared/types';
 import { useI18n } from '../i18n';
-import { useUiStyle } from '../uiStyle';
-import { WeatherWidgetClassic } from './WeatherWidget.classic';
 import {
   WeatherGlyph,
   WeatherHourlyChart,
@@ -903,6 +901,5 @@ function WeatherWidgetSwiss({ weather, compact = false, size, onRefresh, onConfi
 }
 
 export function WeatherWidget(props: WeatherWidgetProps) {
-  const uiStyle = useUiStyle();
-  return uiStyle === 'classic' ? <WeatherWidgetClassic {...props} /> : <WeatherWidgetSwiss {...props} />;
+  return <WeatherWidgetSwiss {...props} />;
 }

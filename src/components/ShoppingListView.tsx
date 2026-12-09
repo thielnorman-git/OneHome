@@ -41,7 +41,6 @@ import {
 } from '../api';
 import { atLocalNoon, getWeekDays, startOfIsoWeek, toLocalDateKey } from './calendar/calendarUtils';
 import { useI18n } from '../i18n';
-import { useUiStyle } from '../uiStyle';
 import {
   FOOD_CATALOG,
   SHOPPING_CATEGORIES,
@@ -54,55 +53,10 @@ interface ShoppingListViewProps {
   hub: HubData;
   bring?: BringSettings;
   activeProfile?: FamilyProfile | null;
-  pantryItems?: import('@shared/types').PantryItem[];
   onSaveHub: (next: Partial<HubData>) => Promise<void>;
   onBringSettingsChanged?: (nextBring: BringSettings) => void;
   onPantryChanged?: (next: import('@shared/types').PantryItem[]) => void;
   onOpenEditRecipe?: (recipe: import('@shared/types').MealRecipe) => void;
-}
-
-function normalizeIngredientKey(raw: string): string {
-  return raw
-    .toLowerCase()
-    .replace(/\([^)]*\)/g, ' ')
-    .replace(/^\s*\d+(?:[.,/]\d+)?\s*(?:kg|g|mg|l|ml|cl|dl|stk\.?|stück|el|tl|prise[n]?|bund|packung(?:en)?|dose[n]?|becher|glas|gläser|scheibe[n]?|zehe[n]?)?\b\s*/i, '')
-    .replace(/ä/g, 'ae')
-    .replace(/ö/g, 'oe')
-    .replace(/ü/g, 'ue')
-    .replace(/ß/g, 'ss')
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function stemGermanWord(word: string): string {
-  if (word.length <= 3) return word;
-  return word.replace(/(nen|en|er|es|e|n|s)$/, '');
-}
-
-function findMatchingPantryItem(
-  rawName: string,
-  pantryItems: import('@shared/types').PantryItem[]
-): import('@shared/types').PantryItem | undefined {
-  const targetKey = normalizeIngredientKey(rawName);
-  if (!targetKey || targetKey.length < 2) return undefined;
-  const targetStem = targetKey.split(' ').map(stemGermanWord).join(' ');
-
-  for (const p of pantryItems) {
-    if (!(p.quantity > 0)) continue;
-    const pKey = normalizeIngredientKey(p.name);
-    if (!pKey) continue;
-    if (pKey === targetKey) return p;
-    const pStem = pKey.split(' ').map(stemGermanWord).join(' ');
-    if (pStem === targetStem) return p;
-    if (
-      (pKey.length >= 4 && targetKey.includes(pKey)) ||
-      (targetKey.length >= 4 && pKey.includes(targetKey))
-    ) {
-      return p;
-    }
-  }
-  return undefined;
 }
 
 const PROVIDER_LABELS: Record<BringAuthProvider, string> = {
@@ -170,15 +124,13 @@ export function ShoppingListView({
   hub,
   bring,
   activeProfile,
-  pantryItems = [],
   onSaveHub,
   onBringSettingsChanged,
   onPantryChanged,
   onOpenEditRecipe,
 }: ShoppingListViewProps) {
   const { t, lang, locale } = useI18n();
-  const uiStyle = useUiStyle();
-  const isSwiss = uiStyle === 'swiss';
+  const isSwiss = true;
 
   // Quick-add input + autocomplete
   const [newItemName, setNewItemName] = useState('');
@@ -194,8 +146,7 @@ export function ShoppingListView({
 
   // Right sidebar tab: Food Catalog vs. Weekly Meals & Recipes
   const [sideTab, setSideTab] = useState<'catalog' | 'sources'>('catalog');
-  const [catalogCategory, setCatalogCategory] = useState<'POPULAR' | 'ALL' | ShoppingCategory>('ALL');
-  const [catalogSort, setCatalogSort] = useState<'alpha_asc' | 'alpha_desc' | 'category'>('alpha_asc');
+  const [catalogCategory, setCatalogCategory] = useState<'POPULAR' | 'ALL' | ShoppingCategory>('POPULAR');
   const [catalogSearch, setCatalogSearch] = useState('');
 
   // Bring! Sync & Auth Modal state
@@ -307,34 +258,18 @@ export function ShoppingListView({
   // Filtered Food Catalog for right-hand browser (includes self-learned products!)
   const filteredCatalog = useMemo(() => {
     const q = catalogSearch.trim().toLowerCase();
-    const catLabel = (cat: ShoppingCategory) => {
-      const found = SHOPPING_CATEGORIES.find((c) => c.id === cat);
-      return found ? (lang === 'de' ? found.labelDe : found.labelEn) : cat;
-    };
-    return mergedFoodCatalog
-      .filter((item) => {
-        if (catalogCategory === 'POPULAR') {
-          if (!q && !item.popular) return false;
-        } else if (catalogCategory !== 'ALL') {
-          if (item.category !== catalogCategory) return false;
-        }
-        if (q) {
-          const hay = `${item.nameDe} ${item.nameEn} ${(item.aliases ?? []).join(' ')}`.toLowerCase();
-          if (!hay.includes(q)) return false;
-        }
-        return true;
-      })
-      .sort((a, b) => {
-        if (catalogSort === 'category') {
-          const cCmp = catLabel(a.category).localeCompare(catLabel(b.category), lang === 'de' ? 'de' : 'en');
-          if (cCmp !== 0) return cCmp;
-        }
-        const aName = lang === 'de' ? a.nameDe : a.nameEn;
-        const bName = lang === 'de' ? b.nameDe : b.nameEn;
-        const cmp = aName.localeCompare(bName, lang === 'de' ? 'de' : 'en');
-        return catalogSort === 'alpha_desc' ? -cmp : cmp;
-      });
-  }, [catalogCategory, catalogSearch, catalogSort, lang, mergedFoodCatalog]);
+    return mergedFoodCatalog.filter((item) => {
+      if (q) {
+        const hay = `${item.nameDe} ${item.nameEn} ${(item.aliases ?? []).join(' ')}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      } else if (catalogCategory === 'POPULAR') {
+        if (!item.popular) return false;
+      } else if (catalogCategory !== 'ALL') {
+        if (item.category !== catalogCategory) return false;
+      }
+      return true;
+    });
+  }, [catalogCategory, catalogSearch, mergedFoodCatalog]);
 
   // Current week planned UNCOOKED meals from today onwards, listed individually per slot
   const weekMealSources = useMemo(() => {
@@ -393,15 +328,10 @@ export function ShoppingListView({
   ) => {
     const existing = new Set(hub.shoppingList.filter((i) => !i.checked).map((i) => i.name.trim().toLowerCase()));
     const additions: ShoppingItem[] = [];
-    let skippedInStock = 0;
     ingredients.forEach((raw, idx) => {
       const name = (typeof raw === 'string' ? raw : raw.name).trim();
       const quantity = typeof raw === 'string' ? undefined : raw.quantity?.trim() || undefined;
       if (!name || existing.has(name.toLowerCase())) return;
-      if (findMatchingPantryItem(name, pantryItems)) {
-        skippedInStock += 1;
-        return;
-      }
       existing.add(name.toLowerCase());
       additions.push({
         id: `shop-${Date.now()}-${idx}`,
@@ -419,13 +349,9 @@ export function ShoppingListView({
 
     if (!additions.length) {
       setImportFeedback(
-        skippedInStock > 0
-          ? lang === 'de'
-            ? `Alle benötigten Zutaten aus „${sourceLabel}“ sind bereits in den Vorräten (${skippedInStock}) oder auf der Liste.`
-            : `All needed ingredients from "${sourceLabel}" are already in stock (${skippedInStock}) or on the list.`
-          : lang === 'de'
-            ? `Alle Artikel aus „${sourceLabel}“ stehen bereits auf der Liste.`
-            : `All items from "${sourceLabel}" are already on the list.`
+        lang === 'de'
+          ? `Alle Artikel aus „${sourceLabel}“ stehen bereits auf der Liste.`
+          : `All items from "${sourceLabel}" are already on the list.`
       );
       return;
     }
@@ -437,8 +363,8 @@ export function ShoppingListView({
     });
     setImportFeedback(
       lang === 'de'
-        ? `${additions.length} Artikel aus „${sourceLabel}“ übernommen${skippedInStock > 0 ? ` · ${skippedInStock} bereits in den Vorräten übersprungen` : ''}.`
-        : `Added ${additions.length} item(s) from "${sourceLabel}"${skippedInStock > 0 ? ` · ${skippedInStock} already in stock skipped` : ''}.`
+        ? `${additions.length} Artikel aus „${sourceLabel}“ übernommen.`
+        : `Added ${additions.length} item(s) from "${sourceLabel}".`
     );
   };
 
@@ -507,20 +433,17 @@ export function ShoppingListView({
       shoppingList: hub.shoppingList.map((i) => (i.id === id ? { ...i, checked: !i.checked } : i)),
     });
     if (becomingChecked && target) {
-      let bookedViaBring = false;
-      if (bringConnected && target.syncedWithBring) {
+      if (bringConnected) {
         const res = await reconcileBringApi();
         if (res.ok && res.shoppingList) {
-          bookedViaBring = true;
           await onSaveHub({
             shoppingList: res.shoppingList,
             ...(res.inventory ? { inventory: res.inventory } : {}),
           });
           if (res.pantry) onPantryChanged?.(res.pantry);
         }
-      }
-      if (!bookedViaBring) {
-        // Book directly into persistent `data/inventory.json` (Warenbestand)
+      } else {
+        // Offline / without Bring!: book directly into persistent `data/inventory.json`
         const booked = await bookInventoryPurchaseApi([
           { name: target.name, quantity: target.quantity },
         ]);
@@ -775,34 +698,6 @@ export function ShoppingListView({
 
   const openItems = hub.shoppingList.filter((i) => !i.checked);
   const checkedItems = hub.shoppingList.filter((i) => i.checked);
-
-  const pantryMatchByShoppingId = useMemo(() => {
-    const map = new Map<string, import('@shared/types').PantryItem>();
-    for (const item of openItems) {
-      const hit = findMatchingPantryItem(item.name, pantryItems);
-      if (hit) map.set(item.id, hit);
-    }
-    return map;
-  }, [openItems, pantryItems]);
-
-  const reconcileWithPantry = async () => {
-    if (!canEdit || pantryMatchByShoppingId.size === 0) return;
-    const removeIds = new Set(pantryMatchByShoppingId.keys());
-    const count = removeIds.size;
-    await onSaveHub({
-      shoppingList: hub.shoppingList.filter((i) => !removeIds.has(i.id)),
-    });
-    setSelectedForBring((prev) => {
-      const next = new Set(prev);
-      for (const id of removeIds) next.delete(id);
-      return next;
-    });
-    setImportFeedback(
-      lang === 'de'
-        ? `${count} bereits in den Vorräten vorhandene Artikel von der Einkaufsliste entfernt.`
-        : `Removed ${count} item(s) already in stock from the shopping list.`
-    );
-  };
   const selectedCount = hub.shoppingList.filter((i) => selectedForBring.has(i.id)).length;
   const cardShell = isSwiss
     ? 'rounded-[2px] border border-zinc-800 bg-zinc-900 shadow-none'
@@ -826,18 +721,7 @@ export function ShoppingListView({
               {openItems.length} {lang === 'de' ? 'offen' : 'open'}
             </span>
           </div>
-          <div className="flex flex-wrap items-center gap-3 text-xs">
-            {canEdit && pantryMatchByShoppingId.size > 0 && (
-              <button
-                type="button"
-                onClick={() => void reconcileWithPantry()}
-                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/25"
-              >
-                {lang === 'de'
-                  ? `Mit Bestand abgleichen (${pantryMatchByShoppingId.size})`
-                  : `Match with stock (${pantryMatchByShoppingId.size})`}
-              </button>
-            )}
+          <div className="flex items-center gap-3 text-xs">
             {openItems.length > 0 && (
               <button
                 type="button"
@@ -1210,22 +1094,6 @@ export function ShoppingListView({
                                       {item.quantity}
                                     </span>
                                   )}
-                                  {(() => {
-                                    const inStock = pantryMatchByShoppingId.get(item.id);
-                                    if (!inStock) return null;
-                                    return (
-                                      <span
-                                        title={
-                                          lang === 'de'
-                                            ? `Bereits in den Vorräten: ${inStock.name}`
-                                            : `Already in stock: ${inStock.name}`
-                                        }
-                                        className="shrink-0 rounded-md border border-emerald-500/35 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300 tabular-nums"
-                                      >
-                                        {lang === 'de' ? 'Im Bestand:' : 'In stock:'} {inStock.quantity} {inStock.unit}
-                                      </span>
-                                    );
-                                  })()}
                                 </button>
                                 {canEdit && (
                                   <div className="flex items-center gap-1">
@@ -1412,42 +1280,54 @@ export function ShoppingListView({
               )}
             </div>
 
-            {/* Category Dropdown & Alphabetical/Category Sort Dropdown */}
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <select
-                value={catalogCategory}
-                onChange={(e) => setCatalogCategory(e.target.value as 'POPULAR' | 'ALL' | ShoppingCategory)}
-                aria-label={lang === 'de' ? 'Kategorie wählen' : 'Select category'}
-                className={`min-h-[36px] w-full border px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none ${
-                  isSwiss
-                    ? 'rounded-[2px] border-zinc-800 bg-zinc-950 focus:border-amber-400'
-                    : 'rounded-xl border-slate-800 bg-slate-950 focus:border-cyan-500'
-                }`}
-              >
-                <option value="ALL">{lang === 'de' ? 'Alle Kategorien' : 'All Categories'}</option>
-                <option value="POPULAR">{lang === 'de' ? '★ Beliebt' : '★ Popular'}</option>
-                {SHOPPING_CATEGORIES.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.icon} {lang === 'de' ? c.labelDe : c.labelEn}
-                  </option>
+            {/* Category Filter Chips */}
+            {!catalogSearch && (
+              <div className="flex flex-wrap gap-1">
+                <button
+                  type="button"
+                  onClick={() => setCatalogCategory('POPULAR')}
+                  className={`inline-flex items-center gap-1 border px-2 py-1 text-[10px] font-semibold transition ${
+                    isSwiss ? 'rounded-[2px]' : 'rounded-lg'
+                  } ${
+                    catalogCategory === 'POPULAR'
+                      ? 'border-amber-400/60 bg-amber-400/15 text-amber-300'
+                      : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  <Sparkles className="h-2.5 w-2.5" />
+                  {lang === 'de' ? 'Beliebt' : 'Popular'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCatalogCategory('ALL')}
+                  className={`border px-2 py-1 text-[10px] font-semibold transition ${
+                    isSwiss ? 'rounded-[2px]' : 'rounded-lg'
+                  } ${
+                    catalogCategory === 'ALL'
+                      ? 'border-amber-400/60 bg-amber-400/15 text-amber-300'
+                      : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {lang === 'de' ? 'Alle' : 'All'}
+                </button>
+                {SHOPPING_CATEGORIES.filter((c) => c.id !== 'Other').map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => setCatalogCategory(c.id)}
+                    className={`border px-2 py-1 text-[10px] font-medium transition ${
+                      isSwiss ? 'rounded-[2px]' : 'rounded-lg'
+                    } ${
+                      catalogCategory === c.id
+                        ? 'border-amber-400/60 bg-amber-400/15 text-amber-300'
+                        : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    {c.icon} {lang === 'de' ? c.labelDe.split(' ')[0] : c.labelEn.split(' ')[0]}
+                  </button>
                 ))}
-              </select>
-
-              <select
-                value={catalogSort}
-                onChange={(e) => setCatalogSort(e.target.value as 'alpha_asc' | 'alpha_desc' | 'category')}
-                aria-label={lang === 'de' ? 'Sortierung' : 'Sort order'}
-                className={`min-h-[36px] w-full border px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none ${
-                  isSwiss
-                    ? 'rounded-[2px] border-zinc-800 bg-zinc-950 focus:border-amber-400'
-                    : 'rounded-xl border-slate-800 bg-slate-950 focus:border-cyan-500'
-                }`}
-              >
-                <option value="alpha_asc">{lang === 'de' ? 'Alphabetisch (A–Z)' : 'Alphabetical (A–Z)'}</option>
-                <option value="alpha_desc">{lang === 'de' ? 'Alphabetisch (Z–A)' : 'Alphabetical (Z–A)'}</option>
-                <option value="category">{lang === 'de' ? 'Nach Kategorie' : 'By Category'}</option>
-              </select>
-            </div>
+              </div>
+            )}
 
             {/* Bring!-Style 1-Click Tile Grid */}
             <div className="grid max-h-[540px] grid-cols-2 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-3">

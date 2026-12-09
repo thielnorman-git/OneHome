@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ArrowLeft, Home, Lock, Shield, Unlock } from 'lucide-react';
 import type { FamilyProfile } from '@shared/types';
 import { useI18n } from '../i18n';
+import { Dialog } from './ui/Dialog';
 
 interface ProfileGateModalProps {
   profiles: FamilyProfile[];
@@ -52,13 +53,21 @@ export function ProfileGateModal({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={lang === 'de' ? 'Profil auswählen' : 'Select Profile'}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+    <Dialog
+      onClose={onClose}
+      disableEscape={!onClose}
+      ariaLabel={
+        adminStep
+          ? lang === 'de'
+            ? 'Verwaltung entsperren'
+            : 'Unlock Administration'
+          : lang === 'de'
+            ? 'Profil auswählen'
+            : 'Select Profile'
+      }
+      backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+      panelClassName="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl border border-slate-800 bg-slate-950 p-5 shadow-2xl sm:p-7"
     >
-      <div className="w-full max-w-lg rounded-3xl border border-slate-800 bg-slate-950 p-5 shadow-2xl sm:p-7">
         {!adminStep ? (
           <div className="space-y-5">
             <div className="flex items-start justify-between gap-3">
@@ -236,6 +245,8 @@ export function ProfileGateModal({
               <input
                 type="password"
                 autoFocus
+                aria-label={lang === 'de' ? 'Administrator-Passwort' : 'Administrator password'}
+                aria-invalid={Boolean(error)}
                 value={pwd}
                 onChange={(e) => {
                   setPwd(e.target.value);
@@ -245,7 +256,7 @@ export function ProfileGateModal({
                 placeholder={lang === 'de' ? 'Administrator-Passwort' : 'Administrator password'}
                 className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-sm text-white focus:border-amber-500/60 focus:outline-none"
               />
-              {error && <p className="text-xs font-medium text-rose-400">{error}</p>}
+              {error && <p role="alert" className="text-xs font-medium text-rose-400">{error}</p>}
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-1">
@@ -270,7 +281,6 @@ export function ProfileGateModal({
             </div>
           </div>
         )}
-      </div>
-    </div>
+    </Dialog>
   );
 }

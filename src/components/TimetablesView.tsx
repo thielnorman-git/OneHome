@@ -54,8 +54,6 @@ import { SchoolRankingCard } from './webuntis/SchoolRankingCard';
 import { extractHolidayInfo, extractSchoolExtras, findHolidayForDay } from './webuntis/webUntisHelpers';
 import { SwissBadge, SwissMetricCell, SwissSection } from './ui/SwissLayout';
 import { useI18n } from '../i18n';
-import { useUiStyle } from '../uiStyle';
-import { TimetablesViewClassic } from './TimetablesView.classic';
 
 interface TimetablesViewProps {
   events: CalendarEvent[];
@@ -1982,6 +1980,5 @@ function TimetablesViewSwiss({
 }
 
 export function TimetablesView(props: TimetablesViewProps) {
-  const uiStyle = useUiStyle();
-  return uiStyle === 'classic' ? <TimetablesViewClassic {...props} /> : <TimetablesViewSwiss {...props} />;
+  return <TimetablesViewSwiss {...props} />;
 }

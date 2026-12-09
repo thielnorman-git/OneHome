@@ -1,0 +1,281 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import request from 'supertest';
+import { startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
+import {
+  createTestProfilesFixture,
+  createTestSettingsFixture,
+} from '../helpers/fixtures.js';
+
+// Minimal valid 1x1 PNG (67 bytes) for upload magic-byte validation
+const TINY_PNG_DATA_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+/**
+ * Security & Persistence Regression Suite (Phase 1 — No production code modified yet).
+ *
+ * Each `it.fails(...)` documents a confirmed vulnerability or persistence bug from
+ * SECURITY_REVIEW.md and PROJECT_FREEZE.md. Once fixed in Phase 2, Vitest will flag
+ * the passing test so it can be promoted from `it.fails` to `it`.
+ */
+describe('Security & Persistence Regressions (Isolated Subprocess)', () => {
+  let srv: IsolatedServer;
+
+  beforeAll(async () => {
+    srv = await startIsolatedServer({
+      fixtures: {
+        settings: createTestSettingsFixture({
+          adminPassword: 'StrongPassword!2026',
+          includeSecretStub: true,
+        }),
+        profiles: createTestProfilesFixture(),
+      },
+    });
+  });
+
+  afterAll(async () => {
+    await srv.stop();
+  });
+
+  it(
+    'SECURITY [A01/A07]: blocks ?admin=1 and x-onehome-admin bypass when no admin is logged in',
+    async () => {
+      const res = await request(srv.baseUrl)
+        .get('/api/admin/todo-lists?admin=1')
+        .set('x-onehome-admin', '1');
+      expect([401, 403]).toContain(res.status);
+    }
+  );
+
+  it(
+    'SECURITY [A01]: blocks unauthenticated guest on PUT /api/settings and POST /api/settings/test (requireAdminProfile)',
+    async () => {
+      const putRes = await request(srv.baseUrl)
+        .put('/api/settings')
+        .send({ language: 'en' });
+      expect([401, 403]).toContain(putRes.status);
+
+      const testRes = await request(srv.baseUrl)
+        .post('/api/settings/test')
+        .send({ target: 'homeAssistant', payload: { url: 'http://127.0.0.1:8123', token: 'x' } });
+      expect([401, 403]).toContain(testRes.status);
+    }
+  );
+
+  it(
+    'SECURITY [A01/A02]: redacts plaintext secrets on unauthenticated GET /api/settings',
+    async () => {
+      const res = await request(srv.baseUrl).get('/api/settings');
+      expect(res.status).toBe(200);
+      const bodyStr = JSON.stringify(res.body);
+      expect(bodyStr).not.toContain('TEST_SUPER_SECRET_HA_TOKEN_12345');
+      expect(bodyStr).not.toContain('TEST_HUE_SECRET_KEY_999');
+      expect(bodyStr).not.toContain('TEST_WEBUNTIS_PW');
+    }
+  );
+
+  it(
+    'SECURITY [A03]: rejects unauthenticated and invalid ffmpegPath execution in POST /api/cameras/test',
+    async () => {
+      const unauthRes = await request(srv.baseUrl)
+        .post('/api/cameras/test')
+        .send({
+          url: 'rtsp://127.0.0.1:554/stream',
+          ffmpegPath: 'nonexistent-test-binary-check',
+        });
+      expect([401, 403]).toContain(unauthRes.status);
+
+      const badBinRes = await request(srv.baseUrl)
+        .post('/api/cameras/test')
+        .set('X-Active-Profile-Id', 'profile-admin')
+        .send({
+          url: 'rtsp://127.0.0.1:554/stream',
+          ffmpegPath: '/bin/sh',
+        });
+      expect(badBinRes.status).toBe(400);
+    }
+  );
+
+  it(
+    'SECURITY [A10]: blocks unauthenticated and loopback SSRF via /api/lan-proxy/*',
+    async () => {
+      const encodedOrigin = Buffer.from(srv.baseUrl).toString('base64url');
+      const unauthRes = await request(srv.baseUrl).get(`/api/lan-proxy/${encodedOrigin}/api/health`);
+      expect([401, 403]).toContain(unauthRes.status);
+
+      const authLoopbackRes = await request(srv.baseUrl)
+        .get(`/api/lan-proxy/${encodedOrigin}/api/health`)
+        .set('X-Active-Profile-Id', 'profile-admin');
+      expect([400, 403]).toContain(authLoopbackRes.status);
+    }
+  );
+
+  it(
+    'PERSISTENCE [server/index.ts:3623]: uploading and deleting a profile background preserves existing avatar file and URLs',
+    async () => {
+      // 1. Upload avatar
+      const avatarRes = await request(srv.baseUrl)
+        .post('/api/profiles/profile-admin/avatar')
+        .set('X-Active-Profile-Id', 'profile-admin')
+        .send({ dataUrl: TINY_PNG_DATA_URL });
+      expect(avatarRes.status).toBe(200);
+      expect(avatarRes.body.profile.avatarImageUrl).toContain('/api/profile-avatars/');
+
+      const avatarDir = path.join(srv.dataDir, 'profile-avatars');
+      const beforeFiles = await fs.readdir(avatarDir);
+      expect(beforeFiles.some((f) => f.includes('profile-admin'))).toBe(true);
+
+      // 2. Upload background
+      const bgRes = await request(srv.baseUrl)
+        .post('/api/profiles/profile-admin/background')
+        .set('X-Active-Profile-Id', 'profile-admin')
+        .send({ dataUrl: TINY_PNG_DATA_URL });
+      expect(bgRes.status).toBe(200);
+      expect(bgRes.body.profile.backgroundImageUrl).toContain('/api/profile-backgrounds/');
+      expect(bgRes.body.profile.avatarImageUrl).toContain('/api/profile-avatars/');
+
+      // 3. Avatar file must still exist on disk after background upload
+      const afterUploadFiles = await fs.readdir(avatarDir);
+      expect(afterUploadFiles.some((f) => f.includes('profile-admin'))).toBe(true);
+
+      // 4. Delete background — avatar file and avatarImageUrl must remain intact
+      const delBgRes = await request(srv.baseUrl)
+        .delete('/api/profiles/profile-admin/background')
+        .set('X-Active-Profile-Id', 'profile-admin');
+      expect(delBgRes.status).toBe(200);
+      expect(delBgRes.body.profile.avatarImageUrl).toContain('/api/profile-avatars/');
+
+      const afterDeleteFiles = await fs.readdir(avatarDir);
+      expect(afterDeleteFiles.some((f) => f.includes('profile-admin'))).toBe(true);
+    }
+  );
+
+  it(
+    'PERSISTENCE [server/index.ts:2030-2041]: PUT /api/hub preserves manualDevices in hub.json',
+    async () => {
+      const addRes = await request(srv.baseUrl)
+        .post('/api/devices/manual')
+        .set('X-Active-Profile-Id', 'profile-admin')
+        .send({ name: 'Test Printer', ip: '192.168.178.222', category: 'printer' });
+      expect([200, 201]).toContain(addRes.status);
+
+      const hubBefore = await request(srv.baseUrl)
+        .get('/api/hub')
+        .set('X-Active-Profile-Id', 'profile-admin');
+      expect(hubBefore.status).toBe(200);
+
+      // Save hub (e.g. shopping list update)
+      const putRes = await request(srv.baseUrl)
+        .put('/api/hub')
+        .set('X-Active-Profile-Id', 'profile-admin')
+        .send({ ...hubBefore.body, shoppingList: [] });
+      expect(putRes.status).toBe(200);
+
+      const rawHub = JSON.parse(await fs.readFile(path.join(srv.dataDir, 'hub.json'), 'utf8'));
+      expect(Array.isArray(rawHub.manualDevices)).toBe(true);
+      expect(rawHub.manualDevices.some((d: any) => d.ip === '192.168.178.222')).toBe(true);
+    }
+  );
+
+  it(
+    'SECURITY [P1/XSS]: OAuth callbacks escape error HTML and restrict postMessage to window.location.origin',
+    async () => {
+      const xssPayload = '<img src=x onerror=alert(1)>';
+      for (const route of [
+        `/api/google/oauth/callback?error=${encodeURIComponent(xssPayload)}`,
+        `/api/spotify/callback?error=${encodeURIComponent(xssPayload)}`,
+      ]) {
+        const res = await request(srv.baseUrl).get(route);
+        expect(res.status).toBe(200);
+        expect(res.text).not.toContain(xssPayload);
+        expect(res.text).toContain('&lt;img src=x onerror=alert(1)&gt;');
+        expect(res.text).toContain('window.location.origin');
+        expect(res.text).not.toContain(", '*')");
+      }
+      // Orphaned YouTube OAuth callback has been removed
+      const removedRes = await request(srv.baseUrl).get('/api/youtube/oauth/callback');
+      expect(removedRes.status).toBe(404);
+    }
+  );
+
+  it(
+    'SECURITY [P1/Crypto]: legacy SHA-256 admin password and profile PIN verify and lazy-upgrade to salted scrypt',
+    async () => {
+      // Fixture starts with legacy unsalted SHA-256 hashes
+      const unlockRes = await request(srv.baseUrl)
+        .post('/api/admin/auth/unlock')
+        .send({ password: 'StrongPassword!2026' });
+      expect(unlockRes.status).toBe(200);
+
+      const settingsDisk = JSON.parse(
+        await fs.readFile(path.join(srv.dataDir, 'settings.json'), 'utf8')
+      );
+      expect(settingsDisk.dashboardPrefs.adminPasswordHash).toMatch(/^scrypt\$v1\$/);
+
+      // Forged static cookie `oh_admin_session=1` must NOT grant admin even while a real session is active
+      const forgedRes = await request(srv.baseUrl)
+        .get('/api/admin/todo-lists')
+        .set('Cookie', 'oh_admin_session=1');
+      expect(forgedRes.status).toBe(403);
+
+      // Logout cleanly
+      await request(srv.baseUrl).post('/api/admin/auth/logout');
+
+      // Verify legacy SHA-256 PIN upgrades to scrypt
+      const pinRes = await request(srv.baseUrl)
+        .post('/api/profiles/profile-kid/verify-pin')
+        .send({ pin: '1234' });
+      expect(pinRes.status).toBe(200);
+
+      const profilesDisk = JSON.parse(
+        await fs.readFile(path.join(srv.dataDir, 'profiles.json'), 'utf8')
+      );
+      const kid = profilesDisk.profiles.find((p: any) => p.id === 'profile-kid');
+      expect(kid.pinHash).toMatch(/^scrypt\$v1\$/);
+    }
+  );
+
+  it(
+    'SECURITY [P1/RBAC]: blocks unauthenticated control/admin endpoints and cross-profile personal edits',
+    async () => {
+      expect((await request(srv.baseUrl).post('/api/scan')).status).toBe(403);
+      expect((await request(srv.baseUrl).post('/api/smarthome/ent-1/toggle')).status).toBe(403);
+      expect((await request(srv.baseUrl).post('/api/devices/dev-1/wol')).status).toBe(403);
+      expect((await request(srv.baseUrl).post('/api/automations/rule-1/run')).status).toBe(403);
+      expect(
+        (await request(srv.baseUrl).post('/api/profiles').send({ name: 'Rogue', role: 'admin' }))
+          .status
+      ).toBe(403);
+      expect((await request(srv.baseUrl).delete('/api/profiles/profile-kid')).status).toBe(403);
+      expect(
+        (
+          await request(srv.baseUrl)
+            .patch('/api/profiles/profile-admin/personal')
+            .set('X-Active-Profile-Id', 'profile-kid')
+            .send({ mealWishes: ['hacked'] })
+        ).status
+      ).toBe(403);
+    }
+  );
+
+  it(
+    'SECURITY [P1/SSE]: /api/events filters initial snapshot for unauthenticated guest clients',
+    async () => {
+      const controller = new AbortController();
+      const res = await fetch(`${srv.baseUrl}/api/events`, { signal: controller.signal });
+      expect(res.status).toBe(200);
+      const reader = res.body!.getReader();
+      const { value } = await reader.read();
+      controller.abort();
+      const text = new TextDecoder().decode(value);
+      expect(text).toContain('event: snapshot');
+      const dataLine = text.split('\n').find((l) => l.startsWith('data: '));
+      expect(dataLine).toBeTruthy();
+      const parsed = JSON.parse(dataLine!.slice('data: '.length));
+      // Guest SSE must not receive private calendar sources or devices
+      expect(parsed.calendarSources).toEqual([]);
+      expect(parsed.devices).toEqual([]);
+    }
+  );
+});

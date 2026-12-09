@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type express from 'express';
@@ -10,8 +11,10 @@ import {
   resolveEffectiveProfileModules,
 } from '../shared/profilePermissions.js';
 import { normalizeProfile } from './hubStore.js';
+import { getDataDir } from './dataDir.js';
+import { writeJsonAtomic } from './atomicFile.js';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const DATA_DIR = getDataDir();
 export const PROFILES_FILE = path.join(DATA_DIR, 'profiles.json');
 export const PROFILE_COOKIE_NAME = 'oh_active_profile';
 export const ADMIN_COOKIE_NAME = 'oh_admin_session';
@@ -30,6 +33,8 @@ function cleanProfileRecord(raw: Partial<FamilyProfile>): FamilyProfile {
     name: norm.name,
     displayName: norm.displayName,
     avatar: norm.avatar,
+    ...(norm.avatarImageUrl ? { avatarImageUrl: norm.avatarImageUrl } : {}),
+    ...(norm.backgroundImageUrl ? { backgroundImageUrl: norm.backgroundImageUrl } : {}),
     initials: norm.initials,
     color: norm.color,
     role: norm.role,
@@ -170,14 +175,13 @@ export async function loadProfilesStore(legacyHubProfiles?: FamilyProfile[]): Pr
 }
 
 export async function saveProfilesStore(profiles: FamilyProfile[]): Promise<FamilyProfile[]> {
-  await fs.mkdir(DATA_DIR, { recursive: true });
   const cleaned = profiles.map(cleanProfileRecord);
   const payload: ProfilesDiskFile = {
     version: 2,
     updatedAt: new Date().toISOString(),
     profiles: cleaned,
   };
-  await fs.writeFile(PROFILES_FILE, JSON.stringify(payload, null, 2), 'utf8');
+  await writeJsonAtomic(PROFILES_FILE, payload);
   return cleaned;
 }
 
@@ -201,7 +205,7 @@ export function parseCookies(cookieHeader: string | undefined): Record<string, s
 export function extractRequestSession(
   req: express.Request,
   profiles: FamilyProfile[],
-  adminSessionValid: boolean
+  adminSessionTokenOrValid: string | boolean | null
 ): {
   profileId?: string;
   profile: FamilyProfile | null;
@@ -224,14 +228,24 @@ export function extractRequestSession(
   const profileId = headerProfile.trim() || undefined;
   const profile = profileId ? profiles.find((p) => p.id === profileId) ?? null : null;
 
-  const adminFlag =
-    req.query.admin === '1' ||
-    req.headers['x-onehome-admin'] === '1' ||
-    cookies[ADMIN_COOKIE_NAME] === '1';
+  // Admin privilege requires a verified server-side admin session + matching HttpOnly cookie token.
+  // Never trust unverified query params (?admin=1) or client headers (x-onehome-admin).
+  const cookieToken = cookies[ADMIN_COOKIE_NAME] ?? '';
+  let validAdminCookie = false;
+  if (typeof adminSessionTokenOrValid === 'string' && adminSessionTokenOrValid.length > 0 && cookieToken.length > 0) {
+    try {
+      const a = Buffer.from(cookieToken, 'utf8');
+      const b = Buffer.from(adminSessionTokenOrValid, 'utf8');
+      validAdminCookie = a.length === b.length && crypto.timingSafeEqual(a, b);
+    } catch {
+      validAdminCookie = false;
+    }
+  } else if (adminSessionTokenOrValid === true) {
+    validAdminCookie = cookieToken === '1';
+  }
 
   const isAdmin =
-    adminFlag &&
-    adminSessionValid &&
+    validAdminCookie &&
     (!profile || Boolean(profile.permissions.canAccessAdmin));
 
   return { profileId, profile, isAdmin };
@@ -240,17 +254,23 @@ export function extractRequestSession(
 export function setSessionCookies(
   res: express.Response,
   profileId: string,
-  isAdmin: boolean,
+  adminTokenOrFlag: string | boolean,
   isHttps: boolean
 ): void {
-  const baseFlags = `Path=/; SameSite=Lax${isHttps ? '; Secure' : ''}`;
+  const baseFlags = `Path=/; SameSite=Lax; HttpOnly${isHttps ? '; Secure' : ''}`;
   if (profileId) {
     res.append('Set-Cookie', `${PROFILE_COOKIE_NAME}=${encodeURIComponent(profileId)}; ${baseFlags}; Max-Age=86400`);
   } else {
     res.append('Set-Cookie', `${PROFILE_COOKIE_NAME}=; ${baseFlags}; Max-Age=0`);
   }
-  if (isAdmin) {
-    res.append('Set-Cookie', `${ADMIN_COOKIE_NAME}=1; ${baseFlags}; Max-Age=86400`);
+  const tokenVal =
+    typeof adminTokenOrFlag === 'string'
+      ? adminTokenOrFlag
+      : adminTokenOrFlag
+        ? '1'
+        : '';
+  if (tokenVal) {
+    res.append('Set-Cookie', `${ADMIN_COOKIE_NAME}=${encodeURIComponent(tokenVal)}; ${baseFlags}; Max-Age=86400`);
   } else {
     res.append('Set-Cookie', `${ADMIN_COOKIE_NAME}=; ${baseFlags}; Max-Age=0`);
   }

@@ -6,6 +6,7 @@ import {
   Bot,
   Calendar,
   CheckSquare,
+  Gift,
   Globe,
   GraduationCap,
   Home,
@@ -82,14 +83,6 @@ import {
 } from './api';
 import { I18nContext, translate, type TranslationKey } from './i18n';
 import {
-  UiStyleContext,
-  applyUiStyleToDocument,
-  getInitialUiStyle,
-  getStoredUiStyle,
-  storeUiStyle,
-  type UiStyle,
-} from './uiStyle';
-import {
   applyThemeToDocument,
   getInitialColorMode,
   getInitialDesignPreset,
@@ -127,6 +120,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { KioskView } from './components/KioskView';
 import { SystemUpdateModal } from './components/SystemUpdateModal';
 import { ProfileSelfEditModal } from './components/ProfileSelfEditModal';
+import { Dialog } from './components/ui/Dialog';
 
 const PRIMARY_NAV_ITEMS: Array<{
   id: NavTab;
@@ -151,6 +145,7 @@ const ADMIN_SUB_ITEMS: Array<{
   icon: typeof Settings;
 }> = [
   { id: 'family', labelKey: 'nav.family', icon: Users },
+  { id: 'rewards', labelKey: 'nav.rewards', icon: Gift },
   { id: 'cameras', labelKey: 'nav.cameras', icon: Video },
   { id: 'settings', labelKey: 'nav.settings', icon: Settings },
   { id: 'devices', labelKey: 'nav.devices', icon: Server },
@@ -180,8 +175,7 @@ export default function App() {
   });
   const [designPreset, setDesignPreset] = useState<DesignPreset>(() => getInitialDesignPreset());
   const [colorMode, setColorMode] = useState<ColorMode>(() => getInitialColorMode());
-  const [uiStyle, setUiStyle] = useState<UiStyle>(() => getInitialUiStyle());
-  const classicUi = uiStyle === 'classic';
+  const classicUi = false;
   const isDaylightPastel = designPreset === 'daylight_pastel';
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [profileEditOpen, setProfileEditOpen] = useState(false);
@@ -244,7 +238,22 @@ export default function App() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [kioskMode, setKioskMode] = useState(false);
+  const [kioskMode, setKioskModeState] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('oh-kiosk-mode') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const setKioskMode = (next: boolean) => {
+    setKioskModeState(next);
+    try {
+      if (next) sessionStorage.setItem('oh-kiosk-mode', '1');
+      else sessionStorage.removeItem('oh-kiosk-mode');
+    } catch {
+      // ignore storage error
+    }
+  };
 
   // Persistent background media state (mounted once so Radio/Spotify/YouTube never drop on tab switch)
   const [mediaMounted, setMediaMounted] = useState(false);
@@ -490,10 +499,6 @@ export default function App() {
   };
 
   const openAdminAuthModal = async (targetSection?: AdminSection) => {
-    if (activeProfile && !activeProfile.permissions.canAccessAdmin) {
-      openAdminArea(targetSection ?? 'dashboard');
-      return;
-    }
     const status = await fetchAdminAuthStatusApi().catch(() => ({ configured: adminPwdConfigured }));
     setAdminPwdConfigured(status.configured);
     setPendingAdminSection(targetSection ?? 'dashboard');
@@ -868,24 +873,29 @@ export default function App() {
       setProfileGateNotice(null);
     }
 
-    // If switching to a profile without admin rights, immediately lock admin mode
-    if (targetProf && !targetProf.permissions.canAccessAdmin && isAdmin) {
+    // If switching to a profile without admin rights or guest, immediately lock admin mode
+    const nextIsAdmin = Boolean(isAdmin && targetProf?.permissions.canAccessAdmin);
+    if (!nextIsAdmin && isAdmin) {
       setIsAdmin(false);
     }
 
-    // Redirect cleanly to overview if current tab is not permitted for the newly selected profile
-    if (targetProf) {
-      const p = targetProf.permissions;
-      const tabForbidden =
-        (tab === 'admin' && !p.canAccessAdmin) ||
-        (tab === 'smarthome' && !p.canManageSmartHome) ||
-        (tab === 'services' && (p.canViewServices === false || (targetProf.role === 'member' && p.canViewServices !== true))) ||
-        (tab === 'media' && p.canUseMedia === false) ||
-        (tab === 'calendars' && p.canViewCalendars === false) ||
-        (tab === 'transit' && p.canViewTransit === false);
-      if (tabForbidden) {
-        setTab('overview');
-      }
+    // Redirect cleanly to overview if current tab is not permitted for the newly selected profile (or guest)
+    const nextEff = resolveEffectiveProfileModules(targetProf ?? null, nextIsAdmin);
+    const tabForbidden =
+      (tab === 'admin' && !nextIsAdmin && !targetProf?.permissions.canAccessAdmin) ||
+      (tab === 'profile' && !targetProf) ||
+      (tab === 'smarthome' && !nextEff.visible.smarthome) ||
+      (tab === 'services' && !nextEff.visible.services) ||
+      (tab === 'media' && !nextEff.visible.media) ||
+      (tab === 'calendars' && !nextEff.visible.calendars) ||
+      (tab === 'timetables' && !nextEff.visible.timetables) ||
+      (tab === 'transit' && !nextEff.visible.transit) ||
+      (tab === 'todos' && !nextEff.visible.todos) ||
+      (tab === 'meals' && !nextEff.visible.meals) ||
+      (tab === 'shopping' && !nextEff.visible.shopping) ||
+      (tab === 'inventory' && !nextEff.visible.inventory);
+    if (tabForbidden) {
+      setTab('overview');
     }
 
     // Bind active profile to server session cookie + reset in-memory calendar filter + reload profile-scoped data
@@ -908,14 +918,9 @@ export default function App() {
   const activeProfileId = cachedProfileId;
   const activeProfile = familyProfiles.find((p) => p.id === activeProfileId) ?? null;
 
-  // Per-profile design style (Swiss Grid / Classic): every family member keeps their own choice
   useEffect(() => {
-    setUiStyle(getStoredUiStyle(activeProfileId || null));
-  }, [activeProfileId]);
-
-  useEffect(() => {
-    applyUiStyleToDocument(uiStyle);
-  }, [uiStyle]);
+    document.documentElement.dataset.uiStyle = 'swiss';
+  }, []);
 
   const activeOverviewKey = activeProfile?.id || '__family__';
   const activeOverviewLayout =
@@ -1124,11 +1129,19 @@ export default function App() {
 
   useEffect(() => {
     registerOpenMediaView(() => {
-      if (kioskMode) setKioskMode(false);
+      if (kioskMode) {
+        if (isAdmin || activeProfile?.permissions?.canExitKiosk) {
+          setKioskMode(false);
+          selectTab('media');
+        } else {
+          handleRequestExitKiosk();
+        }
+        return;
+      }
       selectTab('media');
     });
     return () => registerOpenMediaView(null);
-  }, [kioskMode, registerOpenMediaView]);
+  }, [kioskMode, isAdmin, activeProfile, registerOpenMediaView]);
 
   const getTabBadge = (_id: NavTab): number | undefined => undefined;
 
@@ -1438,7 +1451,6 @@ export default function App() {
 
   return (
     <I18nContext.Provider value={i18nValue}>
-      <UiStyleContext.Provider value={uiStyle}>
       {kioskMode && snapshot && (
         <KioskView
           key={activeProfile?.id || 'family'}
@@ -1458,8 +1470,12 @@ export default function App() {
           onMediaChangeVolume={mediaSetVolume}
           onMediaStop={mediaStopAll}
           onOpenMediaFromKiosk={() => {
-            setKioskMode(false);
-            selectTab('media');
+            if (isAdmin || activeProfile?.permissions?.canExitKiosk) {
+              setKioskMode(false);
+              selectTab('media');
+            } else {
+              handleRequestExitKiosk();
+            }
           }}
           onRequestSelectProfile={requestSelectProfile}
           onOpenUpdateModal={() => setUpdateModalOpen(true)}
@@ -2134,14 +2150,14 @@ export default function App() {
             ) : (
               <div className="space-y-2 px-4 pt-4 sm:px-6">
               {errorMsg && (
-                <div className="flex items-center gap-2.5 rounded-[2px] border border-rose-500/50 border-l-2 border-l-rose-500 bg-zinc-900 px-4 py-2.5 text-xs text-rose-300">
-                  <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+                <div role="alert" className="flex items-center gap-2.5 rounded-[2px] border border-rose-500/50 border-l-2 border-l-rose-500 bg-zinc-900 px-4 py-2.5 text-xs text-rose-300">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" aria-hidden="true" />
                   <span>{errorMsg}</span>
                 </div>
               )}
               {toast && (
-                <div className="flex items-center gap-2.5 rounded-[2px] border border-zinc-800 border-l-2 border-l-cyan-400 bg-zinc-900 px-4 py-2.5 text-xs text-zinc-200">
-                  <Activity className="h-4 w-4 shrink-0 text-cyan-400" />
+                <div role="status" aria-live="polite" className="flex items-center gap-2.5 rounded-[2px] border border-zinc-800 border-l-2 border-l-cyan-400 bg-zinc-900 px-4 py-2.5 text-xs text-zinc-200">
+                  <Activity className="h-4 w-4 shrink-0 text-cyan-400" aria-hidden="true" />
                   <span>{toast}</span>
                 </div>
               )}
@@ -2149,9 +2165,10 @@ export default function App() {
                 snapshot?.scan.warnings.map((w, i) => (
                   <div
                     key={i}
+                    role="status"
                     className="flex items-center gap-2.5 rounded-[2px] border border-zinc-800 border-l-2 border-l-amber-400 bg-zinc-900 px-4 py-2 text-xs text-amber-300"
                   >
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" aria-hidden="true" />
                     <span>{w}</span>
                   </div>
                 ))}
@@ -2160,6 +2177,7 @@ export default function App() {
           )}
 
           <main
+            id="onehome-main"
             className={`oh-main-shell flex-1 p-3 sm:p-5 lg:p-6 ${
               effectiveShowMiniPlayer
                 ? 'pb-[calc(6.5rem+env(safe-area-inset-bottom))] sm:pb-24'
@@ -2502,19 +2520,18 @@ export default function App() {
             </div>
           </div>
           ) : (
-<div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
-          >
-            <div
-              className="w-full max-w-sm rounded-[2px] border border-zinc-700 bg-zinc-900 p-6 shadow-none"
-              onClick={(e) => e.stopPropagation()}
+            <Dialog
+              onClose={() => setAuthModalOpen(false)}
+              ariaLabelledBy="admin-auth-modal-title"
+              backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+              panelClassName="w-full max-w-sm rounded-[2px] border border-zinc-700 bg-zinc-900 p-6 shadow-none"
             >
               <div className="flex items-center gap-3 border-b border-zinc-800 pb-4">
                 <div className="flex h-9 w-9 items-center justify-center rounded-[2px] border border-amber-500/50 bg-zinc-950 text-amber-400">
-                  <Lock className="h-4 w-4" />
+                  <Lock className="h-4 w-4" aria-hidden="true" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-semibold tracking-tight text-zinc-100">
+                  <h3 id="admin-auth-modal-title" className="text-sm font-semibold tracking-tight text-zinc-100">
                     {adminPwdConfigured ? t('admin.auth.title') : t('admin.auth.setupTitle')}
                   </h3>
                   <p className="text-[11px] text-zinc-400">
@@ -2525,12 +2542,14 @@ export default function App() {
 
               <div className="mt-4 space-y-3">
                 <div>
-                  <label className="mb-1.5 block text-xs font-medium tracking-wider text-zinc-400 uppercase">
+                  <label htmlFor="admin-auth-password" className="mb-1.5 block text-xs font-medium tracking-wider text-zinc-400 uppercase">
                     {t('admin.auth.password')}
                   </label>
                   <input
+                    id="admin-auth-password"
                     type="password"
                     autoFocus
+                    aria-invalid={Boolean(pwdError)}
                     value={pwdInput}
                     onChange={(e) => {
                       setPwdInput(e.target.value);
@@ -2544,10 +2563,11 @@ export default function App() {
 
                 {!adminPwdConfigured && (
                   <div>
-                    <label className="mb-1.5 block text-xs font-medium tracking-wider text-zinc-400 uppercase">
+                    <label htmlFor="admin-auth-password-confirm" className="mb-1.5 block text-xs font-medium tracking-wider text-zinc-400 uppercase">
                       {t('admin.auth.confirmPassword')}
                     </label>
                     <input
+                      id="admin-auth-password-confirm"
                       type="password"
                       value={pwdConfirm}
                       onChange={(e) => {
@@ -2561,7 +2581,7 @@ export default function App() {
                   </div>
                 )}
 
-                {pwdError && <p className="font-mono text-xs text-rose-400">{pwdError}</p>}
+                {pwdError && <p role="alert" className="font-mono text-xs text-rose-400">{pwdError}</p>}
               </div>
 
               <div className="mt-5 flex justify-end gap-2 border-t border-zinc-800 pt-4">
@@ -2581,17 +2601,25 @@ export default function App() {
                   {adminPwdConfigured ? t('admin.auth.unlock') : t('admin.auth.createAndUnlock')}
                 </button>
               </div>
-            </div>
-          </div>
+            </Dialog>
           )
         )}
 
         <CommandPalette
           open={paletteOpen}
           snapshot={snapshot}
+          isAdmin={isAdmin}
+          activeProfile={activeProfile}
+          effectiveModules={effectiveModules}
           onClose={() => setPaletteOpen(false)}
           onNavigate={(nextTab) => {
-            if (kioskMode) setKioskMode(false);
+            if (kioskMode) {
+              if (!isAdmin && !activeProfile?.permissions?.canExitKiosk) {
+                handleRequestExitKiosk();
+                return;
+              }
+              setKioskMode(false);
+            }
             if (nextTab === 'admin' || ADMIN_SUBTAB_IDS.has(nextTab)) {
               const targetSection: AdminSection =
                 nextTab === 'admin' ? 'dashboard' : (nextTab as AdminSection);
@@ -2624,6 +2652,7 @@ export default function App() {
           mobileNavOpen ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'
         }`}
         aria-hidden={!mobileNavOpen}
+        inert={!mobileNavOpen ? true : undefined}
       >
         {/* Darkened Backdrop */}
         <div
@@ -2956,7 +2985,6 @@ export default function App() {
         onClose={() => setUpdateModalOpen(false)}
         onRequestAdminUnlock={handleOpenAdminProfilePrompt}
       />
-      </UiStyleContext.Provider>
     </I18nContext.Provider>
   );
 }

@@ -4,6 +4,7 @@ import type { FamilyProfile } from '@shared/types';
 import { deleteProfileAvatarApi, uploadProfileAvatarApi } from '../api';
 import { useI18n } from '../i18n';
 import { ProfileAvatar, getRoleLabel } from './ProfileSwitcher';
+import { Dialog } from './ui/Dialog';
 
 interface ProfileSelfEditModalProps {
   open: boolean;
@@ -79,12 +80,16 @@ export function ProfileSelfEditModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-      <div className="np-card w-full max-w-md overflow-hidden rounded-3xl border border-slate-800 shadow-2xl">
+    <Dialog
+      onClose={onClose}
+      ariaLabelledBy="profile-self-edit-title"
+      backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      panelClassName="np-card w-full max-w-md max-h-[90vh] overflow-y-auto rounded-3xl border border-slate-800 shadow-2xl"
+    >
         <div className="flex items-center justify-between gap-3 border-b border-slate-800/80 px-5 py-4">
           <div className="flex items-center gap-3">
             <UserCog className="h-5 w-5 text-cyan-400" />
-            <h3 className="text-base font-bold text-white">
+            <h3 id="profile-self-edit-title" className="text-base font-bold text-white">
               {lang === 'de' ? 'Profil bearbeiten' : 'Edit Profile'}
             </h3>
           </div>
@@ -171,7 +176,6 @@ export function ProfileSelfEditModal({
             {lang === 'de' ? 'Schließen' : 'Close'}
           </button>
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }

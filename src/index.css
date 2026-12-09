@@ -1,308 +1,16 @@
 @import "tailwindcss";
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   OneHome dual design system — switchable at runtime via <html data-ui-style="…">
-   - classic : original rounded slate/cyan look
-   - swiss   : Technical / Swiss Grid look (zinc canvas, gold & neon accents, sharp 2px geometry)
-   Both styles share the same Design Preset (default | kiosk | warm | compact) and Color Mode (dark | light).
-   ═══════════════════════════════════════════════════════════════════════════ */
-
-/* ───────────────────────────── CLASSIC STYLE TOKENS ───────────────────────────── */
-/* ═══════════════════════════════════════════════════════════════════════════
-   OneHome Two-Tier Theme Tokens
-   1) Design Preset: default | kiosk_high_contrast | warm_family_soft | compact_dense
-   2) Color Mode:    dark | light (resolved from system | light | dark)
-   ═══════════════════════════════════════════════════════════════════════════ */
-
-:root[data-ui-style="classic"] {
-  --oh-bg: #030712;
-  --oh-bg-gradient:
-    radial-gradient(ellipse 75% 45% at 10% -5%, rgba(6, 182, 212, 0.14), transparent 65%),
-    radial-gradient(ellipse 55% 40% at 92% 8%, rgba(99, 102, 241, 0.12), transparent 60%),
-    radial-gradient(ellipse 50% 35% at 50% 105%, rgba(16, 185, 129, 0.07), transparent 60%);
-  --oh-text: #f1f5f9;
-  --oh-card-bg: linear-gradient(165deg, rgba(15, 23, 42, 0.82) 0%, rgba(10, 15, 30, 0.9) 100%);
-  --oh-card-border: rgba(148, 163, 184, 0.13);
-  --oh-card-border-width: 1px;
-  --oh-card-shadow:
-    0 12px 36px -14px rgba(0, 0, 0, 0.65),
-    inset 0 1px 0 rgba(255, 255, 255, 0.05);
-  --oh-card-blur: 14px;
-  --oh-tile-bg: linear-gradient(155deg, rgba(15, 23, 42, 0.72) 0%, rgba(15, 23, 42, 0.45) 100%);
-  --oh-tile-border: rgba(148, 163, 184, 0.12);
-  --oh-tile-hover: rgba(34, 211, 238, 0.35);
-  --oh-header-bg: rgba(2, 6, 23, 0.88);
-  --oh-tabbar-bg: rgba(10, 15, 30, 0.82);
-  --oh-scroll-track: #030712;
-  --oh-scroll-thumb: #334155;
-  --oh-scroll-thumb-hover: #475569;
-  --oh-range-track: rgba(30, 41, 59, 0.95);
-  --oh-range-thumb-bg: #f8fafc;
-  --oh-range-thumb-border: #22d3ee;
-  --oh-font-size: 16px;
-}
-
-/* ── Global Light Mode Semantic Token Mapping (applies cleanly to all presets) ─ */
-:root[data-ui-style="classic"][data-color-mode="light"] {
-  --color-slate-950: #f1f5f9;
-  --color-slate-900: #ffffff;
-  --color-slate-800: #e2e8f0;
-  --color-slate-700: #cbd5e1;
-  --color-slate-600: #94a3b8;
-  --color-slate-500: #64748b;
-  --color-slate-400: #475569;
-  --color-slate-300: #334155;
-  --color-slate-200: #1e293b;
-  --color-slate-100: #0f172a;
-  --color-slate-50: #020617;
-
-  --color-zinc-950: #f1f5f9;
-  --color-zinc-900: #ffffff;
-  --color-zinc-800: #e2e8f0;
-  --color-zinc-700: #cbd5e1;
-  --color-zinc-600: #94a3b8;
-  --color-zinc-500: #64748b;
-  --color-zinc-400: #475569;
-  --color-zinc-300: #334155;
-  --color-zinc-200: #1e293b;
-  --color-zinc-100: #0f172a;
-  --color-zinc-50: #020617;
-
-  --color-neutral-950: #f1f5f9;
-  --color-neutral-900: #ffffff;
-  --color-neutral-800: #e2e8f0;
-  --color-neutral-700: #cbd5e1;
-  --color-neutral-400: #475569;
-  --color-neutral-100: #0f172a;
-
-  --color-gray-950: #f1f5f9;
-  --color-gray-900: #ffffff;
-  --color-gray-800: #e2e8f0;
-  --color-gray-700: #cbd5e1;
-  --color-gray-400: #475569;
-  --color-gray-100: #0f172a;
-
-  /* Readable high-contrast accent tones on light surfaces */
-  --color-cyan-200: #0e7490;
-  --color-cyan-300: #0891b2;
-  --color-cyan-400: #0891b2;
-  --color-emerald-200: #047857;
-  --color-emerald-300: #059669;
-  --color-amber-200: #b45309;
-  --color-amber-300: #b45309;
-  --color-rose-200: #be123c;
-  --color-rose-300: #e11d48;
-  --color-indigo-300: #4338ca;
-
-  --oh-bg: #eef2f6;
-  --oh-bg-gradient:
-    radial-gradient(ellipse 75% 45% at 10% -5%, rgba(6, 182, 212, 0.12), transparent 65%),
-    radial-gradient(ellipse 55% 40% at 92% 8%, rgba(99, 102, 241, 0.1), transparent 60%),
-    radial-gradient(ellipse 50% 35% at 50% 105%, rgba(16, 185, 129, 0.08), transparent 60%);
-  --oh-text: #0f172a;
-  --oh-card-bg: linear-gradient(165deg, rgba(255, 255, 255, 0.94) 0%, rgba(248, 250, 252, 0.96) 100%);
-  --oh-card-border: rgba(15, 23, 42, 0.1);
-  --oh-card-shadow:
-    0 10px 28px -14px rgba(15, 23, 42, 0.14),
-    0 1px 2px rgba(15, 23, 42, 0.05);
-  --oh-tile-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.95) 0%, rgba(241, 245, 249, 0.85) 100%);
-  --oh-tile-border: rgba(15, 23, 42, 0.09);
-  --oh-tile-hover: rgba(8, 145, 178, 0.45);
-  --oh-header-bg: rgba(255, 255, 255, 0.9);
-  --oh-tabbar-bg: rgba(248, 250, 252, 0.92);
-  --oh-scroll-track: #e2e8f0;
-  --oh-scroll-thumb: #94a3b8;
-  --oh-scroll-thumb-hover: #64748b;
-  --oh-range-track: #cbd5e1;
-  --oh-range-thumb-bg: #ffffff;
-  --oh-range-thumb-border: #0891b2;
-}
-
-:root[data-ui-style="classic"][data-color-mode="light"] .text-white {
-  color: #0f172a;
-}
-
-/* Keep crisp white text inside profile avatars & dark/colored controls */
-:root[data-ui-style="classic"][data-color-mode="light"] .oh-avatar-badge {
-  color: #ffffff !important;
-}
-:root[data-ui-style="classic"][data-color-mode="light"] .bg-cyan-500,
-:root[data-ui-style="classic"][data-color-mode="light"] .bg-amber-500,
-:root[data-ui-style="classic"][data-color-mode="light"] .bg-emerald-500 {
-  color: #020617;
-}
-
-:root[data-ui-style="classic"][data-color-mode="light"] .bg-black\/70,
-:root[data-ui-style="classic"][data-color-mode="light"] .bg-black\/75,
-:root[data-ui-style="classic"][data-color-mode="light"] .bg-slate-950\/80 {
-  background-color: rgba(15, 23, 42, 0.45);
-}
-
-/* ── PRESET 2: Kiosk High-Contrast ─────────────────────────────────────────── */
-:root[data-ui-style="classic"][data-theme-preset="kiosk_high_contrast"] {
-  --oh-font-size: 17.5px;
-  --oh-card-border-width: 2px;
-  --oh-card-blur: 0px;
-}
-
-:root[data-ui-style="classic"][data-theme-preset="kiosk_high_contrast"][data-color-mode="dark"] {
-  --oh-bg: #000000;
-  --oh-bg-gradient: none;
-  --oh-text: #ffffff;
-  --oh-card-bg: #090d16;
-  --oh-card-border: rgba(56, 189, 248, 0.48);
-  --oh-card-shadow: 0 0 0 1px rgba(56, 189, 248, 0.15);
-  --oh-tile-bg: #0f172a;
-  --oh-tile-border: rgba(148, 163, 184, 0.45);
-  --oh-tile-hover: #22d3ee;
-  --oh-header-bg: #020617;
-  --oh-tabbar-bg: #090d16;
-  --color-slate-950: #000000;
-  --color-slate-900: #0b1120;
-  --color-slate-800: #1e293b;
-  --color-slate-400: #cbd5e1;
-}
-
-:root[data-ui-style="classic"][data-theme-preset="kiosk_high_contrast"][data-color-mode="light"] {
-  --oh-bg: #ffffff;
-  --oh-bg-gradient: none;
-  --oh-text: #000000;
-  --oh-card-bg: #ffffff;
-  --oh-card-border: #0f172a;
-  --oh-card-shadow: 0 4px 0 rgba(15, 23, 42, 0.12);
-  --oh-tile-bg: #f8fafc;
-  --oh-tile-border: #334155;
-  --oh-tile-hover: #0369a1;
-  --oh-header-bg: #ffffff;
-  --oh-tabbar-bg: #f1f5f9;
-  --color-slate-950: #f8fafc;
-  --color-slate-900: #ffffff;
-  --color-slate-800: #cbd5e1;
-  --color-slate-700: #475569;
-  --color-slate-400: #1e293b;
-}
-
-:root[data-ui-style="classic"][data-theme-preset="kiosk_high_contrast"] h1,
-:root[data-ui-style="classic"][data-theme-preset="kiosk_high_contrast"] h2,
-:root[data-ui-style="classic"][data-theme-preset="kiosk_high_contrast"] h3 {
-  font-weight: 800;
-  letter-spacing: -0.015em;
-}
-
-/* ── PRESET 3: Warm Family Soft ────────────────────────────────────────────── */
-:root[data-ui-style="classic"][data-theme-preset="warm_family_soft"] {
-  --oh-font-size: 16px;
-}
-
-:root[data-ui-style="classic"][data-theme-preset="warm_family_soft"][data-color-mode="dark"] {
-  --oh-bg: #161210;
-  --oh-bg-gradient:
-    radial-gradient(ellipse 75% 45% at 12% -5%, rgba(245, 158, 11, 0.16), transparent 65%),
-    radial-gradient(ellipse 55% 40% at 90% 8%, rgba(244, 114, 182, 0.11), transparent 60%),
-    radial-gradient(ellipse 50% 35% at 50% 105%, rgba(251, 146, 60, 0.08), transparent 60%);
-  --oh-text: #faf5ef;
-  --oh-card-bg: linear-gradient(165deg, rgba(36, 29, 25, 0.88) 0%, rgba(25, 20, 17, 0.94) 100%);
-  --oh-card-border: rgba(251, 191, 36, 0.16);
-  --oh-card-shadow:
-    0 14px 36px -14px rgba(0, 0, 0, 0.6),
-    inset 0 1px 0 rgba(255, 243, 224, 0.06);
-  --oh-tile-bg: linear-gradient(155deg, rgba(44, 35, 30, 0.78) 0%, rgba(30, 24, 20, 0.65) 100%);
-  --oh-tile-border: rgba(251, 191, 36, 0.14);
-  --oh-tile-hover: rgba(251, 191, 36, 0.45);
-  --oh-header-bg: rgba(22, 18, 16, 0.9);
-  --oh-tabbar-bg: rgba(31, 25, 21, 0.88);
-  --color-slate-950: #161210;
-  --color-slate-900: #231c18;
-  --color-slate-800: #352b25;
-  --color-slate-700: #4a3c34;
-  --color-slate-400: #c4b5a8;
-  --color-cyan-500: #f59e0b;
-  --color-cyan-400: #fbbf24;
-  --color-cyan-300: #fcd34d;
-  --color-cyan-200: #fde68a;
-  --oh-range-thumb-border: #f59e0b;
-}
-
-:root[data-ui-style="classic"][data-theme-preset="warm_family_soft"][data-color-mode="light"] {
-  --oh-bg: #faf5ee;
-  --oh-bg-gradient:
-    radial-gradient(ellipse 75% 45% at 10% -5%, rgba(251, 191, 36, 0.2), transparent 65%),
-    radial-gradient(ellipse 55% 40% at 92% 8%, rgba(251, 113, 133, 0.12), transparent 60%);
-  --oh-text: #29201a;
-  --oh-card-bg: linear-gradient(165deg, rgba(255, 253, 249, 0.96) 0%, rgba(252, 246, 238, 0.96) 100%);
-  --oh-card-border: rgba(180, 83, 9, 0.14);
-  --oh-card-shadow: 0 12px 28px -16px rgba(120, 53, 15, 0.16);
-  --oh-tile-bg: linear-gradient(155deg, #fffdf9 0%, #f7efe3 100%);
-  --oh-tile-border: rgba(180, 83, 9, 0.12);
-  --oh-tile-hover: rgba(217, 119, 6, 0.45);
-  --oh-header-bg: rgba(255, 252, 247, 0.92);
-  --oh-tabbar-bg: rgba(248, 240, 229, 0.92);
-  --color-slate-950: #f6efe5;
-  --color-slate-900: #fffdf9;
-  --color-slate-800: #eadccf;
-  --color-slate-700: #d6c3b1;
-  --color-slate-400: #6b5647;
-  --color-cyan-500: #d97706;
-  --color-cyan-400: #b45309;
-  --color-cyan-300: #b45309;
-  --color-cyan-200: #92400e;
-  --oh-range-thumb-border: #d97706;
-}
-
-:root[data-ui-style="classic"][data-theme-preset="warm_family_soft"] .np-card {
-  border-radius: 1.75rem;
-}
-
-/* ── PRESET 4: Compact Dense ───────────────────────────────────────────────── */
-:root[data-ui-style="classic"][data-theme-preset="compact_dense"] {
-  --oh-font-size: 14.25px;
-  --oh-card-blur: 6px;
-}
-
-:root[data-ui-style="classic"][data-theme-preset="compact_dense"][data-color-mode="dark"] {
-  --oh-bg: #090d14;
-  --oh-bg-gradient: none;
-  --oh-card-bg: #0f1623;
-  --oh-card-border: rgba(148, 163, 184, 0.18);
-  --oh-card-shadow: 0 4px 12px -6px rgba(0, 0, 0, 0.5);
-  --oh-tile-bg: #131c2c;
-  --oh-tile-border: rgba(148, 163, 184, 0.16);
-  --oh-header-bg: rgba(9, 13, 20, 0.94);
-  --oh-tabbar-bg: rgba(15, 22, 35, 0.95);
-}
-
-:root[data-ui-style="classic"][data-theme-preset="compact_dense"][data-color-mode="light"] {
-  --oh-bg: #e9eef5;
-  --oh-bg-gradient: none;
-  --oh-card-bg: #ffffff;
-  --oh-card-border: rgba(15, 23, 42, 0.14);
-  --oh-card-shadow: 0 2px 6px rgba(15, 23, 42, 0.06);
-  --oh-tile-bg: #f8fafc;
-  --oh-tile-border: rgba(15, 23, 42, 0.12);
-  --oh-header-bg: rgba(255, 255, 255, 0.96);
-  --oh-tabbar-bg: #f1f5f9;
-}
-
-:root[data-ui-style="classic"][data-theme-preset="compact_dense"] .np-card {
-  border-radius: 0.95rem !important;
-  padding: 0.9rem !important;
-}
-
-:root[data-ui-style="classic"][data-theme-preset="compact_dense"] .np-bento-tile {
-  border-radius: 0.8rem !important;
-}
-
-/* ───────────────────────────── SWISS GRID STYLE TOKENS ───────────────────────────── */
-/* ═══════════════════════════════════════════════════════════════════════════
+/* â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ SWISS GRID STYLE TOKENS â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
    OneHome Technical / Swiss Grid Design System
    - Deep calm Zinc/Neutral dark canvas (#09090b / #111113 / #18181b)
    - Disciplined Gold (amber-400 / amber-500) for active states, tabs & focus
    - Controlled Neon (cyan-400 / emerald-400) strictly for live telemetry & status
-   - Razor-sharp geometry (0–2px radius), 1px hairlines, zero soft drop-shadows
-   ═══════════════════════════════════════════════════════════════════════════ */
+   - Razor-sharp geometry (0â€“2px radius), 1px hairlines, zero soft drop-shadows
+   â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
 
 
-:root:not([data-ui-style="classic"]) {
+:root {
   /* Remap slate tokens to pure calm Zinc/Neutral so legacy views stay unified */
   --color-slate-950: #09090b;
   --color-slate-900: #111113;
@@ -338,8 +46,8 @@
   --oh-font-size: 15px;
 }
 
-/* ── Global Light Mode (Swiss Paper Grid) ─────────────────────────────────── */
-:root:not([data-ui-style="classic"])[data-color-mode="light"] {
+/* â”€â”€ Global Light Mode (Swiss Paper Grid) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+:root[data-color-mode="light"] {
   --color-slate-950: #f4f4f5;
   --color-slate-900: #ffffff;
   --color-slate-800: #e4e4e7;
@@ -396,35 +104,35 @@
   --oh-range-thumb-border: #b45309;
 }
 
-:root:not([data-ui-style="classic"])[data-color-mode="light"] .text-white {
+:root[data-color-mode="light"] .text-white {
   color: #09090b;
 }
 
-:root:not([data-ui-style="classic"])[data-color-mode="light"] .oh-avatar-badge {
+:root[data-color-mode="light"] .oh-avatar-badge {
   color: #ffffff !important;
 }
 
-:root:not([data-ui-style="classic"])[data-color-mode="light"] .bg-cyan-500,
-:root:not([data-ui-style="classic"])[data-color-mode="light"] .bg-amber-500,
-:root:not([data-ui-style="classic"])[data-color-mode="light"] .bg-amber-400,
-:root:not([data-ui-style="classic"])[data-color-mode="light"] .bg-emerald-500 {
+:root[data-color-mode="light"] .bg-cyan-500,
+:root[data-color-mode="light"] .bg-amber-500,
+:root[data-color-mode="light"] .bg-amber-400,
+:root[data-color-mode="light"] .bg-emerald-500 {
   color: #09090b;
 }
 
-:root:not([data-ui-style="classic"])[data-color-mode="light"] .bg-black\/70,
-:root:not([data-ui-style="classic"])[data-color-mode="light"] .bg-black\/75,
-:root:not([data-ui-style="classic"])[data-color-mode="light"] .bg-black\/60,
-:root:not([data-ui-style="classic"])[data-color-mode="light"] .bg-black\/65 {
+:root[data-color-mode="light"] .bg-black\/70,
+:root[data-color-mode="light"] .bg-black\/75,
+:root[data-color-mode="light"] .bg-black\/60,
+:root[data-color-mode="light"] .bg-black\/65 {
   background-color: rgba(9, 9, 11, 0.45);
 }
 
-/* ── PRESET 2: Kiosk High-Contrast ─────────────────────────────────────────── */
-:root:not([data-ui-style="classic"])[data-theme-preset="kiosk_high_contrast"] {
+/* â”€â”€ PRESET 2: Kiosk High-Contrast â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+:root[data-theme-preset="kiosk_high_contrast"] {
   --oh-font-size: 16.5px;
   --oh-card-border-width: 1px;
 }
 
-:root:not([data-ui-style="classic"])[data-theme-preset="kiosk_high_contrast"][data-color-mode="dark"] {
+:root[data-theme-preset="kiosk_high_contrast"][data-color-mode="dark"] {
   --oh-bg: #000000;
   --oh-text: #ffffff;
   --oh-card-bg: #09090b;
@@ -436,8 +144,8 @@
   --oh-tabbar-bg: #09090b;
 }
 
-/* ── PRESET 3: Warm Gold Obsidian ─────────────────────────────────────────── */
-:root:not([data-ui-style="classic"])[data-theme-preset="warm_family_soft"][data-color-mode="dark"] {
+/* â”€â”€ PRESET 3: Warm Gold Obsidian â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+:root[data-theme-preset="warm_family_soft"][data-color-mode="dark"] {
   --oh-bg: #0c0a09;
   --oh-text: #fafaf9;
   --oh-card-bg: #141210;
@@ -449,12 +157,12 @@
   --oh-tabbar-bg: #110f0d;
 }
 
-/* ── PRESET 4: Compact Dense ───────────────────────────────────────────────── */
-:root:not([data-ui-style="classic"])[data-theme-preset="compact_dense"] {
+/* â”€â”€ PRESET 4: Compact Dense â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+:root[data-theme-preset="compact_dense"] {
   --oh-font-size: 13.75px;
 }
 
-/* ── Base Styling ──────────────────────────────────────────────────────────── */
+/* â”€â”€ Base Styling â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 @layer base {
   html {
     font-size: var(--oh-font-size, 16px);
@@ -513,7 +221,22 @@ input[type="range"] {
   height: 6px;
   border-radius: 999px;
   background: var(--oh-range-track);
-  outline: none;
+}
+
+input[type="range"]:focus-visible,
+button:focus-visible,
+a:focus-visible,
+[role="button"]:focus-visible,
+[role="slider"]:focus-visible,
+[role="tab"]:focus-visible {
+  outline: 2px solid #f59e0b;
+  outline-offset: 2px;
+}
+
+/* Improve WCAG AA legibility of overly dim muted text on dark surfaces */
+:root[data-color-mode="dark"] .text-zinc-600,
+:root[data-color-mode="dark"] .text-slate-600 {
+  color: #a1a1aa;
 }
 
 input[type="range"]::-webkit-slider-thumb {
@@ -548,11 +271,11 @@ input[type="range"]::-webkit-slider-thumb:hover {
   background: var(--oh-scroll-thumb-hover);
 }
 
-/* ═══════════════════════════════════════════════════════════════════════════
+/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
    SWISS GRID geometry overrides (runtime-switchable, scoped to non-classic style)
-   - radii collapse to 0–2px, drop shadows are removed, structural 1px borders remain
-   ═══════════════════════════════════════════════════════════════════════════ */
-:root:not([data-ui-style="classic"]) {
+   - radii collapse to 0â€“2px, drop shadows are removed, structural 1px borders remain
+   â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
+:root {
   --radius-xs: 1px;
   --radius-sm: 2px;
   --radius-md: 2px;
@@ -563,59 +286,59 @@ input[type="range"]::-webkit-slider-thumb:hover {
   --radius-4xl: 2px;
 }
 
-:root:not([data-ui-style="classic"]) [class*="shadow-"] {
+:root [class*="shadow-"] {
   --tw-shadow: 0 0 #0000 !important;
   --tw-inset-shadow: 0 0 #0000 !important;
 }
 
-:root:not([data-ui-style="classic"]) body {
+:root body {
   background-image: none;
   -webkit-font-smoothing: antialiased;
 }
 
-:root:not([data-ui-style="classic"]) .np-card {
+:root .np-card {
   border-radius: 2px;
   box-shadow: none;
   backdrop-filter: none;
 }
 
-:root:not([data-ui-style="classic"]) .np-bento-tile {
+:root .np-bento-tile {
   border-radius: 2px;
 }
 
-:root:not([data-ui-style="classic"]) .np-bento-tile:hover {
+:root .np-bento-tile:hover {
   transform: none;
 }
 
-:root:not([data-ui-style="classic"]) input[type="range"] {
+:root input[type="range"] {
   height: 4px;
   border-radius: 0;
 }
 
-:root:not([data-ui-style="classic"]) input[type="range"]::-webkit-slider-thumb {
+:root input[type="range"]::-webkit-slider-thumb {
   width: 12px;
   height: 16px;
   border-radius: 1px;
   box-shadow: none;
 }
 
-:root:not([data-ui-style="classic"]) input[type="range"]::-webkit-slider-thumb:hover {
+:root input[type="range"]::-webkit-slider-thumb:hover {
   background: #fbbf24;
   transform: none;
 }
 
-:root:not([data-ui-style="classic"]) ::-webkit-scrollbar {
+:root ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
-:root:not([data-ui-style="classic"]) ::-webkit-scrollbar-thumb {
+:root ::-webkit-scrollbar-thumb {
   border-radius: 0;
 }
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   RESPONSIVE LAYOUT SYSTEM — 3 Breakpoints (iPhone, Tablet/iPad, 15.4" Monitor)
-   ═══════════════════════════════════════════════════════════════════════════ */
+/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+   RESPONSIVE LAYOUT SYSTEM â€” 3 Breakpoints (iPhone, Tablet/iPad, 15.4" Monitor)
+   â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
 
 /* Safe-area support for iOS notch & Home Indicator */
 body {
@@ -643,7 +366,7 @@ body {
   background-image: none;
 }
 
-/* ── 1. iPhone (< 768px): strict single-column, 44x44px touch targets, compact padding ── */
+/* â”€â”€ 1. iPhone (< 768px): strict single-column, 44x44px touch targets, compact padding â”€â”€ */
 @media (max-width: 767px) {
   .oh-main-shell {
     padding: 0.75rem;
@@ -682,7 +405,18 @@ body {
   }
 }
 
-/* ── 2. Tablet / iPad (768px – 1199px): 2-column landscape / 1–2 portrait, touch-ready ── */
+/* Touch ergonomics (iPad / Tablet / Wall Kiosk): guarantee >=44x44px touch targets */
+@media (pointer: coarse) {
+  header button,
+  nav button,
+  [role="tablist"] > button,
+  [role="dialog"] button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+/* â”€â”€ 2. Tablet / iPad (768px â€“ 1199px): 2-column landscape / 1â€“2 portrait, touch-ready â”€â”€ */
 @media (min-width: 768px) and (max-width: 1199px) {
   .oh-main-shell {
     padding: 1.25rem;
@@ -698,7 +432,7 @@ body {
   }
 }
 
-/* ── 3. 15.4" Monitor (>= 1200px): calm 2- to 3-column bento rhythm, zero nested clutter ── */
+/* â”€â”€ 3. 15.4" Monitor (>= 1200px): calm 2- to 3-column bento rhythm, zero nested clutter â”€â”€ */
 @media (min-width: 1200px) {
   .oh-main-shell {
     max-width: 1520px;
@@ -727,7 +461,7 @@ body {
   display: none;
 }
 
-/* ── Mobile & Tablet Hamburger Navigation (< 1200px) vs Direct Desktop Navigation (>= 1200px) ── */
+/* â”€â”€ Mobile & Tablet Hamburger Navigation (< 1200px) vs Direct Desktop Navigation (>= 1200px) â”€â”€ */
 .oh-header {
   padding-top: env(safe-area-inset-top);
 }
@@ -755,15 +489,14 @@ body {
   }
 }
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   PRESET 5: DAYLIGHT PASTEL FAMILY ("Tageslicht Pastell" — Light & Dark)
+/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+   PRESET 5: DAYLIGHT PASTEL FAMILY ("Tageslicht Pastell" â€” Light & Dark)
    - Friendly rounded geometry preserved in BOTH Light and Dark modes
    - Sun/Moon/Auto toggles between Light Pastel & Dark Pastel without ever switching to Swiss
-   - Tuned for 15.6" wall displays (1280px–1920px), iPad & iPhone safe areas
-   ═══════════════════════════════════════════════════════════════════════════ */
+   - Tuned for 15.6" wall displays (1280pxâ€“1920px), iPad & iPhone safe areas
+   â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
 :root[data-theme-preset="daylight_pastel"],
-:root[data-ui-style="classic"][data-theme-preset="daylight_pastel"],
-:root:not([data-ui-style="classic"])[data-theme-preset="daylight_pastel"] {
+:root[data-theme-preset="daylight_pastel"] {
   --radius-xs: 0.375rem;
   --radius-sm: 0.5rem;
   --radius-md: 0.75rem;
@@ -794,10 +527,9 @@ body {
   border: 1px solid var(--oh-tile-border);
 }
 
-/* ── Pastel Dark Variant (when colorMode resolves to dark) ────────────────── */
+/* â”€â”€ Pastel Dark Variant (when colorMode resolves to dark) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 :root[data-theme-preset="daylight_pastel"][data-color-mode="dark"],
-:root[data-ui-style="classic"][data-theme-preset="daylight_pastel"][data-color-mode="dark"],
-:root:not([data-ui-style="classic"])[data-theme-preset="daylight_pastel"][data-color-mode="dark"] {
+:root[data-theme-preset="daylight_pastel"][data-color-mode="dark"] {
   --color-slate-950: #0f141e;
   --color-slate-900: #171e2c;
   --color-slate-800: #263145;
@@ -859,10 +591,9 @@ body {
   --oh-range-thumb-border: #7dd3fc;
 }
 
-/* ── Pastel Light Variant (when colorMode resolves to light) ──────────────── */
+/* â”€â”€ Pastel Light Variant (when colorMode resolves to light) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 :root[data-theme-preset="daylight_pastel"][data-color-mode="light"],
-:root[data-ui-style="classic"][data-theme-preset="daylight_pastel"][data-color-mode="light"],
-:root:not([data-ui-style="classic"])[data-theme-preset="daylight_pastel"][data-color-mode="light"] {
+:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] {
   /* Restore friendly rounded geometry even when Swiss UI style is selected */
   --radius-xs: 0.375rem;
   --radius-sm: 0.5rem;
@@ -1077,7 +808,7 @@ body {
   }
 }
 
-/* 15.6" Wall Display Typography & Touch Ergonomics (1280px–1920px landscape) */
+/* 15.6" Wall Display Typography & Touch Ergonomics (1280pxâ€“1920px landscape) */
 @media (min-width: 1280px) {
   :root[data-theme-preset="daylight_pastel"] {
     --oh-font-size: 16px;
@@ -1100,7 +831,7 @@ body {
   }
 }
 
-/* Kiosk Mode Shell — adapts seamlessly to Dark & Daylight Pastel presets + safe areas */
+/* Kiosk Mode Shell â€” adapts seamlessly to Dark & Daylight Pastel presets + safe areas */
 .oh-kiosk-shell {
   min-height: 100vh;
   min-height: 100dvh;
@@ -1126,7 +857,7 @@ body {
   }
 }
 
-/* ── Subtle Per-Profile Background Photo Layers (Dark & Daylight Pastel) ──── */
+/* â”€â”€ Subtle Per-Profile Background Photo Layers (Dark & Daylight Pastel) â”€â”€â”€â”€ */
 .oh-profile-bg-wrap {
   position: relative;
   overflow: hidden;

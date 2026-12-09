@@ -4,6 +4,7 @@
  */
 import { AlertTriangle, CheckCircle2, XCircle } from 'lucide-react';
 import type { IntegrationSettings } from '../../../shared/types';
+import { Dialog } from '../ui/Dialog';
 
 export interface ImportValidationResult {
   /** true if JSON was parsed and schema is recognised */
@@ -125,9 +126,12 @@ interface ImportConfirmDialogProps {
 
 export function ImportConfirmDialog({ result, onConfirm, onClose }: ImportConfirmDialogProps) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-      <div className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <h2 className="mb-1 text-lg font-bold text-white">Import Configuration</h2>
+    <Dialog
+      onClose={onClose}
+      ariaLabelledBy="import-confirm-title"
+      panelClassName="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl"
+    >
+        <h2 id="import-confirm-title" className="mb-1 text-lg font-bold text-white">Import Configuration</h2>
         <p className="mb-4 text-xs text-slate-400">Review the contents of this file before overwriting your current settings.</p>
 
         {/* Errors */}
@@ -186,7 +190,6 @@ export function ImportConfirmDialog({ result, onConfirm, onClose }: ImportConfir
             </button>
           )}
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }

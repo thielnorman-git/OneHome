@@ -16,6 +16,7 @@ import {
   ShieldCheck,
   XCircle,
 } from 'lucide-react';
+import { Dialog } from '../ui/Dialog';
 import type { DiscoveredBoschController, IntegrationSettings } from '../../../shared/types';
 import {
   discoverBoschControllersApi,
@@ -199,16 +200,15 @@ export function BoschSmartHomeDialog({
   const isPaired = Boolean(local.paired || (local.clientCertPem && local.clientKeyPem));
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+    <Dialog
+      onClose={onClose}
+      ariaLabelledBy="bosch-dialog-title"
+      backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+      panelClassName="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl"
     >
-      <div
-        className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
         <div className="mb-4 flex items-start justify-between gap-3">
           <div>
-            <h2 className="text-lg font-bold text-white">Bosch Smart Home Setup</h2>
+            <h2 id="bosch-dialog-title" className="text-lg font-bold text-white">Bosch Smart Home Setup</h2>
             <p className="text-xs text-slate-400">
               Pair your Bosch Smart Home Controller (SHC I / II) over local mutual-TLS (port 8443/8444).
             </p>
@@ -442,7 +442,6 @@ export function BoschSmartHomeDialog({
             </button>
           </div>
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }

@@ -38,6 +38,6 @@ VOLUME ["/app/data"]
 EXPOSE 3100
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-  CMD wget -qO- http://127.0.0.1:3100/api/admin/auth/status || exit 1
+  CMD sh -c 'if [ "$HTTPS" = "true" ]; then wget -qO- --no-check-certificate "https://127.0.0.1:${PORT:-3100}/api/admin/auth/status"; else wget -qO- "http://127.0.0.1:${PORT:-3100}/api/admin/auth/status"; fi' || exit 1
 
 CMD ["node", "dist-server/server/index.js"]

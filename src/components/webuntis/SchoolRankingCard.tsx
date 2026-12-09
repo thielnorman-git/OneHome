@@ -275,7 +275,16 @@ export function SchoolRankingCard({
             return (
               <div
                 key={row.sourceId}
+                role="button"
+                tabIndex={0}
+                aria-pressed={isSelected}
                 onClick={() => onSelectSource(row.sourceId)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onSelectSource(row.sourceId);
+                  }
+                }}
                 className={`cursor-pointer p-4 transition-colors ${
                   isSelected
                     ? 'border-t-2 border-t-amber-400 bg-zinc-950'

@@ -6,6 +6,7 @@ import {
   type SystemUpdateStatus,
 } from '../api';
 import { useI18n } from '../i18n';
+import { Dialog } from './ui/Dialog';
 
 interface SystemUpdateModalProps {
   open: boolean;
@@ -105,18 +106,21 @@ export function SystemUpdateModal({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-      <div
-        className="np-card w-full max-w-md overflow-hidden rounded-3xl border border-slate-800 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <Dialog
+      open={open}
+      onClose={restarting ? undefined : onClose}
+      disableEscape={restarting}
+      ariaLabelledBy="system-update-title"
+      backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      panelClassName="np-card w-full max-w-md max-h-[90vh] overflow-y-auto rounded-3xl border border-slate-800 shadow-2xl"
+    >
         <div className="flex items-center justify-between gap-3 border-b border-slate-800/80 px-5 py-4">
           <div className="flex items-center gap-3">
             <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-cyan-400 to-indigo-500 text-slate-950 shadow-md">
               <Activity className="h-5 w-5" />
             </span>
             <div>
-              <h3 className="text-base font-bold text-white">OneHome</h3>
+              <h3 id="system-update-title" className="text-base font-bold text-white">OneHome</h3>
               <p className="text-[11px] text-slate-400">... just another Family Hub</p>
             </div>
           </div>
@@ -324,7 +328,6 @@ export function SystemUpdateModal({
             </div>
           </div>
         )}
-      </div>
-    </div>
+    </Dialog>
   );
 }

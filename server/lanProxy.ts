@@ -27,23 +27,19 @@ const STRIPPED_REWRITTEN_HEADERS = new Set([
 
 export const LAN_PROXY_COOKIE_NAME = 'onehome_lan_proxy';
 
-function isPrivateLanHostname(hostname: string): boolean {
+function isBlockedProxyHostname(hostname: string): boolean {
   const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (h === 'localhost' || h === '127.0.0.1' || h === '::1') return true;
-  if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
-  if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
-  if (/^172\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.test(h)) {
-    const second = Number(h.split('.')[1]);
-    return second >= 16 && second <= 31;
-  }
-  if (!h.includes('.') && /^[a-z0-9-]+$/.test(h)) return true;
   if (
-    h === 'fritz.box' ||
-    h.endsWith('.local') ||
-    h.endsWith('.lan') ||
-    h.endsWith('.home') ||
-    h.endsWith('.box') ||
-    h.endsWith('.internal')
+    h === 'localhost' ||
+    h === '0.0.0.0' ||
+    h === '::1' ||
+    h === '::' ||
+    h.endsWith('.localhost') ||
+    /^127\./.test(h) ||
+    /^169\.254\./.test(h) || // Cloud metadata & link-local IPv4
+    /^fe80:/i.test(h) || // Link-local IPv6
+    /^::ffff:127\./i.test(h) ||
+    /^::ffff:169\.254\./i.test(h)
   ) {
     return true;
   }
@@ -54,8 +50,8 @@ export function isAllowedProxyOrigin(origin: string, allowedOrigins: Set<string>
   try {
     const u = new URL(origin);
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
-    if (allowedOrigins.has(u.origin)) return true;
-    return isPrivateLanHostname(u.hostname);
+    if (isBlockedProxyHostname(u.hostname)) return false;
+    return allowedOrigins.has(u.origin);
   } catch {
     return false;
   }
@@ -380,7 +376,13 @@ export async function handleLanProxyRequest(
       const cleaned = v
         .split(';')
         .map((part) => part.trim())
-        .filter((part) => part && !part.startsWith(`${LAN_PROXY_COOKIE_NAME}=`))
+        .filter(
+          (part) =>
+            part &&
+            !part.startsWith(`${LAN_PROXY_COOKIE_NAME}=`) &&
+            !part.startsWith('oh_active_profile=') &&
+            !part.startsWith('oh_admin_session=')
+        )
         .join('; ');
       if (cleaned) forwardHeaders['cookie'] = cleaned;
       continue;

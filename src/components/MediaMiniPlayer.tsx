@@ -1,8 +1,6 @@
 import { Disc3, ExternalLink, Pause, Play, Radio, Square, Tv, Volume2, VolumeX } from 'lucide-react';
 import type { MediaPlaybackSnapshot } from './MediaPlayerView';
 import { useI18n } from '../i18n';
-import { useUiStyle } from '../uiStyle';
-import { MediaMiniPlayerClassic } from './MediaMiniPlayer.classic';
 
 interface MediaMiniPlayerProps {
   state: MediaPlaybackSnapshot;
@@ -179,6 +177,5 @@ function MediaMiniPlayerSwiss({
 }
 
 export function MediaMiniPlayer(props: MediaMiniPlayerProps) {
-  const uiStyle = useUiStyle();
-  return uiStyle === 'classic' ? <MediaMiniPlayerClassic {...props} /> : <MediaMiniPlayerSwiss {...props} />;
+  return <MediaMiniPlayerSwiss {...props} />;
 }

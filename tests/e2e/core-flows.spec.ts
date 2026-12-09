@@ -1,0 +1,235 @@
+import { test, expect, type Page } from '@playwright/test';
+import { startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
+import {
+  createTestProfilesFixture,
+  createTestSettingsFixture,
+  createTestWebUntisCacheFixture,
+} from '../helpers/fixtures.js';
+
+/**
+ * Playwright E2E Suite for OneHome's 7 Core Flows.
+ * Manages an isolated OneHome subprocess in `beforeAll`/`afterAll` with a fresh
+ * temp `data/` directory (only `dist/` is copied, never `node_modules`) so
+ * production `data/*.json` is never touched and Windows teardown exits cleanly.
+ */
+
+const ADMIN_PW = 'OneHomeE2E!2026';
+
+async function selectAdminFromGateIfVisible(page: Page) {
+  const gateDialog = page.getByRole('dialog').first();
+  const visible = await gateDialog
+    .waitFor({ state: 'visible', timeout: 5_000 })
+    .then(() => true)
+    .catch(() => false);
+  if (visible) {
+    const adminCard = gateDialog.getByRole('button', { name: /Norman Admin/i }).first();
+    await adminCard.waitFor({ state: 'visible', timeout: 3_000 });
+    await adminCard.click();
+    await expect(gateDialog).toBeHidden({ timeout: 5_000 });
+  }
+}
+
+test.describe.serial('OneHome 7 Core Flows (E2E)', () => {
+  let srv: IsolatedServer;
+
+  test.beforeAll(async () => {
+    srv = await startIsolatedServer({
+      serveDist: true,
+      fixtures: {
+        settings: createTestSettingsFixture({ adminPassword: '' }),
+        profiles: createTestProfilesFixture(),
+        webuntisCache: createTestWebUntisCacheFixture(),
+      },
+    });
+  });
+
+  test.afterAll(async () => {
+    if (srv) {
+      await srv.stop();
+    }
+  });
+
+  test('1. Initial Setup — app boots cleanly and configures initial admin password', async ({
+    page,
+    request,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    const statusBefore = await request.get(`${srv.baseUrl}/api/admin/auth/status`);
+    expect(statusBefore.ok()).toBe(true);
+    expect((await statusBefore.json()).configured).toBe(false);
+
+    await page.goto(srv.baseUrl, { waitUntil: 'domcontentloaded' });
+    await selectAdminFromGateIfVisible(page);
+    await expect(page.getByRole('banner')).toBeVisible();
+
+    // Open Admin/Settings via header gear button
+    const gearBtn = page.getByRole('button', { name: /Einstellungen|Settings/i }).first();
+    await expect(gearBtn).toBeVisible();
+    await gearBtn.click();
+
+    // Set initial admin password via modal if prompted, otherwise via API
+    const pwInput = page.locator('input[type="password"]').first();
+    if (await pwInput.isVisible({ timeout: 3_000 }).catch(() => false)) {
+      await pwInput.fill(ADMIN_PW);
+      const submitBtn = page
+        .getByRole('button', { name: /Festlegen|Entsperren|Speichern|Unlock|Set/i })
+        .first();
+      await submitBtn.click();
+      await page.waitForTimeout(400);
+    } else {
+      const unlockRes = await request.post(`${srv.baseUrl}/api/admin/auth/unlock`, {
+        data: { password: ADMIN_PW },
+      });
+      expect(unlockRes.ok()).toBe(true);
+    }
+
+    const statusAfter = await request.get(`${srv.baseUrl}/api/admin/auth/status`);
+    expect((await statusAfter.json()).configured).toBe(true);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('2. Admin Login & 3. Logout — unlock admin session and log out cleanly', async ({
+    page,
+    request,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await request.post(`${srv.baseUrl}/api/admin/auth/logout`);
+    await page.goto(srv.baseUrl, { waitUntil: 'domcontentloaded' });
+    await selectAdminFromGateIfVisible(page);
+
+    const loginResult = await page.evaluate(async (pw) => {
+      const bad = await fetch('/api/admin/auth/unlock', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: 'invalid-password' }),
+      });
+      const good = await fetch('/api/admin/auth/unlock', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: pw }),
+      });
+      return { badStatus: bad.status, goodStatus: good.status };
+    }, ADMIN_PW);
+
+    expect(loginResult.badStatus).toBe(401);
+    expect(loginResult.goodStatus).toBe(200);
+
+    const logoutStatus = await page.evaluate(async () => {
+      const res = await fetch('/api/admin/auth/logout', { method: 'POST' });
+      return res.status;
+    });
+    expect(logoutStatus).toBe(200);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('4. Profile Switching — switch between Norman Admin and PIN-protected Lina Kind', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.goto(srv.baseUrl, { waitUntil: 'domcontentloaded' });
+    await selectAdminFromGateIfVisible(page);
+
+    const switchResult = await page.evaluate(async () => {
+      const badPin = await fetch('/api/profiles/profile-kid/verify-pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin: '0000' }),
+      });
+      const okPin = await fetch('/api/profiles/profile-kid/verify-pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin: '1234' }),
+      });
+      const sess = await fetch('/api/session/profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profileId: 'profile-kid', isAdmin: false }),
+      });
+      return { badPin: badPin.status, okPin: okPin.status, sess: sess.status };
+    });
+
+    expect(switchResult.badPin).toBe(401);
+    expect(switchResult.okPin).toBe(200);
+    expect(switchResult.sess).toBe(200);
+
+    await page.evaluate(async () => {
+      await fetch('/api/session/profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profileId: 'profile-admin', isAdmin: true }),
+      });
+    });
+
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await selectAdminFromGateIfVisible(page);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('5. Dashboard Loading — Overview renders cleanly without runtime errors', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.route('**/api/weather**', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          locationName: 'Berlin',
+          temperatureC: 12,
+          conditionLabel: 'Klar',
+          hourly: [],
+          daily: [],
+        }),
+      })
+    );
+
+    await page.goto(srv.baseUrl, { waitUntil: 'domcontentloaded' });
+    await selectAdminFromGateIfVisible(page);
+
+    await expect(page.getByRole('main')).toBeVisible();
+    await expect(page.getByRole('tab', { name: /bersicht|Overview/i }).first()).toBeVisible();
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('6. Calendar Loading — Calendars tab renders without errors', async ({ page }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.goto(srv.baseUrl, { waitUntil: 'domcontentloaded' });
+    await selectAdminFromGateIfVisible(page);
+
+    const calTab = page.getByRole('tab', { name: /Kalender|Calendar/i }).first();
+    await expect(calTab).toBeVisible();
+    await calTab.click();
+
+    await expect(page.getByText(/Kalender|Monat|Woche|Heute|Today/i).first()).toBeVisible();
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('7. Timetable Loading — Timetables tab renders seeded WebUntis schedule', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.goto(srv.baseUrl, { waitUntil: 'domcontentloaded' });
+    await selectAdminFromGateIfVisible(page);
+
+    const ttTab = page.getByRole('tab', { name: /Stundenpl|Timetable|Schule/i }).first();
+    await expect(ttTab).toBeVisible();
+    await ttTab.click();
+
+    await expect(
+      page.getByText(/Stundenpl|Mathematik|WebUntis|Klassenbuch|Hausaufgaben/i).first()
+    ).toBeVisible();
+    expect(pageErrors).toEqual([]);
+  });
+});

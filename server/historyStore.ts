@@ -1,8 +1,10 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { TelemetryPoint } from '../shared/types.js';
+import { getDataDir } from './dataDir.js';
+import { writeJsonAtomic } from './atomicFile.js';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const DATA_DIR = getDataDir();
 const HISTORY_FILE = path.join(DATA_DIR, 'history.json');
 const MAX_POINTS = 48;
 
@@ -22,8 +24,7 @@ export async function appendHistoryPoint(
 ): Promise<TelemetryPoint[]> {
   const next = [...history, point].slice(-MAX_POINTS);
   try {
-    await fs.mkdir(DATA_DIR, { recursive: true });
-    await fs.writeFile(HISTORY_FILE, JSON.stringify(next), 'utf8');
+    await writeJsonAtomic(HISTORY_FILE, next, { compact: true });
   } catch {
     // ignore disk persistence failures
   }

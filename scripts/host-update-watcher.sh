@@ -8,7 +8,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 CONTAINER_NAME="${ONEHOME_CONTAINER_NAME:-onehome-central}"
-POLL_INTERVAL="${ONEHOME_WATCHER_INTERVAL:-5}"
+POLL_INTERVAL="${ONEHOME_WATCHER_INTERVAL:-30}"
 
 write_container_file() {
   local rel_path="$1"

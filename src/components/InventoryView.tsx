@@ -19,9 +19,7 @@ import type {
   InventoryUnit,
   PantryItem,
   ProductCatalogEntry,
-  ShoppingCategory,
 } from '@shared/types';
-import { SHOPPING_CATEGORIES } from '../data/foodCatalog';
 import {
   createInventoryItemApi,
   createProductCatalogEntryApi,
@@ -266,40 +264,6 @@ export function InventoryView({
   // Self-learning Product Catalog state (calm collapsible section + explicit Save/Cancel modal)
   const [catalogEntries, setCatalogEntries] = useState<ProductCatalogEntry[]>([]);
   const [showCatalog, setShowCatalog] = useState(false);
-  const [catalogSearch, setCatalogSearch] = useState('');
-  const [catalogCategoryFilter, setCatalogCategoryFilter] = useState<'ALL' | ShoppingCategory>('ALL');
-  const [catalogSort, setCatalogSort] = useState<'alpha_asc' | 'alpha_desc' | 'category'>('alpha_asc');
-
-  const catalogCatLabel = (cat?: ShoppingCategory) => {
-    const found = SHOPPING_CATEGORIES.find((c) => c.id === cat);
-    return found ? (lang === 'de' ? found.labelDe : found.labelEn) : lang === 'de' ? 'Sonstiges' : 'Other';
-  };
-
-  const filteredCatalogEntries = useMemo(() => {
-    const q = catalogSearch.trim().toLowerCase();
-    return catalogEntries
-      .filter((entry) => {
-        if (catalogCategoryFilter !== 'ALL' && (entry.category ?? 'Other') !== catalogCategoryFilter) {
-          return false;
-        }
-        if (q) {
-          const hay = `${entry.name} ${entry.defaultLocation ?? ''} ${catalogCatLabel(entry.category)}`.toLowerCase();
-          if (!hay.includes(q)) return false;
-        }
-        return true;
-      })
-      .sort((a, b) => {
-        if (catalogSort === 'category') {
-          const cCmp = catalogCatLabel(a.category).localeCompare(
-            catalogCatLabel(b.category),
-            lang === 'de' ? 'de' : 'en'
-          );
-          if (cCmp !== 0) return cCmp;
-        }
-        const cmp = a.name.localeCompare(b.name, lang === 'de' ? 'de' : 'en');
-        return catalogSort === 'alpha_desc' ? -cmp : cmp;
-      });
-  }, [catalogEntries, catalogSearch, catalogCategoryFilter, catalogSort, lang]);
   const [catModalOpen, setCatModalOpen] = useState(false);
   const [catEditId, setCatEditId] = useState<string | null>(null);
   const [catName, setCatName] = useState('');
@@ -384,11 +348,8 @@ export function InventoryView({
       if (res.ok) {
         const fresh = await fetchProductCatalogApi();
         setCatalogEntries(fresh);
-        if ('inventory' in res && Array.isArray(res.inventory)) {
-          onItemsChanged(res.inventory);
-        }
         setCatModalOpen(false);
-        showToast(lang === 'de' ? 'Gespeichert & in den Vorräten aktualisiert.' : 'Saved & synced to stock.');
+        showToast(lang === 'de' ? 'Gespeichert.' : 'Saved.');
       }
     } finally {
       setCatSaving(false);
@@ -591,7 +552,7 @@ export function InventoryView({
           </div>
           <div>
             <h2 className="text-base font-bold text-white">
-              {lang === 'de' ? 'Vorräte' : 'Pantry & Household Stock'}
+              {lang === 'de' ? 'Warenbestand & Vorrat' : 'Pantry & Household Stock'}
             </h2>
             <p className="text-xs text-slate-400">
               {items.length} {lang === 'de' ? 'Artikel' : 'items'}
@@ -675,7 +636,7 @@ export function InventoryView({
         <div className="np-card flex flex-col items-center justify-center gap-3 rounded-3xl border border-dashed border-slate-700 p-10 text-center">
           <Package className="h-9 w-9 text-slate-500" />
           <p className="text-sm font-semibold text-white">
-            {lang === 'de' ? 'Deine Vorräte sind noch leer.' : 'Your pantry stock is empty.'}
+            {lang === 'de' ? 'Dein Warenbestand ist noch leer.' : 'Your pantry stock is empty.'}
           </p>
           <p className="max-w-md text-xs text-slate-400">
             {lang === 'de'
@@ -916,70 +877,15 @@ export function InventoryView({
         </div>
 
         {showCatalog && (
-          <div className="mt-3 space-y-3">
-            {/* Catalog Search + Category Dropdown + Sort Dropdown */}
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <div className="relative flex-1">
-                <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
-                <input
-                  type="text"
-                  value={catalogSearch}
-                  onChange={(e) => setCatalogSearch(e.target.value)}
-                  placeholder={lang === 'de' ? 'Warenkatalog durchsuchen…' : 'Search product catalog…'}
-                  className="w-full rounded-xl border border-slate-800 bg-slate-950 py-2 pr-8 pl-8 text-xs text-white placeholder-slate-500 focus:border-cyan-500/60 focus:outline-none"
-                />
-                {catalogSearch && (
-                  <button
-                    type="button"
-                    onClick={() => setCatalogSearch('')}
-                    aria-label={lang === 'de' ? 'Suche löschen' : 'Clear search'}
-                    className="absolute top-1/2 right-2.5 -translate-y-1/2 text-slate-500 hover:text-white"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </div>
-
-              <select
-                value={catalogCategoryFilter}
-                onChange={(e) => setCatalogCategoryFilter(e.target.value as 'ALL' | ShoppingCategory)}
-                aria-label={lang === 'de' ? 'Nach Kategorie filtern' : 'Filter by category'}
-                className="min-h-[36px] rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 focus:border-cyan-500/60 focus:outline-none"
-              >
-                <option value="ALL">
-                  {lang === 'de' ? 'Alle Kategorien' : 'All Categories'}
-                </option>
-                {SHOPPING_CATEGORIES.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.icon} {lang === 'de' ? c.labelDe : c.labelEn}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                value={catalogSort}
-                onChange={(e) => setCatalogSort(e.target.value as 'alpha_asc' | 'alpha_desc' | 'category')}
-                aria-label={lang === 'de' ? 'Sortierung' : 'Sort order'}
-                className="min-h-[36px] rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 focus:border-cyan-500/60 focus:outline-none"
-              >
-                <option value="alpha_asc">{lang === 'de' ? 'Alphabetisch (A–Z)' : 'Alphabetical (A–Z)'}</option>
-                <option value="alpha_desc">{lang === 'de' ? 'Alphabetisch (Z–A)' : 'Alphabetical (Z–A)'}</option>
-                <option value="category">{lang === 'de' ? 'Nach Kategorie' : 'By Category'}</option>
-              </select>
-            </div>
-
-            {filteredCatalogEntries.length === 0 ? (
+          <div className="mt-3 space-y-2">
+            {catalogEntries.length === 0 ? (
               <p className="text-xs text-slate-500">
-                {catalogEntries.length === 0
-                  ? lang === 'de'
-                    ? 'Noch keine gelernten Produkte vorhanden.'
-                    : 'No learned products yet.'
-                  : lang === 'de'
-                    ? 'Keine Produkte für diesen Filter gefunden.'
-                    : 'No products match the current filter.'}
+                {lang === 'de'
+                  ? 'Noch keine gelernten Produkte vorhanden.'
+                  : 'No learned products yet.'}
               </p>
             ) : (
-              filteredCatalogEntries.map((entry) => {
+              catalogEntries.map((entry) => {
                 const shelfLabel =
                   SHELF_CLASSES.find((c) => c.id === entry.defaultShelfLifeClass)?.[lang] ??
                   entry.defaultShelfLifeClass;
@@ -1001,11 +907,6 @@ export function InventoryView({
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="text-xs font-semibold text-white">{entry.name}</span>
-                        {entry.category && (
-                          <span className="rounded-md border border-slate-800 bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-400">
-                            {catalogCatLabel(entry.category)}
-                          </span>
-                        )}
                         {entry.createdByName && (
                           <span className="text-[11px] text-slate-500">· {entry.createdByName}</span>
                         )}

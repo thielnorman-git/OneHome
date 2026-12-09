@@ -21,6 +21,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { CalendarSource, DiscoveredGoogleCalendar } from '../../../shared/types';
+import { Dialog } from '../ui/Dialog';
 import {
   getGoogleAuthUrlApi,
   listGoogleCalendarsApi,
@@ -303,15 +304,14 @@ export function GoogleCalendarDialog({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+    <Dialog
+      onClose={onClose}
+      ariaLabelledBy="gcal-dialog-title"
+      backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+      panelClassName="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl"
     >
-      <div
-        className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
         <div className="mb-4">
-          <h2 className="text-lg font-bold text-white">
+          <h2 id="gcal-dialog-title" className="text-lg font-bold text-white">
             {isCalDav ? 'CalDAV Calendar Setup' : 'Google Calendar Setup Agent'}
           </h2>
           <p className="text-xs text-slate-400">
@@ -522,7 +522,16 @@ export function GoogleCalendarDialog({
                     return (
                       <div
                         key={cal.id}
+                        role="checkbox"
+                        aria-checked={checked}
+                        tabIndex={0}
                         onClick={() => toggleCalendarPick(cal.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            toggleCalendarPick(cal.id);
+                          }
+                        }}
                         className={`flex cursor-pointer items-center gap-3 rounded-xl border p-3 transition ${
                           checked
                             ? 'border-cyan-500/50 bg-cyan-500/[0.07]'
@@ -801,7 +810,6 @@ export function GoogleCalendarDialog({
             </div>
           </>
         )}
-      </div>
-    </div>
+    </Dialog>
   );
 }

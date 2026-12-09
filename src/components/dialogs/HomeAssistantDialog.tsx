@@ -5,6 +5,7 @@
 import { useState } from 'react';
 import { CheckCircle2, ExternalLink, Info, Loader2, XCircle } from 'lucide-react';
 import { testIntegrationConnection } from '../../api';
+import { Dialog } from '../ui/Dialog';
 
 interface HaConfig {
   enabled: boolean;
@@ -64,9 +65,12 @@ export function HomeAssistantDialog({ config, onSave, onClose }: HomeAssistantDi
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-      <div className="w-full max-w-lg rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <h2 className="mb-4 text-lg font-bold text-white">Home Assistant Configuration</h2>
+    <Dialog
+      onClose={onClose}
+      ariaLabelledBy="ha-dialog-title"
+      panelClassName="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl"
+    >
+        <h2 id="ha-dialog-title" className="mb-4 text-lg font-bold text-white">Home Assistant Configuration</h2>
 
         {/* Enable toggle */}
         <label className="mb-4 flex items-center gap-2 text-sm text-slate-200">
@@ -81,27 +85,30 @@ export function HomeAssistantDialog({ config, onSave, onClose }: HomeAssistantDi
 
         {/* URL */}
         <div className="mb-4">
-          <label className="mb-1 flex items-center text-xs font-semibold uppercase tracking-wide text-slate-400">
+          <label htmlFor="ha-server-url" className="mb-1 flex items-center text-xs font-semibold uppercase tracking-wide text-slate-400">
             Server URL
             <HelpTip text="The base URL of your Home Assistant instance. Example: http://homeassistant.local:8123 or https://ha.yourdomain.com" />
           </label>
           <input
+            id="ha-server-url"
             type="url"
             value={local.url}
+            aria-invalid={Boolean(urlError)}
             onChange={(e) => { setLocal({ ...local, url: e.target.value }); setUrlError(''); }}
             placeholder="http://homeassistant.local:8123"
             className={`w-full rounded-lg border bg-slate-800 px-3 py-2 font-mono text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500 ${urlError ? 'border-rose-500' : 'border-slate-700'}`}
           />
-          {urlError && <p className="mt-1 text-xs text-rose-400">{urlError}</p>}
+          {urlError && <p role="alert" className="mt-1 text-xs text-rose-400">{urlError}</p>}
         </div>
 
         {/* Token */}
         <div className="mb-5">
-          <label className="mb-1 flex items-center text-xs font-semibold uppercase tracking-wide text-slate-400">
+          <label htmlFor="ha-access-token" className="mb-1 flex items-center text-xs font-semibold uppercase tracking-wide text-slate-400">
             Long-Lived Access Token
             <HelpTip text="Generate in Home Assistant: Profile → Security → Long-Lived Access Tokens → Create Token. This is a long opaque string that never expires unless revoked." />
           </label>
           <input
+            id="ha-access-token"
             type="password"
             value={local.token}
             onChange={(e) => setLocal({ ...local, token: e.target.value })}
@@ -144,7 +151,6 @@ export function HomeAssistantDialog({ config, onSave, onClose }: HomeAssistantDi
             </button>
           </div>
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }

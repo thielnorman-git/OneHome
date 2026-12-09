@@ -50,7 +50,6 @@ import type { SmartHomeDrillView } from './SmartHomeView';
 import { toLocalDateKey } from './calendar/calendarUtils';
 import { SHOPPING_CATEGORIES, findCatalogMatch } from '../data/foodCatalog';
 import { useI18n } from '../i18n';
-import { useUiStyle } from '../uiStyle';
 import { usePointerReorder } from '../hooks/usePointerReorder';
 
 export type NavTab =
@@ -345,8 +344,7 @@ export function OverviewView({
   onOpenInApp,
 }: OverviewViewProps) {
   const { t, locale, lang } = useI18n();
-  const uiStyle = useUiStyle();
-  const isSwiss = uiStyle === 'swiss';
+  const isSwiss = true;
   const { stats, smartHome, hueScenes = [], services, calendarEvents, calendarSources, webUntisData = [] } = snapshot;
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -1047,22 +1045,17 @@ export function OverviewView({
                 return (
                   <div
                     key={tile.mergeKey}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => onOpenSmartHomeDrill({ kind: 'room', room: tile.drillRoom })}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        onOpenSmartHomeDrill({ kind: 'room', room: tile.drillRoom });
-                      }
-                    }}
-                    className={`group flex cursor-pointer items-center justify-between gap-2.5 rounded-2xl border p-3.5 text-left transition ${
+                    className={`group flex items-center justify-between gap-2.5 rounded-2xl border p-3.5 text-left transition ${
                       tile.active > 0
                         ? 'border-amber-500/35 bg-zinc-950/90 hover:border-amber-400/55 hover:bg-zinc-900/90'
                         : 'border-zinc-800/90 bg-zinc-900/70 hover:border-zinc-700 hover:bg-zinc-900'
                     }`}
                   >
-                    <div className="min-w-0 flex-1 space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => onOpenSmartHomeDrill({ kind: 'room', room: tile.drillRoom })}
+                      className="min-w-0 flex-1 space-y-2 text-left"
+                    >
                       <div className="flex items-center justify-between gap-2">
                         <span className="truncate text-xs font-semibold text-zinc-100">{tile.room}</span>
                         {tile.temp && (
@@ -1077,7 +1070,7 @@ export function OverviewView({
                           className={`rounded-full border px-1.5 py-0.5 text-[9px] font-semibold ${
                             tile.active > 0
                               ? 'border-amber-500/35 bg-amber-500/15 text-amber-300'
-                              : 'border-zinc-800 bg-zinc-950/70 text-zinc-500'
+                              : 'border-zinc-800 bg-zinc-950/70 text-zinc-400'
                           }`}
                         >
                           {tile.active > 0
@@ -1087,14 +1080,13 @@ export function OverviewView({
                               : 'All off'}
                         </span>
                       </div>
-                    </div>
+                    </button>
 
                     {tile.lightCount > 0 && canControlLights && (
                       <button
                         type="button"
                         disabled={isBusy}
-                        onClick={async (e) => {
-                          e.stopPropagation();
+                        onClick={async () => {
                           if (!onToggleRoomLights) return;
                           setBusyRoomKey(tile.mergeKey);
                           try {

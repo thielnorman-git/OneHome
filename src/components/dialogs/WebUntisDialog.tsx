@@ -10,6 +10,7 @@ import { useState } from 'react';
 import { CheckCircle2, ChevronDown, ChevronUp, Info, Loader2, XCircle } from 'lucide-react';
 import type { CalendarSource } from '../../../shared/types';
 import { testIntegrationConnection } from '../../api';
+import { Dialog } from '../ui/Dialog';
 
 interface WebUntisDialogProps {
   source: CalendarSource;
@@ -101,15 +102,20 @@ export function WebUntisDialog({ source, onSave, onClose }: WebUntisDialogProps)
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-      <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <h2 className="mb-1 text-lg font-bold text-white">WebUntis Timetable</h2>
+    <Dialog
+      onClose={onClose}
+      ariaLabelledBy="webuntis-dialog-title"
+      backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+      panelClassName="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl"
+    >
+        <h2 id="webuntis-dialog-title" className="mb-1 text-lg font-bold text-white">WebUntis Timetable</h2>
         <p className="mb-5 text-xs text-slate-400">Sync your class timetable from your school's WebUntis server.</p>
 
         {/* Name */}
         <div className="mb-4">
-          <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-400">Display Name</label>
+          <label htmlFor="webuntis-display-name" className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-400">Display Name</label>
           <input
+            id="webuntis-display-name"
             type="text"
             value={local.name}
             onChange={(e) => setLocal({ ...local, name: e.target.value })}
@@ -345,7 +351,6 @@ export function WebUntisDialog({ source, onSave, onClose }: WebUntisDialogProps)
             </button>
           </div>
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }

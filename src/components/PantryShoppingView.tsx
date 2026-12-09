@@ -132,7 +132,7 @@ export function PantryShoppingView({
               }`}
             >
               <Package className="h-4 w-4" />
-              <span>{lang === 'de' ? 'Vorräte' : 'Pantry / Stock'}</span>
+              <span>{lang === 'de' ? 'Warenbestand' : 'Pantry / Stock'}</span>
               {redPantryCount > 0 && (
                 <span
                   title={
@@ -155,7 +155,6 @@ export function PantryShoppingView({
           hub={hub}
           bring={bring}
           activeProfile={activeProfile}
-          pantryItems={pantryItems}
           onSaveHub={onSaveHub}
           onBringSettingsChanged={onBringSettingsChanged}
           onPantryChanged={onPantryChanged}

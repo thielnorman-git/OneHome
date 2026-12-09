@@ -15,7 +15,10 @@ import type {
   TransitStopConfig,
 } from '../shared/types.js';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+import { getDataDir } from './dataDir.js';
+import { writeJsonAtomic } from './atomicFile.js';
+
+const DATA_DIR = getDataDir();
 const TRANSIT_CACHE_FILE = path.join(DATA_DIR, 'transit-cache.json');
 
 const USER_AGENT =
@@ -1156,8 +1159,7 @@ export async function loadTransitCache(): Promise<TransitFeedSnapshot> {
 }
 
 export async function saveTransitCache(snapshot: TransitFeedSnapshot): Promise<TransitFeedSnapshot> {
-  await fs.mkdir(DATA_DIR, { recursive: true });
-  await fs.writeFile(TRANSIT_CACHE_FILE, JSON.stringify(snapshot, null, 2), 'utf8');
+  await writeJsonAtomic(TRANSIT_CACHE_FILE, snapshot);
   return snapshot;
 }
 

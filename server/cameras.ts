@@ -14,8 +14,20 @@ import type {
   FamilyProfile,
 } from '../shared/types.js';
 
-const RECORDINGS_ROOT = path.resolve(process.cwd(), 'data', 'recordings');
-const MOTION_ROOT = path.resolve(process.cwd(), 'data', 'motion');
+import { getDataDir } from './dataDir.js';
+
+function getRecordingsRoot(): string {
+  return path.join(getDataDir(), 'recordings');
+}
+
+function getMotionRoot(): string {
+  return path.join(getDataDir(), 'motion');
+}
+
+const DEFAULT_RECORDING_MAX_AGE_DAYS = 7;
+const DEFAULT_RECORDING_MAX_FILES_PER_CAMERA = 100;
+const DEFAULT_RECORDING_MAX_TOTAL_MB = 2048;
+const ACTIVE_RECORDING_PROTECT_MS = 120_000;
 const MOTION_W = 64;
 const MOTION_H = 36;
 const MOTION_PIXELS = MOTION_W * MOTION_H;
@@ -57,6 +69,7 @@ interface ActiveRecording {
   proc: ChildProcess;
   startedAt: string;
   cameraId: string;
+  retentionTimer?: ReturnType<typeof setInterval>;
 }
 
 const activeRecordings = new Map<string, ActiveRecording>();
@@ -847,7 +860,7 @@ async function saveMotionSnapshot(
   maxSnapshots: number
 ): Promise<string> {
   const safeId = cameraId.replace(/[^a-zA-Z0-9_-]/g, '_');
-  const dir = path.join(MOTION_ROOT, safeId);
+  const dir = path.join(getMotionRoot(), safeId);
   await fsp.mkdir(dir, { recursive: true });
   const stamp = formatMotionTimestamp(new Date());
   const scoreTag = String(Math.round(scorePct)).padStart(2, '0');
@@ -877,7 +890,7 @@ async function saveMotionSnapshot(
 
 export async function listMotionSnapshots(cameraId: string): Promise<CameraMotionSnapshotItem[]> {
   const safeId = cameraId.replace(/[^a-zA-Z0-9_-]/g, '_');
-  const dir = path.join(MOTION_ROOT, safeId);
+  const dir = path.join(getMotionRoot(), safeId);
   try {
     const entries = await fsp.readdir(dir, { withFileTypes: true });
     const items: CameraMotionSnapshotItem[] = [];
@@ -907,14 +920,14 @@ export function resolveMotionSnapshotFilePath(cameraId: string, fileName: string
   if (baseName !== fileName || !/^[a-zA-Z0-9._-]+\.jpe?g$/i.test(baseName)) {
     return null;
   }
-  const full = path.resolve(MOTION_ROOT, safeId, baseName);
-  if (!full.startsWith(path.resolve(MOTION_ROOT, safeId))) return null;
+  const full = path.resolve(getMotionRoot(), safeId, baseName);
+  if (!full.startsWith(path.resolve(getMotionRoot(), safeId))) return null;
   return full;
 }
 
 export async function clearMotionSnapshots(cameraId: string): Promise<number> {
   const safeId = cameraId.replace(/[^a-zA-Z0-9_-]/g, '_');
-  const dir = path.join(MOTION_ROOT, safeId);
+  const dir = path.join(getMotionRoot(), safeId);
   let deleted = 0;
   try {
     const entries = await fsp.readdir(dir, { withFileTypes: true });
@@ -1121,12 +1134,18 @@ function findWindowsFfmpegCandidates(): string[] {
   return candidates;
 }
 
+export function isAllowedFfmpegPath(customPath: string): boolean {
+  const trimmed = customPath.trim();
+  if (!trimmed) return true;
+  if (trimmed.includes('\0') || trimmed.includes('..')) return false;
+  const base = path.basename(trimmed).toLowerCase();
+  return base === 'ffmpeg' || base === 'ffmpeg.exe';
+}
+
 export function resolveFfmpegBinary(customPath?: string): string | null {
   const trimmed = customPath?.trim();
-  if (trimmed) {
+  if (trimmed && isAllowedFfmpegPath(trimmed)) {
     if (fs.existsSync(trimmed)) return trimmed;
-    const probe = spawnSync(trimmed, ['-version'], { stdio: 'ignore', timeout: 2500 });
-    if (probe.status === 0) return trimmed;
   }
 
   // Only cache positive hits so installing ffmpeg works without needing a restart
@@ -1210,7 +1229,7 @@ export function getCameraRecordingState(cameraId: string): { recording: boolean;
 
 export async function listCameraRecordings(cameraId: string): Promise<CameraRecordingItem[]> {
   const safeId = cameraId.replace(/[^a-zA-Z0-9_-]/g, '_');
-  const dir = path.join(RECORDINGS_ROOT, safeId);
+  const dir = path.join(getRecordingsRoot(), safeId);
   try {
     const entries = await fsp.readdir(dir, { withFileTypes: true });
     const items: CameraRecordingItem[] = [];
@@ -1238,9 +1257,129 @@ export function resolveRecordingFilePath(cameraId: string, fileName: string): st
   if (baseName !== fileName || !/^[a-zA-Z0-9._-]+\.(mp4|mkv|ts)$/i.test(baseName)) {
     return null;
   }
-  const full = path.resolve(RECORDINGS_ROOT, safeId, baseName);
-  if (!full.startsWith(path.resolve(RECORDINGS_ROOT, safeId))) return null;
+  const full = path.resolve(getRecordingsRoot(), safeId, baseName);
+  if (!full.startsWith(path.resolve(getRecordingsRoot(), safeId))) return null;
   return full;
+}
+
+export async function pruneCameraRecordings(options?: {
+  maxAgeDays?: number;
+  maxFilesPerCamera?: number;
+  maxTotalBytes?: number;
+}): Promise<{ deletedCount: number; freedBytes: number }> {
+  const maxAgeDays = Math.max(
+    1,
+    options?.maxAgeDays ?? (Number(process.env.ONEHOME_RECORDING_MAX_AGE_DAYS) || DEFAULT_RECORDING_MAX_AGE_DAYS)
+  );
+  const maxFilesPerCamera = Math.max(
+    1,
+    options?.maxFilesPerCamera ??
+      (Number(process.env.ONEHOME_RECORDING_MAX_FILES) || DEFAULT_RECORDING_MAX_FILES_PER_CAMERA)
+  );
+  const maxTotalBytes = Math.max(
+    10 * 1024 * 1024,
+    options?.maxTotalBytes ??
+      (Number(process.env.ONEHOME_RECORDING_MAX_TOTAL_MB) || DEFAULT_RECORDING_MAX_TOTAL_MB) * 1024 * 1024
+  );
+
+  const root = getRecordingsRoot();
+  const now = Date.now();
+  const maxAgeMs = maxAgeDays * 24 * 60 * 60 * 1000;
+  const activeSafeIds = new Set(
+    Array.from(activeRecordings.keys()).map((id) => id.replace(/[^a-zA-Z0-9_-]/g, '_'))
+  );
+
+  type RecordingFile = {
+    fullPath: string;
+    cameraDir: string;
+    sizeBytes: number;
+    mtimeMs: number;
+    protectedActive: boolean;
+  };
+
+  let deletedCount = 0;
+  let freedBytes = 0;
+  const remaining: RecordingFile[] = [];
+
+  try {
+    const camDirs = await fsp.readdir(root, { withFileTypes: true });
+    for (const dirEnt of camDirs) {
+      if (!dirEnt.isDirectory()) continue;
+      const camPath = path.join(root, dirEnt.name);
+      const isCamActive = activeSafeIds.has(dirEnt.name);
+      const entries = await fsp.readdir(camPath, { withFileTypes: true }).catch(() => []);
+      const camFiles: RecordingFile[] = [];
+
+      for (const ent of entries) {
+        if (!ent.isFile() || !/\.(mp4|mkv|ts)$/i.test(ent.name)) continue;
+        const fullPath = path.join(camPath, ent.name);
+        try {
+          const st = await fsp.stat(fullPath);
+          const protectedActive = isCamActive && now - st.mtimeMs < ACTIVE_RECORDING_PROTECT_MS;
+          if (!protectedActive && now - st.mtimeMs > maxAgeMs) {
+            await fsp.unlink(fullPath);
+            deletedCount++;
+            freedBytes += st.size;
+          } else {
+            camFiles.push({
+              fullPath,
+              cameraDir: dirEnt.name,
+              sizeBytes: st.size,
+              mtimeMs: st.mtimeMs,
+              protectedActive,
+            });
+          }
+        } catch {
+          // ignore race or unreadable file
+        }
+      }
+
+      // Enforce per-camera file cap (keep newest)
+      if (camFiles.length > maxFilesPerCamera) {
+        camFiles.sort((a, b) => b.mtimeMs - a.mtimeMs);
+        const kept = camFiles.slice(0, maxFilesPerCamera);
+        const overflow = camFiles.slice(maxFilesPerCamera);
+        for (const f of overflow) {
+          if (f.protectedActive) {
+            kept.push(f);
+            continue;
+          }
+          try {
+            await fsp.unlink(f.fullPath);
+            deletedCount++;
+            freedBytes += f.sizeBytes;
+          } catch {
+            // ignore
+          }
+        }
+        remaining.push(...kept);
+      } else {
+        remaining.push(...camFiles);
+      }
+    }
+
+    // Enforce global total storage cap (delete oldest first)
+    let totalBytes = remaining.reduce((sum, f) => sum + f.sizeBytes, 0);
+    if (totalBytes > maxTotalBytes) {
+      remaining.sort((a, b) => a.mtimeMs - b.mtimeMs);
+      for (const f of remaining) {
+        if (totalBytes <= maxTotalBytes) break;
+        if (f.protectedActive) continue;
+        try {
+          await fsp.unlink(f.fullPath);
+          deletedCount++;
+          freedBytes += f.sizeBytes;
+          totalBytes -= f.sizeBytes;
+        } catch {
+          // ignore
+        }
+      }
+    }
+  } catch {
+    // recordings root may not exist yet
+  }
+
+  return { deletedCount, freedBytes };
 }
 
 export async function startCameraRecording(
@@ -1264,8 +1403,9 @@ export async function startCameraRecording(
   }
 
   const safeId = camera.id.replace(/[^a-zA-Z0-9_-]/g, '_');
-  const outDir = path.join(RECORDINGS_ROOT, safeId);
+  const outDir = path.join(getRecordingsRoot(), safeId);
   await fsp.mkdir(outDir, { recursive: true });
+  void pruneCameraRecordings();
   const segmentSec = Math.max(30, Math.min(3600, Number(camera.segmentSeconds) || 600));
   const outPattern = path.join(outDir, 'kamera_%Y-%m-%d_%H-%M-%S.mp4');
 
@@ -1307,16 +1447,21 @@ export async function startCameraRecording(
   );
 
   const startedAt = new Date().toISOString();
-  activeRecordings.set(camera.id, { proc, startedAt, cameraId: camera.id });
+  const retentionTimer = setInterval(() => {
+    void pruneCameraRecordings();
+  }, Math.max(60_000, segmentSec * 1000));
+  retentionTimer.unref();
+  activeRecordings.set(camera.id, { proc, startedAt, cameraId: camera.id, retentionTimer });
 
-  proc.on('exit', () => {
+  const cleanupActive = () => {
     const cur = activeRecordings.get(camera.id);
-    if (cur?.proc === proc) activeRecordings.delete(camera.id);
-  });
-  proc.on('error', () => {
-    const cur = activeRecordings.get(camera.id);
-    if (cur?.proc === proc) activeRecordings.delete(camera.id);
-  });
+    if (cur?.proc === proc) {
+      if (cur.retentionTimer) clearInterval(cur.retentionTimer);
+      activeRecordings.delete(camera.id);
+    }
+  };
+  proc.on('exit', cleanupActive);
+  proc.on('error', cleanupActive);
 
   return { ok: true, startedAt };
 }
@@ -1324,6 +1469,7 @@ export async function startCameraRecording(
 export function stopCameraRecording(cameraId: string): { ok: boolean; stopped: boolean } {
   const active = activeRecordings.get(cameraId);
   if (!active) return { ok: true, stopped: false };
+  if (active.retentionTimer) clearInterval(active.retentionTimer);
   activeRecordings.delete(cameraId);
   try {
     // Send 'q' so ffmpeg finalizes the current MP4 moov atom cleanly

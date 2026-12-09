@@ -15,8 +15,7 @@ import {
 import type { CalendarEvent, CalendarSource } from '@shared/types';
 import { formatDuration, formatRelativeCountdown, formatTimeShort } from './calendarUtils';
 import { useI18n } from '../../i18n';
-import { useUiStyle } from '../../uiStyle';
-import { EventDetailModalClassic } from './EventDetailModal.classic';
+import { Dialog } from '../ui/Dialog';
 
 interface EventDetailModalProps {
   event: CalendarEvent;
@@ -66,13 +65,12 @@ function EventDetailModalSwiss({ event, source, onClose }: EventDetailModalProps
     : `${formatTimeShort(start)} – ${formatTimeShort(end)}`;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+    <Dialog
+      onClose={onClose}
+      ariaLabel={event.title}
+      backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+      panelClassName="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-[2px] border border-zinc-700 bg-zinc-900 shadow-none"
     >
-      <div
-        className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-[2px] border border-zinc-700 bg-zinc-900 shadow-none"
-        onClick={(e) => e.stopPropagation()}
-      >
         {/* Top 2px status rule */}
         <div className="h-[2px] w-full" style={{ backgroundColor: accentColor }} />
 
@@ -276,12 +274,10 @@ function EventDetailModalSwiss({ event, source, onClose }: EventDetailModalProps
             )}
           </div>
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }
 
 export function EventDetailModal(props: EventDetailModalProps) {
-  const uiStyle = useUiStyle();
-  return uiStyle === 'classic' ? <EventDetailModalClassic {...props} /> : <EventDetailModalSwiss {...props} />;
+  return <EventDetailModalSwiss {...props} />;
 }

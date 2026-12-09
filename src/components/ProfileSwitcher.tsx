@@ -3,8 +3,7 @@ import { ChevronDown, Delete, Lock, LogOut, Shield, User, Users, X } from 'lucid
 import type { FamilyProfile, FamilyRole } from '@shared/types';
 import { verifyFamilyProfilePinApi } from '../api';
 import { useI18n } from '../i18n';
-import { useUiStyle } from '../uiStyle';
-import { PinPadModalClassic, ProfileAvatarClassic, ProfileSwitcherClassic } from './ProfileSwitcher.classic';
+import { Dialog } from './ui/Dialog';
 
 export function getProfileInitials(profile: Pick<FamilyProfile, 'name' | 'displayName' | 'initials'>): string {
   if (profile.initials?.trim()) return profile.initials.trim().slice(0, 3).toUpperCase();
@@ -171,18 +170,17 @@ function PinPadModalSwiss({ profile, reason, onSuccess, onCancel }: PinPadModalP
   });
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+    <Dialog
+      onClose={onCancel}
+      ariaLabelledBy="pinpad-modal-title"
+      backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+      panelClassName="w-full max-w-xs rounded-[2px] border border-zinc-700 bg-zinc-900 p-6 shadow-none"
     >
-      <div
-        className="w-full max-w-xs rounded-[2px] border border-zinc-700 bg-zinc-900 p-6 shadow-none"
-        onClick={(e) => e.stopPropagation()}
-      >
         <div className="flex items-start justify-between gap-2 border-b border-zinc-800 pb-4">
           <div className="flex items-center gap-3">
             <ProfileAvatar profile={profile} size="md" />
             <div>
-              <h3 className="text-sm font-semibold text-zinc-100">{profile.displayName || profile.name}</h3>
+              <h3 id="pinpad-modal-title" className="text-sm font-semibold text-zinc-100">{profile.displayName || profile.name}</h3>
               <p className="text-[11px] text-zinc-400">
                 {reason || (lang === 'de' ? '4-stelligen PIN eingeben' : 'Enter 4-digit PIN')}
               </p>
@@ -191,14 +189,15 @@ function PinPadModalSwiss({ profile, reason, onSuccess, onCancel }: PinPadModalP
           <button
             type="button"
             onClick={onCancel}
+            aria-label={lang === 'de' ? 'Schließen' : 'Close'}
             className="rounded-[2px] border border-zinc-800 bg-zinc-950 p-1 text-zinc-400 hover:border-zinc-600 hover:text-zinc-100"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
         {/* 4 PIN Indicators */}
-        <div className="my-5 flex items-center justify-center gap-3">
+        <div className="my-5 flex items-center justify-center gap-3" aria-hidden="true">
           {[0, 1, 2, 3].map((i) => (
             <div
               key={i}
@@ -211,7 +210,7 @@ function PinPadModalSwiss({ profile, reason, onSuccess, onCancel }: PinPadModalP
           ))}
         </div>
 
-        {error && <p className="mb-3 text-center font-mono text-xs text-rose-400">{error}</p>}
+        {error && <p role="alert" className="mb-3 text-center font-mono text-xs text-rose-400">{error}</p>}
 
         <div className="grid grid-cols-3 gap-px border border-zinc-800 bg-zinc-800">
           {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
@@ -244,13 +243,13 @@ function PinPadModalSwiss({ profile, reason, onSuccess, onCancel }: PinPadModalP
             type="button"
             disabled={checking || pin.length === 0}
             onClick={() => setPin((p) => p.slice(0, -1))}
+            aria-label={lang === 'de' ? 'Letzte Ziffer löschen' : 'Delete last digit'}
             className="flex items-center justify-center bg-zinc-950 py-3 text-zinc-300 hover:bg-zinc-900 disabled:opacity-40"
           >
-            <Delete className="h-4 w-4" />
+            <Delete className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }
 
@@ -477,16 +476,13 @@ function ProfileSwitcherSwiss({
 }
 
 export function ProfileAvatar(props: ComponentProps<typeof ProfileAvatarSwiss>) {
-  const uiStyle = useUiStyle();
-  return uiStyle === 'classic' ? <ProfileAvatarClassic {...props} /> : <ProfileAvatarSwiss {...props} />;
+  return <ProfileAvatarSwiss {...props} />;
 }
 
 export function PinPadModal(props: PinPadModalProps) {
-  const uiStyle = useUiStyle();
-  return uiStyle === 'classic' ? <PinPadModalClassic {...props} /> : <PinPadModalSwiss {...props} />;
+  return <PinPadModalSwiss {...props} />;
 }
 
 export function ProfileSwitcher(props: ProfileSwitcherProps) {
-  const uiStyle = useUiStyle();
-  return uiStyle === 'classic' ? <ProfileSwitcherClassic {...props} /> : <ProfileSwitcherSwiss {...props} />;
+  return <ProfileSwitcherSwiss {...props} />;
 }
