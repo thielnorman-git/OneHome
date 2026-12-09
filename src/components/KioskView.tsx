@@ -433,17 +433,17 @@ export function KioskView({
     [snapshot.smartHome]
   );
 
-  // ── 3. Calendars (Today + Upcoming) ─────────────────────────────────────────
-  const enabledNonUntisSources = useMemo(
+  // ── 3. Calendars (Today + Upcoming, incl. all active WebUntis calendars) ───
+  const enabledAllCalendarSources = useMemo(
     () =>
       snapshot.calendarSources.filter(
-        (s) => s.type !== 'webuntis' && s.enabled && s.visible !== false && !s.hidden
+        (s) => s.enabled && s.visible !== false && !s.hidden
       ),
     [snapshot.calendarSources]
   );
-  const enabledNonUntisIds = useMemo(
-    () => new Set(enabledNonUntisSources.map((s) => s.id)),
-    [enabledNonUntisSources]
+  const enabledAllCalendarIds = useMemo(
+    () => new Set(enabledAllCalendarSources.map((s) => s.id)),
+    [enabledAllCalendarSources]
   );
   const enabledUntisIds = useMemo(
     () =>
@@ -459,13 +459,13 @@ export function KioskView({
     () =>
       snapshot.calendarEvents
         .filter((ev) => {
-          if (ev.sourceType === 'webuntis') return false;
-          if (!enabledNonUntisIds.has(ev.sourceId)) return false;
+          if (!enabledAllCalendarIds.has(ev.sourceId)) return false;
           if (activeCalFilter && !activeCalFilter.has(ev.sourceId)) return false;
           return new Date(ev.end).getTime() >= Date.now();
         })
-        .slice(0, 6),
-    [snapshot.calendarEvents, enabledNonUntisIds, activeCalFilter]
+        .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime())
+        .slice(0, 14),
+    [snapshot.calendarEvents, enabledAllCalendarIds, activeCalFilter]
   );
 
   // ── 4. Today's WebUntis Timetable (profile-aware) ───────────────────────────
@@ -1054,9 +1054,9 @@ export function KioskView({
                         {lang === 'de' ? 'Kalender-Tagesübersicht' : 'Today’s Calendar'}
                       </h3>
                     </div>
-                    {enabledNonUntisSources.length > 0 && (
+                    {enabledAllCalendarSources.length > 0 && (
                       <CalendarFilterDropdown
-                        sources={enabledNonUntisSources}
+                        sources={enabledAllCalendarSources}
                         visibleCalendarIds={visibleCalendarIds}
                         onToggleCalendar={onToggleCalendarVisibility}
                       />
@@ -1078,7 +1078,15 @@ export function KioskView({
                             <div className="flex min-w-0 items-center gap-2.5">
                               <span className="h-7 w-1 shrink-0 rounded-full" style={{ backgroundColor: ev.color }} />
                               <div className="min-w-0">
-                                <div className="truncate text-sm font-semibold text-white">{ev.title}</div>
+                                <div
+                                  className={`truncate text-sm font-semibold ${
+                                    ev.meta?.code === 'cancelled'
+                                      ? 'text-rose-400 line-through'
+                                      : 'text-white'
+                                  }`}
+                                >
+                                  {ev.title}
+                                </div>
                                 {modSize !== 'sm' && (
                                   <div className="truncate text-xs text-slate-400">
                                     {ev.sourceName}
