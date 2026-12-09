@@ -7,7 +7,7 @@ import type {
 const GOOGLE_AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
 const GOOGLE_CAL_API = 'https://www.googleapis.com/calendar/v3';
-const CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar.readonly';
+const CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar';
 
 export function buildGoogleOAuthUrl(params: {
   clientId: string;
@@ -353,6 +353,224 @@ export async function fetchGoogleOAuthEvents(source: CalendarSource): Promise<{
       events: [],
       updatedSourcePatch: updatedPatch,
       error: err instanceof Error ? err.message : 'Google Calendar fetch error',
+    };
+  }
+}
+
+export interface CreateGoogleEventInput {
+  title: string;
+  start: string;
+  end: string;
+  allDay?: boolean;
+  description?: string;
+  location?: string;
+  timeZone?: string;
+}
+
+function addOneDayToDateString(ymd: string): string {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, (m || 1) - 1, (d || 1) + 1));
+  return dt.toISOString().slice(0, 10);
+}
+
+export async function createGoogleCalendarEvent(
+  source: CalendarSource,
+  input: CreateGoogleEventInput
+): Promise<{
+  ok: boolean;
+  event?: CalendarEvent;
+  updatedSourcePatch?: Partial<CalendarSource>;
+  insufficientScope?: boolean;
+  needsReconnect?: boolean;
+  error?: string;
+}> {
+  if (source.type !== 'google_oauth' || !source.googleCalendarId?.trim()) {
+    return { ok: false, error: 'Zielkalender ist keine verbundene Google-OAuth-Quelle.' };
+  }
+
+  let token = source.accessToken?.trim() ?? '';
+  let updatedPatch: Partial<CalendarSource> | undefined;
+  let alreadyRefreshed = false;
+
+  const tryRefreshToken = async (): Promise<{ ok: boolean; error?: string; invalidGrant?: boolean }> => {
+    if (!source.refreshToken?.trim() || !source.clientId?.trim()) {
+      return { ok: false, error: 'Kein Refresh-Token vorhanden.' };
+    }
+    alreadyRefreshed = true;
+    const refreshed = await refreshGoogleAccessToken({
+      refreshToken: source.refreshToken.trim(),
+      clientId: source.clientId.trim(),
+      clientSecret: source.clientSecret?.trim(),
+    });
+    if (refreshed.accessToken) {
+      token = refreshed.accessToken;
+      updatedPatch = {
+        accessToken: refreshed.accessToken,
+        tokenExpiry: refreshed.tokenExpiry,
+      };
+      return { ok: true };
+    }
+    const errText = (refreshed.error ?? '').toLowerCase();
+    const invalidGrant =
+      errText.includes('invalid_grant') ||
+      errText.includes('expired') ||
+      errText.includes('revoked') ||
+      errText.includes('400') ||
+      errText.includes('401');
+    return { ok: false, error: refreshed.error, invalidGrant };
+  };
+
+  if (
+    (!token || (source.tokenExpiry && source.tokenExpiry < Date.now() + 90_000)) &&
+    source.refreshToken &&
+    source.clientId
+  ) {
+    const r = await tryRefreshToken();
+    if (!r.ok && !token) {
+      return {
+        ok: false,
+        needsReconnect: true,
+        error: r.invalidGrant
+          ? 'Google-Konto-Verbindung abgelaufen oder widerrufen — bitte unter Einstellungen → Kalender neu verbinden.'
+          : r.error || 'Google OAuth Token konnte nicht erneuert werden.',
+      };
+    }
+  }
+
+  if (!token) {
+    return {
+      ok: false,
+      needsReconnect: true,
+      error: 'Kein gültiges Google-OAuth-Token — bitte unter Einstellungen → Kalender neu verbinden.',
+    };
+  }
+
+  const timeZone = input.timeZone?.trim() || 'Europe/Berlin';
+  const calId = source.googleCalendarId.trim();
+
+  let startObj: { date?: string; dateTime?: string; timeZone?: string };
+  let endObj: { date?: string; dateTime?: string; timeZone?: string };
+
+  if (input.allDay) {
+    const startDate = input.start.slice(0, 10);
+    const rawEndDate = (input.end || input.start).slice(0, 10);
+    // Google Calendar all-day end.date is exclusive; ensure at least +1 day
+    const endDate = rawEndDate <= startDate ? addOneDayToDateString(startDate) : addOneDayToDateString(rawEndDate);
+    startObj = { date: startDate };
+    endObj = { date: endDate };
+  } else {
+    const startDt = new Date(input.start);
+    const endDt = new Date(input.end);
+    if (Number.isNaN(startDt.getTime()) || Number.isNaN(endDt.getTime())) {
+      return { ok: false, error: 'Ungültiges Start- oder Enddatum.' };
+    }
+    if (endDt.getTime() <= startDt.getTime()) {
+      return { ok: false, error: 'Das Ende muss nach dem Start liegen.' };
+    }
+    startObj = { dateTime: startDt.toISOString(), timeZone };
+    endObj = { dateTime: endDt.toISOString(), timeZone };
+  }
+
+  const eventBody: Record<string, unknown> = {
+    summary: input.title.trim(),
+    start: startObj,
+    end: endObj,
+  };
+  if (input.description?.trim()) eventBody.description = input.description.trim();
+  if (input.location?.trim()) eventBody.location = input.location.trim();
+
+  const postEvent = async (bearer: string) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const res = await fetch(
+        `${GOOGLE_CAL_API}/calendars/${encodeURIComponent(calId)}/events`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${bearer}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(eventBody),
+          signal: controller.signal,
+        }
+      );
+      const json = (await res.json()) as GoogleEventItem & {
+        error?: { code?: number; message?: string; errors?: Array<{ reason?: string }> };
+      };
+      return { res, json };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  try {
+    let { res, json } = await postEvent(token);
+
+    if (res.status === 401 && !alreadyRefreshed && source.refreshToken && source.clientId) {
+      const r = await tryRefreshToken();
+      if (r.ok) {
+        ({ res, json } = await postEvent(token));
+      } else {
+        return {
+          ok: false,
+          needsReconnect: true,
+          error: r.invalidGrant
+            ? 'Google-Konto-Verbindung abgelaufen oder widerrufen — bitte unter Einstellungen → Kalender neu verbinden.'
+            : r.error || 'Google-Autorisierung fehlgeschlagen (HTTP 401).',
+        };
+      }
+    }
+
+    if (!res.ok) {
+      const reasons = (json.error?.errors ?? []).map((e) => e.reason ?? '').join(' ');
+      const msgLower = `${json.error?.message ?? ''} ${reasons}`.toLowerCase();
+      const insufficientScope =
+        res.status === 403 &&
+        (msgLower.includes('insufficient') ||
+          msgLower.includes('scope') ||
+          msgLower.includes('forbidden') ||
+          msgLower.includes('permission'));
+      return {
+        ok: false,
+        updatedSourcePatch: updatedPatch,
+        insufficientScope,
+        needsReconnect: res.status === 401 || insufficientScope,
+        error: insufficientScope
+          ? 'Dieser Google-Kalender hat noch keine Schreibberechtigung (alter readonly-Token). Bitte den Kalender unter Einstellungen → Kalender → Google Account & Calendar Picker einmalig neu verbinden.'
+          : json.error?.message || `Google Calendar API HTTP ${res.status}`,
+      };
+    }
+
+    const startRaw = json.start?.dateTime || json.start?.date || input.start;
+    const endRaw = json.end?.dateTime || json.end?.date || input.end;
+    const allDay = Boolean(json.start?.date && !json.start?.dateTime);
+    const createdEvent: CalendarEvent = {
+      id: `${source.id}-${json.id || Date.now()}`,
+      sourceId: source.id,
+      sourceName: source.name,
+      sourceType: 'google_oauth',
+      title: json.summary || input.title.trim(),
+      start: allDay ? new Date(`${startRaw}T00:00:00`).toISOString() : new Date(startRaw).toISOString(),
+      end: allDay
+        ? new Date(new Date(`${endRaw}T00:00:00`).getTime() - 1000).toISOString()
+        : new Date(endRaw).toISOString(),
+      allDay,
+      location: json.location,
+      description: json.description,
+      color: source.color,
+    };
+
+    return {
+      ok: true,
+      event: createdEvent,
+      updatedSourcePatch: updatedPatch,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      updatedSourcePatch: updatedPatch,
+      error: err instanceof Error ? err.message : 'Google Calendar event creation error',
     };
   }
 }

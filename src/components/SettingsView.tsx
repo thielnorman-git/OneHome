@@ -86,6 +86,7 @@ export function SettingsView({
   const [savedBaseline, setSavedBaseline] = useState<IntegrationSettings | null>(null);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [calendarSaveNotice, setCalendarSaveNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const hasUnsavedChanges = useMemo(() => {
     if (!form || !savedBaseline) return false;
     return JSON.stringify(form) !== JSON.stringify(savedBaseline);
@@ -316,7 +317,40 @@ export function SettingsView({
       {editingIcsSource && (
         <GoogleCalendarDialog
           source={editingIcsSource}
-          onSave={(next) => updateCalendar(next.id, next)}
+          onSave={(next) => {
+            const nextSettings: IntegrationSettings = {
+              ...form,
+              calendars: form.calendars.map((c) => (c.id === next.id ? next : c)),
+            };
+            setForm(nextSettings);
+            setCalendarSaveNotice(null);
+            setSaving(true);
+            void onSaveSettings(nextSettings)
+              .then(() => {
+                setSavedBaseline(nextSettings);
+                setSavedNotice(true);
+                setCalendarSaveNotice({
+                  ok: true,
+                  text:
+                    lang === 'de'
+                      ? `Kalender „${next.name}“ gespeichert.`
+                      : `Calendar "${next.name}" saved.`,
+                });
+                setTimeout(() => setSavedNotice(false), 2500);
+              })
+              .catch((err) => {
+                setCalendarSaveNotice({
+                  ok: false,
+                  text:
+                    err instanceof Error
+                      ? err.message
+                      : lang === 'de'
+                        ? 'Kalender konnte nicht gespeichert werden (ggf. Admin-Session abgelaufen).'
+                        : 'Failed to save calendar (admin session may have expired).',
+                });
+              })
+              .finally(() => setSaving(false));
+          }}
           onSaveMany={(picked) => {
             const withoutPlaceholder = form.calendars.filter(
               (c) => c.id !== editingIcsSource.id || Boolean(c.url || c.googleCalendarId)
@@ -325,7 +359,38 @@ export function SettingsView({
             const merged = withoutPlaceholder.map((c) => map.get(c.id) ?? c);
             const existingIds = new Set(withoutPlaceholder.map((c) => c.id));
             const added = picked.filter((p) => !existingIds.has(p.id));
-            setForm({ ...form, calendars: [...merged, ...added] });
+            const nextSettings: IntegrationSettings = {
+              ...form,
+              calendars: [...merged, ...added],
+            };
+            setForm(nextSettings);
+            setCalendarSaveNotice(null);
+            setSaving(true);
+            void onSaveSettings(nextSettings)
+              .then(() => {
+                setSavedBaseline(nextSettings);
+                setSavedNotice(true);
+                setCalendarSaveNotice({
+                  ok: true,
+                  text:
+                    lang === 'de'
+                      ? `${picked.length} Google-Kalender direkt gespeichert & synchronisiert.`
+                      : `${picked.length} Google Calendar(s) saved & synced.`,
+                });
+                setTimeout(() => setSavedNotice(false), 2500);
+              })
+              .catch((err) => {
+                setCalendarSaveNotice({
+                  ok: false,
+                  text:
+                    err instanceof Error
+                      ? err.message
+                      : lang === 'de'
+                        ? 'Google-Kalender konnten nicht gespeichert werden (ggf. Admin-Session abgelaufen).'
+                        : 'Failed to save Google Calendars (admin session may have expired).',
+                });
+              })
+              .finally(() => setSaving(false));
           }}
           onClose={() => {
             // Remove empty unconfigured placeholder if user cancelled on newly added entry
@@ -360,6 +425,15 @@ export function SettingsView({
                   ? 'Alle Änderungen sind gespeichert'
                   : 'All changes saved'}
             </p>
+            {calendarSaveNotice && (
+              <p
+                className={`mt-1 text-[11px] font-medium ${
+                  calendarSaveNotice.ok ? 'text-emerald-300' : 'text-rose-300'
+                }`}
+              >
+                {calendarSaveNotice.text}
+              </p>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">

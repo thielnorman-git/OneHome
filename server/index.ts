@@ -120,6 +120,7 @@ import {
 } from './integrations.js';
 import {
   buildGoogleOAuthUrl,
+  createGoogleCalendarEvent,
   exchangeGoogleAuthCode,
   listGoogleAccountCalendars,
 } from './googleCalendar.js';
@@ -1184,6 +1185,102 @@ app.post('/api/scan', (_req, res) => {
   res.json({ started: true, scan: scanProgress });
 });
 
+app.post('/api/calendars/events', async (req, res) => {
+  const profiles = currentHubData.familyProfiles ?? [];
+  const session = extractRequestSession(req, profiles, !isAdminSessionExpired());
+  const allowed =
+    session.isAdmin ||
+    Boolean(session.profile && (session.profile.role === 'admin' || session.profile.role === 'parent'));
+  if (!allowed) {
+    res.status(403).json({
+      ok: false,
+      error: 'Forbidden: Nur Admin oder Eltern dürfen Termine in Google Calendar erstellen.',
+    });
+    return;
+  }
+
+  const body = (req.body ?? {}) as {
+    sourceId?: string;
+    title?: string;
+    start?: string;
+    end?: string;
+    allDay?: boolean;
+    description?: string;
+    location?: string;
+  };
+
+  const sourceId = String(body.sourceId ?? '').trim();
+  const title = String(body.title ?? '').trim();
+  const start = String(body.start ?? '').trim();
+  const end = String(body.end ?? '').trim();
+
+  if (!sourceId) {
+    res.status(400).json({ ok: false, error: 'Bitte einen Ziel-Kalender auswählen.' });
+    return;
+  }
+  if (!title) {
+    res.status(400).json({ ok: false, error: 'Bitte einen Termin-Titel eingeben.' });
+    return;
+  }
+  if (!start || !end) {
+    res.status(400).json({ ok: false, error: 'Start- und Endzeitpunkt sind erforderlich.' });
+    return;
+  }
+
+  const targetSource = currentSettings.calendars.find(
+    (c) => c.id === sourceId && c.enabled && c.type === 'google_oauth' && Boolean(c.googleCalendarId?.trim())
+  );
+  if (!targetSource) {
+    res.status(404).json({
+      ok: false,
+      error: 'Aktive Google-OAuth-Kalenderquelle wurde nicht gefunden.',
+    });
+    return;
+  }
+
+  const created = await createGoogleCalendarEvent(targetSource, {
+    title,
+    start,
+    end,
+    allDay: Boolean(body.allDay),
+    description: body.description,
+    location: body.location,
+  });
+
+  if (created.updatedSourcePatch) {
+    await persistRefreshedCalendarTokens([{ ...targetSource, ...created.updatedSourcePatch }]);
+  }
+
+  if (!created.ok) {
+    res.status(created.insufficientScope ? 403 : 400).json({
+      ok: false,
+      insufficientScope: created.insufficientScope,
+      needsReconnect: created.needsReconnect,
+      error: created.error || 'Termin konnte nicht erstellt werden.',
+    });
+    return;
+  }
+
+  const cal = await syncAllCalendars(currentSettings.calendars);
+  await persistRefreshedCalendarTokens(cal.updatedSources);
+  const nextBase = {
+    ...snapshot,
+    calendarEvents: cal.events,
+    calendarSources: cal.updatedSources,
+    webUntisData: cal.webUntisData,
+  };
+  snapshot = { ...nextBase, stats: computeStats(nextBase) };
+  broadcastSnapshot();
+
+  logEvent('info', 'calendars', `Created Google Calendar event "${title}" in "${targetSource.name}"`);
+  res.status(201).json({
+    ok: true,
+    event: created.event,
+    calendarEvents: cal.events,
+    calendarSources: cal.updatedSources,
+  });
+});
+
 // Direct Google / iCal Calendar Source CRUD (Admin & Parent) with profile assignment + creator stamping
 app.post('/api/calendars/sources', async (req, res) => {
   const profiles = currentHubData.familyProfiles ?? [];
@@ -1706,16 +1803,25 @@ app.get('/api/google/oauth/callback', async (req, res) => {
   const errParam = typeof req.query.error === 'string' ? req.query.error : '';
 
   const renderPopupResult = (payload: Record<string, unknown>) => {
-    const json = JSON.stringify({ type: 'np-google-oauth', ...payload });
+    const nonce = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const json = JSON.stringify({ type: 'np-google-oauth', nonce, ...payload });
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.send(`<!doctype html><html><body style="background:#020617;color:#e2e8f0;font-family:sans-serif;padding:24px">
       <h3>${payload.ok ? 'Google Calendar Connected' : 'Authorization Failed'}</h3>
       <p>${payload.ok ? 'You can close this window and return to OneHome.' : String(payload.error || 'Error')}</p>
       <script>
-        if (window.opener) {
-          window.opener.postMessage(${json}, '*');
-        }
-        setTimeout(() => window.close(), 900);
+        (function() {
+          var msg = ${json};
+          try {
+            localStorage.setItem('np_google_oauth_result', JSON.stringify(msg));
+          } catch (e) {}
+          try {
+            if (window.opener) {
+              window.opener.postMessage(msg, '*');
+            }
+          } catch (e) {}
+          setTimeout(function() { window.close(); }, 900);
+        })();
       </script>
     </body></html>`);
   };

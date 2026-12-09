@@ -13,13 +13,14 @@ import {
   LayoutGrid,
   ListTodo,
   MapPin,
+  Plus,
   Radio,
   RefreshCw,
   Search,
   X,
 } from 'lucide-react';
 import type { CalendarEvent, CalendarSource, FamilyProfile } from '@shared/types';
-import { createGoogleCalendarSourceApi } from '../api';
+import { createCalendarEventApi, createGoogleCalendarSourceApi } from '../api';
 import {
   type CalendarLayoutMode,
   addDays,
@@ -89,6 +90,91 @@ export function CalendarsView({
   const [syncing, setSyncing] = useState(false);
   const [inspectedEvent, setInspectedEvent] = useState<CalendarEvent | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // New Google Calendar Event Modal state
+  const writableGoogleSources = useMemo(
+    () =>
+      sources.filter(
+        (s) => s.enabled && s.type === 'google_oauth' && Boolean(s.googleCalendarId?.trim())
+      ),
+    [sources]
+  );
+  const [newEventOpen, setNewEventOpen] = useState(false);
+  const [evSourceId, setEvSourceId] = useState('');
+  const [evTitle, setEvTitle] = useState('');
+  const [evAllDay, setEvAllDay] = useState(false);
+  const [evStartDate, setEvStartDate] = useState('');
+  const [evStartTime, setEvStartTime] = useState('09:00');
+  const [evEndDate, setEvEndDate] = useState('');
+  const [evEndTime, setEvEndTime] = useState('10:00');
+  const [evLocation, setEvLocation] = useState('');
+  const [evDescription, setEvDescription] = useState('');
+  const [evSaving, setEvSaving] = useState(false);
+  const [evError, setEvError] = useState('');
+
+  const openNewEventModal = () => {
+    const now = new Date();
+    const nextHour = new Date(now);
+    nextHour.setMinutes(0, 0, 0);
+    nextHour.setHours(nextHour.getHours() + 1);
+    const endHour = new Date(nextHour.getTime() + 60 * 60 * 1000);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const defaultSource =
+      writableGoogleSources.find((s) => s.id === selectedInstanceId)?.id ??
+      writableGoogleSources[0]?.id ??
+      '';
+    setEvSourceId(defaultSource);
+    setEvTitle('');
+    setEvAllDay(false);
+    setEvStartDate(toLocalDateKey(nextHour));
+    setEvStartTime(`${pad(nextHour.getHours())}:${pad(nextHour.getMinutes())}`);
+    setEvEndDate(toLocalDateKey(endHour));
+    setEvEndTime(`${pad(endHour.getHours())}:${pad(endHour.getMinutes())}`);
+    setEvLocation('');
+    setEvDescription('');
+    setEvError('');
+    setNewEventOpen(true);
+  };
+
+  const handleCreateEvent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const title = evTitle.trim();
+    if (!evSourceId) {
+      setEvError(lang === 'de' ? 'Bitte einen Google-Kalender auswählen.' : 'Please select a Google Calendar.');
+      return;
+    }
+    if (!title) {
+      setEvError(lang === 'de' ? 'Bitte einen Titel eingeben.' : 'Please enter an event title.');
+      return;
+    }
+    const startVal = evAllDay ? evStartDate : `${evStartDate}T${evStartTime}:00`;
+    const endVal = evAllDay ? evEndDate || evStartDate : `${evEndDate || evStartDate}T${evEndTime}:00`;
+    if (!evAllDay && new Date(endVal).getTime() <= new Date(startVal).getTime()) {
+      setEvError(lang === 'de' ? 'Die Endzeit muss nach der Startzeit liegen.' : 'End time must be after start time.');
+      return;
+    }
+
+    setEvSaving(true);
+    setEvError('');
+    try {
+      const res = await createCalendarEventApi({
+        sourceId: evSourceId,
+        title,
+        start: evAllDay ? startVal : new Date(startVal).toISOString(),
+        end: evAllDay ? endVal : new Date(endVal).toISOString(),
+        allDay: evAllDay,
+        location: evLocation.trim() || undefined,
+        description: evDescription.trim() || undefined,
+      });
+      if (!res.ok) {
+        setEvError(res.error || (lang === 'de' ? 'Termin konnte nicht erstellt werden.' : 'Could not create event.'));
+        return;
+      }
+      setNewEventOpen(false);
+    } finally {
+      setEvSaving(false);
+    }
+  };
 
   // Fall back to ALL if the selected calendar instance was deleted
   useEffect(() => {
@@ -637,6 +723,17 @@ export function CalendarsView({
             })}
           </div>
 
+          {writableGoogleSources.length > 0 && (
+            <button
+              type="button"
+              onClick={openNewEventModal}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-emerald-500/45 bg-emerald-500/15 px-3.5 py-1.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>{lang === 'de' ? 'Neuer Termin' : 'New Event'}</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={handleSync}
@@ -1080,6 +1177,184 @@ export function CalendarsView({
           )}
         </main>
       </div>
+
+      {/* Create Google Calendar Event Modal (No Backdrop Close) */}
+      {newEventOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+          <form
+            onSubmit={(e) => void handleCreateEvent(e)}
+            className="np-card w-full max-w-lg overflow-hidden rounded-3xl border border-slate-800 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-800/80 px-5 py-4">
+              <div className="flex items-center gap-2.5">
+                <CalendarIcon className="h-5 w-5 text-cyan-400" />
+                <h3 className="text-base font-bold text-white">
+                  {lang === 'de' ? 'Neuer Google-Kalender-Termin' : 'New Google Calendar Event'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNewEventOpen(false)}
+                aria-label={lang === 'de' ? 'Schließen' : 'Close'}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 transition hover:bg-slate-800/60 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-4 p-5">
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-400 uppercase">
+                  {lang === 'de' ? 'Ziel-Kalender' : 'Target Calendar'}
+                </label>
+                <select
+                  value={evSourceId}
+                  onChange={(e) => setEvSourceId(e.target.value)}
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-cyan-500/60 focus:outline-none"
+                >
+                  {writableGoogleSources.map((src) => (
+                    <option key={src.id} value={src.id}>
+                      {src.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-400 uppercase">
+                  {lang === 'de' ? 'Titel *' : 'Title *'}
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  value={evTitle}
+                  onChange={(e) => setEvTitle(e.target.value)}
+                  placeholder={lang === 'de' ? 'z. B. Zahnarzt, Fußballtraining…' : 'e.g. Dentist, Soccer practice…'}
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-cyan-500/60 focus:outline-none"
+                />
+              </div>
+
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={evAllDay}
+                  onChange={(e) => setEvAllDay(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-600 accent-cyan-500"
+                />
+                <span>{lang === 'de' ? 'Ganztägig' : 'All day'}</span>
+              </label>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-400 uppercase">
+                    {lang === 'de' ? 'Start' : 'Start'}
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="date"
+                      required
+                      value={evStartDate}
+                      onChange={(e) => {
+                        setEvStartDate(e.target.value);
+                        if (!evEndDate || evEndDate < e.target.value) setEvEndDate(e.target.value);
+                      }}
+                      className="flex-1 rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-white"
+                    />
+                    {!evAllDay && (
+                      <input
+                        type="time"
+                        required
+                        value={evStartTime}
+                        onChange={(e) => setEvStartTime(e.target.value)}
+                        className="w-28 rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-white"
+                      />
+                    )}
+                  </div>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-400 uppercase">
+                    {lang === 'de' ? 'Ende' : 'End'}
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="date"
+                      required
+                      value={evEndDate}
+                      onChange={(e) => setEvEndDate(e.target.value)}
+                      className="flex-1 rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-white"
+                    />
+                    {!evAllDay && (
+                      <input
+                        type="time"
+                        required
+                        value={evEndTime}
+                        onChange={(e) => setEvEndTime(e.target.value)}
+                        className="w-28 rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-white"
+                      />
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-400 uppercase">
+                  {lang === 'de' ? 'Ort (optional)' : 'Location (optional)'}
+                </label>
+                <input
+                  type="text"
+                  value={evLocation}
+                  onChange={(e) => setEvLocation(e.target.value)}
+                  placeholder={lang === 'de' ? 'z. B. Sporthalle, Praxis…' : 'e.g. Gym, Office…'}
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-400 uppercase">
+                  {lang === 'de' ? 'Beschreibung (optional)' : 'Description (optional)'}
+                </label>
+                <textarea
+                  rows={2}
+                  value={evDescription}
+                  onChange={(e) => setEvDescription(e.target.value)}
+                  placeholder={lang === 'de' ? 'Notizen zum Termin…' : 'Event notes…'}
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
+                />
+              </div>
+
+              {evError && (
+                <div className="rounded-2xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200">
+                  {evError}
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-slate-800/80 px-5 py-3.5">
+              <button
+                type="button"
+                onClick={() => setNewEventOpen(false)}
+                className="min-h-[40px] rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-slate-300 transition hover:text-white"
+              >
+                {lang === 'de' ? 'Abbrechen' : 'Cancel'}
+              </button>
+              <button
+                type="submit"
+                disabled={evSaving}
+                className="min-h-[40px] rounded-xl bg-cyan-500 px-4 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-50"
+              >
+                {evSaving
+                  ? lang === 'de'
+                    ? 'Speichere…'
+                    : 'Saving…'
+                  : lang === 'de'
+                    ? 'Termin speichern'
+                    : 'Save Event'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Event Inspector Modal */}
       {inspectedEvent && (

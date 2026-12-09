@@ -1093,6 +1093,57 @@ export async function updateProfilePersonalSettingsApi(
   };
 }
 
+export interface CreateCalendarEventPayload {
+  sourceId: string;
+  title: string;
+  start: string;
+  end: string;
+  allDay?: boolean;
+  description?: string;
+  location?: string;
+}
+
+export async function createCalendarEventApi(payload: CreateCalendarEventPayload): Promise<{
+  ok: boolean;
+  event?: import('@shared/types').CalendarEvent;
+  insufficientScope?: boolean;
+  needsReconnect?: boolean;
+  error?: string;
+}> {
+  try {
+    const res = await fetch('/api/calendars/events', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const json = (await res.json()) as {
+      ok?: boolean;
+      event?: import('@shared/types').CalendarEvent;
+      insufficientScope?: boolean;
+      needsReconnect?: boolean;
+      error?: string;
+    };
+    if (!res.ok || !json.ok) {
+      return {
+        ok: false,
+        insufficientScope: json.insufficientScope,
+        needsReconnect: json.needsReconnect,
+        error:
+          json.error ||
+          (res.status === 403
+            ? 'Keine Berechtigung oder fehlender Google-Schreib-Scope — bitte den Kalender unter Einstellungen → Kalender → Google Account & Calendar Picker einmalig neu verbinden.'
+            : `HTTP ${res.status}`),
+      };
+    }
+    return { ok: true, event: json.event };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Netzwerkfehler beim Erstellen des Termins.',
+    };
+  }
+}
+
 export async function createGoogleCalendarSourceApi(payload: {
   name: string;
   googleCalendarId?: string;

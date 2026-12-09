@@ -119,12 +119,15 @@ export function GoogleCalendarDialog({
     }
   };
 
-  // Listen for OAuth popup postMessage completion
+  // Listen for OAuth popup completion via postMessage AND localStorage fallback (handles window.opener === null)
   useEffect(() => {
-    const onMessage = (event: MessageEvent) => {
-      const data = event.data as
+    const handledNonces = new Set<string>();
+
+    const handleOAuthPayload = (
+      data:
         | {
             type?: string;
+            nonce?: string;
             ok?: boolean;
             accessToken?: string;
             refreshToken?: string;
@@ -133,20 +136,46 @@ export function GoogleCalendarDialog({
             clientSecret?: string;
             error?: string;
           }
-        | undefined;
+        | undefined
+    ) => {
       if (!data || data.type !== 'np-google-oauth') return;
+      if (data.nonce) {
+        if (handledNonces.has(data.nonce)) return;
+        handledNonces.add(data.nonce);
+      }
       setAuthorizing(false);
       if (!data.ok || !data.accessToken) {
         setStatusResult({ ok: false, message: data.error || 'Google sign-in cancelled or failed.' });
         return;
       }
+      if (data.clientId) setClientId(data.clientId);
+      if (data.clientSecret) setClientSecret(data.clientSecret);
       setAccessToken(data.accessToken);
       if (data.refreshToken) setRefreshToken(data.refreshToken);
       if (data.tokenExpiry) setTokenExpiry(data.tokenExpiry);
       void loadAccountCalendars(data.accessToken);
     };
+
+    const onMessage = (event: MessageEvent) => {
+      handleOAuthPayload(event.data as Parameters<typeof handleOAuthPayload>[0]);
+    };
+
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== 'np_google_oauth_result' || !event.newValue) return;
+      try {
+        const parsed = JSON.parse(event.newValue) as Parameters<typeof handleOAuthPayload>[0];
+        handleOAuthPayload(parsed);
+      } catch {
+        // ignore malformed storage value
+      }
+    };
+
     window.addEventListener('message', onMessage);
-    return () => window.removeEventListener('message', onMessage);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener('message', onMessage);
+      window.removeEventListener('storage', onStorage);
+    };
   }, []);
 
   const handleGoogleSignIn = async () => {
@@ -413,7 +442,7 @@ export function GoogleCalendarDialog({
                       <strong className="text-amber-300">Important (prevents Error 403: access_denied):</strong> Go to{' '}
                       <strong>OAuth consent screen → Audience / Test users → + Add users</strong> and add your own Google email address.
                     </li>
-                    <li>Or use <strong>Google OAuth 2.0 Playground</strong> with scope <code className="text-cyan-300">calendar.readonly</code> and paste the Access Token directly below.</li>
+                    <li>Or use <strong>Google OAuth 2.0 Playground</strong> with scope <code className="text-cyan-300">https://www.googleapis.com/auth/calendar</code> (Lese- &amp; Schreibrechte) and paste the Access Token directly below.</li>
                   </ol>
                 </div>
               )}
@@ -431,7 +460,7 @@ export function GoogleCalendarDialog({
                     Or Paste Google OAuth Access Token
                   </label>
                   <a
-                    href="https://developers.google.com/oauthplayground/#step1&scopes=https://www.googleapis.com/auth/calendar.readonly"
+                    href="https://developers.google.com/oauthplayground/#step1&scopes=https://www.googleapis.com/auth/calendar"
                     target="_blank"
                     rel="noreferrer"
                     className="inline-flex items-center gap-1 text-[11px] text-cyan-400 hover:underline"
