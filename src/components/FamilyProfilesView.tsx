@@ -1461,7 +1461,7 @@ export function FamilyProfilesView({
                           timetables: { de: 'Stundenplan', en: 'Timetable' },
                           todos: { de: 'Aufgaben', en: 'Tasks' },
                           shopping: { de: 'Einkaufsliste', en: 'Shopping List' },
-                          inventory: { de: 'Warenbestand', en: 'Pantry Stock' },
+                          inventory: { de: 'Vorräte', en: 'Pantry Stock' },
                           meals: { de: 'Essensplan', en: 'Meal Plan' },
                           media: { de: 'Mediaplayer', en: 'Media Player' },
                           smarthome: { de: 'Smart Home', en: 'Smart Home' },

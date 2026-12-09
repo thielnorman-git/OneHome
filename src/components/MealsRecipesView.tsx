@@ -2693,7 +2693,7 @@ export function MealsRecipesView({
                                   title={
                                     isAvailable
                                       ? lang === 'de'
-                                        ? 'Im Warenbestand vorhanden'
+                                        ? 'In den Vorräten vorhanden'
                                         : 'Available in pantry'
                                       : lang === 'de'
                                         ? 'Für Einkaufsliste auswählen'
@@ -2749,7 +2749,7 @@ export function MealsRecipesView({
                                       type="button"
                                       title={
                                         lang === 'de'
-                                          ? 'Direkt in den Warenbestand übernehmen'
+                                          ? 'Direkt in die Vorräte übernehmen'
                                           : 'Add directly to pantry stock'
                                       }
                                       onClick={async () => {
@@ -2767,7 +2767,7 @@ export function MealsRecipesView({
                                             ok: true,
                                             text:
                                               lang === 'de'
-                                                ? `„${row.name}“ in den Warenbestand übernommen.`
+                                                ? `„${row.name}“ in die Vorräte übernommen.`
                                                 : `Added "${row.name}" to pantry stock.`,
                                           });
                                         }
@@ -3007,7 +3007,7 @@ export function MealsRecipesView({
               <div className="space-y-2">
                 <p className="text-[11px] text-slate-400">
                   {lang === 'de'
-                    ? 'Vom Warenbestand abziehen (weggelassene Zutaten einfach abwählen):'
+                    ? 'Von den Vorräten abziehen (weggelassene Zutaten einfach abwählen):'
                     : 'Deduct from pantry stock (uncheck any skipped ingredients):'}
                 </p>
                 <div className="max-h-60 space-y-1.5 overflow-y-auto pr-1">

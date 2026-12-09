@@ -132,7 +132,7 @@ export function PantryShoppingView({
               }`}
             >
               <Package className="h-4 w-4" />
-              <span>{lang === 'de' ? 'Warenbestand' : 'Pantry / Stock'}</span>
+              <span>{lang === 'de' ? 'Vorräte' : 'Pantry / Stock'}</span>
               {redPantryCount > 0 && (
                 <span
                   title={

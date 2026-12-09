@@ -421,7 +421,7 @@ export function ShoppingListView({
       setImportFeedback(
         skippedInStock > 0
           ? lang === 'de'
-            ? `Alle benötigten Zutaten aus „${sourceLabel}“ sind bereits im Warenbestand (${skippedInStock}) oder auf der Liste.`
+            ? `Alle benötigten Zutaten aus „${sourceLabel}“ sind bereits in den Vorräten (${skippedInStock}) oder auf der Liste.`
             : `All needed ingredients from "${sourceLabel}" are already in stock (${skippedInStock}) or on the list.`
           : lang === 'de'
             ? `Alle Artikel aus „${sourceLabel}“ stehen bereits auf der Liste.`
@@ -437,7 +437,7 @@ export function ShoppingListView({
     });
     setImportFeedback(
       lang === 'de'
-        ? `${additions.length} Artikel aus „${sourceLabel}“ übernommen${skippedInStock > 0 ? ` · ${skippedInStock} bereits im Warenbestand übersprungen` : ''}.`
+        ? `${additions.length} Artikel aus „${sourceLabel}“ übernommen${skippedInStock > 0 ? ` · ${skippedInStock} bereits in den Vorräten übersprungen` : ''}.`
         : `Added ${additions.length} item(s) from "${sourceLabel}"${skippedInStock > 0 ? ` · ${skippedInStock} already in stock skipped` : ''}.`
     );
   };
@@ -799,7 +799,7 @@ export function ShoppingListView({
     });
     setImportFeedback(
       lang === 'de'
-        ? `${count} bereits im Warenbestand vorhandene Artikel von der Einkaufsliste entfernt.`
+        ? `${count} bereits in den Vorräten vorhandene Artikel von der Einkaufsliste entfernt.`
         : `Removed ${count} item(s) already in stock from the shopping list.`
     );
   };
@@ -1217,7 +1217,7 @@ export function ShoppingListView({
                                       <span
                                         title={
                                           lang === 'de'
-                                            ? `Bereits im Warenbestand: ${inStock.name}`
+                                            ? `Bereits in den Vorräten: ${inStock.name}`
                                             : `Already in stock: ${inStock.name}`
                                         }
                                         className="shrink-0 rounded-md border border-emerald-500/35 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300 tabular-nums"

@@ -388,7 +388,7 @@ export function InventoryView({
           onItemsChanged(res.inventory);
         }
         setCatModalOpen(false);
-        showToast(lang === 'de' ? 'Gespeichert & im Warenbestand aktualisiert.' : 'Saved & synced to stock.');
+        showToast(lang === 'de' ? 'Gespeichert & in den Vorräten aktualisiert.' : 'Saved & synced to stock.');
       }
     } finally {
       setCatSaving(false);
@@ -591,7 +591,7 @@ export function InventoryView({
           </div>
           <div>
             <h2 className="text-base font-bold text-white">
-              {lang === 'de' ? 'Warenbestand & Vorrat' : 'Pantry & Household Stock'}
+              {lang === 'de' ? 'Vorräte' : 'Pantry & Household Stock'}
             </h2>
             <p className="text-xs text-slate-400">
               {items.length} {lang === 'de' ? 'Artikel' : 'items'}
@@ -675,7 +675,7 @@ export function InventoryView({
         <div className="np-card flex flex-col items-center justify-center gap-3 rounded-3xl border border-dashed border-slate-700 p-10 text-center">
           <Package className="h-9 w-9 text-slate-500" />
           <p className="text-sm font-semibold text-white">
-            {lang === 'de' ? 'Dein Warenbestand ist noch leer.' : 'Your pantry stock is empty.'}
+            {lang === 'de' ? 'Deine Vorräte sind noch leer.' : 'Your pantry stock is empty.'}
           </p>
           <p className="max-w-md text-xs text-slate-400">
             {lang === 'de'
