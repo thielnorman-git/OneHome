@@ -784,12 +784,7 @@ export async function createProductCatalogEntryApi(
 export async function updateProductCatalogEntryApi(
   id: string,
   payload: Partial<import('@shared/types').ProductCatalogEntry>
-): Promise<{
-  ok: boolean;
-  entries?: import('@shared/types').ProductCatalogEntry[];
-  inventory?: import('@shared/types').PantryItem[];
-  error?: string;
-}> {
+): Promise<{ ok: boolean; entries?: import('@shared/types').ProductCatalogEntry[]; error?: string }> {
   const res = await fetch(`/api/catalog/${encodeURIComponent(id)}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
@@ -798,7 +793,6 @@ export async function updateProductCatalogEntryApi(
   return (await res.json()) as {
     ok: boolean;
     entries?: import('@shared/types').ProductCatalogEntry[];
-    inventory?: import('@shared/types').PantryItem[];
     error?: string;
   };
 }
@@ -973,16 +967,17 @@ export interface SystemUpdateStatus {
   latestMessage?: string;
   canUpdate?: boolean;
   executionMode?: 'script' | 'host_trigger';
-  hostWatcherActive?: boolean;
+  hostWatcherReady?: boolean;
+  updatePending?: boolean;
   lastUpdateResult?: {
-    status?: string;
+    ok: boolean;
     finishedAt?: string;
     commit?: string;
     exitCode?: number;
     message?: string;
   };
-  installWatcherCommand?: string;
   updateCommand?: string;
+  installWatcherCommand?: string;
   checkedAt?: string;
   error?: string;
 }
@@ -996,10 +991,10 @@ export async function triggerSystemUpdateApi(targetCommit?: string): Promise<{
   ok: boolean;
   status?: 'started' | 'queued';
   started?: boolean;
-  hostWatcherActive?: boolean;
   mode?: 'script' | 'host_trigger';
-  installWatcherCommand?: string;
+  hostWatcherReady?: boolean;
   updateCommand?: string;
+  installWatcherCommand?: string;
   message?: string;
   error?: string;
 }> {
@@ -1012,10 +1007,10 @@ export async function triggerSystemUpdateApi(targetCommit?: string): Promise<{
     ok: boolean;
     status?: 'started' | 'queued';
     started?: boolean;
-    hostWatcherActive?: boolean;
     mode?: 'script' | 'host_trigger';
-    installWatcherCommand?: string;
+    hostWatcherReady?: boolean;
     updateCommand?: string;
+    installWatcherCommand?: string;
     message?: string;
     error?: string;
   };

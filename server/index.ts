@@ -913,36 +913,59 @@ function runGitCmd(args: string[], timeoutMs = 8000): Promise<string | null> {
   });
 }
 
-async function checkHostUpdateWatcherStatus(): Promise<{
-  hostWatcherActive: boolean;
+function readHostWatcherStatus(): {
+  hostWatcherReady: boolean;
+  updatePending: boolean;
   lastUpdateResult?: {
-    status?: string;
+    ok: boolean;
     finishedAt?: string;
     commit?: string;
     exitCode?: number;
     message?: string;
   };
-}> {
-  const readyPath = path.resolve(process.cwd(), 'data', '.update-worker-ready');
-  const resultPath = path.resolve(process.cwd(), 'data', '.update-last-result.json');
-  let hostWatcherActive = false;
+} {
+  const dataDir = path.resolve(process.cwd(), 'data');
+  const readyPath = path.join(dataDir, '.update-worker-ready');
+  const triggerPath = path.join(dataDir, '.update-requested');
+  const resultPath = path.join(dataDir, '.update-last-result.json');
+
+  let hostWatcherReady = false;
   try {
-    const stat = await fs.promises.stat(readyPath);
-    // Heartbeat is written every ~5s by host-update-watcher.sh; treat <= 120s as active
-    hostWatcherActive = Date.now() - stat.mtimeMs <= 120_000;
+    const stat = fs.statSync(readyPath);
+    // Heartbeat written every ~5s; consider active if updated within last 90s
+    hostWatcherReady = Date.now() - stat.mtimeMs < 90_000;
   } catch {
-    hostWatcherActive = false;
+    hostWatcherReady = false;
   }
+
+  const updatePending = fs.existsSync(triggerPath);
+
   let lastUpdateResult:
-    | { status?: string; finishedAt?: string; commit?: string; exitCode?: number; message?: string }
+    | { ok: boolean; finishedAt?: string; commit?: string; exitCode?: number; message?: string }
     | undefined;
   try {
-    const raw = await fs.promises.readFile(resultPath, 'utf8');
-    lastUpdateResult = JSON.parse(raw) as typeof lastUpdateResult;
+    const raw = fs.readFileSync(resultPath, 'utf8');
+    const parsed = JSON.parse(raw) as {
+      ok?: boolean;
+      finishedAt?: string;
+      commit?: string;
+      exitCode?: number;
+      message?: string;
+    };
+    if (typeof parsed.ok === 'boolean') {
+      lastUpdateResult = {
+        ok: parsed.ok,
+        finishedAt: parsed.finishedAt,
+        commit: parsed.commit,
+        exitCode: parsed.exitCode,
+        message: parsed.message,
+      };
+    }
   } catch {
-    // ignore missing or unreadable result
+    // ignore missing/invalid result file
   }
-  return { hostWatcherActive, lastUpdateResult };
+
+  return { hostWatcherReady, updatePending, lastUpdateResult };
 }
 
 app.get('/api/system/update-status', async (req, res) => {
@@ -957,7 +980,7 @@ app.get('/api/system/update-status', async (req, res) => {
   const scriptExists = fs.existsSync(path.resolve(process.cwd(), 'scripts', 'update-rpi.sh'));
   const executionMode: 'script' | 'host_trigger' =
     !isInsideDocker && scriptExists ? 'script' : 'host_trigger';
-  const { hostWatcherActive, lastUpdateResult } = await checkHostUpdateWatcherStatus();
+  const watcher = readHostWatcherStatus();
 
   const envBuildCommit =
     process.env.BUILD_COMMIT && process.env.BUILD_COMMIT !== 'unknown'
@@ -1022,10 +1045,11 @@ app.get('/api/system/update-status', async (req, res) => {
     latestMessage,
     canUpdate,
     executionMode,
-    hostWatcherActive,
-    ...(lastUpdateResult ? { lastUpdateResult } : {}),
-    installWatcherCommand: 'cd ~/OneHome && ./scripts/install-host-updater.sh',
+    hostWatcherReady: watcher.hostWatcherReady,
+    updatePending: watcher.updatePending,
+    lastUpdateResult: watcher.lastUpdateResult,
     updateCommand: 'cd ~/OneHome && ./scripts/update-rpi.sh --prune',
+    installWatcherCommand: 'cd ~/OneHome && ./scripts/install-host-updater.sh',
     checkedAt,
     ...(error ? { error } : {}),
   });
@@ -1051,9 +1075,11 @@ app.post('/api/system/update', async (req, res) => {
   const installWatcherCommand = 'cd ~/OneHome && ./scripts/install-host-updater.sh';
 
   if (isInsideDocker || !fs.existsSync(scriptPath)) {
-    const { hostWatcherActive } = await checkHostUpdateWatcherStatus();
+    const watcher = readHostWatcherStatus();
     const targetCommit =
-      typeof req.body?.targetCommit === 'string' ? req.body.targetCommit.trim().slice(0, 40) : undefined;
+      typeof req.body?.targetCommit === 'string' && req.body.targetCommit.trim()
+        ? req.body.targetCommit.trim().slice(0, 40)
+        : 'origin/main';
     try {
       const triggerPath = path.resolve(process.cwd(), 'data', '.update-requested');
       await fs.promises.mkdir(path.dirname(triggerPath), { recursive: true });
@@ -1062,8 +1088,8 @@ app.post('/api/system/update', async (req, res) => {
         JSON.stringify(
           {
             requestedAt: new Date().toISOString(),
+            targetCommit,
             requestedBy: session.profile?.displayName || 'Admin',
-            ...(targetCommit ? { targetCommit } : {}),
             command: updateCommand,
           },
           null,
@@ -1074,19 +1100,19 @@ app.post('/api/system/update', async (req, res) => {
       logEvent(
         'info',
         'system',
-        `Admin wrote Docker host update trigger (data/.update-requested, watcherActive=${hostWatcherActive})`
+        `Admin queued Docker host update trigger (data/.update-requested, watcherReady=${watcher.hostWatcherReady})`
       );
       res.json({
         ok: true,
-        status: hostWatcherActive ? 'started' : 'queued',
-        started: hostWatcherActive,
-        hostWatcherActive,
+        status: watcher.hostWatcherReady ? 'started' : 'queued',
+        started: watcher.hostWatcherReady,
         mode: 'host_trigger',
-        installWatcherCommand,
+        hostWatcherReady: watcher.hostWatcherReady,
         updateCommand,
-        message: hostWatcherActive
-          ? 'System-Update an den Host-Updater übergeben. OneHome wird neu gebaut und startet automatisch neu.'
-          : 'Update-Anforderung gespeichert. Richte einmalig den Host-Updater auf dem Raspberry Pi ein, damit Updates direkt per Klick starten.',
+        installWatcherCommand,
+        message: watcher.hostWatcherReady
+          ? 'Host-Updater aktiv: System-Update wurde gestartet. OneHome baut neu und startet automatisch neu.'
+          : 'Update-Anforderung gespeichert (data/.update-requested). Richte einmalig den Host-Updater auf dem Raspberry Pi ein, damit Updates künftig direkt per Klick starten.',
       });
     } catch (err) {
       res.status(500).json({
@@ -1111,7 +1137,9 @@ app.post('/api/system/update', async (req, res) => {
       status: 'started',
       started: true,
       mode: 'script',
+      hostWatcherReady: true,
       updateCommand,
+      installWatcherCommand,
       message: 'System-Update gestartet. OneHome wird neu gebaut und startet automatisch neu.',
     });
   } catch (err) {
@@ -4290,43 +4318,7 @@ app.put('/api/catalog/:id', async (req, res) => {
   currentProductCatalog = await saveProductCatalogStore(
     currentProductCatalog.map((e) => (e.id === id ? updated : e))
   );
-
-  // Immediately propagate edited catalog defaults onto matching items in Warenbestand (currentInventory)
-  const oldNorm = (target.normalizedKey || target.name).trim().toLowerCase();
-  const newNorm = (updated.normalizedKey || updated.name).trim().toLowerCase();
-  const oldLower = target.name.trim().toLowerCase();
-  const nowIso = new Date().toISOString();
-  let inventoryChanged = false;
-  const nextInventory = currentInventory.map((inv) => {
-    const invNorm = (inv.normalizedKey || inv.name).trim().toLowerCase();
-    const invLower = inv.name.trim().toLowerCase();
-    if (invNorm === oldNorm || invNorm === newNorm || invLower === oldLower) {
-      inventoryChanged = true;
-      return {
-        ...inv,
-        name: updated.name,
-        normalizedKey: updated.normalizedKey,
-        location: updated.defaultLocation,
-        shelfLifeClass: updated.defaultShelfLifeClass,
-        trackingMode: updated.trackingMode,
-        unit: updated.defaultUnit,
-        packageContentAmount: updated.packageContentAmount,
-        packageContentUnit: updated.packageContentUnit,
-        updatedAt: nowIso,
-      };
-    }
-    return inv;
-  });
-  if (inventoryChanged) {
-    currentInventory = await saveInventoryStore(nextInventory);
-  }
-
-  res.json({
-    ok: true,
-    entry: updated,
-    entries: currentProductCatalog,
-    inventory: currentInventory,
-  });
+  res.json({ ok: true, entry: updated, entries: currentProductCatalog });
 });
 
 app.delete('/api/catalog/:id', async (req, res) => {

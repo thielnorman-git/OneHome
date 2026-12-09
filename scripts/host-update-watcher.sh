@@ -1,89 +1,72 @@
 #!/usr/bin/env bash
-# OneHome Host Update Watcher
-# Watches OneHome's persistent data volume (Docker volume *onehome_data or ./data)
-# for `.update-requested`, runs `HTTPS=true ./scripts/update-rpi.sh --prune` on the host,
-# and records heartbeat + last update result for the in-app Update Modal.
+# OneHome Host Update Watcher (runs on Raspberry Pi host outside Docker)
+# Watches for data/.update-requested (both host bind-mount and Docker volume /app/data),
+# runs HTTPS=true ./scripts/update-rpi.sh --prune, and logs the result to .update-last-result.json.
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+CONTAINER_NAME="${ONEHOME_CONTAINER_NAME:-onehome-central}"
 POLL_INTERVAL="${ONEHOME_WATCHER_INTERVAL:-5}"
 
-resolve_data_dir() {
-  if [ -n "${ONEHOME_DATA_DIR:-}" ] && [ -d "${ONEHOME_DATA_DIR}" ]; then
-    echo "${ONEHOME_DATA_DIR}"
+write_container_file() {
+  local rel_path="$1"
+  local content="$2"
+  if command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "${CONTAINER_NAME}"; then
+    printf '%s' "${content}" | docker exec -i "${CONTAINER_NAME}" sh -c "mkdir -p /app/data && cat > /app/data/${rel_path}" 2>/dev/null || true
+  fi
+  if [ -d "${REPO_DIR}/data" ]; then
+    printf '%s' "${content}" > "${REPO_DIR}/data/${rel_path}" 2>/dev/null || true
+  fi
+}
+
+has_trigger() {
+  if [ -f "${REPO_DIR}/data/.update-requested" ]; then
     return 0
   fi
-  if command -v docker >/dev/null 2>&1; then
-    local vol_name
-    vol_name="$(docker volume ls --format '{{.Name}}' 2>/dev/null | grep -E 'onehome_data$' | head -n 1 || true)"
-    if [ -n "${vol_name}" ]; then
-      local mountpoint
-      mountpoint="$(docker volume inspect --format '{{.Mountpoint}}' "${vol_name}" 2>/dev/null || true)"
-      if [ -n "${mountpoint}" ] && [ -d "${mountpoint}" ]; then
-        echo "${mountpoint}"
-        return 0
-      fi
+  if command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "${CONTAINER_NAME}"; then
+    if docker exec "${CONTAINER_NAME}" test -f /app/data/.update-requested 2>/dev/null; then
+      return 0
     fi
   fi
-  mkdir -p "${REPO_DIR}/data"
-  echo "${REPO_DIR}/data"
+  return 1
 }
 
-write_heartbeat() {
-  local data_dir="$1"
-  local now_iso
-  now_iso="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
-  printf '{"readyAt":"%s","pid":%d,"host":"%s"}\n' "${now_iso}" "$$" "$(hostname)" > "${data_dir}/.update-worker-ready"
+clear_trigger() {
+  rm -f "${REPO_DIR}/data/.update-requested" 2>/dev/null || true
+  if command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "${CONTAINER_NAME}"; then
+    docker exec "${CONTAINER_NAME}" rm -f /app/data/.update-requested 2>/dev/null || true
+  fi
 }
 
-write_result() {
-  local data_dir="$1"
-  local status="$2"
-  local commit="$3"
-  local exit_code="$4"
-  local message="$5"
-  local now_iso
-  now_iso="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
-  # Escape double quotes and backslashes for valid JSON
-  local safe_msg
-  safe_msg="$(printf '%s' "${message}" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr '\n' ' ' | cut -c1-300)"
-  printf '{"status":"%s","finishedAt":"%s","commit":"%s","exitCode":%d,"message":"%s"}\n' \
-    "${status}" "${now_iso}" "${commit}" "${exit_code}" "${safe_msg}" > "${data_dir}/.update-last-result.json"
-}
-
-echo "[onehome-updater] Starting host update watcher for ${REPO_DIR} (interval: ${POLL_INTERVAL}s)"
+echo "[onehome-updater] Watching ${REPO_DIR} (container: ${CONTAINER_NAME}, interval: ${POLL_INTERVAL}s)"
 
 while true; do
-  DATA_DIR="$(resolve_data_dir)"
-  write_heartbeat "${DATA_DIR}"
+  NOW_ISO="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  write_container_file ".update-worker-ready" "${NOW_ISO}"
 
-  TRIGGER_FILE="${DATA_DIR}/.update-requested"
-  if [ -f "${TRIGGER_FILE}" ]; then
-    echo "[onehome-updater] Trigger detected at ${TRIGGER_FILE} — starting update..."
-    rm -f "${TRIGGER_FILE}"
-    write_result "${DATA_DIR}" "running" "" 0 "System-Update wird auf dem Host ausgeführt..."
+  if has_trigger; then
+    echo "[onehome-updater] ${NOW_ISO} Update requested — running HTTPS=true ./scripts/update-rpi.sh --prune"
+    clear_trigger
 
-    cd "${REPO_DIR}"
-    set +e
-    UPDATE_OUT="$(HTTPS=true "${REPO_DIR}/scripts/update-rpi.sh" --prune 2>&1)"
-    RC=$?
-    set -e
+    EXIT_CODE=0
+    (
+      cd "${REPO_DIR}"
+      HTTPS=true ./scripts/update-rpi.sh --prune
+    ) || EXIT_CODE=$?
 
-    # Re-resolve data dir in case container/volume refreshed
-    DATA_DIR="$(resolve_data_dir)"
-    NEW_COMMIT="$(git -C "${REPO_DIR}" rev-parse --short HEAD 2>/dev/null || echo 'unknown')"
-
-    if [ "${RC}" -eq 0 ]; then
-      echo "[onehome-updater] Update completed successfully (commit ${NEW_COMMIT})."
-      write_result "${DATA_DIR}" "ok" "${NEW_COMMIT}" 0 "Update erfolgreich abgeschlossen (Commit ${NEW_COMMIT})."
+    DONE_ISO="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    COMMIT_SHORT="$(git -C "${REPO_DIR}" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+    if [ "${EXIT_CODE}" -eq 0 ]; then
+      RESULT_JSON="{\"ok\":true,\"finishedAt\":\"${DONE_ISO}\",\"commit\":\"${COMMIT_SHORT}\",\"exitCode\":0,\"message\":\"Update erfolgreich abgeschlossen (${COMMIT_SHORT}).\"}"
+      echo "[onehome-updater] ${DONE_ISO} Update succeeded (commit ${COMMIT_SHORT})"
     else
-      LAST_LINE="$(printf '%s' "${UPDATE_OUT}" | tail -n 3 | tr '\n' ' ')"
-      echo "[onehome-updater] Update failed (exit ${RC}): ${LAST_LINE}"
-      write_result "${DATA_DIR}" "error" "${NEW_COMMIT}" "${RC}" "Update fehlgeschlagen (Exit ${RC}): ${LAST_LINE}"
+      RESULT_JSON="{\"ok\":false,\"finishedAt\":\"${DONE_ISO}\",\"commit\":\"${COMMIT_SHORT}\",\"exitCode\":${EXIT_CODE},\"message\":\"Update fehlgeschlagen (Exit-Code ${EXIT_CODE}).\"}"
+      echo "[onehome-updater] ${DONE_ISO} Update failed (exit ${EXIT_CODE})"
     fi
-    write_heartbeat "${DATA_DIR}"
+    write_container_file ".update-last-result.json" "${RESULT_JSON}"
+    write_container_file ".update-worker-ready" "${DONE_ISO}"
   fi
 
   sleep "${POLL_INTERVAL}"

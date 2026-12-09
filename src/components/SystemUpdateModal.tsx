@@ -89,8 +89,8 @@ export function SystemUpdateModal({
         setHostTriggerMsg(
           res.message ||
             (lang === 'de'
-              ? 'Update-Anforderung gespeichert. Führe auf dem Raspberry Pi den folgenden Befehl aus:'
-              : 'Update request saved. Run the following command on your Raspberry Pi:')
+              ? 'Update-Anforderung gespeichert. Richte einmalig den Host-Updater ein:'
+              : 'Update request queued. Install the host updater once on your Raspberry Pi:')
         );
         setUpdating(false);
         return;
@@ -177,41 +177,34 @@ export function SystemUpdateModal({
                 </div>
               )}
 
-              {status?.executionMode === 'host_trigger' && status.hostWatcherActive && (
-                <div className="flex items-center gap-2 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-200">
-                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+              {isAdmin && status?.executionMode === 'host_trigger' && status.hostWatcherReady && (
+                <div className="flex items-center gap-2 rounded-2xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-200">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
                   <span>
                     {lang === 'de'
-                      ? 'Host-Updater aktiv — Updates starten direkt per Klick.'
-                      : 'Host updater active — updates run directly on click.'}
+                      ? 'Host-Updater auf dem Raspberry Pi aktiv — Klick startet das Update automatisch.'
+                      : 'Host updater active on Raspberry Pi — click starts the update automatically.'}
                   </span>
                 </div>
               )}
 
-              {status?.lastUpdateResult?.message && (
-                <div className="rounded-2xl border border-slate-800 bg-slate-950/60 px-3.5 py-2 text-[11px] text-slate-400">
-                  {lang === 'de' ? 'Letztes Update:' : 'Last update:'} {status.lastUpdateResult.message}
-                </div>
-              )}
-
-              {(hostTriggerMsg ||
-                (isAdmin && status?.executionMode === 'host_trigger' && !status.hostWatcherActive)) && (
+              {isAdmin && status?.executionMode === 'host_trigger' && !status.hostWatcherReady && (
                 <div className="space-y-2 rounded-2xl border border-cyan-500/35 bg-cyan-500/10 p-3.5 text-xs text-cyan-100">
                   <div>
                     {hostTriggerMsg ||
                       (lang === 'de'
-                        ? 'Host-Updater noch nicht aktiv. Einmalig auf dem Raspberry Pi installieren, damit Updates direkt aus der Web-Oberfläche starten:'
-                        : 'Host updater not active yet. Install once on your Raspberry Pi to enable 1-click updates from the web UI:')}
+                        ? 'Host-Updater ist noch nicht aktiv. Richte ihn einmalig per Terminal ein, damit künftige Updates direkt per Klick starten:'
+                        : 'Host updater is not active yet. Run this one-time installer on your Raspberry Pi to enable 1-click updates:')}
                   </div>
                   <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/80 px-3 py-2 font-mono text-[11px] text-cyan-200">
                     <span className="truncate">
-                      {status?.installWatcherCommand || 'cd ~/OneHome && ./scripts/install-host-updater.sh'}
+                      {status.installWatcherCommand || 'cd ~/OneHome && ./scripts/install-host-updater.sh'}
                     </span>
                     <button
                       type="button"
                       onClick={() => {
                         const cmd =
-                          status?.installWatcherCommand || 'cd ~/OneHome && ./scripts/install-host-updater.sh';
+                          status.installWatcherCommand || 'cd ~/OneHome && ./scripts/install-host-updater.sh';
                         void navigator.clipboard?.writeText(cmd);
                         setCopiedCmd(true);
                         window.setTimeout(() => setCopiedCmd(false), 2000);
@@ -222,6 +215,15 @@ export function SystemUpdateModal({
                       <span>{copiedCmd ? (lang === 'de' ? 'Kopiert' : 'Copied') : lang === 'de' ? 'Kopieren' : 'Copy'}</span>
                     </button>
                   </div>
+                </div>
+              )}
+
+              {status?.lastUpdateResult && (
+                <div className="rounded-2xl border border-slate-800 bg-slate-950/50 px-3.5 py-2 text-[11px] text-slate-400">
+                  {lang === 'de' ? 'Letztes Update:' : 'Last update:'}{' '}
+                  <span className={status.lastUpdateResult.ok ? 'text-emerald-300' : 'text-rose-300'}>
+                    {status.lastUpdateResult.message}
+                  </span>
                 </div>
               )}
 
