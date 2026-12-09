@@ -384,8 +384,11 @@ export function InventoryView({
       if (res.ok) {
         const fresh = await fetchProductCatalogApi();
         setCatalogEntries(fresh);
+        if ('inventory' in res && Array.isArray(res.inventory)) {
+          onItemsChanged(res.inventory);
+        }
         setCatModalOpen(false);
-        showToast(lang === 'de' ? 'Gespeichert.' : 'Saved.');
+        showToast(lang === 'de' ? 'Gespeichert & im Warenbestand aktualisiert.' : 'Saved & synced to stock.');
       }
     } finally {
       setCatSaving(false);

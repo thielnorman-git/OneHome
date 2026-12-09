@@ -4290,7 +4290,43 @@ app.put('/api/catalog/:id', async (req, res) => {
   currentProductCatalog = await saveProductCatalogStore(
     currentProductCatalog.map((e) => (e.id === id ? updated : e))
   );
-  res.json({ ok: true, entry: updated, entries: currentProductCatalog });
+
+  // Immediately propagate edited catalog defaults onto matching items in Warenbestand (currentInventory)
+  const oldNorm = (target.normalizedKey || target.name).trim().toLowerCase();
+  const newNorm = (updated.normalizedKey || updated.name).trim().toLowerCase();
+  const oldLower = target.name.trim().toLowerCase();
+  const nowIso = new Date().toISOString();
+  let inventoryChanged = false;
+  const nextInventory = currentInventory.map((inv) => {
+    const invNorm = (inv.normalizedKey || inv.name).trim().toLowerCase();
+    const invLower = inv.name.trim().toLowerCase();
+    if (invNorm === oldNorm || invNorm === newNorm || invLower === oldLower) {
+      inventoryChanged = true;
+      return {
+        ...inv,
+        name: updated.name,
+        normalizedKey: updated.normalizedKey,
+        location: updated.defaultLocation,
+        shelfLifeClass: updated.defaultShelfLifeClass,
+        trackingMode: updated.trackingMode,
+        unit: updated.defaultUnit,
+        packageContentAmount: updated.packageContentAmount,
+        packageContentUnit: updated.packageContentUnit,
+        updatedAt: nowIso,
+      };
+    }
+    return inv;
+  });
+  if (inventoryChanged) {
+    currentInventory = await saveInventoryStore(nextInventory);
+  }
+
+  res.json({
+    ok: true,
+    entry: updated,
+    entries: currentProductCatalog,
+    inventory: currentInventory,
+  });
 });
 
 app.delete('/api/catalog/:id', async (req, res) => {

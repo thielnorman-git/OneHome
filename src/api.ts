@@ -784,7 +784,12 @@ export async function createProductCatalogEntryApi(
 export async function updateProductCatalogEntryApi(
   id: string,
   payload: Partial<import('@shared/types').ProductCatalogEntry>
-): Promise<{ ok: boolean; entries?: import('@shared/types').ProductCatalogEntry[]; error?: string }> {
+): Promise<{
+  ok: boolean;
+  entries?: import('@shared/types').ProductCatalogEntry[];
+  inventory?: import('@shared/types').PantryItem[];
+  error?: string;
+}> {
   const res = await fetch(`/api/catalog/${encodeURIComponent(id)}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
@@ -793,6 +798,7 @@ export async function updateProductCatalogEntryApi(
   return (await res.json()) as {
     ok: boolean;
     entries?: import('@shared/types').ProductCatalogEntry[];
+    inventory?: import('@shared/types').PantryItem[];
     error?: string;
   };
 }
