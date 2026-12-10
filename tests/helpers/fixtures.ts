@@ -139,6 +139,10 @@ export function createTestSettingsFixture(options?: {
     boschSmartHome: {
       enabled: false,
       controllerIp: '',
+      systemPassword: options?.includeSecretStub ? 'TEST_BOSCH_SYS_PW_777' : '',
+      clientKeyPem: options?.includeSecretStub
+        ? '-----BEGIN PRIVATE KEY-----\nTEST_BOSCH_KEY_PEM\n-----END PRIVATE KEY-----'
+        : '',
     },
     calendars: [
       {

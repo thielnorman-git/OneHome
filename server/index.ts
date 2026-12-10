@@ -37,7 +37,12 @@ import {
   seedDefaultFamilyTasksIfNeeded,
   todayDateIso,
 } from './rewardsStore.js';
-import { loadSettings, saveSettings } from './configStore.js';
+import {
+  getConfiguredSecretFlags,
+  loadSettings,
+  preserveExistingSecrets,
+  saveSettings,
+} from './configStore.js';
 import { getDataDir } from './dataDir.js';
 import {
   deriveInitials,
@@ -1769,7 +1774,17 @@ function sanitizeSettingsForClient(
   settings: IntegrationSettings,
   isAdmin: boolean
 ): IntegrationSettings {
-  if (isAdmin) return settings;
+  const configuredSecrets = getConfiguredSecretFlags(settings);
+  if (isAdmin) {
+    return {
+      ...settings,
+      dashboardPrefs: {
+        ...settings.dashboardPrefs,
+        adminPasswordHash: '',
+      },
+      configuredSecrets,
+    } as IntegrationSettings;
+  }
   return {
     ...settings,
     dashboardPrefs: {
@@ -1793,6 +1808,8 @@ function sanitizeSettingsForClient(
     spotify: {
       ...settings.spotify,
       clientSecret: '',
+      accessToken: '',
+      refreshToken: '',
     },
     youtube: {
       ...settings.youtube,
@@ -1816,9 +1833,9 @@ function sanitizeSettingsForClient(
     calendars: (settings.calendars ?? []).map((cal) => ({
       ...cal,
       password: '',
-      googleClientSecret: '',
-      googleAccessToken: '',
-      googleRefreshToken: '',
+      clientSecret: '',
+      accessToken: '',
+      refreshToken: '',
     })),
     cameras: settings.cameras
       ? {
@@ -1831,7 +1848,8 @@ function sanitizeSettingsForClient(
           })),
         }
       : settings.cameras,
-  };
+    configuredSecrets,
+  } as IntegrationSettings;
 }
 
 app.use(
@@ -5156,8 +5174,13 @@ function requireAdminProfile(req: express.Request, res: express.Response): boole
 
 app.put('/api/settings', async (req, res) => {
   if (!requireAdminProfile(req, res)) return;
-  const body = req.body as IntegrationSettings;
-  currentSettings = await saveSettings({
+  const rawBody = (req.body ?? {}) as IntegrationSettings & {
+    clearSecrets?: string[];
+    configuredSecrets?: unknown;
+  };
+  const clearSecrets = Array.isArray(rawBody.clearSecrets) ? rawBody.clearSecrets : undefined;
+  const { clearSecrets: _cs, configuredSecrets: _cf, ...body } = rawBody;
+  const merged: IntegrationSettings = {
     ...currentSettings,
     ...body,
     homeAssistant: { ...currentSettings.homeAssistant, ...body.homeAssistant },
@@ -5228,7 +5251,10 @@ app.put('/api/settings', async (req, res) => {
     automations: body.automations ?? currentSettings.automations,
     trustedMacs: body.trustedMacs ?? currentSettings.trustedMacs,
     deviceOverrides: body.deviceOverrides ?? currentSettings.deviceOverrides ?? {},
-  });
+  };
+  currentSettings = await saveSettings(
+    preserveExistingSecrets(currentSettings, merged, clearSecrets)
+  );
   // Immediately reflect enabled/disabled calendar & WebUntis sources in live snapshot
   const prevByCalId = new Map(snapshot.calendarSources.map((s) => [s.id, s]));
   const enabledCalIds = new Set(currentSettings.calendars.filter((c) => c.enabled).map((c) => c.id));
@@ -5250,7 +5276,7 @@ app.put('/api/settings', async (req, res) => {
   syncHueLiveMonitor();
   syncMotionDetectors(currentSettings.cameras);
   void performFullRefresh(true);
-  res.json({ ok: true, settings: currentSettings });
+  res.json({ ok: true, settings: sanitizeSettingsForClient(currentSettings, true) });
 });
 
 // Public Transit routes mounted via server/routes/transitRouter.ts

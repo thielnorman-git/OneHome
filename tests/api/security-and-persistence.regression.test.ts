@@ -314,4 +314,55 @@ describe('Security & Persistence Regressions (Isolated Subprocess)', () => {
       expect(settingsRes.body.dashboardPrefs.profileOverviewLayouts['profile-admin']).toBeUndefined();
     }
   );
+
+  it(
+    'PERSISTENCE [Secret Preservation]: PUT /api/settings with redacted/empty or placeholder secrets never overwrites existing hue.apiKey, boschSmartHome.clientKeyPem, or other secrets',
+    async () => {
+      // 1. Fetch redacted settings (as unauthenticated client) — secrets are "" while configuredSecrets flags are true
+      const redactedRes = await request(srv.baseUrl).get('/api/settings');
+      expect(redactedRes.status).toBe(200);
+      expect(redactedRes.body.hue.apiKey).toBe('');
+      expect(redactedRes.body.boschSmartHome.clientKeyPem).toBe('');
+      expect(redactedRes.body.boschSmartHome.systemPassword).toBe('');
+      expect(redactedRes.body.homeAssistant.token).toBe('');
+      expect(redactedRes.body.configuredSecrets?.hueApiKey).toBe(true);
+      expect(redactedRes.body.configuredSecrets?.boschClientKeyPem).toBe(true);
+
+      // 2. Admin modifies a harmless field on the redacted payload (plus sends '***' placeholder) and saves via PUT /api/settings
+      const modifiedPayload = {
+        ...redactedRes.body,
+        dashboardPrefs: {
+          ...redactedRes.body.dashboardPrefs,
+          language: 'en',
+        },
+        homeAssistant: {
+          ...redactedRes.body.homeAssistant,
+          token: '***',
+        },
+      };
+
+      const putRes = await request(srv.baseUrl)
+        .put('/api/settings')
+        .set('X-Active-Profile-Id', 'profile-admin')
+        .send(modifiedPayload);
+      expect(putRes.status).toBe(200);
+      expect(putRes.body.settings.dashboardPrefs.language).toBe('en');
+      // adminPasswordHash is never echoed back to clients
+      expect(putRes.body.settings.dashboardPrefs.adminPasswordHash).toBe('');
+
+      // 3. Verify on-disk settings.json preserved ALL existing secrets intact
+      const diskSettings = JSON.parse(
+        await fs.readFile(path.join(srv.dataDir, 'settings.json'), 'utf8')
+      );
+      expect(diskSettings.dashboardPrefs.language).toBe('en');
+      expect(diskSettings.hue.apiKey).toBe('TEST_HUE_SECRET_KEY_999');
+      expect(diskSettings.boschSmartHome.clientKeyPem).toContain('TEST_BOSCH_KEY_PEM');
+      expect(diskSettings.boschSmartHome.systemPassword).toBe('TEST_BOSCH_SYS_PW_777');
+      expect(diskSettings.homeAssistant.token).toBe('TEST_SUPER_SECRET_HA_TOKEN_12345');
+      expect(diskSettings.dashboardPrefs.adminPasswordHash).toBeTruthy();
+      const webUntisCal = diskSettings.calendars.find((c: any) => c.id === 'wu-test-1');
+      expect(webUntisCal?.password).toBe('TEST_WEBUNTIS_PW');
+      expect(diskSettings.configuredSecrets).toBeUndefined();
+    }
+  );
 });

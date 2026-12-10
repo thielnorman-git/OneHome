@@ -1,5 +1,6 @@
 import express from 'express';
 import type { FamilyProfile, IntegrationSettings, ProfileOverviewLayout, WidgetSize } from '../../shared/types.js';
+import { isRedactedOrEmptySecret } from '../configStore.js';
 import { extractRequestSession } from '../profileStore.js';
 import { fetchWeatherForecast, searchWeatherLocations } from '../weather.js';
 import { testBoschConnection } from '../boschSmartHome.js';
@@ -81,8 +82,10 @@ export function createSettingsWeatherRouter(deps: SettingsWeatherRouterDeps): ex
 
     try {
       if (target === 'homeAssistant') {
-        const haUrl = String(payload.url ?? '').replace(/\/+$/, '');
-        const token = String(payload.token ?? '');
+        const stored = deps.getSettings().homeAssistant;
+        const haUrl = String(payload.url ?? stored?.url ?? '').replace(/\/+$/, '');
+        const rawToken = typeof payload.token === 'string' ? payload.token : '';
+        const token = isRedactedOrEmptySecret(rawToken) ? (stored?.token ?? '') : rawToken;
         if (!haUrl || !token) {
           res.json({ ok: false, message: 'URL and Long-Lived Access Token are required.' });
           return;
@@ -98,8 +101,10 @@ export function createSettingsWeatherRouter(deps: SettingsWeatherRouterDeps): ex
       }
 
       if (target === 'hue') {
-        const ip = String(payload.bridgeIp ?? '').trim();
-        const key = String(payload.apiKey ?? '').trim();
+        const stored = deps.getSettings().hue;
+        const ip = String(payload.bridgeIp ?? stored?.bridgeIp ?? '').trim();
+        const rawKey = typeof payload.apiKey === 'string' ? payload.apiKey.trim() : '';
+        const key = isRedactedOrEmptySecret(rawKey) ? (stored?.apiKey ?? '').trim() : rawKey;
         if (!ip || !key) {
           res.json({
             ok: false,
@@ -126,10 +131,13 @@ export function createSettingsWeatherRouter(deps: SettingsWeatherRouterDeps): ex
       }
 
       if (target === 'boschSmartHome') {
+        const stored = deps.getSettings().boschSmartHome;
+        const rawCert = typeof payload.clientCertPem === 'string' ? payload.clientCertPem : undefined;
+        const rawKey = typeof payload.clientKeyPem === 'string' ? payload.clientKeyPem : undefined;
         const result = await testBoschConnection({
-          controllerIp: String(payload.controllerIp ?? ''),
-          clientCertPem: typeof payload.clientCertPem === 'string' ? payload.clientCertPem : undefined,
-          clientKeyPem: typeof payload.clientKeyPem === 'string' ? payload.clientKeyPem : undefined,
+          controllerIp: String(payload.controllerIp ?? stored?.controllerIp ?? ''),
+          clientCertPem: isRedactedOrEmptySecret(rawCert) ? stored?.clientCertPem : rawCert,
+          clientKeyPem: isRedactedOrEmptySecret(rawKey) ? stored?.clientKeyPem : rawKey,
         });
         res.json(result);
         return;

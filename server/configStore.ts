@@ -351,6 +351,278 @@ export async function loadSettings(): Promise<IntegrationSettings> {
   }
 }
 
+export function isRedactedOrEmptySecret(val: unknown): boolean {
+  if (typeof val !== 'string') return true;
+  const trimmed = val.trim();
+  if (!trimmed) return true;
+  if (trimmed === '__REDACTED__') return true;
+  if (/^[*•·]+$/.test(trimmed)) return true;
+  return false;
+}
+
+export function redactUrlCredentials(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    if (u.username || u.password) {
+      u.username = '';
+      u.password = '';
+      return u.toString();
+    }
+    return rawUrl;
+  } catch {
+    return rawUrl;
+  }
+}
+
+function keepSecret(
+  existingVal: string | undefined,
+  incomingVal: string | undefined,
+  allowClear = false
+): string {
+  if (allowClear) return typeof incomingVal === 'string' ? incomingVal : '';
+  if (isRedactedOrEmptySecret(incomingVal)) {
+    return existingVal ?? '';
+  }
+  return incomingVal as string;
+}
+
+function keepSecretOpt(
+  existingVal: string | undefined,
+  incomingVal: string | undefined,
+  allowClear = false
+): string | undefined {
+  if (allowClear) {
+    return typeof incomingVal === 'string' && incomingVal.length > 0 ? incomingVal : undefined;
+  }
+  if (isRedactedOrEmptySecret(incomingVal)) {
+    return existingVal;
+  }
+  return incomingVal;
+}
+
+function keepCameraUrl(
+  existingUrl: string | undefined,
+  incomingUrl: string | undefined,
+  allowClear = false
+): string {
+  if (allowClear) return typeof incomingUrl === 'string' ? incomingUrl : '';
+  if (isRedactedOrEmptySecret(incomingUrl)) return existingUrl ?? '';
+  const inc = (incomingUrl as string).trim();
+  if (existingUrl && redactUrlCredentials(existingUrl) === inc) {
+    return existingUrl;
+  }
+  return inc;
+}
+
+export interface ConfiguredSecretFlags {
+  hueApiKey: boolean;
+  boschClientKeyPem: boolean;
+  boschClientCertPem: boolean;
+  boschSystemPassword: boolean;
+  homeAssistantToken: boolean;
+  spotifyClientSecret: boolean;
+  youtubeClientSecret: boolean;
+  bringPassword: boolean;
+  transitXBearerToken: boolean;
+  transitInstagramToken: boolean;
+}
+
+export function getConfiguredSecretFlags(settings: IntegrationSettings): ConfiguredSecretFlags {
+  return {
+    hueApiKey: Boolean(settings.hue?.apiKey?.trim()),
+    boschClientKeyPem: Boolean(settings.boschSmartHome?.clientKeyPem?.trim()),
+    boschClientCertPem: Boolean(settings.boschSmartHome?.clientCertPem?.trim()),
+    boschSystemPassword: Boolean(settings.boschSmartHome?.systemPassword?.trim()),
+    homeAssistantToken: Boolean(settings.homeAssistant?.token?.trim()),
+    spotifyClientSecret: Boolean(settings.spotify?.clientSecret?.trim()),
+    youtubeClientSecret: Boolean(settings.youtube?.clientSecret?.trim()),
+    bringPassword: Boolean(settings.bring?.password?.trim()),
+    transitXBearerToken: Boolean(settings.transitSocial?.xBearerToken?.trim()),
+    transitInstagramToken: Boolean(settings.transitSocial?.instagramAccessToken?.trim()),
+  };
+}
+
+/**
+ * Ensures incoming settings payloads (e.g. from PUT /api/settings after a redacted GET)
+ * NEVER overwrite existing non-empty secrets with empty strings or redaction placeholders
+ * unless explicitly listed in `clearSecrets`.
+ */
+export function preserveExistingSecrets(
+  existing: IntegrationSettings,
+  incoming: IntegrationSettings,
+  clearSecrets?: string[]
+): IntegrationSettings {
+  const clearSet = new Set(Array.isArray(clearSecrets) ? clearSecrets : []);
+  const canClear = (key: string) => clearSet.has(key);
+
+  const existingCalendarsById = new Map((existing.calendars ?? []).map((c) => [c.id, c]));
+  const existingCamerasById = new Map((existing.cameras?.cameras ?? []).map((c) => [c.id, c]));
+
+  return {
+    ...incoming,
+    dashboardPrefs: {
+      ...incoming.dashboardPrefs,
+      adminPasswordHash: existing.dashboardPrefs?.adminPasswordHash ?? '',
+      adminPin: keepSecret(
+        existing.dashboardPrefs?.adminPin,
+        incoming.dashboardPrefs?.adminPin,
+        canClear('dashboardPrefs.adminPin')
+      ),
+    },
+    homeAssistant: {
+      ...incoming.homeAssistant,
+      token: keepSecret(
+        existing.homeAssistant?.token,
+        incoming.homeAssistant?.token,
+        canClear('homeAssistant.token')
+      ),
+    },
+    hue: {
+      ...incoming.hue,
+      apiKey: keepSecret(existing.hue?.apiKey, incoming.hue?.apiKey, canClear('hue.apiKey')),
+    },
+    boschSmartHome: {
+      ...incoming.boschSmartHome,
+      systemPassword: keepSecret(
+        existing.boschSmartHome?.systemPassword,
+        incoming.boschSmartHome?.systemPassword,
+        canClear('boschSmartHome.systemPassword')
+      ),
+      clientKeyPem: keepSecretOpt(
+        existing.boschSmartHome?.clientKeyPem,
+        incoming.boschSmartHome?.clientKeyPem,
+        canClear('boschSmartHome.clientKeyPem')
+      ),
+      clientCertPem: keepSecretOpt(
+        existing.boschSmartHome?.clientCertPem,
+        incoming.boschSmartHome?.clientCertPem,
+        canClear('boschSmartHome.clientCertPem')
+      ),
+    },
+    spotify: {
+      ...incoming.spotify,
+      clientSecret: keepSecret(
+        existing.spotify?.clientSecret,
+        incoming.spotify?.clientSecret,
+        canClear('spotify.clientSecret')
+      ),
+      accessToken: keepSecretOpt(
+        existing.spotify?.accessToken,
+        incoming.spotify?.accessToken,
+        canClear('spotify.accessToken')
+      ),
+      refreshToken: keepSecretOpt(
+        existing.spotify?.refreshToken,
+        incoming.spotify?.refreshToken,
+        canClear('spotify.refreshToken')
+      ),
+    },
+    youtube: {
+      ...incoming.youtube,
+      clientSecret: keepSecret(
+        existing.youtube?.clientSecret,
+        incoming.youtube?.clientSecret,
+        canClear('youtube.clientSecret')
+      ),
+      accessToken: keepSecretOpt(
+        existing.youtube?.accessToken,
+        incoming.youtube?.accessToken,
+        canClear('youtube.accessToken')
+      ),
+      refreshToken: keepSecretOpt(
+        existing.youtube?.refreshToken,
+        incoming.youtube?.refreshToken,
+        canClear('youtube.refreshToken')
+      ),
+    },
+    bring: {
+      ...incoming.bring,
+      password: keepSecretOpt(
+        existing.bring?.password,
+        incoming.bring?.password,
+        canClear('bring.password')
+      ),
+      accessToken: keepSecretOpt(
+        existing.bring?.accessToken,
+        incoming.bring?.accessToken,
+        canClear('bring.accessToken')
+      ),
+      refreshToken: keepSecretOpt(
+        existing.bring?.refreshToken,
+        incoming.bring?.refreshToken,
+        canClear('bring.refreshToken')
+      ),
+    },
+    transitSocial: incoming.transitSocial
+      ? {
+          ...incoming.transitSocial,
+          xBearerToken: keepSecretOpt(
+            existing.transitSocial?.xBearerToken,
+            incoming.transitSocial.xBearerToken,
+            canClear('transitSocial.xBearerToken')
+          ),
+          instagramAccessToken: keepSecretOpt(
+            existing.transitSocial?.instagramAccessToken,
+            incoming.transitSocial.instagramAccessToken,
+            canClear('transitSocial.instagramAccessToken')
+          ),
+        }
+      : incoming.transitSocial,
+    calendars: (incoming.calendars ?? []).map((cal) => {
+      const prev = existingCalendarsById.get(cal.id);
+      if (!prev) return cal;
+      return {
+        ...cal,
+        password: keepSecretOpt(prev.password, cal.password, canClear(`calendars.${cal.id}.password`)),
+        clientSecret: keepSecretOpt(
+          prev.clientSecret,
+          cal.clientSecret,
+          canClear(`calendars.${cal.id}.clientSecret`)
+        ),
+        accessToken: keepSecretOpt(
+          prev.accessToken,
+          cal.accessToken,
+          canClear(`calendars.${cal.id}.accessToken`)
+        ),
+        refreshToken: keepSecretOpt(
+          prev.refreshToken,
+          cal.refreshToken,
+          canClear(`calendars.${cal.id}.refreshToken`)
+        ),
+      };
+    }),
+    cameras: incoming.cameras
+      ? {
+          ...incoming.cameras,
+          ffmpegPath: keepSecretOpt(
+            existing.cameras?.ffmpegPath,
+            incoming.cameras.ffmpegPath,
+            canClear('cameras.ffmpegPath')
+          ),
+          cameras: (incoming.cameras.cameras ?? []).map((cam) => {
+            const prev = existingCamerasById.get(cam.id);
+            if (!prev) return cam;
+            return {
+              ...cam,
+              mainStreamUrl: keepCameraUrl(
+                prev.mainStreamUrl,
+                cam.mainStreamUrl,
+                canClear(`cameras.${cam.id}.mainStreamUrl`)
+              ),
+              subStreamUrl: cam.subStreamUrl !== undefined || prev.subStreamUrl !== undefined
+                ? keepCameraUrl(
+                    prev.subStreamUrl,
+                    cam.subStreamUrl,
+                    canClear(`cameras.${cam.id}.subStreamUrl`)
+                  ) || undefined
+                : undefined,
+            };
+          }),
+        }
+      : incoming.cameras,
+  };
+}
+
 export async function saveSettings(next: IntegrationSettings): Promise<IntegrationSettings> {
   await writeJsonAtomic(SETTINGS_FILE, next, { mode: 0o600 });
   return next;
