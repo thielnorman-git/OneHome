@@ -1,9 +1,30 @@
 import express from 'express';
-import type { FamilyProfile, IntegrationSettings } from '../../shared/types.js';
+import type { FamilyProfile, IntegrationSettings, ProfileOverviewLayout, WidgetSize } from '../../shared/types.js';
 import { extractRequestSession } from '../profileStore.js';
 import { fetchWeatherForecast, searchWeatherLocations } from '../weather.js';
 import { testBoschConnection } from '../boschSmartHome.js';
 import { syncAllCalendars } from '../calendars.js';
+
+const VALID_WIDGET_SIZES = new Set<WidgetSize>(['sm', 'md', 'lg']);
+
+function sanitizeOverviewLayout(raw: unknown): ProfileOverviewLayout {
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const order = Array.isArray(obj.order)
+    ? obj.order.filter((v): v is string => typeof v === 'string' && v.trim().length > 0).slice(0, 32)
+    : [];
+  const hidden = Array.isArray(obj.hidden)
+    ? obj.hidden.filter((v): v is string => typeof v === 'string' && v.trim().length > 0).slice(0, 32)
+    : [];
+  const sizes: Record<string, WidgetSize> = {};
+  if (obj.sizes && typeof obj.sizes === 'object' && !Array.isArray(obj.sizes)) {
+    for (const [k, v] of Object.entries(obj.sizes as Record<string, unknown>)) {
+      if (typeof k === 'string' && k.trim().length > 0 && VALID_WIDGET_SIZES.has(v as WidgetSize)) {
+        sizes[k.trim()] = v as WidgetSize;
+      }
+    }
+  }
+  return { order, hidden, sizes };
+}
 
 export interface SettingsWeatherRouterDeps {
   getSettings: () => IntegrationSettings;
@@ -11,6 +32,7 @@ export interface SettingsWeatherRouterDeps {
   getActiveAdminSessionToken: () => string | null;
   sanitizeSettingsForClient: (settings: IntegrationSettings, isAdmin: boolean) => IntegrationSettings;
   requireAdminProfile: (req: express.Request, res: express.Response) => boolean;
+  saveOverviewLayout: (profileKey: string, layout: ProfileOverviewLayout) => Promise<ProfileOverviewLayout>;
 }
 
 export function createSettingsWeatherRouter(deps: SettingsWeatherRouterDeps): express.Router {
@@ -20,6 +42,22 @@ export function createSettingsWeatherRouter(deps: SettingsWeatherRouterDeps): ex
     const session = extractRequestSession(req, deps.getProfiles(), deps.getActiveAdminSessionToken());
     const allowSecrets = Boolean(session.isAdmin || session.profile?.permissions.canAccessAdmin);
     res.json(deps.sanitizeSettingsForClient(deps.getSettings(), allowSecrets));
+  });
+
+  router.put('/api/overview-layout', async (req, res) => {
+    const session = extractRequestSession(req, deps.getProfiles(), deps.getActiveAdminSessionToken());
+    if (!session.isAdmin && !session.profile) {
+      res.status(403).json({ ok: false, error: 'Forbidden: profile or admin session required.' });
+      return;
+    }
+    const body = req.body as { profileKey?: unknown; layout?: unknown } | undefined;
+    const requestedKey = typeof body?.profileKey === 'string' ? body.profileKey.trim() : '';
+    const targetKey = session.isAdmin
+      ? requestedKey || session.profile?.id || '__family__'
+      : session.profile!.id;
+    const sanitized = sanitizeOverviewLayout(body?.layout ?? body);
+    const saved = await deps.saveOverviewLayout(targetKey, sanitized);
+    res.json({ ok: true, profileKey: targetKey, layout: saved });
   });
 
   router.get('/api/weather', async (req, res) => {

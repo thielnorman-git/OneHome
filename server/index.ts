@@ -1841,6 +1841,23 @@ app.use(
     getActiveAdminSessionToken,
     sanitizeSettingsForClient,
     requireAdminProfile,
+    saveOverviewLayout: async (profileKey, layout) => {
+      currentSettings = await saveSettings({
+        ...currentSettings,
+        dashboardPrefs: {
+          ...currentSettings.dashboardPrefs,
+          overviewOrder:
+            profileKey === '__family__' && layout.order.length > 0
+              ? layout.order
+              : currentSettings.dashboardPrefs.overviewOrder,
+          profileOverviewLayouts: {
+            ...(currentSettings.dashboardPrefs.profileOverviewLayouts ?? {}),
+            [profileKey]: layout,
+          },
+        },
+      });
+      return currentSettings.dashboardPrefs.profileOverviewLayouts?.[profileKey] ?? layout;
+    },
   })
 );
 

@@ -219,9 +219,9 @@ const SYSTEM_LABELS: Record<string, string> = {
 };
 
 function colSpanClass(size: WidgetSize): string {
-  if (size === 'sm') return 'xl:col-span-4 md:col-span-6 col-span-1';
-  if (size === 'md') return 'xl:col-span-6 md:col-span-6 col-span-1';
-  return 'xl:col-span-12 md:col-span-12 col-span-1';
+  if (size === 'sm') return 'xl:col-span-4 lg:col-span-4 md:col-span-4 col-span-1';
+  if (size === 'md') return 'xl:col-span-6 lg:col-span-6 md:col-span-6 col-span-1';
+  return 'xl:col-span-12 lg:col-span-12 md:col-span-12 col-span-1';
 }
 
 const ROOM_SHORT_FORM_MAP: Record<string, string> = {
@@ -751,6 +751,9 @@ export function OverviewView({
               <button
                 key={opt.s}
                 type="button"
+                aria-pressed={size === opt.s}
+                aria-label={`${WIDGET_META[id][lang]}: ${lang === 'de' ? opt.titleDe : opt.titleEn}`}
+                data-widget-size-btn={`${id}-${opt.s}`}
                 title={lang === 'de' ? opt.titleDe : opt.titleEn}
                 onClick={() => setWidgetSize(id, opt.s)}
                 className={`min-h-[38px] min-w-[34px] border-r border-zinc-800 px-2.5 py-1 font-semibold transition last:border-r-0 ${
@@ -1738,6 +1741,8 @@ export function OverviewView({
     return (
       <div
         key={id}
+        data-widget-id={id}
+        data-widget-size={size}
         {...dragProps}
         className={`${wrapClass} ${customizeMode ? 'transition-all' : ''}`}
       >

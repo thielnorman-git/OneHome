@@ -15,6 +15,7 @@ import type {
   MediaLibraryResponse,
   MediaSearchResult,
   NetworkSnapshot,
+  ProfileOverviewLayout,
   SmartHomeActionRequest,
   TransitFeedSnapshot,
   TransitFilterConfig,
@@ -192,6 +193,20 @@ export async function saveSettings(settings: IntegrationSettings): Promise<Integ
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = (await res.json()) as { settings: IntegrationSettings };
   return data.settings;
+}
+
+export async function saveOverviewLayoutApi(
+  layout: ProfileOverviewLayout,
+  profileKey?: string
+): Promise<{ profileKey: string; layout: ProfileOverviewLayout }> {
+  const res = await fetch('/api/overview-layout', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ profileKey, layout }),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = (await res.json()) as { profileKey: string; layout: ProfileOverviewLayout };
+  return data;
 }
 
 export async function testIntegrationConnection(

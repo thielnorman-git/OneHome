@@ -68,6 +68,7 @@ import {
   refreshTransitAlertsApi,
   runAutomationNow,
   saveHubDataApi,
+  saveOverviewLayoutApi,
   saveSettings,
   sendDeviceWol,
   sendSmartHomeAction,
@@ -752,21 +753,57 @@ export default function App() {
   };
 
   const handleUpdateOverviewLayout = async (next: ProfileOverviewLayout) => {
-    const current = settings ?? (await fetchSettings());
-    const profileKey = activeProfileId || '__family__';
-    const prevMap = current.dashboardPrefs?.profileOverviewLayouts ?? {};
-    const saved = await saveSettings({
-      ...current,
-      dashboardPrefs: {
-        ...current.dashboardPrefs,
-        overviewOrder: profileKey === '__family__' ? next.order : current.dashboardPrefs?.overviewOrder,
-        profileOverviewLayouts: {
-          ...prevMap,
-          [profileKey]: next,
+    const profileKey = activeProfile?.id || '__family__';
+    // Optimistically update local settings state so S/M/L, presets & reorder react immediately
+    setSettings((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        dashboardPrefs: {
+          ...prev.dashboardPrefs,
+          overviewOrder:
+            profileKey === '__family__' && next.order.length > 0
+              ? next.order
+              : prev.dashboardPrefs?.overviewOrder,
+          profileOverviewLayouts: {
+            ...(prev.dashboardPrefs?.profileOverviewLayouts ?? {}),
+            [profileKey]: next,
+          },
         },
-      },
+      };
     });
-    setSettings(saved);
+
+    if (!activeProfile && !isAdmin) {
+      try {
+        localStorage.setItem('oh-guest-overview-layout', JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return;
+    }
+
+    try {
+      const saved = await saveOverviewLayoutApi(next, profileKey);
+      setSettings((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          dashboardPrefs: {
+            ...prev.dashboardPrefs,
+            overviewOrder:
+              saved.profileKey === '__family__' && saved.layout.order.length > 0
+                ? saved.layout.order
+                : prev.dashboardPrefs?.overviewOrder,
+            profileOverviewLayouts: {
+              ...(prev.dashboardPrefs?.profileOverviewLayouts ?? {}),
+              [saved.profileKey]: saved.layout,
+            },
+          },
+        };
+      });
+    } catch {
+      showToast(lang === 'de' ? 'Layout konnte nicht gespeichert werden.' : 'Failed to save layout.');
+    }
   };
 
   const handleUpdateKioskLayout = async (kioskLayout: KioskModuleConfig[]) => {
@@ -923,8 +960,20 @@ export default function App() {
   }, []);
 
   const activeOverviewKey = activeProfile?.id || '__family__';
+  const guestSavedLayout = useMemo<ProfileOverviewLayout | null>(() => {
+    if (activeProfile || isAdmin) return null;
+    try {
+      const raw = localStorage.getItem('oh-guest-overview-layout');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as ProfileOverviewLayout;
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      return null;
+    }
+  }, [activeProfile, isAdmin]);
   const activeOverviewLayout =
-    settings?.dashboardPrefs?.profileOverviewLayouts?.[activeOverviewKey] ?? {
+    settings?.dashboardPrefs?.profileOverviewLayouts?.[activeOverviewKey] ??
+    guestSavedLayout ?? {
       order: settings?.dashboardPrefs?.overviewOrder ?? [],
       hidden: [],
     };

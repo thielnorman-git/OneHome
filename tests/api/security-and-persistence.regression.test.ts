@@ -278,4 +278,40 @@ describe('Security & Persistence Regressions (Isolated Subprocess)', () => {
       expect(parsed.devices).toEqual([]);
     }
   );
+
+  it(
+    'PERSISTENCE [Dashboard Grid]: non-admin profile can save its own overview widget sizes via PUT /api/overview-layout without admin rights',
+    async () => {
+      // Unauthenticated guest cannot overwrite server settings
+      const guestRes = await request(srv.baseUrl)
+        .put('/api/overview-layout')
+        .send({ layout: { order: ['weather'], hidden: [], sizes: { weather: 'sm' } } });
+      expect(guestRes.status).toBe(403);
+
+      // Non-admin member profile saves its own widget size (cannot spoof another profileKey)
+      const memberRes = await request(srv.baseUrl)
+        .put('/api/overview-layout')
+        .set('X-Active-Profile-Id', 'profile-kid')
+        .send({
+          profileKey: 'profile-admin',
+          layout: {
+            order: ['weather', 'calendars'],
+            hidden: [],
+            sizes: { weather: 'sm', calendars: 'lg' },
+          },
+        });
+      expect(memberRes.status).toBe(200);
+      expect(memberRes.body.profileKey).toBe('profile-kid');
+      expect(memberRes.body.layout.sizes).toEqual({ weather: 'sm', calendars: 'lg' });
+
+      // Persisted cleanly in GET /api/settings under profile-kid (and profile-admin untouched)
+      const settingsRes = await request(srv.baseUrl).get('/api/settings');
+      expect(settingsRes.status).toBe(200);
+      expect(settingsRes.body.dashboardPrefs.profileOverviewLayouts['profile-kid']?.sizes).toEqual({
+        weather: 'sm',
+        calendars: 'lg',
+      });
+      expect(settingsRes.body.dashboardPrefs.profileOverviewLayouts['profile-admin']).toBeUndefined();
+    }
+  );
 });
