@@ -287,4 +287,108 @@ test.describe.serial('OneHome 7 Core Flows (E2E)', () => {
     await expect(page.locator('[data-widget-id="weather"]')).toHaveAttribute('data-widget-size', 'lg');
     expect(pageErrors).toEqual([]);
   });
+
+  test('9. Chefkoch Search Pagination & Recipe Preview Dialog — renders 24+ results, loads more, and previews ingredients before scheduling', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.route('**/api/recipes/chefkoch/search**', (route) => {
+      const url = new URL(route.request().url());
+      const offset = Number(url.searchParams.get('offset') ?? '0');
+      const count = offset === 0 ? 24 : 6;
+      const recipes = Array.from({ length: count }, (_, idx) => {
+        const num = offset + idx + 1;
+        return {
+          id: `ck-mock-${num}`,
+          title: `Pasta Spezial #${num}`,
+          url: `https://www.chefkoch.de/rezepte/${10000 + num}/`,
+          prepTime: '25 min',
+          servings: '4',
+          rating: 4.8,
+          ingredients: [],
+        };
+      });
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: true,
+          recipes,
+          totalCount: 30,
+          limit: 24,
+          offset,
+          hasMore: offset === 0,
+        }),
+      });
+    });
+
+    await page.route('**/api/recipes/chefkoch/preview**', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: true,
+          recipe: {
+            id: 'ck-mock-1',
+            title: 'Pasta Spezial #1',
+            url: 'https://www.chefkoch.de/rezepte/10001/',
+            prepTime: '25 min',
+            servings: '4',
+            rating: 4.8,
+            ingredients: ['500 g Spaghetti', '200 g Kirschtomaten', '2 Knoblauchzehen'],
+            instructions: '1. Nudeln al dente kochen.\n2. Tomaten mit Knoblauch anbraten und mischen.',
+          },
+        }),
+      })
+    );
+
+    await page.goto(srv.baseUrl, { waitUntil: 'domcontentloaded' });
+    await selectAdminFromGateIfVisible(page);
+
+    // Navigate to Meals tab
+    const mealsTab = page.getByRole('tab', { name: /Essen|Meals|Rezepte/i }).first();
+    await expect(mealsTab).toBeVisible();
+    await mealsTab.click();
+
+    // Open Recipes & Chefkoch sub-tab
+    const recipesSubTab = page
+      .getByRole('button', { name: /Rezepte & Chefkoch|Recipes & Chefkoch/i })
+      .first();
+    await expect(recipesSubTab).toBeVisible();
+    await recipesSubTab.click();
+
+    // Search for "Pasta"
+    const searchInput = page.locator('input[placeholder*="Chefkoch"], input[placeholder*="Pasta"], input[placeholder*="Rezept"]').first();
+    await searchInput.fill('Pasta');
+    await searchInput.press('Enter');
+
+    // Verify 24 cards rendered
+    await expect(page.locator('[data-chefkoch-card]')).toHaveCount(24);
+
+    // Click "Mehr laden" and verify 30 cards rendered
+    const loadMoreBtn = page.locator('[data-chefkoch-load-more]');
+    await expect(loadMoreBtn).toBeVisible();
+    await loadMoreBtn.click();
+    await expect(page.locator('[data-chefkoch-card]')).toHaveCount(30);
+
+    // Click first recipe card to open the central Dialog preview
+    await page.locator('[data-chefkoch-card="ck-mock-1"]').getByRole('button').first().click();
+
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('Pasta Spezial #1');
+    await expect(dialog).toContainText('500 g Spaghetti');
+    await expect(dialog).toContainText('200 g Kirschtomaten');
+    await expect(dialog).toContainText('Nudeln al dente kochen.');
+    await expect(
+      dialog.getByRole('button', { name: /In Essensplan übernehmen|Add to meal plan/i })
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole('button', { name: /Als eigenes Rezept speichern|Save as own recipe/i })
+    ).toBeVisible();
+
+    expect(pageErrors).toEqual([]);
+  });
 });

@@ -3164,6 +3164,43 @@ app.post('/api/profiles', async (req, res) => {
   });
 });
 
+app.put('/api/profiles/reorder', async (req, res) => {
+  if (!requireAdminProfile(req, res)) return;
+  const body = (req.body ?? {}) as { orderedIds?: unknown };
+  if (!Array.isArray(body.orderedIds)) {
+    res.status(400).json({ ok: false, error: 'orderedIds array is required.' });
+    return;
+  }
+  const existing = currentHubData.familyProfiles ?? [];
+  const byId = new Map(existing.map((p) => [p.id, p]));
+  const seen = new Set<string>();
+  const reordered: FamilyProfile[] = [];
+  for (const rawId of body.orderedIds) {
+    if (typeof rawId !== 'string') continue;
+    const prof = byId.get(rawId);
+    if (prof && !seen.has(rawId)) {
+      reordered.push(prof);
+      seen.add(rawId);
+    }
+  }
+  for (const prof of existing) {
+    if (!seen.has(prof.id)) {
+      reordered.push(prof);
+      seen.add(prof.id);
+    }
+  }
+  const persistedProfiles = await saveProfilesStore(reordered);
+  currentHubData = {
+    ...currentHubData,
+    familyProfiles: persistedProfiles,
+  };
+  logEvent('info', 'profiles', `Reordered ${persistedProfiles.length} family profiles`);
+  res.json({
+    ok: true,
+    profiles: persistedProfiles.map(sanitizeProfileForClient),
+  });
+});
+
 app.put('/api/profiles/:id', async (req, res) => {
   const { id } = req.params;
   const payload = (req.body ?? {}) as Partial<FamilyProfilePayload>;
@@ -3873,7 +3910,23 @@ app.post('/api/profiles/:id/verify-pin', async (req, res) => {
 // ── Chefkoch & Bring! Shopping Sync ──────────────────────────────────────────
 app.get('/api/recipes/chefkoch/search', async (req, res) => {
   const q = typeof req.query.q === 'string' ? req.query.q : '';
-  const result = await searchChefkochRecipes(q);
+  const limit = req.query.limit !== undefined ? Number(req.query.limit) : undefined;
+  const offset = req.query.offset !== undefined ? Number(req.query.offset) : undefined;
+  const result = await searchChefkochRecipes(q, {
+    limit: Number.isFinite(limit) ? limit : undefined,
+    offset: Number.isFinite(offset) ? offset : undefined,
+  });
+  res.json(result);
+});
+
+app.get('/api/recipes/chefkoch/preview', async (req, res) => {
+  const urlOrId =
+    typeof req.query.url === 'string'
+      ? req.query.url
+      : typeof req.query.id === 'string'
+        ? req.query.id
+        : '';
+  const result = await importChefkochRecipe(urlOrId);
   res.json(result);
 });
 

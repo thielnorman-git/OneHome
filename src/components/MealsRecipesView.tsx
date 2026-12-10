@@ -33,7 +33,8 @@ import type {
   MealRecipe,
   ShoppingItem,
 } from '@shared/types';
-import { importChefkochApi, searchChefkochApi, syncBringItemsApi } from '../api';
+import { importChefkochApi, previewChefkochApi, searchChefkochApi, syncBringItemsApi } from '../api';
+import { Dialog } from './ui/Dialog';
 import {
   WEEKDAYS_SHORT_DE,
   WEEKDAYS_SHORT_EN,
@@ -182,14 +183,29 @@ export function MealsRecipesView({
   const [ckQuery, setCkQuery] = useState('');
   const [ckUrl, setCkUrl] = useState('');
   const [ckLoading, setCkLoading] = useState(false);
+  const [ckLoadingMore, setCkLoadingMore] = useState(false);
   const [ckImportingId, setCkImportingId] = useState<string | null>(null);
   const [ckResults, setCkResults] = useState<ChefkochRecipe[]>([]);
+  const [ckOffset, setCkOffset] = useState(0);
+  const [ckHasMore, setCkHasMore] = useState(false);
+  const [ckTotalCount, setCkTotalCount] = useState<number | undefined>(undefined);
+  const [ckLastQuery, setCkLastQuery] = useState('');
   const [ckError, setCkError] = useState<string | null>(null);
   const [ckTargetDate, setCkTargetDate] = useState<string>(() => toLocalDateKey(new Date()));
   const [ckTargetSlot, setCkTargetSlot] = useState<MealSlotKey>('dinner');
   const [ckAddIngredientsAlso, setCkAddIngredientsAlso] = useState(true);
   const [ckSaveToBook, setCkSaveToBook] = useState(true);
   const [pendingAssignRecipe, setPendingAssignRecipe] = useState<MealRecipe | null>(null);
+  const [previewRecipe, setPreviewRecipe] = useState<{
+    recipe: MealRecipe;
+    rating?: number;
+    subtitle?: string;
+    chefkochId?: string;
+    isSaved: boolean;
+  } | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewSaving, setPreviewSaving] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   // Recipe & Cooking Instructions Modal
@@ -753,56 +769,187 @@ export function MealsRecipesView({
     });
   };
 
-  // Chefkoch Search & Import
-  const handleChefkochSearch = async () => {
-    if (!ckQuery.trim()) return;
-    setCkLoading(true);
+  // Chefkoch Search & Preview / Import
+  const CHEFKOCH_PAGE_SIZE = 24;
+
+  const handleChefkochSearch = async (append = false) => {
+    const activeQuery = (append ? ckLastQuery || ckQuery : ckQuery).trim();
+    if (!activeQuery) return;
+    if (append) {
+      setCkLoadingMore(true);
+    } else {
+      setCkLoading(true);
+      setCkOffset(0);
+      setCkHasMore(false);
+      setCkTotalCount(undefined);
+    }
     setCkError(null);
     setFeedback(null);
     try {
-      const res = await searchChefkochApi(ckQuery);
+      const nextOffset = append ? ckOffset : 0;
+      const res = await searchChefkochApi(activeQuery, {
+        limit: CHEFKOCH_PAGE_SIZE,
+        offset: nextOffset,
+      });
       if (!res.ok) {
         setCkError(res.error || 'Chefkoch search failed');
-        setCkResults([]);
+        if (!append) setCkResults([]);
+        setCkHasMore(false);
       } else {
-        setCkResults(res.recipes);
-        if (res.recipes.length === 0) {
-          setCkError(lang === 'de' ? 'Keine Rezepte gefunden.' : 'No recipes found.');
+        setCkLastQuery(activeQuery);
+        setCkTotalCount(res.totalCount);
+        setCkHasMore(Boolean(res.hasMore));
+        if (append) {
+          setCkResults((prev) => {
+            const seen = new Set(prev.map((r) => r.id));
+            const merged = [...prev];
+            for (const item of res.recipes) {
+              if (!seen.has(item.id)) {
+                merged.push(item);
+                seen.add(item.id);
+              }
+            }
+            return merged;
+          });
+          setCkOffset(nextOffset + res.recipes.length);
+        } else {
+          setCkResults(res.recipes);
+          setCkOffset(res.recipes.length);
+          if (res.recipes.length === 0) {
+            setCkError(lang === 'de' ? 'Keine Rezepte gefunden.' : 'No recipes found.');
+          }
         }
       }
     } finally {
       setCkLoading(false);
+      setCkLoadingMore(false);
     }
   };
 
   const handlePickChefkochResult = async (recipe: ChefkochRecipe) => {
+    const alreadySaved = savedRecipes.some(
+      (r) =>
+        (r.sourceUrl && recipe.url && r.sourceUrl.trim() === recipe.url.trim()) ||
+        (r.url && recipe.url && r.url.trim() === recipe.url.trim())
+    );
+    const initialMealRecipe: MealRecipe = {
+      id: `ck-${recipe.id}`,
+      title: recipe.title,
+      sourceType: 'chefkoch',
+      sourceUrl: recipe.url,
+      ingredients: recipe.ingredients ?? [],
+      instructions: recipe.instructions || '',
+      servings: recipe.servings,
+      prepTime: recipe.prepTime,
+      url: recipe.url,
+      imageUrl: recipe.imageUrl,
+    };
+    setPreviewRecipe({
+      recipe: initialMealRecipe,
+      rating: recipe.rating,
+      subtitle: recipe.subtitle,
+      chefkochId: recipe.id,
+      isSaved: alreadySaved,
+    });
+    setPreviewError(null);
     setCkImportingId(recipe.id);
-    setCkError(null);
+    setPreviewLoading(true);
     try {
-      const detailed = await importChefkochApi(recipe.id);
-      if (detailed.ok && detailed.recipes) {
-        await onSaveHub({ savedRecipes: detailed.recipes });
+      const detailed = await previewChefkochApi(recipe.id);
+      if (detailed.ok && detailed.recipe) {
+        const src = detailed.recipe;
+        setPreviewRecipe((prev) =>
+          prev && prev.chefkochId === recipe.id
+            ? {
+                ...prev,
+                rating: src.rating ?? prev.rating,
+                subtitle: src.subtitle ?? prev.subtitle,
+                recipe: {
+                  ...prev.recipe,
+                  title: src.title || prev.recipe.title,
+                  sourceUrl: src.url || prev.recipe.sourceUrl,
+                  url: src.url || prev.recipe.url,
+                  imageUrl: src.imageUrl || prev.recipe.imageUrl,
+                  servings: src.servings || prev.recipe.servings,
+                  prepTime: src.prepTime || prev.recipe.prepTime,
+                  ingredients: mergeDuplicateIngredients(src.ingredients ?? []),
+                  instructions: src.instructions || '',
+                },
+              }
+            : prev
+        );
+      } else if (!detailed.ok) {
+        setPreviewError(
+          detailed.error ||
+            (lang === 'de'
+              ? 'Details konnten nicht geladen werden.'
+              : 'Could not load recipe details.')
+        );
       }
-      if (detailed.ok && detailed.savedRecipe) {
-        setPendingAssignRecipe(detailed.savedRecipe);
-      } else {
-        const src = detailed.ok && detailed.recipe ? detailed.recipe : recipe;
-        setPendingAssignRecipe({
-          id: `ck-${src.id}`,
-          title: src.title,
-          sourceType: 'chefkoch',
-          sourceUrl: src.url,
-          ingredients: src.ingredients,
-          instructions: src.instructions || '',
-          servings: src.servings,
-          prepTime: src.prepTime,
-          url: src.url,
-          imageUrl: src.imageUrl,
-        });
-      }
+    } catch (err) {
+      setPreviewError(err instanceof Error ? err.message : 'Preview failed');
     } finally {
+      setPreviewLoading(false);
       setCkImportingId(null);
     }
+  };
+
+  const handleSavePreviewAsOwnRecipe = async () => {
+    if (!previewRecipe || previewSaving) return;
+    setPreviewSaving(true);
+    setPreviewError(null);
+    try {
+      const rec = previewRecipe.recipe;
+      if (previewRecipe.chefkochId && rec.sourceUrl) {
+        const res = await importChefkochApi(rec.sourceUrl, true);
+        if (res.ok && res.recipes) {
+          await onSaveHub({ savedRecipes: res.recipes });
+          setPreviewRecipe((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  isSaved: true,
+                  recipe: res.savedRecipe ?? prev.recipe,
+                }
+              : prev
+          );
+          setFeedback(
+            lang === 'de'
+              ? `„${rec.title}“ im Rezeptbuch gespeichert.`
+              : `Saved "${rec.title}" to Recipe Book.`
+          );
+          return;
+        }
+      }
+      await saveRecipeToBook({
+        ...rec,
+        id: rec.id || `rec-${Date.now()}`,
+        ingredients: mergeDuplicateIngredients(rec.ingredients ?? []),
+      });
+      setPreviewRecipe((prev) => (prev ? { ...prev, isSaved: true } : prev));
+      setFeedback(
+        lang === 'de'
+          ? `„${rec.title}“ im Rezeptbuch gespeichert.`
+          : `Saved "${rec.title}" to Recipe Book.`
+      );
+    } catch (err) {
+      setPreviewError(err instanceof Error ? err.message : 'Save failed');
+    } finally {
+      setPreviewSaving(false);
+    }
+  };
+
+  const handleSchedulePreviewRecipe = async () => {
+    if (!previewRecipe) return;
+    const chosen = previewRecipe.recipe;
+    setPreviewRecipe(null);
+    await applyRecipeToCalendarDate(
+      chosen,
+      ckTargetDate,
+      ckTargetSlot,
+      ckAddIngredientsAlso,
+      false
+    );
   };
 
   const handleImportChefkochUrl = async () => {
@@ -1895,44 +2042,90 @@ export function MealsRecipesView({
             )}
 
             {ckResults.length > 0 && (
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-                {ckResults.map((recipe) => (
-                  <div
-                    key={recipe.id}
-                    className={`flex flex-col justify-between border p-3 ${
-                      isSwiss ? 'rounded-[2px] border-zinc-800 bg-zinc-950' : 'rounded-2xl border-slate-800 bg-slate-950/70'
-                    }`}
-                  >
-                    <div>
-                      {recipe.imageUrl && (
-                        <img
-                          src={recipe.imageUrl}
-                          alt={recipe.title}
-                          className="mb-2.5 h-28 w-full rounded-[2px] object-cover"
-                          loading="lazy"
-                        />
-                      )}
-                      <div className="line-clamp-2 text-xs font-semibold text-white">{recipe.title}</div>
-                      <div className="mt-1 flex items-center gap-2 font-mono text-[10px] text-zinc-400">
-                        {recipe.prepTime && <span>{recipe.prepTime}</span>}
-                        {recipe.rating && <span>★ {recipe.rating}</span>}
-                      </div>
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
+                  <span>
+                    {typeof ckTotalCount === 'number'
+                      ? lang === 'de'
+                        ? `${ckResults.length} von ${ckTotalCount.toLocaleString('de-DE')} Rezepten angezeigt`
+                        : `Showing ${ckResults.length} of ${ckTotalCount.toLocaleString('en-US')} recipes`
+                      : lang === 'de'
+                        ? `${ckResults.length} Rezepte angezeigt`
+                        : `${ckResults.length} recipes shown`}
+                  </span>
+                  <span className="text-[10px] text-zinc-500">
+                    {lang === 'de'
+                      ? 'Rezept anklicken für Zutaten & Zubereitung'
+                      : 'Click a recipe for ingredients & instructions'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                  {ckResults.map((recipe) => (
+                    <div
+                      key={recipe.id}
+                      data-chefkoch-card={recipe.id}
+                      className={`flex flex-col justify-between border p-3 transition hover:border-emerald-500/50 ${
+                        isSwiss ? 'rounded-[2px] border-zinc-800 bg-zinc-950' : 'rounded-2xl border-slate-800 bg-slate-950/70'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => void handlePickChefkochResult(recipe)}
+                        className="text-left"
+                      >
+                        {recipe.imageUrl && (
+                          <img
+                            src={recipe.imageUrl}
+                            alt={recipe.title}
+                            className="mb-2.5 h-28 w-full rounded-[2px] object-cover"
+                            loading="lazy"
+                          />
+                        )}
+                        <div className="line-clamp-2 text-xs font-semibold text-white">{recipe.title}</div>
+                        <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[10px] text-zinc-400">
+                          {recipe.prepTime && <span>{recipe.prepTime}</span>}
+                          {recipe.servings && (
+                            <span>
+                              {recipe.servings} {lang === 'de' ? 'Port.' : 'serv.'}
+                            </span>
+                          )}
+                          {recipe.rating && <span>★ {recipe.rating}</span>}
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={ckImportingId === recipe.id}
+                        onClick={() => void handlePickChefkochResult(recipe)}
+                        className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-[2px] bg-emerald-500/15 px-3 py-1.5 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50"
+                      >
+                        {ckImportingId === recipe.id ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <BookOpen className="h-3 w-3" />
+                        )}
+                        <span>{lang === 'de' ? 'Vorschau & Planen' : 'Preview & Plan'}</span>
+                      </button>
                     </div>
+                  ))}
+                </div>
+                {ckHasMore && (
+                  <div className="flex justify-center pt-1">
                     <button
                       type="button"
-                      disabled={ckImportingId === recipe.id}
-                      onClick={() => void handlePickChefkochResult(recipe)}
-                      className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-[2px] bg-emerald-500/15 px-3 py-1.5 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50"
+                      data-chefkoch-load-more
+                      disabled={ckLoadingMore}
+                      onClick={() => void handleChefkochSearch(true)}
+                      className="inline-flex items-center gap-2 rounded-[2px] border border-emerald-500/40 bg-emerald-500/10 px-4 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
                     >
-                      {ckImportingId === recipe.id ? (
-                        <Loader2 className="h-3 w-3 animate-spin" />
+                      {ckLoadingMore ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
                       ) : (
-                        <Plus className="h-3 w-3" />
+                        <Plus className="h-3.5 w-3.5" />
                       )}
-                      <span>{t('meals.chefkoch.importBtn')}</span>
+                      <span>{lang === 'de' ? 'Mehr laden' : 'Load more'}</span>
                     </button>
                   </div>
-                ))}
+                )}
               </div>
             )}
           </section>
@@ -2806,6 +2999,244 @@ export function MealsRecipesView({
             )}
           </div>
         </div>
+      )}
+
+      {/* Recipe & Ingredients Preview Modal (via central Dialog primitive) */}
+      {previewRecipe && (
+        <Dialog
+          open={true}
+          onClose={() => setPreviewRecipe(null)}
+          ariaLabelledBy="recipe-preview-dialog-title"
+          panelClassName="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-[2px] border border-zinc-700 bg-zinc-900 p-6 shadow-2xl"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold tracking-wider text-emerald-400 uppercase">
+                <ChefHat className="h-3.5 w-3.5" />
+                <span>{lang === 'de' ? 'Rezept-Vorschau' : 'Recipe Preview'}</span>
+                {previewRecipe.recipe.prepTime && (
+                  <span className="inline-flex items-center gap-1 rounded-[2px] border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300 normal-case">
+                    <Clock className="h-3 w-3 text-amber-400" />
+                    {previewRecipe.recipe.prepTime}
+                  </span>
+                )}
+                {previewRecipe.recipe.servings && (
+                  <span className="inline-flex items-center gap-1 rounded-[2px] border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300 normal-case">
+                    <Users className="h-3 w-3 text-cyan-400" />
+                    {previewRecipe.recipe.servings} {lang === 'de' ? 'Portionen' : 'Servings'}
+                  </span>
+                )}
+                {typeof previewRecipe.rating === 'number' && (
+                  <span className="inline-flex items-center gap-1 rounded-[2px] border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] text-amber-300 normal-case">
+                    ★ {previewRecipe.rating}
+                  </span>
+                )}
+              </div>
+              <h3
+                id="recipe-preview-dialog-title"
+                className="mt-1.5 text-lg font-bold text-white"
+              >
+                {previewRecipe.recipe.title}
+              </h3>
+              {previewRecipe.subtitle && (
+                <p className="mt-0.5 text-xs text-zinc-400">{previewRecipe.subtitle}</p>
+              )}
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {previewRecipe.recipe.url && (
+                <a
+                  href={previewRecipe.recipe.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={lang === 'de' ? 'Auf Chefkoch öffnen' : 'Open on Chefkoch'}
+                  title={lang === 'de' ? 'Auf Chefkoch öffnen' : 'Open on Chefkoch'}
+                  className="rounded-[2px] border border-zinc-700 bg-zinc-950 p-1.5 text-zinc-400 hover:border-zinc-500 hover:text-white"
+                >
+                  <ExternalLink className="h-4 w-4" />
+                </a>
+              )}
+              <button
+                type="button"
+                aria-label={lang === 'de' ? 'Vorschau schließen' : 'Close preview'}
+                onClick={() => setPreviewRecipe(null)}
+                className="rounded-[2px] p-1.5 text-zinc-400 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          {previewRecipe.recipe.imageUrl && (
+            <img
+              src={previewRecipe.recipe.imageUrl}
+              alt={previewRecipe.recipe.title}
+              className="mt-4 max-h-56 w-full rounded-[2px] border border-zinc-800 object-cover"
+            />
+          )}
+
+          {previewError && (
+            <div
+              role="alert"
+              className="mt-4 rounded-[2px] border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300"
+            >
+              {previewError}
+            </div>
+          )}
+
+          {previewLoading ? (
+            <div className="mt-5 flex items-center justify-center gap-2 rounded-[2px] border border-zinc-800 bg-zinc-950 py-8 text-xs text-zinc-300">
+              <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+              <span>
+                {lang === 'de'
+                  ? 'Lade Zutaten & Zubereitungsschritte…'
+                  : 'Loading ingredients & preparation steps…'}
+              </span>
+            </div>
+          ) : (
+            <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-12">
+              <div className="rounded-[2px] border border-zinc-800 bg-zinc-950 p-4 md:col-span-5">
+                <div className="mb-2 flex items-center justify-between text-xs font-semibold tracking-wider text-emerald-400 uppercase">
+                  <span>{lang === 'de' ? 'Zutaten' : 'Ingredients'}</span>
+                  <span className="font-mono text-[10px] text-zinc-400">
+                    {previewRecipe.recipe.ingredients.length}
+                  </span>
+                </div>
+                {previewRecipe.recipe.ingredients.length > 0 ? (
+                  <ul className="space-y-1.5 text-xs text-zinc-200">
+                    {previewRecipe.recipe.ingredients.map((ing, idx) => (
+                      <li key={`${ing}-${idx}`} className="flex items-start gap-2">
+                        <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-emerald-400" />
+                        <span>{ing}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-xs text-zinc-500">
+                    {lang === 'de' ? 'Keine Zutaten hinterlegt.' : 'No ingredients available.'}
+                  </p>
+                )}
+              </div>
+
+              <div className="rounded-[2px] border border-zinc-800 bg-zinc-950 p-4 md:col-span-7">
+                <div className="mb-2 text-xs font-semibold tracking-wider text-amber-400 uppercase">
+                  {lang === 'de' ? 'Zubereitung' : 'Instructions'}
+                </div>
+                {previewRecipe.recipe.instructions?.trim() ? (
+                  <p className="whitespace-pre-line text-xs leading-relaxed text-zinc-200">
+                    {previewRecipe.recipe.instructions}
+                  </p>
+                ) : (
+                  <p className="text-xs text-zinc-500">
+                    {lang === 'de'
+                      ? 'Keine Zubereitungsschritte verfügbar.'
+                      : 'No preparation instructions available.'}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Scheduling controls + Actions */}
+          {canEditMeals && (
+            <div className="mt-5 space-y-3 border-t border-zinc-800 pt-4">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="preview-target-date"
+                    className="mb-1 block text-[11px] font-medium text-zinc-400"
+                  >
+                    {lang === 'de' ? 'Tag für Essensplan' : 'Day for meal plan'}
+                  </label>
+                  <input
+                    id="preview-target-date"
+                    type="date"
+                    value={ckTargetDate}
+                    onChange={(e) => setCkTargetDate(e.target.value)}
+                    className="w-full rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="preview-target-slot"
+                    className="mb-1 block text-[11px] font-medium text-zinc-400"
+                  >
+                    {lang === 'de' ? 'Mahlzeit' : 'Meal slot'}
+                  </label>
+                  <select
+                    id="preview-target-slot"
+                    value={ckTargetSlot}
+                    onChange={(e) => setCkTargetSlot(e.target.value as MealSlotKey)}
+                    className="w-full rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
+                  >
+                    {mealSlots.map((s) => (
+                      <option key={s.slot} value={s.slot}>
+                        {s.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {previewRecipe.recipe.ingredients.length > 0 && (
+                <label className="flex cursor-pointer items-center gap-2 rounded-[2px] border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-300">
+                  <input
+                    type="checkbox"
+                    checked={ckAddIngredientsAlso}
+                    onChange={(e) => setCkAddIngredientsAlso(e.target.checked)}
+                    className="accent-emerald-500"
+                  />
+                  <span>
+                    {lang === 'de'
+                      ? `${previewRecipe.recipe.ingredients.length} Zutaten direkt auf Einkaufsliste setzen`
+                      : `Also add ${previewRecipe.recipe.ingredients.length} ingredients to Shopping List`}
+                  </span>
+                </label>
+              )}
+
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setPreviewRecipe(null)}
+                  className="rounded-[2px] border border-zinc-700 px-3.5 py-2 text-xs text-zinc-300 hover:border-zinc-500"
+                >
+                  {t('action.cancel')}
+                </button>
+                <button
+                  type="button"
+                  disabled={previewSaving || previewLoading || previewRecipe.isSaved}
+                  onClick={() => void handleSavePreviewAsOwnRecipe()}
+                  className="inline-flex items-center gap-1.5 rounded-[2px] border border-cyan-500/40 bg-cyan-500/15 px-3.5 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50"
+                >
+                  {previewSaving ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : previewRecipe.isSaved ? (
+                    <Check className="h-3.5 w-3.5" />
+                  ) : (
+                    <BookOpen className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {previewRecipe.isSaved
+                      ? lang === 'de'
+                        ? 'Im Rezeptbuch gespeichert'
+                        : 'Saved in Recipe Book'
+                      : lang === 'de'
+                        ? 'Als eigenes Rezept speichern'
+                        : 'Save as own recipe'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={previewLoading}
+                  onClick={() => void handleSchedulePreviewRecipe()}
+                  className="inline-flex items-center gap-1.5 rounded-[2px] bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-50"
+                >
+                  <CalendarDays className="h-3.5 w-3.5" />
+                  <span>{lang === 'de' ? 'In Essensplan übernehmen' : 'Add to meal plan'}</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </Dialog>
       )}
 
       {/* Schedule Recipe to Calendar Date + Meal Time Dialog */}

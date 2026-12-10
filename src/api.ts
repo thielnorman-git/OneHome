@@ -493,15 +493,44 @@ export async function updateAdminPasswordApi(payload: {
 }
 
 export async function searchChefkochApi(
-  query: string
-): Promise<{ ok: boolean; recipes: ChefkochRecipe[]; error?: string }> {
-  const res = await fetch(`/api/recipes/chefkoch/search?q=${encodeURIComponent(query)}`);
+  query: string,
+  options?: { limit?: number; offset?: number }
+): Promise<{
+  ok: boolean;
+  recipes: ChefkochRecipe[];
+  totalCount?: number;
+  limit?: number;
+  offset?: number;
+  hasMore?: boolean;
+  error?: string;
+}> {
+  const params = new URLSearchParams({ q: query });
+  if (typeof options?.limit === 'number') params.set('limit', String(options.limit));
+  if (typeof options?.offset === 'number') params.set('offset', String(options.offset));
+  const res = await fetch(`/api/recipes/chefkoch/search?${params.toString()}`);
   if (!res.ok) return { ok: false, recipes: [], error: `HTTP ${res.status}` };
-  return (await res.json()) as { ok: boolean; recipes: ChefkochRecipe[]; error?: string };
+  return (await res.json()) as {
+    ok: boolean;
+    recipes: ChefkochRecipe[];
+    totalCount?: number;
+    limit?: number;
+    offset?: number;
+    hasMore?: boolean;
+    error?: string;
+  };
+}
+
+export async function previewChefkochApi(
+  urlOrId: string
+): Promise<{ ok: boolean; recipe?: ChefkochRecipe; error?: string }> {
+  const res = await fetch(`/api/recipes/chefkoch/preview?url=${encodeURIComponent(urlOrId)}`);
+  if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+  return (await res.json()) as { ok: boolean; recipe?: ChefkochRecipe; error?: string };
 }
 
 export async function importChefkochApi(
-  url: string
+  url: string,
+  saveToBook = true
 ): Promise<{
   ok: boolean;
   recipe?: ChefkochRecipe;
@@ -512,7 +541,7 @@ export async function importChefkochApi(
   const res = await fetch('/api/recipes/chefkoch/import', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ url, saveToBook: true }),
+    body: JSON.stringify({ url, saveToBook }),
   });
   if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
   return (await res.json()) as {
@@ -905,6 +934,17 @@ export async function deleteFamilyProfileApi(
   id: string
 ): Promise<{ ok: boolean; profiles?: FamilyProfile[]; error?: string }> {
   const res = await fetch(`/api/profiles/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  return (await res.json()) as { ok: boolean; profiles?: FamilyProfile[]; error?: string };
+}
+
+export async function reorderFamilyProfilesApi(
+  orderedIds: string[]
+): Promise<{ ok: boolean; profiles?: FamilyProfile[]; error?: string }> {
+  const res = await fetch('/api/profiles/reorder', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ orderedIds }),
+  });
   return (await res.json()) as { ok: boolean; profiles?: FamilyProfile[]; error?: string };
 }
 

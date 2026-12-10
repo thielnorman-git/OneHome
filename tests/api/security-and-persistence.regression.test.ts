@@ -365,4 +365,70 @@ describe('Security & Persistence Regressions (Isolated Subprocess)', () => {
       expect(diskSettings.configuredSecrets).toBeUndefined();
     }
   );
+
+  it(
+    'PERSISTENCE [Profile Ordering]: PUT /api/profiles/reorder requires admin, persists order in profiles.json, and reflects in GET /api/profiles',
+    async () => {
+      // Guest and non-admin cannot reorder
+      const guestRes = await request(srv.baseUrl)
+        .put('/api/profiles/reorder')
+        .send({ orderedIds: ['profile-kid', 'profile-admin'] });
+      expect(guestRes.status).toBe(403);
+
+      const kidRes = await request(srv.baseUrl)
+        .put('/api/profiles/reorder')
+        .set('X-Active-Profile-Id', 'profile-kid')
+        .send({ orderedIds: ['profile-kid', 'profile-admin'] });
+      expect(kidRes.status).toBe(403);
+
+      // Admin reorders profiles
+      const reorderRes = await request(srv.baseUrl)
+        .put('/api/profiles/reorder')
+        .set('X-Active-Profile-Id', 'profile-admin')
+        .send({ orderedIds: ['profile-kid', 'profile-admin'] });
+      expect(reorderRes.status).toBe(200);
+      expect(reorderRes.body.profiles.map((p: any) => p.id)).toEqual([
+        'profile-kid',
+        'profile-admin',
+      ]);
+
+      // Verify GET /api/profiles and disk profiles.json preserve exact order
+      const listRes = await request(srv.baseUrl).get('/api/profiles');
+      expect(listRes.body.profiles.map((p: any) => p.id)).toEqual([
+        'profile-kid',
+        'profile-admin',
+      ]);
+      const profilesDisk = JSON.parse(
+        await fs.readFile(path.join(srv.dataDir, 'profiles.json'), 'utf8')
+      );
+      expect(profilesDisk.profiles.map((p: any) => p.id)).toEqual([
+        'profile-kid',
+        'profile-admin',
+      ]);
+
+      // Restore original order
+      await request(srv.baseUrl)
+        .put('/api/profiles/reorder')
+        .set('X-Active-Profile-Id', 'profile-admin')
+        .send({ orderedIds: ['profile-admin', 'profile-kid'] });
+    }
+  );
+
+  it(
+    'UX [Chefkoch Search Pagination]: defaults to limit=24 and clamps limit/offset safely',
+    async () => {
+      const defRes = await request(srv.baseUrl).get('/api/recipes/chefkoch/search?q=');
+      expect(defRes.status).toBe(200);
+      expect(defRes.body.limit).toBe(24);
+      expect(defRes.body.offset).toBe(0);
+      expect(defRes.body.hasMore).toBe(false);
+
+      const clampedRes = await request(srv.baseUrl).get(
+        '/api/recipes/chefkoch/search?q=&limit=999&offset=24'
+      );
+      expect(clampedRes.status).toBe(200);
+      expect(clampedRes.body.limit).toBe(48);
+      expect(clampedRes.body.offset).toBe(24);
+    }
+  );
 });

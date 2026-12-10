@@ -27,14 +27,34 @@ function formatChefkochIngredient(ing: { amount?: number | null; unit?: string |
   return parts.join(' ').trim();
 }
 
+export const DEFAULT_CHEFKOCH_SEARCH_LIMIT = 24;
+export const MAX_CHEFKOCH_SEARCH_LIMIT = 48;
+
 export async function searchChefkochRecipes(
-  query: string
-): Promise<{ ok: boolean; recipes: ChefkochRecipe[]; error?: string }> {
+  query: string,
+  options?: { limit?: number; offset?: number }
+): Promise<{
+  ok: boolean;
+  recipes: ChefkochRecipe[];
+  totalCount?: number;
+  limit: number;
+  offset: number;
+  hasMore: boolean;
+  error?: string;
+}> {
   const q = query.trim();
-  if (!q) return { ok: true, recipes: [] };
+  const limit = Math.max(
+    1,
+    Math.min(
+      MAX_CHEFKOCH_SEARCH_LIMIT,
+      Math.floor(Number(options?.limit) || DEFAULT_CHEFKOCH_SEARCH_LIMIT)
+    )
+  );
+  const offset = Math.max(0, Math.floor(Number(options?.offset) || 0));
+  if (!q) return { ok: true, recipes: [], totalCount: 0, limit, offset, hasMore: false };
 
   try {
-    const url = `https://api.chefkoch.de/v2/search-gateway/recipes?query=${encodeURIComponent(q)}&limit=8&offset=0`;
+    const url = `https://api.chefkoch.de/v2/search-gateway/recipes?query=${encodeURIComponent(q)}&limit=${limit}&offset=${offset}`;
     const res = await fetch(url, {
       headers: {
         Accept: 'application/json',
@@ -44,10 +64,18 @@ export async function searchChefkochRecipes(
     });
 
     if (!res.ok) {
-      return { ok: false, recipes: [], error: `Chefkoch search returned HTTP ${res.status}` };
+      return {
+        ok: false,
+        recipes: [],
+        limit,
+        offset,
+        hasMore: false,
+        error: `Chefkoch search returned HTTP ${res.status}`,
+      };
     }
 
     const data = (await res.json()) as {
+      count?: number;
       results?: Array<{
         recipe?: {
           id?: string;
@@ -82,11 +110,17 @@ export async function searchChefkochRecipes(
       });
     }
 
-    return { ok: true, recipes };
+    const totalCount = typeof data.count === 'number' ? data.count : undefined;
+    const hasMore =
+      typeof totalCount === 'number'
+        ? offset + recipes.length < totalCount
+        : recipes.length >= limit;
+
+    return { ok: true, recipes, totalCount, limit, offset, hasMore };
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Chefkoch search failed';
     logEvent('warn', 'chefkoch', 'Search failed', msg);
-    return { ok: false, recipes: [], error: msg };
+    return { ok: false, recipes: [], limit, offset, hasMore: false, error: msg };
   }
 }
 

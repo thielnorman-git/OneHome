@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
   Calendar,
   Check,
   CheckSquare,
   Edit3,
   GraduationCap,
+  GripVertical,
   Heart,
   ImagePlus,
   KeyRound,
@@ -44,10 +47,12 @@ import {
   deleteProfileBackgroundApi,
   fetchAdminTodoListsApi,
   fetchHubDataApi,
+  reorderFamilyProfilesApi,
   updateFamilyProfileApi,
   uploadProfileAvatarApi,
   uploadProfileBackgroundApi,
 } from '../api';
+import { usePointerReorder } from '../hooks/usePointerReorder';
 import { getProfileInitials, getRoleLabel, ProfileAvatar } from './ProfileSwitcher';
 import { useI18n } from '../i18n';
 
@@ -197,6 +202,39 @@ export function FamilyProfilesView({
   const [formError, setFormError] = useState('');
   const [bannerError, setBannerError] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [reordering, setReordering] = useState(false);
+
+  const commitProfileOrder = async (nextOrdered: FamilyProfile[]) => {
+    if (!canManage || reordering) return;
+    // Optimistically update UI immediately
+    onProfilesChanged(nextOrdered);
+    setReordering(true);
+    setBannerError('');
+    try {
+      const res = await reorderFamilyProfilesApi(nextOrdered.map((p) => p.id));
+      if (!res.ok) {
+        setBannerError(res.error || (lang === 'de' ? 'Reihenfolge konnte nicht gespeichert werden.' : 'Failed to save profile order.'));
+        onProfilesChanged(profiles);
+      } else if (res.profiles) {
+        onProfilesChanged(res.profiles);
+      }
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : 'Reorder failed');
+      onProfilesChanged(profiles);
+    } finally {
+      setReordering(false);
+    }
+  };
+
+  const moveProfileByDelta = (index: number, delta: -1 | 1) => {
+    const target = index + delta;
+    if (target < 0 || target >= profiles.length) return;
+    const next = [...profiles];
+    const [moved] = next.splice(index, 1);
+    next.splice(target, 0, moved);
+    void commitProfileOrder(next);
+  };
+
   const [gcalOpen, setGcalOpen] = useState(false);
   const [gcalName, setGcalName] = useState('');
   const [gcalIdOrUrl, setGcalIdOrUrl] = useState('');
@@ -215,6 +253,26 @@ export function FamilyProfilesView({
   const isStrictAdmin = !activeProfile || activeProfile.role === 'admin';
   const isGodAdmin = !activeProfile || activeProfile.role === 'admin' || Boolean(activeProfile.permissions.canAccessAdmin);
   const canManage = isGodAdmin || Boolean(activeProfile?.permissions.canManageProfiles || (activeProfile?.role === 'parent' && activeProfile.permissions.canManageMembers !== false));
+
+  const {
+    draggingId: draggingProfileId,
+    overId: overProfileId,
+    getHandleProps: getProfileHandleProps,
+    getItemProps: getProfileItemProps,
+  } = usePointerReorder<string>({
+    enabled: canManage,
+    dataAttr: 'data-profile-reorder-id',
+    onReorder: (sourceId, targetId) => {
+      if (!canManage || sourceId === targetId) return;
+      const from = profiles.findIndex((p) => p.id === sourceId);
+      const to = profiles.findIndex((p) => p.id === targetId);
+      if (from < 0 || to < 0) return;
+      const next = [...profiles];
+      const [moved] = next.splice(from, 1);
+      next.splice(to, 0, moved);
+      void commitProfileOrder(next);
+    },
+  });
 
   const hydrateAllTodoLists = async (targetProfileId?: string) => {
     const adminRes = isStrictAdmin ? await fetchAdminTodoListsApi().catch(() => null) : null;
@@ -717,18 +775,28 @@ export function FamilyProfilesView({
 
       {/* Profile Cards Grid */}
       <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
-        {profiles.map((profile) => {
+        {profiles.map((profile, idx) => {
           const isActive = activeProfile?.id === profile.id;
           const isLastAdmin = profile.role === 'admin' && adminCount <= 1;
           const calCount = profile.assignedCalendarIds.length;
           const ttCount = profile.assignedTimetableIds.length;
           const todoCount = profile.assignedTodoListIds.length;
+          const isDraggingThis = draggingProfileId === profile.id;
+          const isOverThis = overProfileId === profile.id;
 
           return (
             <div
               key={profile.id}
+              data-profile-card-id={profile.id}
+              {...(canManage ? getProfileItemProps(profile.id) : {})}
               className={`np-card oh-profile-bg-wrap flex flex-col justify-between rounded-3xl p-5 transition ${
-                isActive ? 'ring-2 ring-cyan-400/70' : 'hover:border-slate-700'
+                isDraggingThis
+                  ? 'scale-[0.99] opacity-65 ring-2 ring-amber-400/70'
+                  : isOverThis
+                    ? 'ring-2 ring-cyan-400/80'
+                    : isActive
+                      ? 'ring-2 ring-cyan-400/70'
+                      : 'hover:border-slate-700'
               }`}
               style={{ borderTop: `3px solid ${profile.color}` }}
             >
@@ -779,6 +847,40 @@ export function FamilyProfilesView({
                       </div>
                     </div>
                   </div>
+                  {canManage && profiles.length > 1 && (
+                    <div className="flex shrink-0 items-center gap-1">
+                      <span
+                        {...getProfileHandleProps(profile.id)}
+                        role="button"
+                        tabIndex={0}
+                        aria-label={lang === 'de' ? `${profile.displayName || profile.name} ziehen zum Sortieren` : `Drag ${profile.displayName || profile.name} to reorder`}
+                        title={lang === 'de' ? 'Ziehen zum Sortieren' : 'Drag to reorder'}
+                        className="inline-flex h-8 w-8 cursor-grab items-center justify-center rounded-lg border border-slate-800 bg-slate-900/90 text-slate-400 hover:border-amber-400/50 hover:text-amber-300 active:cursor-grabbing"
+                      >
+                        <GripVertical className="h-3.5 w-3.5" />
+                      </span>
+                      <button
+                        type="button"
+                        disabled={idx === 0 || reordering}
+                        onClick={() => moveProfileByDelta(idx, -1)}
+                        aria-label={lang === 'de' ? `${profile.displayName || profile.name} nach links verschieben` : `Move ${profile.displayName || profile.name} left`}
+                        title={lang === 'de' ? 'Nach links (weiter vorne in der Leiste)' : 'Move left (earlier in bar)'}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-800 bg-slate-900/90 text-slate-300 hover:border-cyan-500/40 hover:text-cyan-300 disabled:cursor-not-allowed disabled:opacity-30"
+                      >
+                        <ArrowLeft className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === profiles.length - 1 || reordering}
+                        onClick={() => moveProfileByDelta(idx, 1)}
+                        aria-label={lang === 'de' ? `${profile.displayName || profile.name} nach rechts verschieben` : `Move ${profile.displayName || profile.name} right`}
+                        title={lang === 'de' ? 'Nach rechts (weiter hinten in der Leiste)' : 'Move right (later in bar)'}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-800 bg-slate-900/90 text-slate-300 hover:border-cyan-500/40 hover:text-cyan-300 disabled:cursor-not-allowed disabled:opacity-30"
+                      >
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {/* Permission Matrix Pills */}
