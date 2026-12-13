@@ -1878,12 +1878,12 @@ export function OverviewView({
         </div>
       )}
 
-      {/* Tablet Segment Tab Bar (768px–1199px, replaces vertical dashboard scrolling) */}
+      {/* Tablet Segment Tab Bar (768px-1199px, replaces vertical dashboard scrolling; desktop starts at 75rem = 1200px like the header nav) */}
       {!customizeMode && visibleOrderedIds.length > 1 && (
         <div
           role="tablist"
           aria-label={lang === 'de' ? 'Dashboard-Bereiche' : 'Dashboard Sections'}
-          className="oh-tab-strip np-card hidden rounded-2xl p-1.5 md:flex xl:hidden"
+          className="oh-tab-strip np-card hidden rounded-2xl p-1.5 md:flex min-[75rem]:hidden"
         >
           {visibleOrderedIds.map((id) => {
             const activeTab = (tabletTabId && visibleOrderedIds.includes(tabletTabId)
@@ -1922,9 +1922,9 @@ export function OverviewView({
               key={id}
               className={
                 hiddenOnTablet
-                  ? 'contents md:hidden xl:contents'
+                  ? 'contents md:hidden min-[75rem]:contents'
                   : !customizeMode
-                    ? 'contents md:col-span-12 md:block xl:contents'
+                    ? 'contents md:col-span-12 md:block min-[75rem]:contents'
                     : 'contents'
               }
             >
