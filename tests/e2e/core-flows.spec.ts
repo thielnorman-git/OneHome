@@ -69,21 +69,16 @@ test.describe.serial('OneHome 7 Core Flows (E2E)', () => {
     await expect(gearBtn).toBeVisible();
     await gearBtn.click();
 
-    // Set initial admin password via modal if prompted, otherwise via API
-    const pwInput = page.locator('input[type="password"]').first();
-    if (await pwInput.isVisible({ timeout: 3_000 }).catch(() => false)) {
-      await pwInput.fill(ADMIN_PW);
-      const submitBtn = page
-        .getByRole('button', { name: /Festlegen|Entsperren|Speichern|Unlock|Set/i })
-        .first();
-      await submitBtn.click();
-      await page.waitForTimeout(400);
-    } else {
-      const unlockRes = await request.post(`${srv.baseUrl}/api/admin/auth/unlock`, {
-        data: { password: ADMIN_PW },
-      });
-      expect(unlockRes.ok()).toBe(true);
-    }
+    // Set the initial admin password in the modal (password + confirmation)
+    const fields = page.locator('input[type="password"]');
+    await expect(fields).toHaveCount(2);
+    await fields.nth(0).fill(ADMIN_PW);
+    await fields.nth(1).fill(ADMIN_PW);
+    const unlocked = page.waitForResponse(
+      (r) => r.url().endsWith('/api/admin/auth/unlock') && r.request().method() === 'POST'
+    );
+    await page.getByRole('button', { name: /Festlegen|entsperren|Unlock|Set/i }).first().click();
+    expect((await unlocked).status()).toBe(200);
 
     const statusAfter = await request.get(`${srv.baseUrl}/api/admin/auth/status`);
     expect((await statusAfter.json()).configured).toBe(true);

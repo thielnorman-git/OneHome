@@ -64,6 +64,7 @@ import {
   heartbeatAdminSessionApi,
   loadClientSession,
   logoutAdminSessionApi,
+  ADMIN_REQUIRED_EVENT,
   refreshHueLiveApi,
   refreshTransitAlertsApi,
   runAutomationNow,
@@ -476,7 +477,40 @@ export default function App() {
       isAdmin: unlocked,
       chosen: unlocked || Boolean(cachedProfileId),
     });
-  }, [cachedProfileId]);
+    // Settings are redacted without an admin session — reload them with the new rights
+    if (unlocked) void loadAuxData();
+  }, [cachedProfileId, loadAuxData]);
+
+  // The server decides whether this device still holds an admin session (restart, timeout, new password)
+  const syncAdminSession = useCallback(async () => {
+    if (!isAdmin) return;
+    const status = await fetchAdminAuthStatusApi().catch(() => null);
+    if (status?.authenticated !== false) return;
+    setIsAdmin(false);
+    setApiSessionContext({ profileId: cachedProfileId, isAdmin: false, chosen: Boolean(cachedProfileId) });
+  }, [isAdmin, cachedProfileId]);
+
+  useEffect(() => {
+    void syncAdminSession();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') void syncAdminSession();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [syncAdminSession]);
+
+  useEffect(() => {
+    const onAdminRequired = () => {
+      showToast(
+        lang === 'de'
+          ? 'Nicht gespeichert: Dafür ist die Anmeldung mit dem Admin-Passwort nötig.'
+          : 'Not saved: sign in with the admin password first.'
+      );
+      void syncAdminSession();
+    };
+    window.addEventListener(ADMIN_REQUIRED_EVENT, onAdminRequired);
+    return () => window.removeEventListener(ADMIN_REQUIRED_EVENT, onAdminRequired);
+  }, [lang, showToast, syncAdminSession]);
 
   const handleUnlockAdminDirect = useCallback(
     async (password: string): Promise<{ ok: boolean; error?: string }> => {
@@ -2454,6 +2488,7 @@ export default function App() {
                 )}
                 {tab === 'todos' && (
                   <TodoListsView
+                    isAdmin={isAdmin}
                     todoLists={hub.todoLists}
                     profiles={familyProfiles}
                     activeProfile={activeProfile}

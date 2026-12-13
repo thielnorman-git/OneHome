@@ -30,7 +30,7 @@ function sanitizeOverviewLayout(raw: unknown): ProfileOverviewLayout {
 export interface SettingsWeatherRouterDeps {
   getSettings: () => IntegrationSettings;
   getProfiles: () => FamilyProfile[];
-  getActiveAdminSessionToken: () => string | null;
+  isValidAdminToken: (token: string) => boolean;
   sanitizeSettingsForClient: (settings: IntegrationSettings, isAdmin: boolean) => IntegrationSettings;
   requireAdminProfile: (req: express.Request, res: express.Response) => boolean;
   saveOverviewLayout: (profileKey: string, layout: ProfileOverviewLayout) => Promise<ProfileOverviewLayout>;
@@ -40,13 +40,12 @@ export function createSettingsWeatherRouter(deps: SettingsWeatherRouterDeps): ex
   const router = express.Router();
 
   router.get('/api/settings', (req, res) => {
-    const session = extractRequestSession(req, deps.getProfiles(), deps.getActiveAdminSessionToken());
-    const allowSecrets = Boolean(session.isAdmin || session.profile?.permissions.canAccessAdmin);
-    res.json(deps.sanitizeSettingsForClient(deps.getSettings(), allowSecrets));
+    const session = extractRequestSession(req, deps.getProfiles(), deps.isValidAdminToken);
+    res.json(deps.sanitizeSettingsForClient(deps.getSettings(), session.isAdmin));
   });
 
   router.put('/api/overview-layout', async (req, res) => {
-    const session = extractRequestSession(req, deps.getProfiles(), deps.getActiveAdminSessionToken());
+    const session = extractRequestSession(req, deps.getProfiles(), deps.isValidAdminToken);
     if (!session.isAdmin && !session.profile) {
       res.status(403).json({ ok: false, error: 'Forbidden: profile or admin session required.' });
       return;

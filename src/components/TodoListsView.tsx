@@ -53,6 +53,8 @@ interface TodoListsViewProps {
   todoLists: TodoList[];
   profiles?: FamilyProfile[];
   activeProfile?: FamilyProfile | null;
+  /** Unlocked admin session on this device; an admin profile alone grants no admin rights. */
+  isAdmin?: boolean;
   onSaveTodoLists: (next: TodoList[]) => Promise<void>;
 }
 
@@ -136,16 +138,16 @@ export function TodoListsView({
   todoLists,
   profiles = [],
   activeProfile,
+  isAdmin = false,
   onSaveTodoLists,
 }: TodoListsViewProps) {
   const { lang } = useI18n();
-  const isAdminUser = Boolean(
-    activeProfile ? activeProfile.role === 'admin' : profiles.length === 0
-  );
+  const isAdminUser = isAdmin || (!activeProfile && profiles.length === 0);
   const isManager = Boolean(
-    activeProfile
-      ? activeProfile.role === 'admin' || activeProfile.role === 'parent'
-      : profiles.length === 0
+    isAdmin ||
+      (activeProfile
+        ? activeProfile.role === 'admin' || activeProfile.role === 'parent'
+        : profiles.length === 0)
   );
   const canCreatePersonalNote = Boolean(
     isAdminUser || (activeProfile && activeProfile.permissions.canEditTodos)

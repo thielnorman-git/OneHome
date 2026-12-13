@@ -15,7 +15,7 @@ export interface SmartHomeRouterDeps {
   saveSettings: (next: IntegrationSettings) => Promise<IntegrationSettings>;
   getSnapshot: () => NetworkSnapshot;
   getProfiles: () => FamilyProfile[];
-  getActiveAdminSessionToken: () => string | null;
+  isValidAdminToken: (token: string) => boolean;
   requireAdminProfile: (req: express.Request, res: express.Response) => boolean;
   requireSmartHomeAccess: (req: express.Request, res: express.Response) => boolean;
   performEntityActionOnSnapshot: (
@@ -39,7 +39,7 @@ export function createSmartHomeRouter(deps: SmartHomeRouterDeps): express.Router
       res.status(result.error === 'Entity not found' ? 404 : 400).json(result);
       return;
     }
-    const session = extractRequestSession(req, deps.getProfiles(), deps.getActiveAdminSessionToken());
+    const session = extractRequestSession(req, deps.getProfiles(), deps.isValidAdminToken);
     res.json({
       ok: true,
       newState: result.newState,
@@ -55,7 +55,7 @@ export function createSmartHomeRouter(deps: SmartHomeRouterDeps): express.Router
       res.status(result.error === 'Entity not found' ? 404 : 400).json(result);
       return;
     }
-    const session = extractRequestSession(req, deps.getProfiles(), deps.getActiveAdminSessionToken());
+    const session = extractRequestSession(req, deps.getProfiles(), deps.isValidAdminToken);
     res.json({
       ok: true,
       newState: result.newState,
@@ -87,7 +87,7 @@ export function createSmartHomeRouter(deps: SmartHomeRouterDeps): express.Router
     if (targets.some((t) => t.source === 'hue')) {
       deps.scheduleHueLiveRefresh(250);
     }
-    const session = extractRequestSession(req, deps.getProfiles(), deps.getActiveAdminSessionToken());
+    const session = extractRequestSession(req, deps.getProfiles(), deps.isValidAdminToken);
     res.json({
       ok: true,
       count: targets.length,

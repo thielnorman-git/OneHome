@@ -1,6 +1,7 @@
 import express from 'express';
 import type { FamilyProfile, IntegrationSettings } from '../../shared/types.js';
-import { hasValidAdminCookie, setSessionCookies } from '../profileStore.js';
+import { getAdminCookieToken, hasValidAdminCookie, setSessionCookies } from '../profileStore.js';
+import type { AdminSessionStore } from '../adminSessions.js';
 import { clearLogs, getLogs, logEvent } from '../logger.js';
 
 export interface AuthRouterDeps {
@@ -13,33 +14,38 @@ export interface AuthRouterDeps {
   hashAdminPassword: (password: string) => string;
   isLegacyAdminPasswordHash: (storedHash?: string) => boolean;
   getAdminAutoLogoutMinutes: () => number;
-  isAdminSessionExpired: () => boolean;
-  getActiveAdminSessionToken: () => string | null;
-  touchAdminSession: () => void;
-  issueAdminSessionToken: () => string;
-  clearAdminSessionState: () => void;
+  adminSessions: AdminSessionStore;
   requireAdminProfile: (req: express.Request, res: express.Response) => boolean;
 }
 
 export function createAuthRouter(deps: AuthRouterDeps): express.Router {
   const router = express.Router();
 
-  router.get('/api/admin/auth/status', (_req, res) => {
+  // Every route here only ever reads or ends the session belonging to the request's own cookie.
+  const { adminSessions } = deps;
+  const isValidAdminToken = (token: string) => adminSessions.isValid(token);
+
+  /** Issues a session for this device, replacing the one it already held. */
+  const unlockSession = (req: express.Request, res: express.Response) => {
+    adminSessions.revoke(getAdminCookieToken(req));
+    setSessionCookies(res, '', adminSessions.issue(), deps.isHttps(req));
+  };
+
+  router.get('/api/admin/auth/status', (req, res) => {
     res.json({
       configured: deps.hasAdminPassword(),
       autoLogoutMinutes: deps.getAdminAutoLogoutMinutes(),
-      sessionExpired: deps.isAdminSessionExpired(),
+      sessionExpired: adminSessions.isExpired(getAdminCookieToken(req)),
+      authenticated: hasValidAdminCookie(req, isValidAdminToken),
     });
   });
 
-  router.post('/api/admin/auth/heartbeat', (_req, res) => {
-    if (deps.isAdminSessionExpired()) {
-      deps.clearAdminSessionState();
-      res.json({ ok: false, expired: true, timeoutMinutes: deps.getAdminAutoLogoutMinutes() });
-      return;
-    }
-    deps.touchAdminSession();
-    res.json({ ok: true, expired: false, timeoutMinutes: deps.getAdminAutoLogoutMinutes() });
+  router.post('/api/admin/auth/heartbeat', (req, res) => {
+    const token = getAdminCookieToken(req);
+    const alive = adminSessions.isValid(token);
+    if (alive) adminSessions.touch(token);
+    else adminSessions.revoke(token);
+    res.json({ ok: alive, expired: !alive, timeoutMinutes: deps.getAdminAutoLogoutMinutes() });
   });
 
   router.post('/api/session/profile', (req, res) => {
@@ -52,18 +58,18 @@ export function createAuthRouter(deps: AuthRouterDeps): express.Router {
       res.status(404).json({ ok: false, error: 'Profile not found.' });
       return;
     }
-    // Only the client that owns the admin session (matching cookie) may keep or end it.
-    // A session running on another device is never handed out and never touched.
-    const activeToken = deps.getActiveAdminSessionToken();
-    const ownsAdminSession = hasValidAdminCookie(req, activeToken);
+    // Only the client that owns an admin session (matching cookie) may keep or end it.
+    // Sessions on other devices are never handed out and never touched.
+    const token = getAdminCookieToken(req);
+    const ownsAdminSession = hasValidAdminCookie(req, isValidAdminToken);
     const keepAdmin = ownsAdminSession && (!profile || profile.permissions.canAccessAdmin);
-    if (ownsAdminSession && !keepAdmin) deps.clearAdminSessionState();
-    setSessionCookies(res, cleanId, keepAdmin && activeToken ? activeToken : '', deps.isHttps(req));
+    if (ownsAdminSession && !keepAdmin) adminSessions.revoke(token);
+    setSessionCookies(res, cleanId, keepAdmin ? token : '', deps.isHttps(req));
     res.json({ ok: true, profileId: cleanId, isAdmin: keepAdmin });
   });
 
   router.post('/api/admin/auth/logout', (req, res) => {
-    deps.clearAdminSessionState();
+    adminSessions.revoke(getAdminCookieToken(req));
     setSessionCookies(res, '', '', deps.isHttps(req));
     res.json({ ok: true });
   });
@@ -86,8 +92,7 @@ export function createAuthRouter(deps: AuthRouterDeps): express.Router {
           adminPin: '',
         },
       });
-      const token = deps.issueAdminSessionToken();
-      setSessionCookies(res, '', token, deps.isHttps(req));
+      unlockSession(req, res);
       logEvent('info', 'admin', 'Initial admin password configured');
       res.json({ ok: true, configured: true });
       return;
@@ -114,8 +119,7 @@ export function createAuthRouter(deps: AuthRouterDeps): express.Router {
       });
     }
 
-    const token = deps.issueAdminSessionToken();
-    setSessionCookies(res, '', token, deps.isHttps(req));
+    unlockSession(req, res);
     res.json({ ok: true, configured: true });
   });
 
@@ -145,6 +149,8 @@ export function createAuthRouter(deps: AuthRouterDeps): express.Router {
         adminPin: '',
       },
     });
+    // A new password ends the sessions of all other devices
+    adminSessions.revokeOthers(getAdminCookieToken(req));
     logEvent('info', 'admin', 'Admin password updated');
     res.json({ ok: true });
   });
