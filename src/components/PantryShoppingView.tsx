@@ -4,19 +4,26 @@ import type { BringSettings, FamilyProfile, HubData, PantryItem } from '@shared/
 import { ShoppingListView } from './ShoppingListView';
 import { InventoryView, computeFreshness } from './InventoryView';
 import { useI18n } from '../i18n';
+import { canEditDomain } from '@shared/profilePermissions';
 
 export type PantryShoppingSubTab = 'shopping' | 'inventory';
 
 interface PantryShoppingViewProps {
   hub: HubData;
   bring?: BringSettings;
+  /** Server-computed Bring! connection status (`configuredSecrets.bringConnected`). */
+  bringConnected: boolean;
+  /** Verified admin session (from App state). */
+  isAdmin: boolean;
   activeProfile?: FamilyProfile | null;
   pantryItems: PantryItem[];
   canViewShopping: boolean;
   canViewInventory: boolean;
   initialSubTab?: PantryShoppingSubTab;
   onSaveHub: (next: Partial<HubData>) => Promise<void>;
-  onBringSettingsChanged?: (nextBring: BringSettings) => void;
+  /** Applies server-side Bring! sync results to local state without re-saving them. */
+  onShoppingSynced: (patch: Pick<HubData, 'shoppingList'> & Partial<Pick<HubData, 'inventory'>>) => void;
+  onBringSettingsChanged?: (nextBring: BringSettings, connected: boolean) => void;
   onPantryChanged: (next: PantryItem[]) => void;
   onOpenEditRecipe?: (recipe: import('@shared/types').MealRecipe) => void;
 }
@@ -39,17 +46,21 @@ function readInitialSubTab(
 export function PantryShoppingView({
   hub,
   bring,
+  bringConnected,
+  isAdmin,
   activeProfile,
   pantryItems,
   canViewShopping,
   canViewInventory,
   initialSubTab,
   onSaveHub,
+  onShoppingSynced,
   onBringSettingsChanged,
   onPantryChanged,
   onOpenEditRecipe,
 }: PantryShoppingViewProps) {
   const { lang } = useI18n();
+  const canEditInventory = canEditDomain(activeProfile, isAdmin, 'inventory');
   const [subTab, setSubTab] = useState<PantryShoppingSubTab>(() =>
     readInitialSubTab(initialSubTab, canViewShopping, canViewInventory)
   );
@@ -154,8 +165,12 @@ export function PantryShoppingView({
         <ShoppingListView
           hub={hub}
           bring={bring}
+          bringConnected={bringConnected}
+          isAdmin={isAdmin}
+          canEditInventory={canEditInventory}
           activeProfile={activeProfile}
           onSaveHub={onSaveHub}
+          onShoppingSynced={onShoppingSynced}
           onBringSettingsChanged={onBringSettingsChanged}
           onPantryChanged={onPantryChanged}
           onOpenEditRecipe={onOpenEditRecipe}
@@ -165,6 +180,7 @@ export function PantryShoppingView({
       {subTab === 'inventory' && canViewInventory && (
         <InventoryView
           items={pantryItems}
+          canEdit={canEditInventory}
           onItemsChanged={onPantryChanged}
         />
       )}

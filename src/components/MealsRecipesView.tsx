@@ -48,6 +48,7 @@ import {
   toLocalDateKey,
 } from './calendar/calendarUtils';
 import { useI18n } from '../i18n';
+import { canEditDomain } from '@shared/profilePermissions';
 import { evaluateRecipeMatch } from './InventoryView';
 import { mergeDuplicateIngredients } from '@shared/ingredientMatching';
 import {
@@ -64,6 +65,10 @@ import type { PantryItem } from '@shared/types';
 interface MealsRecipesViewProps {
   hub: HubData;
   bring?: BringSettings;
+  /** Server-computed Bring! connection status (`configuredSecrets.bringConnected`). */
+  bringConnected: boolean;
+  /** Verified admin session (from App state). */
+  isAdmin: boolean;
   activeProfile?: FamilyProfile | null;
   pantryItems?: PantryItem[];
   initialEditRecipe?: MealRecipe | null;
@@ -90,7 +95,8 @@ function hasAnyMeal(entry: MealCalendarEntry | undefined): boolean {
 
 export function MealsRecipesView({
   hub,
-  bring,
+  bringConnected,
+  isAdmin,
   activeProfile,
   pantryItems = [],
   initialEditRecipe,
@@ -230,7 +236,9 @@ export function MealsRecipesView({
   const kwNumber = getIsoWeekNumber(weekStart);
   const todayKey = toLocalDateKey(new Date());
   const selectedDateObj = useMemo(() => new Date(`${selectedDateKey}T12:00:00`), [selectedDateKey]);
-  const canEditMeals = !activeProfile || activeProfile.permissions.canEditMeals;
+  // Same rules as the server guards (guests without profile are read-only)
+  const canEditMeals = canEditDomain(activeProfile, isAdmin, 'meals');
+  const canEditShopping = canEditDomain(activeProfile, isAdmin, 'shopping');
 
   const weekdayHeaders = useMemo(
     () => (lang === 'de' ? [...WEEKDAYS_SHORT_DE] : [...WEEKDAYS_SHORT_EN]),
@@ -1195,7 +1203,7 @@ export function MealsRecipesView({
 
             <div className="flex flex-wrap items-center gap-2">
               {/* Weekly Actions */}
-              {calendarView === 'week' && weekSummary.ingredients.length > 0 && (
+              {calendarView === 'week' && canEditShopping && weekSummary.ingredients.length > 0 && (
                 <>
                   <button
                     type="button"
@@ -1216,7 +1224,7 @@ export function MealsRecipesView({
                     <ShoppingCart className="h-3.5 w-3.5" />
                     <span>{lang === 'de' ? 'Woche → Einkaufsliste' : 'Week → Shopping'}</span>
                   </button>
-                  {bring?.enabled && (
+                  {bringConnected && (
                     <button
                       type="button"
                       disabled={weekBringSending}
@@ -2329,7 +2337,7 @@ export function MealsRecipesView({
                             </option>
                           ))}
                         </select>
-                        {stockMatch.missing.length > 0 && (
+                        {stockMatch.missing.length > 0 && canEditShopping && (
                           <button
                             type="button"
                             disabled={busyRecipeKey === recKey}
@@ -2787,33 +2795,35 @@ export function MealsRecipesView({
 
                         {activeRecipeModal.recipe.ingredients.length > 0 && (
                           <div className="flex flex-wrap gap-1.5">
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                const res = await addMissingRecipeIngredientsApi(
-                                  activeRecipeModal.recipe.ingredients,
-                                  modalFactor,
-                                  selectedPayload
-                                );
-                                if (res.ok && res.shoppingList) {
-                                  await onSaveHub({ shoppingList: res.shoppingList });
-                                  setRecipeActionMsg({
-                                    ok: true,
-                                    text:
-                                      lang === 'de'
-                                        ? `${res.addedCount ?? 0} ausgewählte Zutat(en) in die Einkaufsliste übernommen.`
-                                        : `Added ${res.addedCount ?? 0} selected ingredient(s) to Shopping List.`,
-                                  });
-                                }
-                              }}
-                              disabled={selectedPayload.length === 0}
-                              className="inline-flex items-center gap-1 rounded-[2px] border border-cyan-400/40 bg-cyan-400/10 px-2.5 py-1 text-[11px] font-semibold text-cyan-300 disabled:opacity-40"
-                            >
-                              <ShoppingCart className="h-3 w-3" />{' '}
-                              {lang === 'de'
-                                ? `Ausgewählte (${selectedPayload.length}) → Einkauf`
-                                : `Selected (${selectedPayload.length}) → Shop`}
-                            </button>
+                            {canEditShopping && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const res = await addMissingRecipeIngredientsApi(
+                                    activeRecipeModal.recipe.ingredients,
+                                    modalFactor,
+                                    selectedPayload
+                                  );
+                                  if (res.ok && res.shoppingList) {
+                                    await onSaveHub({ shoppingList: res.shoppingList });
+                                    setRecipeActionMsg({
+                                      ok: true,
+                                      text:
+                                        lang === 'de'
+                                          ? `${res.addedCount ?? 0} ausgewählte Zutat(en) in die Einkaufsliste übernommen.`
+                                          : `Added ${res.addedCount ?? 0} selected ingredient(s) to Shopping List.`,
+                                    });
+                                  }
+                                }}
+                                disabled={selectedPayload.length === 0}
+                                className="inline-flex items-center gap-1 rounded-[2px] border border-cyan-400/40 bg-cyan-400/10 px-2.5 py-1 text-[11px] font-semibold text-cyan-300 disabled:opacity-40"
+                              >
+                                <ShoppingCart className="h-3 w-3" />{' '}
+                                {lang === 'de'
+                                  ? `Ausgewählte (${selectedPayload.length}) → Einkauf`
+                                  : `Selected (${selectedPayload.length}) → Shop`}
+                              </button>
+                            )}
 
                             <button
                               type="button"

@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { AutomationRule, IntegrationSettings } from '../shared/types.js';
+import type { AutomationRule, ConfiguredSecretFlags, IntegrationSettings } from '../shared/types.js';
 import { getDataDir } from './dataDir.js';
 import { writeJsonAtomic } from './atomicFile.js';
 
@@ -414,17 +414,20 @@ function keepCameraUrl(
   return inc;
 }
 
-export interface ConfiguredSecretFlags {
-  hueApiKey: boolean;
-  boschClientKeyPem: boolean;
-  boschClientCertPem: boolean;
-  boschSystemPassword: boolean;
-  homeAssistantToken: boolean;
-  spotifyClientSecret: boolean;
-  youtubeClientSecret: boolean;
-  bringPassword: boolean;
-  transitXBearerToken: boolean;
-  transitInstagramToken: boolean;
+export type { ConfiguredSecretFlags };
+
+/**
+ * Single source of truth for "Bring! is connected": enabled AND usable credentials
+ * (access token, refresh token, or email + password). Used for server auto-sync and
+ * exposed to clients as `configuredSecrets.bringConnected` (clients never see the secrets).
+ */
+export function isBringConnected(bring: IntegrationSettings['bring'] | undefined): boolean {
+  if (!bring?.enabled) return false;
+  return Boolean(
+    bring.accessToken?.trim() ||
+      bring.refreshToken?.trim() ||
+      (bring.email?.trim() && bring.password?.trim())
+  );
 }
 
 export function getConfiguredSecretFlags(settings: IntegrationSettings): ConfiguredSecretFlags {
@@ -437,6 +440,9 @@ export function getConfiguredSecretFlags(settings: IntegrationSettings): Configu
     spotifyClientSecret: Boolean(settings.spotify?.clientSecret?.trim()),
     youtubeClientSecret: Boolean(settings.youtube?.clientSecret?.trim()),
     bringPassword: Boolean(settings.bring?.password?.trim()),
+    bringAccessToken: Boolean(settings.bring?.accessToken?.trim()),
+    bringRefreshToken: Boolean(settings.bring?.refreshToken?.trim()),
+    bringConnected: isBringConnected(settings.bring),
     transitXBearerToken: Boolean(settings.transitSocial?.xBearerToken?.trim()),
     transitInstagramToken: Boolean(settings.transitSocial?.instagramAccessToken?.trim()),
   };

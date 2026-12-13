@@ -687,6 +687,8 @@ export interface FamilyPermissions {
   canEditMeals: boolean;
   canEditShopping: boolean;
   canEditTodos: boolean;
+  /** Edit household pantry (`inventory.json`) & product catalog. Defaults to `canEditShopping` when missing. */
+  canEditInventory?: boolean;
   /** Fine-grained module visibility flags (strictly hidden when false) */
   canViewCameras?: boolean;
   canManageSettings?: boolean;
@@ -1541,6 +1543,26 @@ export interface IntegrationSettings {
   }>;
   calendars: CalendarSource[];
   automations: AutomationRule[];
+  /** Server-computed, read-only status flags (never persisted). Safe to expose to every client. */
+  configuredSecrets?: ConfiguredSecretFlags;
+}
+
+/** Boolean "is this secret configured?" flags derived server-side from settings.json. */
+export interface ConfiguredSecretFlags {
+  hueApiKey: boolean;
+  boschClientKeyPem: boolean;
+  boschClientCertPem: boolean;
+  boschSystemPassword: boolean;
+  homeAssistantToken: boolean;
+  spotifyClientSecret: boolean;
+  youtubeClientSecret: boolean;
+  bringPassword: boolean;
+  bringAccessToken: boolean;
+  bringRefreshToken: boolean;
+  /** Bring! is enabled and has usable credentials (token or email+password). */
+  bringConnected: boolean;
+  transitXBearerToken: boolean;
+  transitInstagramToken: boolean;
 }
 
 export interface ScanProgress {

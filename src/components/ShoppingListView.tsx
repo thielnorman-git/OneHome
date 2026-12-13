@@ -41,6 +41,7 @@ import {
 } from '../api';
 import { atLocalNoon, getWeekDays, startOfIsoWeek, toLocalDateKey } from './calendar/calendarUtils';
 import { useI18n } from '../i18n';
+import { canEditDomain } from '@shared/profilePermissions';
 import {
   FOOD_CATALOG,
   SHOPPING_CATEGORIES,
@@ -52,9 +53,20 @@ import {
 interface ShoppingListViewProps {
   hub: HubData;
   bring?: BringSettings;
+  /**
+   * Server-computed Bring! connection status. Must NOT be derived from `bring.*` secrets:
+   * those are redacted for non-admin sessions, which previously hid the sync buttons.
+   */
+  bringConnected: boolean;
+  /** Verified admin session (Bring! account connect/disconnect is admin-only server-side). */
+  isAdmin: boolean;
+  /** `canEditDomain(..., 'inventory')` — controls product-catalog maintenance (delete learned items). */
+  canEditInventory: boolean;
   activeProfile?: FamilyProfile | null;
   onSaveHub: (next: Partial<HubData>) => Promise<void>;
-  onBringSettingsChanged?: (nextBring: BringSettings) => void;
+  /** Applies server-side Bring! sync results to local state (server already persisted them). */
+  onShoppingSynced: (patch: Pick<HubData, 'shoppingList'> & Partial<Pick<HubData, 'inventory'>>) => void;
+  onBringSettingsChanged?: (nextBring: BringSettings, connected: boolean) => void;
   onPantryChanged?: (next: import('@shared/types').PantryItem[]) => void;
   onOpenEditRecipe?: (recipe: import('@shared/types').MealRecipe) => void;
 }
@@ -123,8 +135,12 @@ function parseBringSessionPaste(raw: string): {
 export function ShoppingListView({
   hub,
   bring,
+  bringConnected,
+  isAdmin,
+  canEditInventory,
   activeProfile,
   onSaveHub,
+  onShoppingSynced,
   onBringSettingsChanged,
   onPantryChanged,
   onOpenEditRecipe,
@@ -169,13 +185,10 @@ export function ShoppingListView({
   const [bringModalMsg, setBringModalMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [copiedSnippet, setCopiedSnippet] = useState(false);
 
-  const canEdit = !activeProfile || activeProfile.permissions.canEditShopping;
+  // Same rule as the server guards (guests without profile are read-only)
+  const canEdit = canEditDomain(activeProfile, isAdmin, 'shopping');
   const savedRecipes = hub.savedRecipes ?? [];
   const mealCalendar = hub.mealCalendar ?? {};
-
-  const bringConnected = Boolean(
-    bring?.enabled && ((bring?.email && bring?.password) || bring?.accessToken || bring?.refreshToken)
-  );
 
   const activeNamesLower = useMemo(
     () => new Set(hub.shoppingList.filter((i) => !i.checked).map((i) => i.name.trim().toLowerCase())),
@@ -326,6 +339,7 @@ export function ShoppingListView({
     ingredients: Array<string | { name: string; quantity?: string }>,
     sourceLabel: string
   ) => {
+    if (!canEdit) return;
     const existing = new Set(hub.shoppingList.filter((i) => !i.checked).map((i) => i.name.trim().toLowerCase()));
     const additions: ShoppingItem[] = [];
     ingredients.forEach((raw, idx) => {
@@ -427,6 +441,7 @@ export function ShoppingListView({
   };
 
   const toggleItemChecked = async (id: string) => {
+    if (!canEdit) return;
     const target = hub.shoppingList.find((i) => i.id === id);
     const becomingChecked = target ? !target.checked : false;
     await onSaveHub({
@@ -436,11 +451,13 @@ export function ShoppingListView({
       if (bringConnected) {
         const res = await reconcileBringApi();
         if (res.ok && res.shoppingList) {
-          await onSaveHub({
+          onShoppingSynced({
             shoppingList: res.shoppingList,
             ...(res.inventory ? { inventory: res.inventory } : {}),
           });
           if (res.pantry) onPantryChanged?.(res.pantry);
+        } else if (!res.ok) {
+          setBringStatus({ ok: false, text: res.error || 'Bring! Abgleich fehlgeschlagen.' });
         }
       } else {
         // Offline / without Bring!: book directly into persistent `data/inventory.json`
@@ -560,7 +577,7 @@ export function ShoppingListView({
       setBringLists(res.lists);
       if (res.bring) {
         setPickedListUuid(res.bring.listUuid ?? '');
-        onBringSettingsChanged?.(res.bring);
+        onBringSettingsChanged?.(res.bring, res.connected ?? true);
       }
       setBringModalMsg({
         ok: true,
@@ -583,7 +600,7 @@ export function ShoppingListView({
       listName: picked?.name,
     });
     if (res.ok && res.bring) {
-      onBringSettingsChanged?.(res.bring);
+      onBringSettingsChanged?.(res.bring, res.connected ?? true);
       setBringModalMsg({
         ok: true,
         text: lang === 'de' ? `Aktive Liste geändert auf „${picked?.name ?? listUuid}“.` : `Switched to "${picked?.name ?? listUuid}".`,
@@ -594,7 +611,7 @@ export function ShoppingListView({
   const handleDisconnectBring = async () => {
     const res = await disconnectBringApi();
     if (res.ok && res.bring) {
-      onBringSettingsChanged?.(res.bring);
+      onBringSettingsChanged?.(res.bring, false);
       setBringLists([]);
       setLoginPassword('');
       setSessionPaste('');
@@ -605,18 +622,25 @@ export function ShoppingListView({
     }
   };
 
-  // Automatic periodic bidirectional Bring! reconciliation while Shopping view is open (every 60s)
+  // Automatic periodic bidirectional Bring! reconciliation while Shopping view is open (every 60s).
+  // Always applies the server's list (the server may have synced on its own 60s timer in between)
+  // and surfaces sync errors instead of silently swallowing them.
   useEffect(() => {
-    if (!bringConnected) return;
+    if (!bringConnected || !canEdit) return;
     let cancelled = false;
     const runSync = async () => {
       try {
         const res = await reconcileBringApi();
-        if (!cancelled && res.ok && res.changed && res.shoppingList) {
-          await onSaveHub({
+        if (cancelled) return;
+        if (res.ok && res.shoppingList) {
+          onShoppingSynced({
             shoppingList: res.shoppingList,
             ...(res.inventory ? { inventory: res.inventory } : {}),
           });
+          if (res.changed && res.pantry) onPantryChanged?.(res.pantry);
+          setBringStatus((prev) => (prev && !prev.ok ? null : prev));
+        } else if (!res.ok) {
+          setBringStatus({ ok: false, text: res.error || 'Bring! Abgleich fehlgeschlagen.' });
         }
       } catch {
         // ignore transient network errors
@@ -630,7 +654,7 @@ export function ShoppingListView({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [bringConnected]);
+  }, [bringConnected, canEdit]);
 
   const handlePullFromBring = async () => {
     if (!bringConnected) {
@@ -646,11 +670,12 @@ export function ShoppingListView({
         return;
       }
       if (res.shoppingList) {
-        await onSaveHub({
+        onShoppingSynced({
           shoppingList: res.shoppingList,
           ...(res.inventory ? { inventory: res.inventory } : {}),
         });
       }
+      if (res.pantry) onPantryChanged?.(res.pantry);
       setBringStatus({
         ok: true,
         text:
@@ -722,7 +747,7 @@ export function ShoppingListView({
             </span>
           </div>
           <div className="flex items-center gap-3 text-xs">
-            {openItems.length > 0 && (
+            {openItems.length > 0 && canEdit && bringConnected && (
               <button
                 type="button"
                 onClick={selectedCount > 0 ? () => setSelectedForBring(new Set()) : selectAllUnchecked}
@@ -768,28 +793,31 @@ export function ShoppingListView({
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => void openBringAuthModal()}
-                className={`inline-flex items-center gap-1.5 border px-2.5 py-1.5 text-[11px] font-semibold transition ${
-                  isSwiss
-                    ? 'rounded-[2px] border-zinc-700 bg-zinc-900 text-zinc-200 hover:border-amber-400 hover:text-amber-300'
-                    : 'rounded-xl border-slate-700 bg-slate-900 text-slate-200 hover:text-white'
-                }`}
-              >
-                <Link2 className="h-3.5 w-3.5 text-amber-400" />
-                <span>
-                  {bringConnected
-                    ? lang === 'de'
-                      ? 'Konto & Liste'
-                      : 'Account'
-                    : lang === 'de'
-                      ? 'Mit Bring! anmelden'
-                      : 'Sign in to Bring!'}
-                </span>
-              </button>
+              {/* Connect / account management is admin-only server-side -> only offer it to admins */}
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => void openBringAuthModal()}
+                  className={`inline-flex items-center gap-1.5 border px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                    isSwiss
+                      ? 'rounded-[2px] border-zinc-700 bg-zinc-900 text-zinc-200 hover:border-amber-400 hover:text-amber-300'
+                      : 'rounded-xl border-slate-700 bg-slate-900 text-slate-200 hover:text-white'
+                  }`}
+                >
+                  <Link2 className="h-3.5 w-3.5 text-amber-400" />
+                  <span>
+                    {bringConnected
+                      ? lang === 'de'
+                        ? 'Konto & Liste'
+                        : 'Account'
+                      : lang === 'de'
+                        ? 'Mit Bring! anmelden'
+                        : 'Sign in to Bring!'}
+                  </span>
+                </button>
+              )}
 
-              {bringConnected && (
+              {bringConnected && canEdit && (
                 <>
                   <button
                     type="button"
@@ -1069,17 +1097,21 @@ export function ShoppingListView({
                               </div>
                             ) : (
                               <>
-                                <input
-                                  type="checkbox"
-                                  checked={isSelected}
-                                  onChange={() => toggleSelectForBring(item.id)}
-                                  title={lang === 'de' ? 'Für Bring! auswählen' : 'Select for Bring!'}
-                                  className="h-3.5 w-3.5 shrink-0 cursor-pointer accent-emerald-400"
-                                />
+                                {canEdit && bringConnected && (
+                                  <input
+                                    type="checkbox"
+                                    checked={isSelected}
+                                    onChange={() => toggleSelectForBring(item.id)}
+                                    title={lang === 'de' ? 'Für Bring! auswählen' : 'Select for Bring!'}
+                                    className="h-3.5 w-3.5 shrink-0 cursor-pointer accent-emerald-400"
+                                  />
+                                )}
                                 <button
                                   type="button"
+                                  disabled={!canEdit}
+                                  data-shopping-item={item.id}
                                   onClick={() => void toggleItemChecked(item.id)}
-                                  className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                                  className="flex min-w-0 flex-1 items-center gap-2 text-left disabled:cursor-default"
                                 >
                                   <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-zinc-600" />
                                   {match && <span className="text-sm">{match.icon}</span>}
@@ -1144,8 +1176,9 @@ export function ShoppingListView({
                       >
                         <button
                           type="button"
+                          disabled={!canEdit}
                           onClick={() => void toggleItemChecked(item.id)}
-                          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                          className="flex min-w-0 flex-1 items-center gap-2 text-left disabled:cursor-default"
                         >
                           <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-emerald-400 bg-emerald-400 text-zinc-950">
                             <Check className="h-2.5 w-2.5" />
@@ -1338,35 +1371,41 @@ export function ShoppingListView({
                 return (
                   <div
                     key={item.id}
+                    data-catalog-tile={item.id}
+                    aria-disabled={!canEdit || undefined}
                     className={`group relative flex flex-col items-start justify-between border p-2.5 text-left transition ${
                       isSwiss ? 'rounded-[2px]' : 'rounded-2xl'
                     } ${
                       onList
                         ? 'border-emerald-400/60 bg-emerald-400/15 text-emerald-200'
-                        : isSwiss
-                          ? 'border-zinc-800 bg-zinc-950/80 text-zinc-200 hover:border-amber-400/50 hover:bg-zinc-950'
-                          : 'border-slate-800 bg-slate-950/70 text-slate-200 hover:border-cyan-500/40'
+                        : !canEdit
+                          ? isSwiss
+                            ? 'border-zinc-800 bg-zinc-950/80 text-zinc-400'
+                            : 'border-slate-800 bg-slate-950/70 text-slate-400'
+                          : isSwiss
+                            ? 'border-zinc-800 bg-zinc-950/80 text-zinc-200 hover:border-amber-400/50 hover:bg-zinc-950'
+                            : 'border-slate-800 bg-slate-950/70 text-slate-200 hover:border-cyan-500/40'
                     }`}
                   >
                     <button
                       type="button"
                       disabled={!canEdit}
                       onClick={() => void addCatalogItemToggle(item)}
-                      className="flex w-full flex-col items-start text-left"
+                      className="flex w-full flex-col items-start text-left disabled:cursor-default"
                     >
                       <div className="flex w-full items-center justify-between">
                         <span className="text-lg leading-none">{item.icon}</span>
                         {onList ? (
                           <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-                        ) : (
+                        ) : canEdit ? (
                           <Plus className="h-3 w-3 text-zinc-600 group-hover:text-amber-400" />
-                        )}
+                        ) : null}
                       </div>
                       <div className="mt-2 w-full pr-4">
                         <div className="truncate text-xs font-semibold">{label}</div>
                       </div>
                     </button>
-                    {learnedId && canEdit && (
+                    {learnedId && canEditInventory && (
                       <button
                         type="button"
                         title={lang === 'de' ? 'Aus Katalog löschen' : 'Delete from catalog'}
@@ -1437,13 +1476,15 @@ export function ShoppingListView({
                             <Edit3 className="h-3 w-3" />
                           </button>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => void addIngredientsBatch(day.ingredients, day.mealLabel)}
-                          className="rounded-[2px] border border-emerald-400/40 bg-emerald-400/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-400/20"
-                        >
-                          + {lang === 'de' ? 'Übernehmen' : 'Add'}
-                        </button>
+                        {canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => void addIngredientsBatch(day.ingredients, day.mealLabel)}
+                            className="rounded-[2px] border border-emerald-400/40 bg-emerald-400/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-400/20"
+                          >
+                            + {lang === 'de' ? 'Übernehmen' : 'Add'}
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -1494,13 +1535,15 @@ export function ShoppingListView({
                               <Edit3 className="h-3 w-3" />
                             </button>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => void addIngredientsBatch(rec.ingredients, rec.title)}
-                            className="rounded-[2px] border border-cyan-400/40 bg-cyan-400/10 px-2.5 py-1 text-[11px] font-semibold text-cyan-300 hover:bg-cyan-400/20"
-                          >
-                            + {lang === 'de' ? 'Zutaten' : 'Add'}
-                          </button>
+                          {canEdit && (
+                            <button
+                              type="button"
+                              onClick={() => void addIngredientsBatch(rec.ingredients, rec.title)}
+                              className="rounded-[2px] border border-cyan-400/40 bg-cyan-400/10 px-2.5 py-1 text-[11px] font-semibold text-cyan-300 hover:bg-cyan-400/20"
+                            >
+                              + {lang === 'de' ? 'Zutaten' : 'Add'}
+                            </button>
+                          )}
                         </div>
                       </div>
                     ))}

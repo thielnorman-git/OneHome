@@ -13,6 +13,8 @@ export const REPO_ROOT = path.resolve(__dirname, '..', '..');
 export interface IsolatedServerOptions {
   port?: number;
   serveDist?: boolean;
+  /** Extra environment variables for the server subprocess (e.g. `ONEHOME_BRING_API_BASE` for a local mock). */
+  env?: Record<string, string>;
   fixtures?: {
     settings?: Record<string, unknown>;
     profiles?: Record<string, unknown>;
@@ -125,9 +127,13 @@ export async function startIsolatedServer(options: IsolatedServerOptions = {}): 
     cwd: tmpDir,
     env: {
       ...process.env,
+      ...options.env,
       PORT: String(port),
       HTTPS: 'false',
       TZ: 'Europe/Berlin',
+      // Always pin the data dir to the isolated temp dir so a globally exported
+      // ONEHOME_DATA_DIR (e.g. pointing at production data) can never leak into tests.
+      ONEHOME_DATA_DIR: dataDir,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });

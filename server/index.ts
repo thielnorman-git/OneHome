@@ -39,6 +39,7 @@ import {
 } from './rewardsStore.js';
 import {
   getConfiguredSecretFlags,
+  isBringConnected,
   loadSettings,
   preserveExistingSecrets,
   saveSettings,
@@ -142,9 +143,11 @@ import { createSmartHomeRouter } from './routes/smartHomeRouter.js';
 import { createSettingsWeatherRouter } from './routes/settingsWeatherRouter.js';
 import { createTransitRouter } from './routes/transitRouter.js';
 import {
+  canEditDomain,
   canManageTargetProfile,
   clampUserPreferences,
   resolveEffectiveProfileModules,
+  type EditDomain,
 } from '../shared/profilePermissions.js';
 import { mergeDuplicateIngredients } from '../shared/ingredientMatching.js';
 import {
@@ -1896,6 +1899,31 @@ app.put('/api/hub', async (req, res) => {
     return;
   }
   const body = req.body as Partial<HubData>;
+
+  // Field-level write guard BEFORE any write (incl. catalog learning). A field only counts as a
+  // change when it is sent AND differs from the stored value, so unchanged partial payloads pass.
+  const HUB_FIELD_RULES: Array<[keyof HubData, EditDomain | 'admin']> = [
+    ['shoppingList', 'shopping'],
+    ['inventory', 'shopping'],
+    ['mealPlan', 'meals'],
+    ['mealCalendar', 'meals'],
+    ['savedRecipes', 'meals'],
+    ['knownDevices', 'admin'],
+    ['manualDevices', 'admin'],
+    ['deletedDeviceIds', 'admin'],
+    ['ignoredDeviceIds', 'admin'],
+  ];
+  const isAdminCapable = Boolean(session.isAdmin || session.profile?.permissions.canAccessAdmin);
+  for (const [field, rule] of HUB_FIELD_RULES) {
+    if (body[field] === undefined) continue;
+    if (JSON.stringify(body[field]) === JSON.stringify(currentHubData[field])) continue;
+    const allowed = rule === 'admin' ? isAdminCapable : canEditDomain(session.profile, session.isAdmin, rule);
+    if (!allowed) {
+      res.status(403).json({ ok: false, error: `Forbidden: no permission to modify "${field}".` });
+      return;
+    }
+  }
+
   // Auto-learn any new products added to OneHome's shoppingList into `data/productCatalog.json`
   if (Array.isArray(body.shoppingList) && body.shoppingList.length > 0) {
     const learned = learnProductsIntoCatalog(
@@ -4004,7 +4032,74 @@ app.post('/api/recipes/chefkoch/import', async (req, res) => {
   res.json(result);
 });
 
+/**
+ * Shopping sync guard: admin session OR an active profile with `canEditShopping`.
+ * Guests (no profile) and profiles without shopping edit rights get 403.
+ */
+function requireShoppingEditor(req: express.Request, res: express.Response): boolean {
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
+  if (canEditDomain(session.profile, session.isAdmin, 'shopping')) return true;
+  res.status(403).json({ ok: false, error: 'Forbidden: shopping edit permission required.' });
+  return false;
+}
+
+/**
+ * Persists rotated/refreshed Bring! tokens immediately — also when the surrounding request failed —
+ * so a single-use refresh token is never lost.
+ */
+async function persistBringAuthIfChanged(
+  auth: { access_token: string; refresh_token?: string; uuid: string } | undefined,
+  listUuid?: string
+): Promise<void> {
+  if (!auth?.access_token) return;
+  const prev = currentSettings.bring;
+  const nextRefresh = auth.refresh_token || prev.refreshToken;
+  const nextListUuid = listUuid || prev.listUuid;
+  if (
+    auth.access_token === prev.accessToken &&
+    nextRefresh === prev.refreshToken &&
+    (auth.uuid || prev.userUuid) === prev.userUuid &&
+    nextListUuid === prev.listUuid
+  ) {
+    return;
+  }
+  currentSettings = await saveSettings({
+    ...currentSettings,
+    bring: {
+      ...prev,
+      accessToken: auth.access_token,
+      refreshToken: nextRefresh,
+      userUuid: auth.uuid || prev.userUuid,
+      listUuid: nextListUuid,
+    },
+  });
+}
+
+let lastBringSyncError = '';
+
+/**
+ * Logs Bring! sync failures (deduplicated, never containing tokens) to the in-app log AND stdout,
+ * so they show up in `docker logs`. Logs recovery once after a failure streak.
+ */
+function reportBringSyncOutcome(context: string, ok: boolean, error?: string): void {
+  if (!ok) {
+    const msg = error || 'unknown error';
+    if (msg === lastBringSyncError) return;
+    lastBringSyncError = msg;
+    logEvent('warn', 'bring', `Bring! ${context} failed`, msg);
+    console.warn(`[bring] ${context} failed: ${msg}`);
+    return;
+  }
+  if (lastBringSyncError) {
+    lastBringSyncError = '';
+    logEvent('info', 'bring', `Bring! ${context} recovered`);
+    console.log(`[bring] ${context} recovered`);
+  }
+}
+
 app.post('/api/bring/lists', async (req, res) => {
+  // Accepts raw credentials and persists tokens -> admin only
+  if (!requireAdminProfile(req, res)) return;
   const { email, password, accessToken, refreshToken, userUuid } = (req.body ?? {}) as {
     email?: string;
     password?: string;
@@ -4019,7 +4114,11 @@ app.post('/api/bring/lists', async (req, res) => {
     refreshToken: refreshToken ?? currentSettings.bring.refreshToken,
     userUuid: userUuid ?? currentSettings.bring.userUuid,
   });
-  if (
+  // Only persist tokens when the request used the stored credentials (not ad-hoc test credentials)
+  const usedStoredCredentials = !email && !password && !accessToken && !refreshToken && !userUuid;
+  if (usedStoredCredentials) {
+    await persistBringAuthIfChanged(result.auth);
+  } else if (
     result.ok &&
     result.auth &&
     (result.auth.access_token !== currentSettings.bring.accessToken ||
@@ -4035,6 +4134,7 @@ app.post('/api/bring/lists', async (req, res) => {
       },
     });
   }
+  if (!result.ok) reportBringSyncOutcome('list lookup', false, result.error);
   res.json({ ok: result.ok, lists: result.lists, error: result.error });
 });
 
@@ -4084,7 +4184,13 @@ app.post('/api/bring/connect', async (req, res) => {
 
   currentSettings = await saveSettings({ ...currentSettings, bring: nextBring });
   logEvent('info', 'bring', `Connected Bring! (${nextBring.authProvider}) -> list "${nextBring.listName || nextBring.listUuid}"`);
-  res.json({ ok: true, lists: result.lists, bring: currentSettings.bring });
+  reportBringSyncOutcome('connect', true);
+  res.json({
+    ok: true,
+    lists: result.lists,
+    bring: currentSettings.bring,
+    connected: isBringConnected(currentSettings.bring),
+  });
 });
 
 app.post('/api/bring/disconnect', async (req, res) => {
@@ -4104,22 +4210,30 @@ app.post('/api/bring/disconnect', async (req, res) => {
     },
   });
   logEvent('info', 'bring', 'Disconnected Bring! account');
-  res.json({ ok: true, bring: currentSettings.bring });
+  res.json({ ok: true, bring: currentSettings.bring, connected: false });
 });
 
-let bringReconcileInFlight = false;
+type BringReconcileOutcome = Awaited<ReturnType<typeof runBringAutoReconcileOnce>>;
+let bringReconcileInFlight: Promise<BringReconcileOutcome> | null = null;
 
 function isBringConfiguredForAutoSync(): boolean {
-  const b = currentSettings.bring;
-  if (!b?.enabled) return false;
-  return Boolean(
-    b.accessToken?.trim() ||
-      b.refreshToken?.trim() ||
-      (b.email?.trim() && b.password?.trim())
-  );
+  return isBringConnected(currentSettings.bring);
 }
 
-async function runBringAutoReconcile(overrideListUuid?: string): Promise<{
+/**
+ * Runs a Bring! reconcile. Concurrent callers (60s server timer, UI auto-sync, manual "Laden")
+ * share the in-flight run and receive its real result instead of a silent no-op.
+ */
+function runBringAutoReconcile(overrideListUuid?: string): Promise<BringReconcileOutcome> {
+  if (bringReconcileInFlight) return bringReconcileInFlight;
+  const run = runBringAutoReconcileOnce(overrideListUuid).finally(() => {
+    bringReconcileInFlight = null;
+  });
+  bringReconcileInFlight = run;
+  return run;
+}
+
+async function runBringAutoReconcileOnce(overrideListUuid?: string): Promise<{
   ok: boolean;
   changed: boolean;
   removedCount: number;
@@ -4130,18 +4244,6 @@ async function runBringAutoReconcile(overrideListUuid?: string): Promise<{
   inventory: NonNullable<typeof currentHubData.inventory>;
   error?: string;
 }> {
-  if (bringReconcileInFlight) {
-    return {
-      ok: true,
-      changed: false,
-      removedCount: 0,
-      pulledCount: 0,
-      pushedCount: 0,
-      bookedCount: 0,
-      shoppingList: currentHubData.shoppingList,
-      inventory: currentHubData.inventory ?? [],
-    };
-  }
   if (!overrideListUuid && !isBringConfiguredForAutoSync()) {
     return {
       ok: false,
@@ -4156,86 +4258,73 @@ async function runBringAutoReconcile(overrideListUuid?: string): Promise<{
     };
   }
 
-  bringReconcileInFlight = true;
-  try {
-    const cfg = {
-      ...currentSettings.bring,
-      listUuid: overrideListUuid || currentSettings.bring.listUuid,
-    };
-    const result = await reconcileBringWithShoppingList(
-      cfg,
-      currentHubData.shoppingList ?? [],
-      currentHubData.inventory ?? []
+  const cfg = {
+    ...currentSettings.bring,
+    listUuid: overrideListUuid || currentSettings.bring.listUuid,
+  };
+  const result = await reconcileBringWithShoppingList(
+    cfg,
+    currentHubData.shoppingList ?? [],
+    currentHubData.inventory ?? []
+  );
+  // Persist refreshed tokens regardless of the sync outcome (rotated refresh tokens must not be lost)
+  await persistBringAuthIfChanged(result.auth, result.ok ? result.listUuid : undefined);
+  reportBringSyncOutcome('sync', result.ok, result.error);
+  if (result.ok && result.changed) {
+    currentHubData = await saveHubData({
+      ...currentHubData,
+      shoppingList: result.nextList,
+      inventory: result.nextInventory,
+    });
+    // Auto-learn any new Bring! / OneHome shopping products into `data/productCatalog.json`
+    const learned = learnProductsIntoCatalog(
+      currentProductCatalog,
+      result.nextList.map((item) => ({
+        name: item.name,
+        quantity: item.quantity,
+        category: item.category,
+        createdByProfileId: item.createdByProfileId,
+        createdByName: item.createdByName,
+      }))
     );
-    if (result.ok && result.auth && result.auth.access_token !== currentSettings.bring.accessToken) {
-      currentSettings = await saveSettings({
-        ...currentSettings,
-        bring: {
-          ...currentSettings.bring,
-          accessToken: result.auth.access_token,
-          refreshToken: result.auth.refresh_token || currentSettings.bring.refreshToken,
-          userUuid: result.auth.uuid,
-          listUuid: result.listUuid || currentSettings.bring.listUuid,
-        },
-      });
+    if (learned.addedCount > 0) {
+      currentProductCatalog = await saveProductCatalogStore(learned.nextCatalog);
     }
-    if (result.ok && result.changed) {
-      currentHubData = await saveHubData({
-        ...currentHubData,
-        shoppingList: result.nextList,
-        inventory: result.nextInventory,
-      });
-      // Auto-learn any new Bring! / OneHome shopping products into `data/productCatalog.json`
-      const learned = learnProductsIntoCatalog(
-        currentProductCatalog,
-        result.nextList.map((item) => ({
-          name: item.name,
-          quantity: item.quantity,
-          category: item.category,
-          createdByProfileId: item.createdByProfileId,
-          createdByName: item.createdByName,
-        }))
+    // Book newly completed Bring! / OneHome purchases into persistent `data/inventory.json` using catalog master data
+    if (result.bookedCount > 0) {
+      const newlyBooked = result.nextInventory.slice(0, result.bookedCount);
+      const booked = bookPurchasesIntoPantry(
+        currentInventory,
+        newlyBooked.map((b) => ({
+          name: b.name,
+          quantity: b.quantity,
+          createdByName: b.purchasedByName || (b.source === 'bring' ? 'Bring!' : undefined),
+        })),
+        currentProductCatalog
       );
-      if (learned.addedCount > 0) {
-        currentProductCatalog = await saveProductCatalogStore(learned.nextCatalog);
-      }
-      // Book newly completed Bring! / OneHome purchases into persistent `data/inventory.json` using catalog master data
-      if (result.bookedCount > 0) {
-        const newlyBooked = result.nextInventory.slice(0, result.bookedCount);
-        const booked = bookPurchasesIntoPantry(
-          currentInventory,
-          newlyBooked.map((b) => ({
-            name: b.name,
-            quantity: b.quantity,
-            createdByName: b.purchasedByName || (b.source === 'bring' ? 'Bring!' : undefined),
-          })),
-          currentProductCatalog
-        );
-        currentInventory = await saveInventoryStore(booked.nextItems);
-      }
-      logEvent(
-        'info',
-        'bring',
-        `Bring! sync reconciled: -${result.removedCount} completed (+${result.bookedCount} stock), +${result.pulledCount} pulled, ^${result.pushedCount} pushed`
-      );
+      currentInventory = await saveInventoryStore(booked.nextItems);
     }
-    return {
-      ok: result.ok,
-      changed: result.changed,
-      removedCount: result.removedCount,
-      pulledCount: result.pulledCount,
-      pushedCount: result.pushedCount,
-      bookedCount: result.bookedCount,
-      shoppingList: currentHubData.shoppingList,
-      inventory: currentHubData.inventory ?? [],
-      error: result.error,
-    };
-  } finally {
-    bringReconcileInFlight = false;
+    logEvent(
+      'info',
+      'bring',
+      `Bring! sync reconciled: -${result.removedCount} completed (+${result.bookedCount} stock), +${result.pulledCount} pulled, ^${result.pushedCount} pushed`
+    );
   }
+  return {
+    ok: result.ok,
+    changed: result.changed,
+    removedCount: result.removedCount,
+    pulledCount: result.pulledCount,
+    pushedCount: result.pushedCount,
+    bookedCount: result.bookedCount,
+    shoppingList: currentHubData.shoppingList,
+    inventory: currentHubData.inventory ?? [],
+    error: result.error,
+  };
 }
 
 app.post('/api/bring/reconcile', async (req, res) => {
+  if (!requireShoppingEditor(req, res)) return;
   const { listUuid } = (req.body ?? {}) as { listUuid?: string };
   const result = await runBringAutoReconcile(listUuid);
   res.json({ ...result, pantry: currentInventory });
@@ -4254,6 +4343,24 @@ function requireInventoryAccess(req: express.Request, res: express.Response) {
   return session;
 }
 
+/**
+ * Write guard for pantry & product catalog: visibility (requireInventoryAccess) AND `canEditInventory`
+ * (admin always). `alsoAllow` grants specific flows to other editors, e.g. booking purchases from the
+ * shopping list (`shopping`) or consuming recipe ingredients (`meals`).
+ */
+function requireInventoryWrite(req: express.Request, res: express.Response, alsoAllow: EditDomain[] = []) {
+  const session = requireInventoryAccess(req, res);
+  if (!session) return null;
+  const allowed =
+    canEditDomain(session.profile, session.isAdmin, 'inventory') ||
+    alsoAllow.some((d) => canEditDomain(session.profile, session.isAdmin, d));
+  if (!allowed) {
+    res.status(403).json({ ok: false, error: 'Forbidden: no permission to edit household inventory.' });
+    return null;
+  }
+  return session;
+}
+
 app.get('/api/inventory', (req, res) => {
   const session = requireInventoryAccess(req, res);
   if (!session) return;
@@ -4261,7 +4368,7 @@ app.get('/api/inventory', (req, res) => {
 });
 
 app.post('/api/inventory', async (req, res) => {
-  const session = requireInventoryAccess(req, res);
+  const session = requireInventoryWrite(req, res);
   if (!session) return;
   const body = (req.body ?? {}) as Partial<import('../shared/types.js').PantryItem>;
   const name = String(body.name ?? '').trim();
@@ -4281,7 +4388,7 @@ app.post('/api/inventory', async (req, res) => {
 });
 
 app.put('/api/inventory/:id', async (req, res) => {
-  const session = requireInventoryAccess(req, res);
+  const session = requireInventoryWrite(req, res);
   if (!session) return;
   const { id } = req.params;
   const target = currentInventory.find((x) => x.id === id);
@@ -4323,7 +4430,7 @@ app.put('/api/inventory/:id', async (req, res) => {
 });
 
 app.delete('/api/inventory/:id', async (req, res) => {
-  const session = requireInventoryAccess(req, res);
+  const session = requireInventoryWrite(req, res);
   if (!session) return;
   const { id } = req.params;
   currentInventory = await saveInventoryStore(currentInventory.filter((x) => x.id !== id));
@@ -4331,7 +4438,7 @@ app.delete('/api/inventory/:id', async (req, res) => {
 });
 
 app.post('/api/inventory/import-basics', async (req, res) => {
-  const session = requireInventoryAccess(req, res);
+  const session = requireInventoryWrite(req, res);
   if (!session) return;
   const creatorName =
     session.profile?.displayName || session.profile?.name || (session.isAdmin ? 'Admin' : undefined);
@@ -4361,7 +4468,8 @@ app.post('/api/inventory/import-basics', async (req, res) => {
 });
 
 app.post('/api/inventory/book', async (req, res) => {
-  const session = requireInventoryAccess(req, res);
+  // Booking purchases is part of checking off the shopping list -> shopping editors may book too
+  const session = requireInventoryWrite(req, res, ['shopping']);
   if (!session) return;
   const body = (req.body ?? {}) as {
     items?: Array<{ name: string; quantity?: string }>;
@@ -4409,7 +4517,7 @@ app.get('/api/catalog', (req, res) => {
 });
 
 app.post('/api/catalog', async (req, res) => {
-  const session = requireInventoryAccess(req, res);
+  const session = requireInventoryWrite(req, res);
   if (!session) return;
   const body = (req.body ?? {}) as Partial<import('../shared/types.js').ProductCatalogEntry>;
   const rawName = String(body.name ?? '').trim();
@@ -4435,7 +4543,7 @@ app.post('/api/catalog', async (req, res) => {
 });
 
 app.put('/api/catalog/:id', async (req, res) => {
-  const session = requireInventoryAccess(req, res);
+  const session = requireInventoryWrite(req, res);
   if (!session) return;
   const { id } = req.params;
   const target = currentProductCatalog.find((e) => e.id === id);
@@ -4457,7 +4565,7 @@ app.put('/api/catalog/:id', async (req, res) => {
 });
 
 app.delete('/api/catalog/:id', async (req, res) => {
-  const session = requireInventoryAccess(req, res);
+  const session = requireInventoryWrite(req, res);
   if (!session) return;
   const { id } = req.params;
   currentProductCatalog = await saveProductCatalogStore(
@@ -4467,7 +4575,8 @@ app.delete('/api/catalog/:id', async (req, res) => {
 });
 
 app.post('/api/inventory/consume-recipe', async (req, res) => {
-  const session = requireInventoryAccess(req, res);
+  // Cooking a recipe consumes stock -> meal editors may consume too
+  const session = requireInventoryWrite(req, res, ['meals']);
   if (!session) return;
   const body = (req.body ?? {}) as {
     ingredients?: string[];
@@ -4611,8 +4720,8 @@ app.post('/api/shopping-list/from-recipe', async (req, res) => {
   const profiles = currentHubData.familyProfiles ?? [];
   const session = extractRequestSession(req, profiles, getActiveAdminSessionToken());
   const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
-  if (!eff.visible.shopping) {
-    res.status(403).json({ ok: false, error: 'Forbidden.' });
+  if (!eff.visible.shopping || !canEditDomain(session.profile, session.isAdmin, 'shopping')) {
+    res.status(403).json({ ok: false, error: 'Forbidden: shopping edit permission required.' });
     return;
   }
   const body = (req.body ?? {}) as {
@@ -4700,6 +4809,7 @@ app.post('/api/shopping-list/from-recipe', async (req, res) => {
 });
 
 app.post('/api/bring/sync', async (req, res) => {
+  if (!requireShoppingEditor(req, res)) return;
   const { items, listUuid } = (req.body ?? {}) as {
     items?: Array<{ name: string; quantity?: string }>;
     listUuid?: string;
@@ -4709,17 +4819,9 @@ app.post('/api/bring/sync', async (req, res) => {
     listUuid: listUuid || currentSettings.bring.listUuid,
   };
   const result = await sendItemsToBring(cfg, Array.isArray(items) ? items : []);
-  if (result.ok && result.auth && result.auth.access_token !== currentSettings.bring.accessToken) {
-    currentSettings = await saveSettings({
-      ...currentSettings,
-      bring: {
-        ...currentSettings.bring,
-        accessToken: result.auth.access_token,
-        refreshToken: result.auth.refresh_token || currentSettings.bring.refreshToken,
-        userUuid: result.auth.uuid,
-      },
-    });
-  }
+  // Persist refreshed tokens regardless of the outcome (rotated refresh tokens must not be lost)
+  await persistBringAuthIfChanged(result.auth);
+  if (!result.ok) reportBringSyncOutcome('send', false, result.error);
   res.json({
     ok: result.ok,
     sentCount: result.sentCount,

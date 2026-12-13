@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   ALL_PROFILE_MODULES,
+  canEditDomain,
   resolveEffectiveProfileModules,
 } from '../../shared/profilePermissions.js';
 import type { FamilyProfile } from '../../shared/types.js';
@@ -53,5 +54,56 @@ describe('shared/profilePermissions', () => {
     expect(eff.lockedByAdmin.smarthome).toBe(true);
     expect(eff.visible.timetables).toBe(true);
     expect(eff.enforcedByAdmin.timetables).toBe(true);
+  });
+
+  it('canEditDomain: admin always, guest never, profiles per permission', () => {
+    expect(canEditDomain(null, true, 'shopping')).toBe(true);
+    expect(canEditDomain(null, true, 'inventory')).toBe(true);
+    expect(canEditDomain(null, false, 'shopping')).toBe(false);
+    expect(canEditDomain(undefined, false, 'meals')).toBe(false);
+
+    const readOnlyKid = {
+      permissions: { canEditShopping: false, canEditMeals: false, canEditInventory: false },
+    } as unknown as FamilyProfile;
+    expect(canEditDomain(readOnlyKid, false, 'shopping')).toBe(false);
+    expect(canEditDomain(readOnlyKid, false, 'meals')).toBe(false);
+    expect(canEditDomain(readOnlyKid, false, 'inventory')).toBe(false);
+
+    const shopperWithoutPantry = {
+      permissions: { canEditShopping: true, canEditMeals: false, canEditInventory: false },
+    } as unknown as FamilyProfile;
+    expect(canEditDomain(shopperWithoutPantry, false, 'shopping')).toBe(true);
+    expect(canEditDomain(shopperWithoutPantry, false, 'inventory')).toBe(false);
+  });
+
+  it('canEditDomain(inventory) falls back to canEditShopping for profiles saved before canEditInventory existed', () => {
+    const legacyShopper = { permissions: { canEditShopping: true } } as unknown as FamilyProfile;
+    const legacyKid = { permissions: { canEditShopping: false } } as unknown as FamilyProfile;
+    expect(canEditDomain(legacyShopper, false, 'inventory')).toBe(true);
+    expect(canEditDomain(legacyKid, false, 'inventory')).toBe(false);
+  });
+});
+
+describe('server/hubStore normalizeProfile — canEditInventory migration', () => {
+  it('derives a missing canEditInventory from canEditShopping (no privilege escalation)', async () => {
+    const { normalizeProfile } = await import('../../server/hubStore.js');
+    const kid = normalizeProfile({
+      id: 'kid',
+      name: 'Lina',
+      role: 'member',
+      permissions: { canEditShopping: false } as FamilyProfile['permissions'],
+    });
+    expect(kid.permissions.canEditInventory).toBe(false);
+
+    const parent = normalizeProfile({ id: 'p', name: 'Paula', role: 'parent' });
+    expect(parent.permissions.canEditInventory).toBe(true);
+
+    const explicit = normalizeProfile({
+      id: 'x',
+      name: 'X',
+      role: 'member',
+      permissions: { canEditShopping: true, canEditInventory: false } as FamilyProfile['permissions'],
+    });
+    expect(explicit.permissions.canEditInventory).toBe(false);
   });
 });
