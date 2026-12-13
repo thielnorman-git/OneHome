@@ -1,0 +1,89 @@
+# CLAUDE.md — OneHome Architekturgedächtnis & Betriebsregeln
+
+## 1. Projektziel, Stack & Design-System (Ist-Stand)
+- **Produkt:** **OneHome** (*„… just another Family Hub“*) — selbstgehostetes Smart-Home-, Familien- und Haushalts-Dashboard.
+- **Repository:** `https://github.com/thielnorman-git/OneHome` (lokal: `c:\Users\thiel\source\repos\network-pulse`).
+- **Zielgeräte:** 15,6"-Touch-Wanddisplay (Kiosk-Browser), **iPad (Hoch- & Querformat)**, **iPhone (Mobile Safari / Homescreen-PWA)** und Desktop-Browser.
+- **Zielplattform:** Raspberry Pi 5 (ARM64) unter Docker (`docker-compose.yml` + `docker-compose.linux-host.yml`, `network_mode: host`, Volume `onehome_onehome_data -> /app/data`, `HTTPS=true` als Standard im Update-Skript).
+- **Tech-Stack (Ist-Stand):**
+  - **Frontend:** React 19, TypeScript, Vite, TailwindCSS v4 (`src/` → `dist/`), `env(safe-area-inset-*)`, Touch-/Pointer-Kachelsortierung (`usePointerReorder.ts`).
+  - **Backend:** Node.js, Express, TypeScript (`server/` → `dist-server/`), Port `3100`, REST-API + Live-Updates via SSE (`/api/events`).
+  - **Shared:** `shared/types.ts`, `shared/profilePermissions.ts`, `shared/rewardsLogic.ts`.
+  - **Persistenz:** Dateibasierte JSON-Speicherung in `DATA_DIR` (`/app/data`, umleitbar über `ONEHOME_DATA_DIR` in `server/dataDir.ts`) via `writeJsonAtomic` (`server/configStore.ts`). Produktiv-Dateien/-Ordner: `settings.json`, `profiles.json`, `hub.json`, `recipes.json`, `inventory.json`, `productCatalog.json`, `rewards.json`, `history.json`, `transit-cache.json`, `webuntis-cache.json`, `certs/`, `motion/`, `recordings/`, `profile-avatars/`, `profile-backgrounds/`.
+- **Design-System (verbindlich):** 5 Presets inkl. **Tageslicht Pastell** (`daylight_pastel`), entkoppelt von Hell/Dunkel/Auto (`data-theme`, `data-color-mode`, `.dark`) mit eigener Dark-Pastel-Palette, schiefergrauem aktivem Nav-Pill, kreisrundem Profilfoto + SVG-Fortschrittsring und Touch-Fokus (`>= 44x44px`). Kein Legacy-`.classic.tsx`-Code.
+
+## 2. Arbeitsweisen & Agent-Regeln (verbindlich)
+- **Direkt, sachlich, ingenieursmäßig:** Keine Floskeln, kein Überbau, keine Belehrungen. Schlanke, fokussierte Lösungen.
+- **Konzept vs. Ist-Stand strikt trennen:** Immer klar unterscheiden, was real im Repo/auf dem Pi existiert und was nur Zielbild/Konzept ist.
+- **Erst planen, wenn Bestehendes betroffen ist:** Sobald bestehende Module, Stores, API-Verträge oder UI-Flows berührt werden, erstelle zuerst einen kurzen Plan und benenne offene Fragen oder Risiken, bevor du Code änderst.
+- **Stop-/Enthaltungsregel:** Wenn Anforderungen unklar, zu groß, widersprüchlich oder entscheidungsbedürftig sind: keinen Code ändern, nicht committen, stattdessen klar benennen, was fehlt.
+- **Keine Fehlmuster fortschreiben:** Kopiere keine schwachen Muster aus bestehendem Code oder frühen Tests, wenn sie den Architekturregeln widersprechen.
+- **Rechte & Grenzen technisch erzwingen:** Sicherheits- und Rechtegrenzen immer im Backend (Middleware, Rollen, Store-Guards) durchsetzen — niemals nur in der UI.
+- **Architekturgedächtnis pflegen:** Aktualisiere diese `CLAUDE.md`, wenn sich Struktur, Grenzen oder Zielumgebungs-Regeln ändern.
+- **Verifikation:** Erfolgsmeldungen immer durch echte Befehlsausführung (`npm run typecheck`, `npm test`, `npm run build`, `npm run test:e2e`) belegen.
+- **Testumgebung vor `main` (Abnahme-Gate bei tiefgreifenden Änderungen):**
+  - Tiefgreifende Änderungen (UI-/Layout-Umbauten, neue Features, Auth/Security, Persistenz, Integrationen, Router-Struktur) werden **niemals direkt auf `main` committet**, sondern auf einem separaten Branch (`feat/<thema>` oder `beta`) umgesetzt.
+  - Vor einem Merge nach `main` muss die Änderung nach erfolgreichem `npm run test:ci` in einer **isolierten Testinstanz** (separater Port, z. B. `PORT=3101`, und isolierte `ONEHOME_DATA_DIR` — niemals Produktiv-`data/`) zum manuellen Durchklicken bereitgestellt werden.
+  - Erst nach expliziter Freigabe durch den Nutzer erfolgt der Merge/Commit auf `main`.
+
+### Ziel-Workflow für autonomen Issue-Betrieb auf `beta` (Konzept / noch nicht aktiv)
+- **Voraussetzungen vor Aktivierung:** (1) Aussagekräftige Test-Suite (`npm test` mit echten Logik-/Regressionstests), (2) durchgängige Build-/Deployment-Pipeline bis zur Zielumgebung, (3) Datenschutz-/Rollback-Leitplanken.
+- **Zustandsfreier Ablauf:** Kein Agent-Framework, keine Warteschlange, keine eigene Status-DB; Zustand liegt im Issue-Tracker (Issues, Kommentare, Labels).
+- **Rechte & Schutz:** `main` ist geschützt; Änderungen landen nur über Merge Request / Pull Request von `beta` nach `main`. Im Headless-Lauf (`claude -p --output-format json`) zwingend auf `subtype` und `is_error` prüfen, nur bei grünen Tests + Build auf `beta` pushen, Label auf `Claude needs review` setzen, Issues niemals schließen.
+- **Headless-Sperren & Sprache:** `CLAUDE.md` (und falls vorhanden `CONTRIBUTING.md`) zuerst lesen; keine Änderungen an CI-/Deployment-Dateien (`Dockerfile`, `docker-compose*.yml`, `.gitlab-ci.yml`, `.github/workflows/*`) ohne expliziten Auftrag; `main` nicht anfassen. Issues auf Deutsch; Code, Kommentare und Conventional Commits auf Englisch.
+
+## 3. Unverhandelbare Architektur-, Persistenz- & Sicherheitsgesetze
+1. **Keine Destruktivität auf Produktivdaten:** Tests nutzen ausschließlich isolierte temporäre Verzeichnisse (`os.tmpdir()`). Bestehende Dateien in `./data` oder `/app/data` werden niemals gelöscht oder überschrieben.
+2. **Atomares Schreiben:** Alle JSON-Schreibvorgänge laufen über `writeJsonAtomic` (`server/configStore.ts`).
+3. **Secret-Schutz & Redaction (Zero-Overwrite-Garantie):**
+   - `GET /api/settings` liefert niemals rohe Secrets (`hue.apiKey`, `boschSmartHome.clientKeyPem`, `boschSmartHome.systemPassword`, `bring.*`, `fritzBox.password`, verschachtelte `calendars[*]`-Credentials/OAuth-Tokens/WebUntis-Zugangsdaten) oder `adminPasswordHash` aus; Status wird über `configuredSecrets` signalisiert.
+   - `PUT /api/settings` (strikt Admin-only) schützt bestehende Secrets inkl. verschachtelter `calendars[]`-Felder über `preserveExistingSecrets` vor dem Überschreiben durch `""`, Whitespace oder Platzhalter (`"***"`, `"••••••••"`, `"__REDACTED__"`).
+   - `POST /api/settings/test` greift bei leeren/redigierten Feldern auf gespeicherte Secrets zurück.
+4. **Rollenhierarchie & Least Privilege:** `admin` > `parent` > `member`. Serverseitige `403`-Absicherung bei Aufgaben-/Münzbearbeitung (`admin`-only), Profil-Zuweisungen, System-Updates (`isStrictAdminSession`) sowie Profilfoto-/Hintergrund-Uploads (nur `admin` oder eigenes Profil). Angemeldete Profile speichern ihr eigenes Dashboard-Layout über `PUT /api/overview-layout` (403 für Gäste), ohne Zugriff auf `PUT /api/settings`.
+5. **Authentifizierung & iOS-Safari-LAN-Regel:** `crypto.scrypt` für Passwörter/PINs (mit Legacy-SHA-256-Upgrade auf `scrypt$v1$`); `HttpOnly`-, `SameSite=Lax`-Cookies (`oh_admin_session`, `oh_active_profile`). `Secure` nur bei echtem HTTPS (`req.secure` oder `x-forwarded-proto === 'https'`), damit iPhone/iPad Safari im lokalen HTTP-Heimnetz eingeloggt bleiben.
+6. **SSRF-, RCE- & XSS-Schutz:** `lanProxy.ts` erlaubt nur private Ziel-Ranges ohne Weiterleitung von Session-Cookies; `ffmpegPath`/Kamera-Aufrufe ohne Shell-Interpolation; OAuth-Callbacks mit `state`-Validierung und Output-Escaping.
+7. **UI-/Domain-Schutzregeln:**
+   - **Dialog-Schutz:** Modals schließen **nicht** per Klick auf das Backdrop-Overlay.
+   - **Mediaplayer (`MediaPlayerView.tsx`):** Strikte Spotify-Profil-Isolation (keine Fallbacks auf fremde Accounts) und Single-Stream-Exklusivität — nicht leichtfertig refactoren.
+   - **Kalender & Smart Home:** Durchgängiger ISO-8601-Wochenstart Montag (Mo–So); Home Assistant komplett ausgeblendet, solange nicht `enabled + url + token` gesetzt; LAN-Scanner strikt auf physisches CIDR-Subnetz begrenzt.
+   - **Dashboard-Grid:** `S` (`md:col-span-4`), `M` (`md:col-span-6`), `L` (`md:col-span-12`) mit `aria-pressed` und `data-widget-size`; auf iPhone 1-spaltig ohne horizontales Überlaufen. Keine Google-Workspace-Integrationen (nur standardmäßiges Google Calendar OAuth/ICS).
+   - **Code-Ausgaben:** Immer vollständig ohne Platzhalter; bestehende Kommentare beibehalten.
+
+## 4. Integrationen, Workarounds & Betriebshinweise
+- **Google Calendar OAuth (`server/googleCalendar.ts`):** Lese-/Schreib-Scope, deduplizierter Auto-Refresh, `createGoogleCalendarEvent`, öffentlicher `.ics`-Fallback für Feiertage. **Workaround für selbstsigniertes HTTPS:** `/api/google/oauth/callback` liefert das Ergebnis per `postMessage` **und** `localStorage` (`np_google_oauth_result` + `nonce`-Deduplizierung), da `window.opener` bei Cross-Origin-Redirects teils `null` ist.
+- **Bosch Smart Home Controller:** Lokale mTLS-Verbindung (`192.168.1.177`, Ports `8444`/`8446`, `clientId`, `clientCertPem`, `clientKeyPem`); benötigt zwingend `network_mode: host` im Docker-Container.
+- **Philips Hue / FRITZ!Box / Bring! / WebUntis / Open-Meteo / BVG-VBB:** Lokale Hue Bridge (`192.168.1.100`), FRITZ!Box & LAN-Scanner (`trustedMacs`, `deviceOverrides`), Bring! (`listName: "OneHome"`), WebUntis-Cache, Open-Meteo Wetter, BVG/VBB ÖPNV.
+- **Docker In-App-Update:** Container kennen ihren Commit über `ARG/ENV BUILD_COMMIT`; `POST /api/system/update` schreibt `data/.update-requested`, der Host-systemd-Watcher (`scripts/host-update-watcher.sh`) führt außerhalb des Containers `HTTPS=true ./scripts/update-rpi.sh --prune` aus (Heartbeat `.update-worker-ready`, Ergebnis `.update-last-result.json`).
+- **Windows-Dev-Umgebung:** Shell-Skripte in `scripts/` zwingend mit LF-Zeilenenden und `git update-index --chmod=+x` halten.
+
+## 5. Testumgebung & Bekannte Stolpersteine
+- **Vitest (`vitest.config.ts`):** `npm test` (4 Dateien, 32 Tests: `profilePermissions.test.ts`, `persistence.regression.test.ts`, `core-flows.api.test.ts`, `security-and-persistence.regression.test.ts`), `fileParallelism: false`, `testTimeout: 25_000`. API-Tests laufen gegen den echten Express-Subprozess (`tests/helpers/testServer.ts`) in `os.tmpdir()/onehome-test-*`.
+- **Playwright (`playwright.config.ts`):** `npm run test:e2e` (1 Datei `tests/e2e/core-flows.spec.ts`, 8 serielle Tests inkl. Grid Sizing #8 und Chefkoch-Paginierung & Rezept-Vorschau-Dialog #9), `workers: 1`. `npm run test:ci` führt `typecheck && test && build && test:e2e` aus.
+- **Stolpersteine (unbedingt beachten):**
+  1. **E2E braucht aktuelles `dist/`:** `startIsolatedServer({ serveDist: true })` serviert das gebaute Frontend aus `dist/` — vor `npm run test:e2e` immer `npm run build` ausführen.
+  2. **Top-Level-Pfadauflösung in Stores:** Unit-Tests, die `ONEHOME_DATA_DIR` wechseln, benötigen zwingend `vi.resetModules()` + dynamischen `import(...)`.
+  3. **Serielle E2E-Abhängigkeit (`test.describe.serial`):** Alle 8 E2E-Tests teilen sich eine Server-Instanz; ein früher Fehler bricht Folgetests ab.
+  4. **E2E-Mocks:** `/api/weather` und `/api/recipes/chefkoch/*` werden per `page.route` gemockt; unvollständige `/api/weather`-Mocks crashen `WeatherWidget`.
+  5. **Windows-Teardown & Symlinks:** Server-Lifecycle läuft über `beforeAll`/`afterAll` (kein Playwright-`webServer`); `dist/`-Junction hat `fs.cp`-Fallback bei `EPERM`.
+
+## 6. Aktueller Ist-Stand bei Übergabe & Offene Baustellen
+- **Branch, Commit-Hash & `git status`:**
+  - **Aktiver Branch:** `main` (`remotes/origin/HEAD -> origin/main`, `remotes/origin/main`; kein `beta`-Branch angelegt).
+  - **Letzter Commit:** `15acc71` (`15acc71d2a61524d18b5b80f664d4d44904badba`) — `feat(ux): add profile reordering, Chefkoch pagination (24+ results) & recipe preview dialog`.
+  - **`git status` bei Übergabe:** Sauberer Working Tree vor Erstellung von `CLAUDE.md` — keine lokal modifizierten Dateien in `src/components/` mehr vorhanden (nach Übergabe-Vorbereitung liegt ausschließlich `CLAUDE.md` als untracked Datei vor).
+- **Verifizierte Check-Ergebnisse (ausgeführt auf `15acc71`):**
+  - `npm run typecheck`: **PASS** (Exit `0`; `tsc --noEmit && tsc -p tsconfig.server.json --noEmit`).
+  - `npm test`: **PASS** (Exit `0`; Vitest v5.1.2, **4/4 Test-Dateien**, **32/32 Tests** in `9.35s`: `tests/api/security-and-persistence.regression.test.ts` 15, `tests/api/core-flows.api.test.ts` 7, `tests/unit/persistence.regression.test.ts` 7, `tests/unit/profilePermissions.test.ts` 3).
+  - `npm run build`: **PASS** (Exit `0`; `tsc -p tsconfig.server.json && vite build`, 1638 Module in `7.50s`; `dist/index.html` 1,53 kB, `dist/assets/index-*.css` 142,25 kB, `dist/assets/index-*.js` 1.396,13 kB).
+  - `npm run test:e2e`: **PASS** (Exit `0`; Playwright Chromium, **8/8 serielle Tests** in `tests/e2e/core-flows.spec.ts` in `26.4s`, `workers: 1`).
+- **Infrastruktur & Pipeline (vorhanden vs. fehlend):**
+  - **Vorhanden:** `Dockerfile` (`node:22-alpine`), `docker-compose.yml`, `docker-compose.linux-host.yml`, `.github/workflows/ci.yml` (aktuell Node 20, Jobs `verify` mit `typecheck`/`test`/`build` und `docker`-Image-Build-Check, noch ohne Playwright-E2E), `docs/github-actions-ci.yml`, `vitest.config.ts`, `playwright.config.ts`, `scripts/` (`host-update-watcher.sh`, `install-host-updater.sh`, `install-rpi.sh`, `sync-github.ps1`, `sync-github.sh`, `update-rpi.sh`).
+  - **Fehlend:** `CONTRIBUTING.md`, `beta`-Branch (für späteren autonomen Issue-Workflow).
+- **Offene Bugs, Lücken & nächste Aufgaben (Priorisiert):**
+  1. **P1-Bug — Bring!-Liste funktioniert aktuell nicht:** Zugangsdaten/Tokens in `settings.json` sind nach Restore gesetzt, die Liste lädt trotzdem nicht. Erst Logs, Route und Auth-/Token-Refresh-Verhalten sauber diagnostizieren, dann fixen.
+  2. **Test- & CI-Härtung:**
+     - `ONEHOME_DATA_DIR` in `tests/helpers/testServer.ts` explizit in `child.env` setzen (damit eine globale Shell-Variable `cwd: tmpDir` nicht übersteuert).
+     - `.github/workflows/ci.yml` auf Node 22 angleichen (wie `Dockerfile`) und Playwright-E2E ergänzen; doppelte `docs/github-actions-ci.yml` abgleichen; verwaiste `tests/helpers/startE2eServer.ts` entfernen.
+     - Visuelle E2E-Prüfung für `PUT /api/profiles/reorder` im `ProfileSwitcher` ergänzen.
+  3. **Raspberry-Pi-Rollout & Live-Check:** `./scripts/update-rpi.sh --prune` & einmalig `./scripts/install-host-updater.sh` ausführen; Google-Kalender einmalig für Schreib-Scope neu verbinden; Live-Check auf 15,6"-Display, iPad und iPhone.
+  4. **Kleinigkeiten:** Pastell- vs. Classic/Swiss-Kopfzeile (Avatar-Klick) ggf. angleichen; 3 unbenutzte Symbole in `MediaPlayerView.tsx` nur bei bewusstem Mediaplayer-Touch aufräumen.
