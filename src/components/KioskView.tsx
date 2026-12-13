@@ -319,12 +319,9 @@ export function KioskView({
     else void document.documentElement.requestFullscreen?.().catch(() => {});
   };
 
+  // Permission handling (canExitKiosk, admin session, PIN / password fallback) lives in App's
+  // handleRequestExitKiosk; fullscreen is only left once the exit is actually granted there.
   const handleExit = () => {
-    if (activeProfile && !activeProfile.permissions.canExitKiosk) {
-      onExitKiosk();
-      return;
-    }
-    if (document.fullscreenElement) void document.exitFullscreen?.().catch(() => {});
     onExitKiosk();
   };
 
@@ -573,10 +570,12 @@ export function KioskView({
             </span>
           </div>
 
+          {/* Auto-hidden controls only fade out; they stay interactive so the first click / tap on the
+              wall display triggers the action directly (previously the first one only revealed them). */}
           <div
-            inert={!(controlsVisible || editGridMode) ? true : undefined}
+            data-kiosk-controls={controlsVisible || editGridMode ? 'visible' : 'faded'}
             className={`flex items-center gap-2 transition-opacity duration-300 ${
-              controlsVisible || editGridMode ? 'opacity-100' : 'pointer-events-none opacity-0'
+              controlsVisible || editGridMode ? 'opacity-100' : 'opacity-0 focus-within:opacity-100'
             }`}
           >
             <button

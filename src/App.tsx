@@ -221,6 +221,9 @@ export default function App() {
   }, [mobileNavOpen]);
   const [adminPwdConfigured, setAdminPwdConfigured] = useState<boolean>(true);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  // What a successful admin unlock should do: open the admin area (default) or leave Kiosk mode /
+  // sign out the kiosk profile (fallback when no admin profile with a PIN exists).
+  const [authModalPurpose, setAuthModalPurpose] = useState<'admin' | 'exit-kiosk' | 'kiosk-sign-out'>('admin');
   const [pendingAdminSection, setPendingAdminSection] = useState<AdminSection | null>(null);
   const [pwdInput, setPwdInput] = useState('');
   const [pwdConfirm, setPwdConfirm] = useState('');
@@ -499,9 +502,22 @@ export default function App() {
     setTab('admin');
   };
 
-  const openAdminAuthModal = async (targetSection?: AdminSection) => {
+  const openAdminAuthModal = async (
+    targetSection?: AdminSection,
+    purpose: 'admin' | 'exit-kiosk' | 'kiosk-sign-out' = 'admin'
+  ) => {
     const status = await fetchAdminAuthStatusApi().catch(() => ({ configured: adminPwdConfigured }));
     setAdminPwdConfigured(status.configured);
+    if (purpose !== 'admin' && !status.configured) {
+      // Never let a locked kiosk profile create the initial admin password via the exit fallback
+      showToast(
+        lang === 'de'
+          ? 'Kein Admin-Passwort eingerichtet. Kiosk-Modus kann nur ein Admin-Profil mit PIN beenden.'
+          : 'No admin password configured. Only an admin profile with a PIN can exit Kiosk mode.'
+      );
+      return;
+    }
+    setAuthModalPurpose(purpose);
     setPendingAdminSection(targetSection ?? 'dashboard');
     setPwdInput('');
     setPwdConfirm('');
@@ -529,6 +545,18 @@ export default function App() {
         return;
       }
       setAuthModalOpen(false);
+      if (authModalPurpose !== 'admin') {
+        // Kiosk fallback: the verified admin session replaces the restricted kiosk profile
+        // (the unlock endpoint clears the profile cookie — mirror the profile gate's admin unlock)
+        lastAdminActivityRef.current = Date.now();
+        setApiSessionContext({ profileId: '', isAdmin: true, chosen: true });
+        setCachedProfileId('');
+        void reloadProfileScopedData();
+        setPendingAdminSection(null);
+        setAuthModalPurpose('admin');
+        if (authModalPurpose === 'exit-kiosk') leaveKioskMode();
+        return;
+      }
       setEmbeddedTarget(null);
       setAdminSection(pendingAdminSection ?? 'dashboard');
       setTab('admin');
@@ -1054,10 +1082,15 @@ export default function App() {
     };
   }, [isAdmin, adminAutoLogoutMinutes, lang]);
 
+  /** Kiosk is locked for the active profile: no admin session and the profile lacks `canExitKiosk`. */
+  const isKioskLockedForActiveProfile = () =>
+    !isAdmin && Boolean(activeProfile && !activeProfile.permissions.canExitKiosk);
+
   const requestSelectProfile = (profileId: string | '') => {
     if (!profileId) {
-      // In Kiosk mode under a child profile that cannot exit Kiosk, require an admin PIN if one is configured
-      if (kioskMode && activeProfile && !activeProfile.permissions.canExitKiosk) {
+      // In Kiosk mode under a child profile that cannot exit Kiosk, require an admin PIN — or, if no
+      // admin profile has a PIN, the admin password (otherwise signing out would bypass the lock).
+      if (kioskMode && isKioskLockedForActiveProfile()) {
         const pinAdmin = familyProfiles.find((p) => p.role === 'admin' && p.hasPin);
         if (pinAdmin) {
           setPendingPinPrompt({
@@ -1073,6 +1106,8 @@ export default function App() {
           });
           return;
         }
+        void openAdminAuthModal(undefined, 'kiosk-sign-out');
+        return;
       }
       void handleSelectActiveProfile('');
       return;
@@ -1095,8 +1130,14 @@ export default function App() {
     void handleSelectActiveProfile(target.id);
   };
 
+  const leaveKioskMode = () => {
+    if (document.fullscreenElement) void document.exitFullscreen?.().catch(() => {});
+    setKioskMode(false);
+  };
+
   const handleRequestExitKiosk = () => {
-    if (activeProfile && !activeProfile.permissions.canExitKiosk) {
+    // An active admin session may always leave Kiosk mode
+    if (activeProfile && isKioskLockedForActiveProfile()) {
       const pinAdmin = familyProfiles.find((p) => p.role === 'admin' && p.hasPin);
       if (pinAdmin) {
         setPendingPinPrompt({
@@ -1107,23 +1148,37 @@ export default function App() {
               : 'Admin PIN required to exit Kiosk mode',
           onVerified: () => {
             setPendingPinPrompt(null);
-            if (document.fullscreenElement) void document.exitFullscreen?.().catch(() => {});
-            setKioskMode(false);
+            leaveKioskMode();
             void handleSelectActiveProfile(pinAdmin.id);
           },
         });
         return;
       }
+      // No admin profile with a PIN: fall back to the admin password (dialog is rendered outside
+      // the hidden main shell, so it is visible in Kiosk mode) and explain why it appears.
       showToast(
         lang === 'de'
-          ? `Profil „${activeProfile.displayName}“ darf den Kiosk-Modus nicht verlassen. Wechsle zu einem Admin-Profil.`
-          : `Profile "${activeProfile.displayName}" cannot exit Kiosk mode. Switch to an Admin profile.`
+          ? `Profil „${activeProfile.displayName}“ darf den Kiosk-Modus nicht verlassen. Zum Beenden Admin-Passwort eingeben.`
+          : `Profile "${activeProfile.displayName}" cannot exit Kiosk mode. Enter the admin password to exit.`
       );
+      void openAdminAuthModal(undefined, 'exit-kiosk');
       return;
     }
-    if (document.fullscreenElement) void document.exitFullscreen?.().catch(() => {});
-    setKioskMode(false);
+    leaveKioskMode();
   };
+
+  const adminAuthSubtitle =
+    authModalPurpose === 'exit-kiosk'
+      ? lang === 'de'
+        ? 'Admin-Passwort eingeben, um den Kiosk-Modus zu beenden.'
+        : 'Enter the admin password to exit Kiosk mode.'
+      : authModalPurpose === 'kiosk-sign-out'
+        ? lang === 'de'
+          ? 'Admin-Passwort eingeben, um das Profil im Kiosk-Modus abzumelden.'
+          : 'Enter the admin password to sign out the profile in Kiosk mode.'
+        : adminPwdConfigured
+          ? t('admin.auth.subtitle')
+          : t('admin.auth.setupSubtitle');
 
   const hiddenServiceIds = settings?.dashboardPrefs?.hiddenServiceIds ?? [];
   const isCalendarSourceShown = (s: { enabled: boolean; visible?: boolean; hidden?: boolean }) =>
@@ -2179,7 +2234,7 @@ export default function App() {
                   <span>{errorMsg}</span>
                 </div>
               )}
-              {toast && (
+              {toast && !kioskMode && (
                 <div className="flex items-center gap-2 rounded-2xl border border-cyan-500/40 bg-cyan-500/10 px-4 py-2.5 text-xs text-cyan-200">
                   <Activity className="h-4 w-4 shrink-0" />
                   <span>{toast}</span>
@@ -2204,7 +2259,7 @@ export default function App() {
                   <span>{errorMsg}</span>
                 </div>
               )}
-              {toast && (
+              {toast && !kioskMode && (
                 <div role="status" aria-live="polite" className="flex items-center gap-2.5 rounded-[2px] border border-zinc-800 border-l-2 border-l-cyan-400 bg-zinc-900 px-4 py-2.5 text-xs text-zinc-200">
                   <Activity className="h-4 w-4 shrink-0 text-cyan-400" aria-hidden="true" />
                   <span>{toast}</span>
@@ -2499,175 +2554,6 @@ export default function App() {
           </div>
         </div>
 
-        {/* Password-Protected Admin Unlock / First-Time Setup Modal */}
-        {authModalOpen && (
-          classicUi ? (
-<div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-          >
-            <div
-              className="w-full max-w-sm rounded-3xl border border-slate-700 bg-slate-900 p-6 shadow-2xl"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-amber-500/15 text-amber-400">
-                  <Lock className="h-5 w-5" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-white">
-                    {adminPwdConfigured ? t('admin.auth.title') : t('admin.auth.setupTitle')}
-                  </h3>
-                  <p className="text-[11px] text-slate-400">
-                    {adminPwdConfigured ? t('admin.auth.subtitle') : t('admin.auth.setupSubtitle')}
-                  </p>
-                </div>
-              </div>
-
-              <div className="mt-4 space-y-3">
-                <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-slate-400 uppercase">
-                    {t('admin.auth.password')}
-                  </label>
-                  <input
-                    type="password"
-                    autoFocus
-                    value={pwdInput}
-                    onChange={(e) => {
-                      setPwdInput(e.target.value);
-                      setPwdError('');
-                    }}
-                    onKeyDown={(e) => e.key === 'Enter' && void handleSubmitAdminAuth()}
-                    placeholder={t('admin.auth.placeholder')}
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-amber-500/60 focus:outline-none"
-                  />
-                </div>
-
-                {!adminPwdConfigured && (
-                  <div>
-                    <label className="mb-1 block text-[11px] font-semibold text-slate-400 uppercase">
-                      {t('admin.auth.confirmPassword')}
-                    </label>
-                    <input
-                      type="password"
-                      value={pwdConfirm}
-                      onChange={(e) => {
-                        setPwdConfirm(e.target.value);
-                        setPwdError('');
-                      }}
-                      onKeyDown={(e) => e.key === 'Enter' && void handleSubmitAdminAuth()}
-                      placeholder={t('admin.auth.placeholder')}
-                      className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-amber-500/60 focus:outline-none"
-                    />
-                  </div>
-                )}
-
-                {pwdError && <p className="text-xs text-rose-400">{pwdError}</p>}
-              </div>
-
-              <div className="mt-5 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setAuthModalOpen(false)}
-                  className="rounded-xl border border-slate-700 px-3.5 py-2 text-xs text-slate-300 hover:bg-slate-800"
-                >
-                  {t('action.cancel')}
-                </button>
-                <button
-                  type="button"
-                  disabled={pwdLoading}
-                  onClick={() => void handleSubmitAdminAuth()}
-                  className="rounded-xl bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-60"
-                >
-                  {adminPwdConfigured ? t('admin.auth.unlock') : t('admin.auth.createAndUnlock')}
-                </button>
-              </div>
-            </div>
-          </div>
-          ) : (
-            <Dialog
-              onClose={() => setAuthModalOpen(false)}
-              ariaLabelledBy="admin-auth-modal-title"
-              backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
-              panelClassName="w-full max-w-sm rounded-[2px] border border-zinc-700 bg-zinc-900 p-6 shadow-none"
-            >
-              <div className="flex items-center gap-3 border-b border-zinc-800 pb-4">
-                <div className="flex h-9 w-9 items-center justify-center rounded-[2px] border border-amber-500/50 bg-zinc-950 text-amber-400">
-                  <Lock className="h-4 w-4" aria-hidden="true" />
-                </div>
-                <div>
-                  <h3 id="admin-auth-modal-title" className="text-sm font-semibold tracking-tight text-zinc-100">
-                    {adminPwdConfigured ? t('admin.auth.title') : t('admin.auth.setupTitle')}
-                  </h3>
-                  <p className="text-[11px] text-zinc-400">
-                    {adminPwdConfigured ? t('admin.auth.subtitle') : t('admin.auth.setupSubtitle')}
-                  </p>
-                </div>
-              </div>
-
-              <div className="mt-4 space-y-3">
-                <div>
-                  <label htmlFor="admin-auth-password" className="mb-1.5 block text-xs font-medium tracking-wider text-zinc-400 uppercase">
-                    {t('admin.auth.password')}
-                  </label>
-                  <input
-                    id="admin-auth-password"
-                    type="password"
-                    autoFocus
-                    aria-invalid={Boolean(pwdError)}
-                    value={pwdInput}
-                    onChange={(e) => {
-                      setPwdInput(e.target.value);
-                      setPwdError('');
-                    }}
-                    onKeyDown={(e) => e.key === 'Enter' && void handleSubmitAdminAuth()}
-                    placeholder={t('admin.auth.placeholder')}
-                    className="w-full rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-amber-400 focus:outline-none"
-                  />
-                </div>
-
-                {!adminPwdConfigured && (
-                  <div>
-                    <label htmlFor="admin-auth-password-confirm" className="mb-1.5 block text-xs font-medium tracking-wider text-zinc-400 uppercase">
-                      {t('admin.auth.confirmPassword')}
-                    </label>
-                    <input
-                      id="admin-auth-password-confirm"
-                      type="password"
-                      value={pwdConfirm}
-                      onChange={(e) => {
-                        setPwdConfirm(e.target.value);
-                        setPwdError('');
-                      }}
-                      onKeyDown={(e) => e.key === 'Enter' && void handleSubmitAdminAuth()}
-                      placeholder={t('admin.auth.placeholder')}
-                      className="w-full rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-amber-400 focus:outline-none"
-                    />
-                  </div>
-                )}
-
-                {pwdError && <p role="alert" className="font-mono text-xs text-rose-400">{pwdError}</p>}
-              </div>
-
-              <div className="mt-5 flex justify-end gap-2 border-t border-zinc-800 pt-4">
-                <button
-                  type="button"
-                  onClick={() => setAuthModalOpen(false)}
-                  className="rounded-[2px] border border-zinc-700 bg-zinc-950 px-3.5 py-2 text-xs font-medium text-zinc-300 transition-colors hover:border-zinc-500 hover:text-zinc-100"
-                >
-                  {t('action.cancel')}
-                </button>
-                <button
-                  type="button"
-                  disabled={pwdLoading}
-                  onClick={() => void handleSubmitAdminAuth()}
-                  className="rounded-[2px] border border-amber-500 bg-amber-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition-colors hover:bg-amber-400 disabled:opacity-50"
-                >
-                  {adminPwdConfigured ? t('admin.auth.unlock') : t('admin.auth.createAndUnlock')}
-                </button>
-              </div>
-            </Dialog>
-          )
-        )}
 
         <CommandPalette
           open={paletteOpen}
@@ -3023,6 +2909,190 @@ export default function App() {
               : undefined
           }
         />
+      )}
+
+      {/* Password-Protected Admin Unlock / First-Time Setup Modal — rendered outside the main shell so it
+          stays visible in Kiosk mode (the shell is hidden there; also used as Kiosk-exit fallback) */}
+      {authModalOpen && (
+        classicUi ? (
+<div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+        >
+          <div
+            className="w-full max-w-sm rounded-3xl border border-slate-700 bg-slate-900 p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-amber-500/15 text-amber-400">
+                <Lock className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-white">
+                  {adminPwdConfigured ? t('admin.auth.title') : t('admin.auth.setupTitle')}
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  {adminAuthSubtitle}
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-4 space-y-3">
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-400 uppercase">
+                  {t('admin.auth.password')}
+                </label>
+                <input
+                  type="password"
+                  autoFocus
+                  value={pwdInput}
+                  onChange={(e) => {
+                    setPwdInput(e.target.value);
+                    setPwdError('');
+                  }}
+                  onKeyDown={(e) => e.key === 'Enter' && void handleSubmitAdminAuth()}
+                  placeholder={t('admin.auth.placeholder')}
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-amber-500/60 focus:outline-none"
+                />
+              </div>
+
+              {!adminPwdConfigured && (
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-400 uppercase">
+                    {t('admin.auth.confirmPassword')}
+                  </label>
+                  <input
+                    type="password"
+                    value={pwdConfirm}
+                    onChange={(e) => {
+                      setPwdConfirm(e.target.value);
+                      setPwdError('');
+                    }}
+                    onKeyDown={(e) => e.key === 'Enter' && void handleSubmitAdminAuth()}
+                    placeholder={t('admin.auth.placeholder')}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-amber-500/60 focus:outline-none"
+                  />
+                </div>
+              )}
+
+              {pwdError && <p className="text-xs text-rose-400">{pwdError}</p>}
+            </div>
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setAuthModalOpen(false)}
+                className="rounded-xl border border-slate-700 px-3.5 py-2 text-xs text-slate-300 hover:bg-slate-800"
+              >
+                {t('action.cancel')}
+              </button>
+              <button
+                type="button"
+                disabled={pwdLoading}
+                onClick={() => void handleSubmitAdminAuth()}
+                className="rounded-xl bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-60"
+              >
+                {adminPwdConfigured ? t('admin.auth.unlock') : t('admin.auth.createAndUnlock')}
+              </button>
+            </div>
+          </div>
+        </div>
+        ) : (
+          <Dialog
+            onClose={() => setAuthModalOpen(false)}
+            ariaLabelledBy="admin-auth-modal-title"
+            backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+            panelClassName="w-full max-w-sm rounded-[2px] border border-zinc-700 bg-zinc-900 p-6 shadow-none"
+          >
+            <div className="flex items-center gap-3 border-b border-zinc-800 pb-4">
+              <div className="flex h-9 w-9 items-center justify-center rounded-[2px] border border-amber-500/50 bg-zinc-950 text-amber-400">
+                <Lock className="h-4 w-4" aria-hidden="true" />
+              </div>
+              <div>
+                <h3 id="admin-auth-modal-title" className="text-sm font-semibold tracking-tight text-zinc-100">
+                  {adminPwdConfigured ? t('admin.auth.title') : t('admin.auth.setupTitle')}
+                </h3>
+                <p className="text-[11px] text-zinc-400">
+                  {adminAuthSubtitle}
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-4 space-y-3">
+              <div>
+                <label htmlFor="admin-auth-password" className="mb-1.5 block text-xs font-medium tracking-wider text-zinc-400 uppercase">
+                  {t('admin.auth.password')}
+                </label>
+                <input
+                  id="admin-auth-password"
+                  type="password"
+                  autoFocus
+                  aria-invalid={Boolean(pwdError)}
+                  value={pwdInput}
+                  onChange={(e) => {
+                    setPwdInput(e.target.value);
+                    setPwdError('');
+                  }}
+                  onKeyDown={(e) => e.key === 'Enter' && void handleSubmitAdminAuth()}
+                  placeholder={t('admin.auth.placeholder')}
+                  className="w-full rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-amber-400 focus:outline-none"
+                />
+              </div>
+
+              {!adminPwdConfigured && (
+                <div>
+                  <label htmlFor="admin-auth-password-confirm" className="mb-1.5 block text-xs font-medium tracking-wider text-zinc-400 uppercase">
+                    {t('admin.auth.confirmPassword')}
+                  </label>
+                  <input
+                    id="admin-auth-password-confirm"
+                    type="password"
+                    value={pwdConfirm}
+                    onChange={(e) => {
+                      setPwdConfirm(e.target.value);
+                      setPwdError('');
+                    }}
+                    onKeyDown={(e) => e.key === 'Enter' && void handleSubmitAdminAuth()}
+                    placeholder={t('admin.auth.placeholder')}
+                    className="w-full rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-amber-400 focus:outline-none"
+                  />
+                </div>
+              )}
+
+              {pwdError && <p role="alert" className="font-mono text-xs text-rose-400">{pwdError}</p>}
+            </div>
+
+            <div className="mt-5 flex justify-end gap-2 border-t border-zinc-800 pt-4">
+              <button
+                type="button"
+                onClick={() => setAuthModalOpen(false)}
+                className="rounded-[2px] border border-zinc-700 bg-zinc-950 px-3.5 py-2 text-xs font-medium text-zinc-300 transition-colors hover:border-zinc-500 hover:text-zinc-100"
+              >
+                {t('action.cancel')}
+              </button>
+              <button
+                type="button"
+                disabled={pwdLoading}
+                onClick={() => void handleSubmitAdminAuth()}
+                className="rounded-[2px] border border-amber-500 bg-amber-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition-colors hover:bg-amber-400 disabled:opacity-50"
+              >
+                {adminPwdConfigured ? t('admin.auth.unlock') : t('admin.auth.createAndUnlock')}
+              </button>
+            </div>
+          </Dialog>
+        )
+      )}
+
+      {/* Kiosk-mode toast: the main shell (and its toast area) is hidden while Kiosk mode is active */}
+      {kioskMode && toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-kiosk-toast
+          className="fixed bottom-6 left-1/2 z-[60] flex max-w-[min(92vw,40rem)] -translate-x-1/2 items-center gap-2.5 rounded-2xl border border-cyan-500/40 bg-slate-900/95 px-4 py-3 text-sm text-cyan-100 shadow-2xl"
+        >
+          <Activity className="h-4 w-4 shrink-0 text-cyan-400" aria-hidden="true" />
+          <span>{toast}</span>
+        </div>
       )}
 
       {/* 4-Digit Profile PIN Verification Modal (works across Main Shell & Kiosk Mode) */}
