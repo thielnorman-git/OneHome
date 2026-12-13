@@ -2426,14 +2426,26 @@ export default function App() {
                     <PantryShoppingView
                       hub={hub}
                       bring={settings?.bring}
+                      bringConnected={Boolean(settings?.configuredSecrets?.bringConnected)}
                       activeProfile={activeProfile}
                       pantryItems={pantryItems}
                       canViewShopping={effectiveModules.visible.shopping}
                       canViewInventory={effectiveModules.visible.inventory}
                       initialSubTab={tab === 'inventory' ? 'inventory' : undefined}
                       onSaveHub={handleSaveHub}
-                      onBringSettingsChanged={(nextBring) =>
-                        setSettings((prev) => (prev ? { ...prev, bring: nextBring } : prev))
+                      onShoppingSynced={(patch) => setHub((prev) => ({ ...prev, ...patch }))}
+                      onBringSettingsChanged={(nextBring, connected) =>
+                        setSettings((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                bring: nextBring,
+                                configuredSecrets: prev.configuredSecrets
+                                  ? { ...prev.configuredSecrets, bringConnected: connected }
+                                  : prev.configuredSecrets,
+                              }
+                            : prev
+                        )
                       }
                       onPantryChanged={setPantryItems}
                       onOpenEditRecipe={(rec) => {

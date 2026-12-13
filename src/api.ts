@@ -581,6 +581,8 @@ export async function connectBringApi(payload: {
   ok: boolean;
   lists: Array<{ listUuid: string; name: string }>;
   bring?: IntegrationSettings['bring'];
+  /** Server-computed connection status (see `configuredSecrets.bringConnected`). */
+  connected?: boolean;
   error?: string;
 }> {
   const res = await fetch('/api/bring/connect', {
@@ -592,6 +594,7 @@ export async function connectBringApi(payload: {
     ok: boolean;
     lists: Array<{ listUuid: string; name: string }>;
     bring?: IntegrationSettings['bring'];
+    connected?: boolean;
     error?: string;
   };
 }
@@ -599,9 +602,10 @@ export async function connectBringApi(payload: {
 export async function disconnectBringApi(): Promise<{
   ok: boolean;
   bring?: IntegrationSettings['bring'];
+  connected?: boolean;
 }> {
   const res = await fetch('/api/bring/disconnect', { method: 'POST' });
-  return (await res.json()) as { ok: boolean; bring?: IntegrationSettings['bring'] };
+  return (await res.json()) as { ok: boolean; bring?: IntegrationSettings['bring']; connected?: boolean };
 }
 
 export async function reconcileBringApi(listUuid?: string): Promise<{

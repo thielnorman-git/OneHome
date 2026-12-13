@@ -297,7 +297,12 @@ export async function importChefkochRecipe(
 
 // ── Bring! Shopping List API ─────────────────────────────────────────────────
 
-const BRING_API_BASE = 'https://api.getbring.com/rest/v2';
+// `ONEHOME_BRING_API_BASE` is an operator/test-only override (e.g. a local mock in isolated tests).
+// It is read from the process environment only and can never be set via the HTTP API.
+const BRING_API_BASE = (process.env.ONEHOME_BRING_API_BASE?.trim() || 'https://api.getbring.com/rest/v2').replace(
+  /\/+$/,
+  ''
+);
 const BRING_HEADERS: Record<string, string> = {
   'X-BRING-API-KEY': 'cof4Nc6D8saplXjE3h3HXqHH8m7VU2i1Gs0g85Sp',
   'X-BRING-CLIENT': 'webApp',
@@ -530,6 +535,8 @@ export async function listBringLists(
       return {
         ok: false,
         lists: [],
+        // Return (possibly refreshed) auth so callers can persist rotated tokens even on failure
+        auth: req.auth,
         error:
           req.res.status === 401
             ? 'Bring! Session abgelaufen oder ungültig (HTTP 401). Bitte neu anmelden.'
@@ -558,16 +565,31 @@ export async function fetchBringListItems(
     if (!loginCheck.ok || !loginCheck.auth) {
       return { ok: false, purchase: [], recently: [], error: loginCheck.error };
     }
+    // Track the newest auth (refresh tokens may rotate) so it can be persisted even on failure
+    let latestAuth: BringAuthResponse = loginCheck.auth;
     let targetListUuid = cfg.listUuid?.trim() || loginCheck.auth.bringListUUID;
     if (!targetListUuid) {
       const listsRes = await listBringLists(cfg);
+      if (listsRes.auth) latestAuth = listsRes.auth;
       targetListUuid = listsRes.lists[0]?.listUuid;
     }
     if (!targetListUuid) {
-      return { ok: false, purchase: [], recently: [], error: 'Keine Bring!-Einkaufsliste ausgewählt.' };
+      return {
+        ok: false,
+        purchase: [],
+        recently: [],
+        auth: latestAuth,
+        error: 'Keine Bring!-Einkaufsliste ausgewählt.',
+      };
     }
 
-    const req = await bringFetchWithAutoRefresh(cfg, (auth) => ({
+    const authedCfg: BringCredentialsInput = {
+      ...cfg,
+      accessToken: latestAuth.access_token,
+      refreshToken: latestAuth.refresh_token || cfg.refreshToken,
+      userUuid: latestAuth.uuid,
+    };
+    const req = await bringFetchWithAutoRefresh(authedCfg, (auth) => ({
       url: `${BRING_API_BASE}/bringlists/${encodeURIComponent(targetListUuid!)}`,
       init: {
         headers: {
@@ -579,14 +601,24 @@ export async function fetchBringListItems(
     }));
 
     if (!req.ok || !req.res || !req.auth) {
-      return { ok: false, purchase: [], recently: [], error: req.error || 'Bring! Abruf fehlgeschlagen.' };
+      return {
+        ok: false,
+        purchase: [],
+        recently: [],
+        auth: latestAuth,
+        error: req.error || 'Bring! Abruf fehlgeschlagen.',
+      };
     }
     if (!req.res.ok) {
       return {
         ok: false,
         purchase: [],
         recently: [],
-        error: `Bring! Liste konnte nicht abgerufen werden (HTTP ${req.res.status}).`,
+        auth: req.auth,
+        error:
+          req.res.status === 401
+            ? 'Bring! Session abgelaufen oder ungültig (HTTP 401). Bitte im Admin-Bereich neu verbinden.'
+            : `Bring! Liste konnte nicht abgerufen werden (HTTP ${req.res.status}).`,
       };
     }
 
@@ -681,7 +713,13 @@ export async function sendItemsToBring(
         })
       );
       if (!req.ok || !req.res) {
-        return { ok: false, sentCount, listUuid: targetListUuid, error: req.error || 'Bring! sync failed' };
+        return {
+          ok: false,
+          sentCount,
+          listUuid: targetListUuid,
+          auth: latestAuth,
+          error: req.error || 'Bring! sync failed',
+        };
       }
       if (req.auth) latestAuth = req.auth;
       if (!req.res.ok) {
@@ -689,6 +727,7 @@ export async function sendItemsToBring(
           ok: false,
           sentCount,
           listUuid: targetListUuid,
+          auth: latestAuth,
           error: `Bring! hat „${name}“ abgelehnt (HTTP ${req.res.status}).`,
         };
       }
@@ -700,7 +739,7 @@ export async function sendItemsToBring(
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Bring! sync failed';
     logEvent('error', 'bring', 'Sync error', msg);
-    return { ok: false, sentCount, listUuid: targetListUuid, error: msg };
+    return { ok: false, sentCount, listUuid: targetListUuid, auth: latestAuth, error: msg };
   }
 }
 
@@ -867,6 +906,8 @@ export async function reconcileBringWithShoppingList(
       pulledCount: 0,
       pushedCount: 0,
       bookedCount: 0,
+      // Propagate refreshed auth so rotated tokens are persisted even though the pull failed
+      auth: pullRes.auth,
       error: pullRes.error,
     };
   }

@@ -53,22 +53,31 @@
 - **Google Calendar OAuth (`server/googleCalendar.ts`):** Lese-/Schreib-Scope, deduplizierter Auto-Refresh, `createGoogleCalendarEvent`, öffentlicher `.ics`-Fallback für Feiertage. **Workaround für selbstsigniertes HTTPS:** `/api/google/oauth/callback` liefert das Ergebnis per `postMessage` **und** `localStorage` (`np_google_oauth_result` + `nonce`-Deduplizierung), da `window.opener` bei Cross-Origin-Redirects teils `null` ist.
 - **Bosch Smart Home Controller:** Lokale mTLS-Verbindung (`192.168.1.177`, Ports `8444`/`8446`, `clientId`, `clientCertPem`, `clientKeyPem`); benötigt zwingend `network_mode: host` im Docker-Container.
 - **Philips Hue / FRITZ!Box / Bring! / WebUntis / Open-Meteo / BVG-VBB:** Lokale Hue Bridge (`192.168.1.100`), FRITZ!Box & LAN-Scanner (`trustedMacs`, `deviceOverrides`), Bring! (`listName: "OneHome"`), WebUntis-Cache, Open-Meteo Wetter, BVG/VBB ÖPNV.
+- **Bring! (`server/recipesBring.ts`, `/api/bring/*`):**
+  - Verbindungsstatus kommt ausschließlich serverseitig über `configuredSecrets.bringConnected` (`isBringConnected()` in `configStore.ts`). Das Frontend leitet ihn **nie** aus `bring.*`-Secrets ab, denn die sind für Nicht-Admins redigiert (Ursache des P1-Bugs).
+  - Rechte: `/connect`, `/disconnect`, `/lists` nur für Admins; `/reconcile` und `/sync` für Admin oder Profile mit `canEditShopping` (sonst `403`).
+  - Erneuerte/rotierte Tokens werden über `persistBringAuthIfChanged` **immer** gespeichert, auch wenn die Anfrage danach scheitert.
+  - Sync-Fehler gehen dedupliziert ins In-App-Log **und** nach stdout (`[bring] … failed`), sind also in `docker logs` sichtbar. `logEvent` allein schreibt nur in den In-Memory-Log.
+  - Parallele Reconciles teilen sich einen laufenden Durchlauf (kein stilles No-op mehr).
+  - `ONEHOME_BRING_API_BASE` (nur per Umgebungsvariable) leitet die Bring!-API um, ausschließlich für Tests/Testinstanzen mit lokalem Mock (`tests/helpers/mockBringServer.ts`).
 - **Docker In-App-Update:** Container kennen ihren Commit über `ARG/ENV BUILD_COMMIT`; `POST /api/system/update` schreibt `data/.update-requested`, der Host-systemd-Watcher (`scripts/host-update-watcher.sh`) führt außerhalb des Containers `HTTPS=true ./scripts/update-rpi.sh --prune` aus (Heartbeat `.update-worker-ready`, Ergebnis `.update-last-result.json`).
 - **Windows-Dev-Umgebung:** Shell-Skripte in `scripts/` zwingend mit LF-Zeilenenden und `git update-index --chmod=+x` halten.
 
 ## 5. Testumgebung & Bekannte Stolpersteine
-- **Vitest (`vitest.config.ts`):** `npm test` (4 Dateien, 32 Tests: `profilePermissions.test.ts`, `persistence.regression.test.ts`, `core-flows.api.test.ts`, `security-and-persistence.regression.test.ts`), `fileParallelism: false`, `testTimeout: 25_000`. API-Tests laufen gegen den echten Express-Subprozess (`tests/helpers/testServer.ts`) in `os.tmpdir()/onehome-test-*`.
-- **Playwright (`playwright.config.ts`):** `npm run test:e2e` (1 Datei `tests/e2e/core-flows.spec.ts`, 8 serielle Tests inkl. Grid Sizing #8 und Chefkoch-Paginierung & Rezept-Vorschau-Dialog #9), `workers: 1`. `npm run test:ci` führt `typecheck && test && build && test:e2e` aus.
+- **Vitest (`vitest.config.ts`):** `npm test` (5 Dateien, 36 Tests: `profilePermissions.test.ts`, `persistence.regression.test.ts`, `core-flows.api.test.ts`, `security-and-persistence.regression.test.ts`, `bring-sync.api.test.ts`), `fileParallelism: false`, `testTimeout: 25_000`. API-Tests laufen gegen den echten Express-Subprozess (`tests/helpers/testServer.ts`) in `os.tmpdir()/onehome-test-*`. `startIsolatedServer` setzt `ONEHOME_DATA_DIR` immer explizit auf das Temp-Verzeichnis und akzeptiert zusätzliche Variablen über `env`.
+- **Playwright (`playwright.config.ts`):** `npm run test:e2e` (2 Dateien, 9 Tests: `tests/e2e/core-flows.spec.ts` mit 8 seriellen Tests inkl. Grid Sizing #8 und Chefkoch-Paginierung & Rezept-Vorschau-Dialog #9; `tests/e2e/bring-sync.spec.ts` mit #10, Bring!-Sync für Nicht-Admin-Profil, eigene Serverinstanz + Bring!-Mock), `workers: 1`. `npm run test:ci` führt `typecheck && test && build && test:e2e` aus.
+- **Bring!-Tests:** niemals gegen die echte Bring!-API. Immer `startMockBringServer()` + `env: { ONEHOME_BRING_API_BASE }` verwenden; der Mock simuliert widerrufene Access-Tokens und Single-Use-Refresh-Rotation.
 - **Stolpersteine (unbedingt beachten):**
   1. **E2E braucht aktuelles `dist/`:** `startIsolatedServer({ serveDist: true })` serviert das gebaute Frontend aus `dist/` — vor `npm run test:e2e` immer `npm run build` ausführen.
   2. **Top-Level-Pfadauflösung in Stores:** Unit-Tests, die `ONEHOME_DATA_DIR` wechseln, benötigen zwingend `vi.resetModules()` + dynamischen `import(...)`.
-  3. **Serielle E2E-Abhängigkeit (`test.describe.serial`):** Alle 8 E2E-Tests teilen sich eine Server-Instanz; ein früher Fehler bricht Folgetests ab.
+  3. **Serielle E2E-Abhängigkeit (`test.describe.serial`):** Die 8 Core-Flow-Tests teilen sich eine Server-Instanz; ein früher Fehler bricht Folgetests ab.
   4. **E2E-Mocks:** `/api/weather` und `/api/recipes/chefkoch/*` werden per `page.route` gemockt; unvollständige `/api/weather`-Mocks crashen `WeatherWidget`.
   5. **Windows-Teardown & Symlinks:** Server-Lifecycle läuft über `beforeAll`/`afterAll` (kein Playwright-`webServer`); `dist/`-Junction hat `fs.cp`-Fallback bei `EPERM`.
+  6. **Flaky E2E #1 (Initial Setup):** wartet nach dem Passwort-Submit fest `waitForTimeout(400)` und fragt dann `/api/admin/auth/status` ab. Schlägt gelegentlich mit `configured: false` fehl und reißt die 7 Folgetests mit. Bei Fehlschlag erst wiederholen; Ursache: fester Timeout statt auf die Antwort zu warten.
 
 ## 6. Aktueller Ist-Stand bei Übergabe & Offene Baustellen
 - **Branch, Commit-Hash & `git status`:**
-  - **Aktiver Branch:** `main` (`remotes/origin/HEAD -> origin/main`, `remotes/origin/main`; kein `beta`-Branch angelegt).
+  - **Aktiver Branch:** `main` (`remotes/origin/HEAD -> origin/main`, `remotes/origin/main`; kein `beta`-Branch angelegt). Feature-Branch `feat/bring-sync-fix` (lokal, P1-Fix) wartet auf Abnahme über die Testinstanz.
   - **Letzter Commit:** `15acc71` (`15acc71d2a61524d18b5b80f664d4d44904badba`) — `feat(ux): add profile reordering, Chefkoch pagination (24+ results) & recipe preview dialog`.
   - **`git status` bei Übergabe:** Sauberer Working Tree vor Erstellung von `CLAUDE.md` — keine lokal modifizierten Dateien in `src/components/` mehr vorhanden (nach Übergabe-Vorbereitung liegt ausschließlich `CLAUDE.md` als untracked Datei vor).
 - **Verifizierte Check-Ergebnisse (ausgeführt auf `15acc71`):**
@@ -80,10 +89,12 @@
   - **Vorhanden:** `Dockerfile` (`node:22-alpine`), `docker-compose.yml`, `docker-compose.linux-host.yml`, `.github/workflows/ci.yml` (aktuell Node 20, Jobs `verify` mit `typecheck`/`test`/`build` und `docker`-Image-Build-Check, noch ohne Playwright-E2E), `docs/github-actions-ci.yml`, `vitest.config.ts`, `playwright.config.ts`, `scripts/` (`host-update-watcher.sh`, `install-host-updater.sh`, `install-rpi.sh`, `sync-github.ps1`, `sync-github.sh`, `update-rpi.sh`).
   - **Fehlend:** `CONTRIBUTING.md`, `beta`-Branch (für späteren autonomen Issue-Workflow).
 - **Offene Bugs, Lücken & nächste Aufgaben (Priorisiert):**
-  1. **P1-Bug — Bring!-Liste funktioniert aktuell nicht:** Zugangsdaten/Tokens in `settings.json` sind nach Restore gesetzt, die Liste lädt trotzdem nicht. Erst Logs, Route und Auth-/Token-Refresh-Verhalten sauber diagnostizieren, dann fixen.
-  2. **Test- & CI-Härtung:**
-     - `ONEHOME_DATA_DIR` in `tests/helpers/testServer.ts` explizit in `child.env` setzen (damit eine globale Shell-Variable `cwd: tmpDir` nicht übersteuert).
+  1. **P1-Bug — Bring!-Liste (Fix auf `feat/bring-sync-fix`, wartet auf Abnahme):** Ursache: `ShoppingListView` leitete „verbunden“ aus den Bring!-Secrets ab, die `GET /api/settings` für Nicht-Admins redigiert. Die Sync-Buttons verschwanden, stattdessen kam der Anmeldedialog. Fix: serverseitiges Flag `configuredSecrets.bringConnected`, Rechteprüfung auf `/api/bring/*`, Token-Persistenz auch im Fehlerfall, Logging nach stdout, Hub-Aktualisierung nach Server-Syncs. Nach Merge auf dem Pi ausrollen und live prüfen.
+  2. **Security — `GET /api/settings` liefert Admins Klartext-Secrets (eigener Branch):** `sanitizeSettingsForClient(…, isAdmin=true)` leert nur `adminPasswordHash`; Hue-Key, Bosch-PEM, Bring!-Passwort/Tokens, Kalender-Credentials usw. gehen im Klartext an Admin-Clients (Widerspruch zu §3.3). `POST /api/bring/connect` gibt außerdem `bring` inkl. Secrets zurück. Fix erfordert Anpassung der Einstellungs-UI (Platzhalter + `configuredSecrets`), daher separat.
+  3. **Bekanntes Rennen beim Bring!-Reconcile (vorbestehend):** `runBringAutoReconcileOnce` liest `currentHubData.shoppingList` vor den Netzwerkaufrufen und speichert danach `nextList`. Ein `PUT /api/hub` in diesem Fenster (z. B. neu hinzugefügter Artikel) kann überschrieben werden. Lösung: Merge gegen den aktuellen Stand oder eine Sperre für Einkaufslisten-Schreibzugriffe.
+  4. **Test- & CI-Härtung:**
+     - E2E #1 (Initial Setup) entflaken: auf die Antwort warten statt `waitForTimeout(400)`.
      - `.github/workflows/ci.yml` auf Node 22 angleichen (wie `Dockerfile`) und Playwright-E2E ergänzen; doppelte `docs/github-actions-ci.yml` abgleichen; verwaiste `tests/helpers/startE2eServer.ts` entfernen.
      - Visuelle E2E-Prüfung für `PUT /api/profiles/reorder` im `ProfileSwitcher` ergänzen.
-  3. **Raspberry-Pi-Rollout & Live-Check:** `./scripts/update-rpi.sh --prune` & einmalig `./scripts/install-host-updater.sh` ausführen; Google-Kalender einmalig für Schreib-Scope neu verbinden; Live-Check auf 15,6"-Display, iPad und iPhone.
-  4. **Kleinigkeiten:** Pastell- vs. Classic/Swiss-Kopfzeile (Avatar-Klick) ggf. angleichen; 3 unbenutzte Symbole in `MediaPlayerView.tsx` nur bei bewusstem Mediaplayer-Touch aufräumen.
+  5. **Raspberry-Pi-Rollout & Live-Check:** `./scripts/update-rpi.sh --prune` & einmalig `./scripts/install-host-updater.sh` ausführen; Google-Kalender einmalig für Schreib-Scope neu verbinden; Live-Check auf 15,6"-Display, iPad und iPhone.
+  6. **Kleinigkeiten:** Pastell- vs. Classic/Swiss-Kopfzeile (Avatar-Klick) ggf. angleichen; 3 unbenutzte Symbole in `MediaPlayerView.tsx` nur bei bewusstem Mediaplayer-Touch aufräumen.

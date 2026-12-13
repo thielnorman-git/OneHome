@@ -10,13 +10,17 @@ export type PantryShoppingSubTab = 'shopping' | 'inventory';
 interface PantryShoppingViewProps {
   hub: HubData;
   bring?: BringSettings;
+  /** Server-computed Bring! connection status (`configuredSecrets.bringConnected`). */
+  bringConnected: boolean;
   activeProfile?: FamilyProfile | null;
   pantryItems: PantryItem[];
   canViewShopping: boolean;
   canViewInventory: boolean;
   initialSubTab?: PantryShoppingSubTab;
   onSaveHub: (next: Partial<HubData>) => Promise<void>;
-  onBringSettingsChanged?: (nextBring: BringSettings) => void;
+  /** Applies server-side Bring! sync results to local state without re-saving them. */
+  onShoppingSynced: (patch: Pick<HubData, 'shoppingList'> & Partial<Pick<HubData, 'inventory'>>) => void;
+  onBringSettingsChanged?: (nextBring: BringSettings, connected: boolean) => void;
   onPantryChanged: (next: PantryItem[]) => void;
   onOpenEditRecipe?: (recipe: import('@shared/types').MealRecipe) => void;
 }
@@ -39,12 +43,14 @@ function readInitialSubTab(
 export function PantryShoppingView({
   hub,
   bring,
+  bringConnected,
   activeProfile,
   pantryItems,
   canViewShopping,
   canViewInventory,
   initialSubTab,
   onSaveHub,
+  onShoppingSynced,
   onBringSettingsChanged,
   onPantryChanged,
   onOpenEditRecipe,
@@ -154,8 +160,10 @@ export function PantryShoppingView({
         <ShoppingListView
           hub={hub}
           bring={bring}
+          bringConnected={bringConnected}
           activeProfile={activeProfile}
           onSaveHub={onSaveHub}
+          onShoppingSynced={onShoppingSynced}
           onBringSettingsChanged={onBringSettingsChanged}
           onPantryChanged={onPantryChanged}
           onOpenEditRecipe={onOpenEditRecipe}

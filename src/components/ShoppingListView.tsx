@@ -52,9 +52,16 @@ import {
 interface ShoppingListViewProps {
   hub: HubData;
   bring?: BringSettings;
+  /**
+   * Server-computed Bring! connection status. Must NOT be derived from `bring.*` secrets:
+   * those are redacted for non-admin sessions, which previously hid the sync buttons.
+   */
+  bringConnected: boolean;
   activeProfile?: FamilyProfile | null;
   onSaveHub: (next: Partial<HubData>) => Promise<void>;
-  onBringSettingsChanged?: (nextBring: BringSettings) => void;
+  /** Applies server-side Bring! sync results to local state (server already persisted them). */
+  onShoppingSynced: (patch: Pick<HubData, 'shoppingList'> & Partial<Pick<HubData, 'inventory'>>) => void;
+  onBringSettingsChanged?: (nextBring: BringSettings, connected: boolean) => void;
   onPantryChanged?: (next: import('@shared/types').PantryItem[]) => void;
   onOpenEditRecipe?: (recipe: import('@shared/types').MealRecipe) => void;
 }
@@ -123,8 +130,10 @@ function parseBringSessionPaste(raw: string): {
 export function ShoppingListView({
   hub,
   bring,
+  bringConnected,
   activeProfile,
   onSaveHub,
+  onShoppingSynced,
   onBringSettingsChanged,
   onPantryChanged,
   onOpenEditRecipe,
@@ -172,10 +181,6 @@ export function ShoppingListView({
   const canEdit = !activeProfile || activeProfile.permissions.canEditShopping;
   const savedRecipes = hub.savedRecipes ?? [];
   const mealCalendar = hub.mealCalendar ?? {};
-
-  const bringConnected = Boolean(
-    bring?.enabled && ((bring?.email && bring?.password) || bring?.accessToken || bring?.refreshToken)
-  );
 
   const activeNamesLower = useMemo(
     () => new Set(hub.shoppingList.filter((i) => !i.checked).map((i) => i.name.trim().toLowerCase())),
@@ -436,11 +441,13 @@ export function ShoppingListView({
       if (bringConnected) {
         const res = await reconcileBringApi();
         if (res.ok && res.shoppingList) {
-          await onSaveHub({
+          onShoppingSynced({
             shoppingList: res.shoppingList,
             ...(res.inventory ? { inventory: res.inventory } : {}),
           });
           if (res.pantry) onPantryChanged?.(res.pantry);
+        } else if (!res.ok) {
+          setBringStatus({ ok: false, text: res.error || 'Bring! Abgleich fehlgeschlagen.' });
         }
       } else {
         // Offline / without Bring!: book directly into persistent `data/inventory.json`
@@ -560,7 +567,7 @@ export function ShoppingListView({
       setBringLists(res.lists);
       if (res.bring) {
         setPickedListUuid(res.bring.listUuid ?? '');
-        onBringSettingsChanged?.(res.bring);
+        onBringSettingsChanged?.(res.bring, res.connected ?? true);
       }
       setBringModalMsg({
         ok: true,
@@ -583,7 +590,7 @@ export function ShoppingListView({
       listName: picked?.name,
     });
     if (res.ok && res.bring) {
-      onBringSettingsChanged?.(res.bring);
+      onBringSettingsChanged?.(res.bring, res.connected ?? true);
       setBringModalMsg({
         ok: true,
         text: lang === 'de' ? `Aktive Liste geändert auf „${picked?.name ?? listUuid}“.` : `Switched to "${picked?.name ?? listUuid}".`,
@@ -594,7 +601,7 @@ export function ShoppingListView({
   const handleDisconnectBring = async () => {
     const res = await disconnectBringApi();
     if (res.ok && res.bring) {
-      onBringSettingsChanged?.(res.bring);
+      onBringSettingsChanged?.(res.bring, false);
       setBringLists([]);
       setLoginPassword('');
       setSessionPaste('');
@@ -605,18 +612,25 @@ export function ShoppingListView({
     }
   };
 
-  // Automatic periodic bidirectional Bring! reconciliation while Shopping view is open (every 60s)
+  // Automatic periodic bidirectional Bring! reconciliation while Shopping view is open (every 60s).
+  // Always applies the server's list (the server may have synced on its own 60s timer in between)
+  // and surfaces sync errors instead of silently swallowing them.
   useEffect(() => {
-    if (!bringConnected) return;
+    if (!bringConnected || !canEdit) return;
     let cancelled = false;
     const runSync = async () => {
       try {
         const res = await reconcileBringApi();
-        if (!cancelled && res.ok && res.changed && res.shoppingList) {
-          await onSaveHub({
+        if (cancelled) return;
+        if (res.ok && res.shoppingList) {
+          onShoppingSynced({
             shoppingList: res.shoppingList,
             ...(res.inventory ? { inventory: res.inventory } : {}),
           });
+          if (res.changed && res.pantry) onPantryChanged?.(res.pantry);
+          setBringStatus((prev) => (prev && !prev.ok ? null : prev));
+        } else if (!res.ok) {
+          setBringStatus({ ok: false, text: res.error || 'Bring! Abgleich fehlgeschlagen.' });
         }
       } catch {
         // ignore transient network errors
@@ -630,7 +644,7 @@ export function ShoppingListView({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [bringConnected]);
+  }, [bringConnected, canEdit]);
 
   const handlePullFromBring = async () => {
     if (!bringConnected) {
@@ -646,11 +660,12 @@ export function ShoppingListView({
         return;
       }
       if (res.shoppingList) {
-        await onSaveHub({
+        onShoppingSynced({
           shoppingList: res.shoppingList,
           ...(res.inventory ? { inventory: res.inventory } : {}),
         });
       }
+      if (res.pantry) onPantryChanged?.(res.pantry);
       setBringStatus({
         ok: true,
         text:
