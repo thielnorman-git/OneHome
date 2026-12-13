@@ -31,6 +31,7 @@ export function defaultPermissionsForRole(role: FamilyRole): FamilyPermissions {
       canEditMeals: true,
       canEditShopping: true,
       canEditTodos: true,
+      canEditInventory: true,
       canViewCameras: true,
       canManageSettings: true,
       canUseMedia: true,
@@ -55,6 +56,7 @@ export function defaultPermissionsForRole(role: FamilyRole): FamilyPermissions {
       canEditMeals: true,
       canEditShopping: true,
       canEditTodos: true,
+      canEditInventory: true,
       canViewCameras: false,
       canManageSettings: false,
       canUseMedia: true,
@@ -166,6 +168,13 @@ export function normalizeProfile(raw: Partial<FamilyProfile> & { role?: unknown 
       canEditMeals: typeof p.canEditMeals === 'boolean' ? p.canEditMeals : defaults.canEditMeals,
       canEditShopping: typeof p.canEditShopping === 'boolean' ? p.canEditShopping : defaults.canEditShopping,
       canEditTodos: typeof p.canEditTodos === 'boolean' ? p.canEditTodos : defaults.canEditTodos,
+      // Migration without privilege escalation: missing -> same as (normalized) canEditShopping
+      canEditInventory:
+        typeof p.canEditInventory === 'boolean'
+          ? p.canEditInventory
+          : typeof p.canEditShopping === 'boolean'
+            ? p.canEditShopping
+            : defaults.canEditShopping,
       canViewCameras:
         typeof p.canViewCameras === 'boolean' ? p.canViewCameras : Boolean(p.canAccessAdmin ?? defaults.canAccessAdmin),
       canManageSettings:

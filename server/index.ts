@@ -143,9 +143,11 @@ import { createSmartHomeRouter } from './routes/smartHomeRouter.js';
 import { createSettingsWeatherRouter } from './routes/settingsWeatherRouter.js';
 import { createTransitRouter } from './routes/transitRouter.js';
 import {
+  canEditDomain,
   canManageTargetProfile,
   clampUserPreferences,
   resolveEffectiveProfileModules,
+  type EditDomain,
 } from '../shared/profilePermissions.js';
 import { mergeDuplicateIngredients } from '../shared/ingredientMatching.js';
 import {
@@ -1897,6 +1899,31 @@ app.put('/api/hub', async (req, res) => {
     return;
   }
   const body = req.body as Partial<HubData>;
+
+  // Field-level write guard BEFORE any write (incl. catalog learning). A field only counts as a
+  // change when it is sent AND differs from the stored value, so unchanged partial payloads pass.
+  const HUB_FIELD_RULES: Array<[keyof HubData, EditDomain | 'admin']> = [
+    ['shoppingList', 'shopping'],
+    ['inventory', 'shopping'],
+    ['mealPlan', 'meals'],
+    ['mealCalendar', 'meals'],
+    ['savedRecipes', 'meals'],
+    ['knownDevices', 'admin'],
+    ['manualDevices', 'admin'],
+    ['deletedDeviceIds', 'admin'],
+    ['ignoredDeviceIds', 'admin'],
+  ];
+  const isAdminCapable = Boolean(session.isAdmin || session.profile?.permissions.canAccessAdmin);
+  for (const [field, rule] of HUB_FIELD_RULES) {
+    if (body[field] === undefined) continue;
+    if (JSON.stringify(body[field]) === JSON.stringify(currentHubData[field])) continue;
+    const allowed = rule === 'admin' ? isAdminCapable : canEditDomain(session.profile, session.isAdmin, rule);
+    if (!allowed) {
+      res.status(403).json({ ok: false, error: `Forbidden: no permission to modify "${field}".` });
+      return;
+    }
+  }
+
   // Auto-learn any new products added to OneHome's shoppingList into `data/productCatalog.json`
   if (Array.isArray(body.shoppingList) && body.shoppingList.length > 0) {
     const learned = learnProductsIntoCatalog(
@@ -4011,7 +4038,7 @@ app.post('/api/recipes/chefkoch/import', async (req, res) => {
  */
 function requireShoppingEditor(req: express.Request, res: express.Response): boolean {
   const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
-  if (session.isAdmin || session.profile?.permissions.canEditShopping) return true;
+  if (canEditDomain(session.profile, session.isAdmin, 'shopping')) return true;
   res.status(403).json({ ok: false, error: 'Forbidden: shopping edit permission required.' });
   return false;
 }
@@ -4316,6 +4343,24 @@ function requireInventoryAccess(req: express.Request, res: express.Response) {
   return session;
 }
 
+/**
+ * Write guard for pantry & product catalog: visibility (requireInventoryAccess) AND `canEditInventory`
+ * (admin always). `alsoAllow` grants specific flows to other editors, e.g. booking purchases from the
+ * shopping list (`shopping`) or consuming recipe ingredients (`meals`).
+ */
+function requireInventoryWrite(req: express.Request, res: express.Response, alsoAllow: EditDomain[] = []) {
+  const session = requireInventoryAccess(req, res);
+  if (!session) return null;
+  const allowed =
+    canEditDomain(session.profile, session.isAdmin, 'inventory') ||
+    alsoAllow.some((d) => canEditDomain(session.profile, session.isAdmin, d));
+  if (!allowed) {
+    res.status(403).json({ ok: false, error: 'Forbidden: no permission to edit household inventory.' });
+    return null;
+  }
+  return session;
+}
+
 app.get('/api/inventory', (req, res) => {
   const session = requireInventoryAccess(req, res);
   if (!session) return;
@@ -4323,7 +4368,7 @@ app.get('/api/inventory', (req, res) => {
 });
 
 app.post('/api/inventory', async (req, res) => {
-  const session = requireInventoryAccess(req, res);
+  const session = requireInventoryWrite(req, res);
   if (!session) return;
   const body = (req.body ?? {}) as Partial<import('../shared/types.js').PantryItem>;
   const name = String(body.name ?? '').trim();
@@ -4343,7 +4388,7 @@ app.post('/api/inventory', async (req, res) => {
 });
 
 app.put('/api/inventory/:id', async (req, res) => {
-  const session = requireInventoryAccess(req, res);
+  const session = requireInventoryWrite(req, res);
   if (!session) return;
   const { id } = req.params;
   const target = currentInventory.find((x) => x.id === id);
@@ -4385,7 +4430,7 @@ app.put('/api/inventory/:id', async (req, res) => {
 });
 
 app.delete('/api/inventory/:id', async (req, res) => {
-  const session = requireInventoryAccess(req, res);
+  const session = requireInventoryWrite(req, res);
   if (!session) return;
   const { id } = req.params;
   currentInventory = await saveInventoryStore(currentInventory.filter((x) => x.id !== id));
@@ -4393,7 +4438,7 @@ app.delete('/api/inventory/:id', async (req, res) => {
 });
 
 app.post('/api/inventory/import-basics', async (req, res) => {
-  const session = requireInventoryAccess(req, res);
+  const session = requireInventoryWrite(req, res);
   if (!session) return;
   const creatorName =
     session.profile?.displayName || session.profile?.name || (session.isAdmin ? 'Admin' : undefined);
@@ -4423,7 +4468,8 @@ app.post('/api/inventory/import-basics', async (req, res) => {
 });
 
 app.post('/api/inventory/book', async (req, res) => {
-  const session = requireInventoryAccess(req, res);
+  // Booking purchases is part of checking off the shopping list -> shopping editors may book too
+  const session = requireInventoryWrite(req, res, ['shopping']);
   if (!session) return;
   const body = (req.body ?? {}) as {
     items?: Array<{ name: string; quantity?: string }>;
@@ -4471,7 +4517,7 @@ app.get('/api/catalog', (req, res) => {
 });
 
 app.post('/api/catalog', async (req, res) => {
-  const session = requireInventoryAccess(req, res);
+  const session = requireInventoryWrite(req, res);
   if (!session) return;
   const body = (req.body ?? {}) as Partial<import('../shared/types.js').ProductCatalogEntry>;
   const rawName = String(body.name ?? '').trim();
@@ -4497,7 +4543,7 @@ app.post('/api/catalog', async (req, res) => {
 });
 
 app.put('/api/catalog/:id', async (req, res) => {
-  const session = requireInventoryAccess(req, res);
+  const session = requireInventoryWrite(req, res);
   if (!session) return;
   const { id } = req.params;
   const target = currentProductCatalog.find((e) => e.id === id);
@@ -4519,7 +4565,7 @@ app.put('/api/catalog/:id', async (req, res) => {
 });
 
 app.delete('/api/catalog/:id', async (req, res) => {
-  const session = requireInventoryAccess(req, res);
+  const session = requireInventoryWrite(req, res);
   if (!session) return;
   const { id } = req.params;
   currentProductCatalog = await saveProductCatalogStore(
@@ -4529,7 +4575,8 @@ app.delete('/api/catalog/:id', async (req, res) => {
 });
 
 app.post('/api/inventory/consume-recipe', async (req, res) => {
-  const session = requireInventoryAccess(req, res);
+  // Cooking a recipe consumes stock -> meal editors may consume too
+  const session = requireInventoryWrite(req, res, ['meals']);
   if (!session) return;
   const body = (req.body ?? {}) as {
     ingredients?: string[];
@@ -4673,8 +4720,8 @@ app.post('/api/shopping-list/from-recipe', async (req, res) => {
   const profiles = currentHubData.familyProfiles ?? [];
   const session = extractRequestSession(req, profiles, getActiveAdminSessionToken());
   const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
-  if (!eff.visible.shopping) {
-    res.status(403).json({ ok: false, error: 'Forbidden.' });
+  if (!eff.visible.shopping || !canEditDomain(session.profile, session.isAdmin, 'shopping')) {
+    res.status(403).json({ ok: false, error: 'Forbidden: shopping edit permission required.' });
     return;
   }
   const body = (req.body ?? {}) as {

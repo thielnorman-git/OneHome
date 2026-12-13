@@ -4,6 +4,7 @@ import type { BringSettings, FamilyProfile, HubData, PantryItem } from '@shared/
 import { ShoppingListView } from './ShoppingListView';
 import { InventoryView, computeFreshness } from './InventoryView';
 import { useI18n } from '../i18n';
+import { canEditDomain } from '@shared/profilePermissions';
 
 export type PantryShoppingSubTab = 'shopping' | 'inventory';
 
@@ -12,6 +13,8 @@ interface PantryShoppingViewProps {
   bring?: BringSettings;
   /** Server-computed Bring! connection status (`configuredSecrets.bringConnected`). */
   bringConnected: boolean;
+  /** Verified admin session (from App state). */
+  isAdmin: boolean;
   activeProfile?: FamilyProfile | null;
   pantryItems: PantryItem[];
   canViewShopping: boolean;
@@ -44,6 +47,7 @@ export function PantryShoppingView({
   hub,
   bring,
   bringConnected,
+  isAdmin,
   activeProfile,
   pantryItems,
   canViewShopping,
@@ -56,6 +60,7 @@ export function PantryShoppingView({
   onOpenEditRecipe,
 }: PantryShoppingViewProps) {
   const { lang } = useI18n();
+  const canEditInventory = canEditDomain(activeProfile, isAdmin, 'inventory');
   const [subTab, setSubTab] = useState<PantryShoppingSubTab>(() =>
     readInitialSubTab(initialSubTab, canViewShopping, canViewInventory)
   );
@@ -161,6 +166,8 @@ export function PantryShoppingView({
           hub={hub}
           bring={bring}
           bringConnected={bringConnected}
+          isAdmin={isAdmin}
+          canEditInventory={canEditInventory}
           activeProfile={activeProfile}
           onSaveHub={onSaveHub}
           onShoppingSynced={onShoppingSynced}
@@ -173,6 +180,7 @@ export function PantryShoppingView({
       {subTab === 'inventory' && canViewInventory && (
         <InventoryView
           items={pantryItems}
+          canEdit={canEditInventory}
           onItemsChanged={onPantryChanged}
         />
       )}

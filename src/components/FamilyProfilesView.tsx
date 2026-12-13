@@ -96,6 +96,7 @@ function rolePresetPermissions(role: FamilyRole): FamilyPermissions {
       canEditMeals: true,
       canEditShopping: true,
       canEditTodos: true,
+      canEditInventory: true,
       canViewCameras: true,
       canUseMedia: true,
       canViewServices: true,
@@ -118,6 +119,7 @@ function rolePresetPermissions(role: FamilyRole): FamilyPermissions {
       canEditMeals: true,
       canEditShopping: true,
       canEditTodos: true,
+      canEditInventory: true,
       canViewCameras: false,
       canUseMedia: true,
       canViewServices: false,
@@ -139,6 +141,7 @@ function rolePresetPermissions(role: FamilyRole): FamilyPermissions {
     canEditMeals: false,
     canEditShopping: true,
     canEditTodos: true,
+    canEditInventory: true,
     canViewCameras: false,
     canUseMedia: true,
     canViewServices: false,
@@ -395,6 +398,14 @@ export function FamilyProfilesView({
       key: 'canEditShopping',
       label: lang === 'de' ? 'Einkaufsliste bearbeiten' : 'Edit Shopping List',
       desc: lang === 'de' ? 'Artikel hinzufügen, abhaken & an Bring! senden' : 'Add, check items & sync to Bring!',
+    },
+    {
+      key: 'canEditInventory',
+      label: lang === 'de' ? 'Vorräte bearbeiten' : 'Edit Pantry',
+      desc:
+        lang === 'de'
+          ? 'Vorräte anlegen, ändern & löschen sowie Produktkatalog pflegen'
+          : 'Add, edit & delete pantry stock and maintain the product catalog',
     },
     {
       key: 'canEditTodos',
@@ -899,6 +910,7 @@ export function FamilyProfilesView({
                         ['canUseMedia', lang === 'de' ? 'Medien' : 'Media'],
                         ['canEditMeals', lang === 'de' ? 'Essen' : 'Meals'],
                         ['canEditShopping', lang === 'de' ? 'Einkauf' : 'Shopping'],
+                        ['canEditInventory', lang === 'de' ? 'Vorräte' : 'Pantry'],
                         ['canEditTodos', lang === 'de' ? 'Aufgaben' : 'Tasks'],
                       ] as Array<[keyof FamilyPermissions, string]>
                     ).map(([key, label]) => {

@@ -22,6 +22,28 @@ export const ALL_PROFILE_MODULES: ProfileModuleKey[] = [
 /** Modules that ONLY Admin (God Mode) may enable/disable or reveal in profile configuration */
 export const ADMIN_EXCLUSIVE_MODULES: ProfileModuleKey[] = ['cameras', 'services'];
 
+export type EditDomain = 'shopping' | 'meals' | 'inventory';
+
+/**
+ * Single source of truth for domain WRITE rights (used by server guards AND UI):
+ *   - verified admin session -> always allowed
+ *   - guest (no profile) -> never allowed
+ *   - profile -> `canEditShopping` / `canEditMeals` / `canEditInventory`
+ *     (`canEditInventory` falls back to `canEditShopping` for profiles saved before it existed)
+ */
+export function canEditDomain(
+  profile: Pick<FamilyProfile, 'permissions'> | null | undefined,
+  isAdmin: boolean,
+  domain: EditDomain
+): boolean {
+  if (isAdmin) return true;
+  if (!profile) return false;
+  const p = profile.permissions;
+  if (domain === 'shopping') return p.canEditShopping === true;
+  if (domain === 'meals') return p.canEditMeals === true;
+  return typeof p.canEditInventory === 'boolean' ? p.canEditInventory : p.canEditShopping === true;
+}
+
 export interface EffectiveProfileModules {
   isGuest: boolean;
   /** Whether Admin/Parent permits this profile to access the module at all */

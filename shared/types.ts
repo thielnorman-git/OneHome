@@ -687,6 +687,8 @@ export interface FamilyPermissions {
   canEditMeals: boolean;
   canEditShopping: boolean;
   canEditTodos: boolean;
+  /** Edit household pantry (`inventory.json`) & product catalog. Defaults to `canEditShopping` when missing. */
+  canEditInventory?: boolean;
   /** Fine-grained module visibility flags (strictly hidden when false) */
   canViewCameras?: boolean;
   canManageSettings?: boolean;

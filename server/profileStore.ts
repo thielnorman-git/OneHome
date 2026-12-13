@@ -47,6 +47,7 @@ function cleanProfileRecord(raw: Partial<FamilyProfile>): FamilyProfile {
       canEditMeals: Boolean(norm.permissions.canEditMeals),
       canEditShopping: Boolean(norm.permissions.canEditShopping),
       canEditTodos: Boolean(norm.permissions.canEditTodos),
+      canEditInventory: norm.permissions.canEditInventory ?? Boolean(norm.permissions.canEditShopping),
       canViewCameras:
         norm.permissions.canViewCameras ?? Boolean(norm.permissions.canAccessAdmin),
       canManageSettings:

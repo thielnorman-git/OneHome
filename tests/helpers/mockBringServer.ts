@@ -153,48 +153,5 @@ export function createMockBringSettings(initialRefreshToken: string) {
   };
 }
 
-/** Non-admin profile with shopping edit rights (the kiosk/family case that triggered the P1 bug). */
-export function createParentShoppingProfile() {
-  return {
-    id: 'profile-parent',
-    name: 'Paula Eltern',
-    role: 'parent',
-    color: '#f59e0b',
-    initials: 'PE',
-    avatarEmoji: '🛒',
-    calendarIds: [],
-    timetableSourceIds: [],
-    todoListIds: [],
-    permissions: {
-      canAccessAdmin: false,
-      canControlSmartHome: false,
-      canViewCameras: false,
-      canManageAutomations: false,
-      canManageSettings: false,
-      canManageFamily: false,
-      canManageRewards: false,
-      canEditCalendars: false,
-      canEditTodos: true,
-      canEditMeals: true,
-      canEditShopping: true,
-      canEditInventory: true,
-      canExitKiosk: false,
-      canChangeOwnPin: false,
-    },
-    visibleModules: {
-      overview: true,
-      smarthome: false,
-      calendars: true,
-      timetables: false,
-      transit: false,
-      todos: true,
-      meals: true,
-      shopping: true,
-      inventory: true,
-      media: false,
-      services: false,
-      cameras: false,
-      admin: false,
-    },
-  };
-}
+// Moved to fixtures.ts (shared by Bring! and permission tests); re-exported for existing imports.
+export { createParentShoppingProfile } from './fixtures.js';

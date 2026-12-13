@@ -2409,6 +2409,8 @@ export default function App() {
                   <MealsRecipesView
                     hub={hub}
                     bring={settings?.bring}
+                    bringConnected={Boolean(settings?.configuredSecrets?.bringConnected)}
+                    isAdmin={isAdmin}
                     activeProfile={activeProfile}
                     pantryItems={pantryItems}
                     initialEditRecipe={pendingEditRecipe}
@@ -2427,6 +2429,7 @@ export default function App() {
                       hub={hub}
                       bring={settings?.bring}
                       bringConnected={Boolean(settings?.configuredSecrets?.bringConnected)}
+                      isAdmin={isAdmin}
                       activeProfile={activeProfile}
                       pantryItems={pantryItems}
                       canViewShopping={effectiveModules.visible.shopping}
