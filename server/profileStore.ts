@@ -231,25 +231,29 @@ export function extractRequestSession(
 
   // Admin privilege requires a verified server-side admin session + matching HttpOnly cookie token.
   // Never trust unverified query params (?admin=1) or client headers (x-onehome-admin).
-  const cookieToken = cookies[ADMIN_COOKIE_NAME] ?? '';
-  let validAdminCookie = false;
+  const isAdmin =
+    hasValidAdminCookie(req, adminSessionTokenOrValid) &&
+    (!profile || Boolean(profile.permissions.canAccessAdmin));
+
+  return { profileId, profile, isAdmin };
+}
+
+/** True only if this very request carries the cookie of the running admin session. */
+export function hasValidAdminCookie(
+  req: express.Request,
+  adminSessionTokenOrValid: string | boolean | null
+): boolean {
+  const cookieToken = parseCookies(req.headers.cookie)[ADMIN_COOKIE_NAME] ?? '';
   if (typeof adminSessionTokenOrValid === 'string' && adminSessionTokenOrValid.length > 0 && cookieToken.length > 0) {
     try {
       const a = Buffer.from(cookieToken, 'utf8');
       const b = Buffer.from(adminSessionTokenOrValid, 'utf8');
-      validAdminCookie = a.length === b.length && crypto.timingSafeEqual(a, b);
+      return a.length === b.length && crypto.timingSafeEqual(a, b);
     } catch {
-      validAdminCookie = false;
+      return false;
     }
-  } else if (adminSessionTokenOrValid === true) {
-    validAdminCookie = cookieToken === '1';
   }
-
-  const isAdmin =
-    validAdminCookie &&
-    (!profile || Boolean(profile.permissions.canAccessAdmin));
-
-  return { profileId, profile, isAdmin };
+  return adminSessionTokenOrValid === true && cookieToken === '1';
 }
 
 export function setSessionCookies(
