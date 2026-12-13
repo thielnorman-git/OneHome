@@ -1,6 +1,6 @@
 import express from 'express';
 import type { FamilyProfile, IntegrationSettings } from '../../shared/types.js';
-import { setSessionCookies } from '../profileStore.js';
+import { hasValidAdminCookie, setSessionCookies } from '../profileStore.js';
 import { clearLogs, getLogs, logEvent } from '../logger.js';
 
 export interface AuthRouterDeps {
@@ -14,7 +14,6 @@ export interface AuthRouterDeps {
   isLegacyAdminPasswordHash: (storedHash?: string) => boolean;
   getAdminAutoLogoutMinutes: () => number;
   isAdminSessionExpired: () => boolean;
-  isAdminSessionActive: () => boolean;
   getActiveAdminSessionToken: () => string | null;
   touchAdminSession: () => void;
   issueAdminSessionToken: () => string;
@@ -53,13 +52,12 @@ export function createAuthRouter(deps: AuthRouterDeps): express.Router {
       res.status(404).json({ ok: false, error: 'Profile not found.' });
       return;
     }
+    // Only the client that owns the admin session (matching cookie) may keep or end it.
+    // A session running on another device is never handed out and never touched.
     const activeToken = deps.getActiveAdminSessionToken();
-    const keepAdmin = Boolean(
-      deps.isAdminSessionActive() &&
-        activeToken &&
-        (!profile || profile.permissions.canAccessAdmin)
-    );
-    if (!keepAdmin) deps.clearAdminSessionState();
+    const ownsAdminSession = hasValidAdminCookie(req, activeToken);
+    const keepAdmin = ownsAdminSession && (!profile || profile.permissions.canAccessAdmin);
+    if (ownsAdminSession && !keepAdmin) deps.clearAdminSessionState();
     setSessionCookies(res, cleanId, keepAdmin && activeToken ? activeToken : '', deps.isHttps(req));
     res.json({ ok: true, profileId: cleanId, isAdmin: keepAdmin });
   });

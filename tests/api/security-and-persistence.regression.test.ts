@@ -237,6 +237,52 @@ describe('Security & Persistence Regressions (Isolated Subprocess)', () => {
   );
 
   it(
+    'SECURITY [A01/A07]: POST /api/session/profile never hands the admin session to a client without the admin cookie',
+    async () => {
+      const unlock = await request(srv.baseUrl)
+        .post('/api/admin/auth/unlock')
+        .send({ password: 'StrongPassword!2026' });
+      expect(unlock.status).toBe(200);
+      const setCookies = (res: request.Response): string[] =>
+        ([] as string[]).concat(res.headers['set-cookie'] ?? []);
+      const adminCookie = setCookies(unlock)
+        .find((c) => c.startsWith('oh_admin_session='))!
+        .split(';')[0];
+      const select = (body: object, cookie?: string) => {
+        const req = request(srv.baseUrl).post('/api/session/profile');
+        if (cookie) req.set('Cookie', cookie);
+        return req.send(body);
+      };
+      const adminStatus = async () =>
+        (await request(srv.baseUrl).get('/api/admin/todo-lists').set('Cookie', adminCookie)).status;
+
+      // A second client without (or with a forged) admin cookie, while the admin is logged in elsewhere
+      for (const cookie of [undefined, 'oh_admin_session=1']) {
+        for (const body of [{}, { profileId: '' }, { profileId: 'profile-admin' }, { profileId: 'profile-kid' }]) {
+          const res = await select(body, cookie);
+          expect(res.status).toBe(200);
+          expect(res.body.isAdmin).toBe(false);
+          expect(setCookies(res).filter((c) => /^oh_admin_session=[^;]/.test(c))).toEqual([]);
+        }
+      }
+      // ... and it must not log the real admin out either
+      expect(await adminStatus()).toBe(200);
+
+      // The client owning the session keeps it for guest and admin-capable profiles
+      for (const body of [{}, { profileId: 'profile-admin' }]) {
+        const res = await select(body, adminCookie);
+        expect(res.body.isAdmin).toBe(true);
+        expect(setCookies(res).some((c) => c.startsWith(`${adminCookie};`))).toBe(true);
+      }
+
+      // Switching that client to a profile without admin access ends the session
+      const toKid = await select({ profileId: 'profile-kid' }, adminCookie);
+      expect(toKid.body.isAdmin).toBe(false);
+      expect(await adminStatus()).toBe(403);
+    }
+  );
+
+  it(
     'SECURITY [P1/RBAC]: blocks unauthenticated control/admin endpoints and cross-profile personal edits',
     async () => {
       expect((await request(srv.baseUrl).post('/api/scan')).status).toBe(403);

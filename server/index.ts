@@ -4931,7 +4931,6 @@ app.use(
     isLegacyAdminPasswordHash,
     getAdminAutoLogoutMinutes,
     isAdminSessionExpired,
-    isAdminSessionActive,
     getActiveAdminSessionToken,
     touchAdminSession: () => {
       if (adminSessionLastActivityMs > 0) adminSessionLastActivityMs = Date.now();
