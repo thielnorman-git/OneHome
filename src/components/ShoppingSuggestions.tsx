@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Check, Lightbulb, X } from 'lucide-react';
-import type { FamilyProfile, ShoppingItem, ShoppingSuggestion } from '@shared/types';
+import type { FamilyProfile, ShoppingItem, ShoppingSuggestion, ShoppingSuggestionDecision } from '@shared/types';
 import { canReviewShoppingSuggestions, canSuggestShopping } from '@shared/profilePermissions';
 import {
   approveShoppingSuggestionApi,
@@ -31,7 +31,11 @@ export function ShoppingSuggestions({ activeProfile, isAdmin, onShoppingSynced }
   const enabled = reviewer || suggester;
   const viewerKey = `${activeProfile?.id ?? ''}:${isAdmin}`;
 
-  const [loaded, setLoaded] = useState<{ viewer: string; list: ShoppingSuggestion[] }>({ viewer: '', list: [] });
+  const [loaded, setLoaded] = useState<{
+    viewer: string;
+    list: ShoppingSuggestion[];
+    decisions: ShoppingSuggestionDecision[];
+  }>({ viewer: '', list: [], decisions: [] });
   const [drafts, setDrafts] = useState<Record<string, { name: string; quantity: string }>>({});
   const [name, setName] = useState('');
   const [quantity, setQuantity] = useState('');
@@ -40,6 +44,15 @@ export function ShoppingSuggestions({ activeProfile, isAdmin, onShoppingSynced }
 
   // Never show what was loaded for the previous user of this screen
   const suggestions = loaded.viewer === viewerKey ? loaded.list : [];
+  const decisions = suggester && loaded.viewer === viewerKey ? loaded.decisions : [];
+  const takeOver = useCallback(
+    (res: ShoppingSuggestionsResponse) => {
+      if (res.suggestions) {
+        setLoaded({ viewer: viewerKey, list: res.suggestions, decisions: res.decisions ?? [] });
+      }
+    },
+    [viewerKey]
+  );
   const failureText = de ? 'Vorschläge sind gerade nicht erreichbar.' : 'Suggestions are not reachable right now.';
 
   /** Runs a request, takes over its list and shows its error. */
@@ -47,7 +60,7 @@ export function ShoppingSuggestions({ activeProfile, isAdmin, onShoppingSynced }
     async (request: () => Promise<ShoppingSuggestionsResponse>) => {
       try {
         const res = await request();
-        if (res.suggestions) setLoaded({ viewer: viewerKey, list: res.suggestions });
+        takeOver(res);
         setError(res.ok ? '' : res.error || failureText);
         return res;
       } catch {
@@ -55,7 +68,7 @@ export function ShoppingSuggestions({ activeProfile, isAdmin, onShoppingSynced }
         return null;
       }
     },
-    [viewerKey, failureText]
+    [takeOver, failureText]
   );
 
   useEffect(() => {
@@ -70,12 +83,12 @@ export function ShoppingSuggestions({ activeProfile, isAdmin, onShoppingSynced }
     if (!enabled) return;
     const reload = async () => {
       const res = await fetchShoppingSuggestionsApi().catch(() => null);
-      if (res?.suggestions) setLoaded({ viewer: viewerKey, list: res.suggestions });
+      if (res) takeOver(res);
     };
     const onChanged = () => void reload();
     window.addEventListener(SHOPPING_SUGGESTIONS_CHANGED_EVENT, onChanged);
     return () => window.removeEventListener(SHOPPING_SUGGESTIONS_CHANGED_EVENT, onChanged);
-  }, [enabled, viewerKey]);
+  }, [enabled, takeOver]);
 
   const act = async (request: () => Promise<ShoppingSuggestionsResponse>) => {
     setBusy(true);
@@ -83,7 +96,7 @@ export function ShoppingSuggestions({ activeProfile, isAdmin, onShoppingSynced }
     // Somebody else may have decided or withdrawn meanwhile
     if (res && !res.ok && !res.suggestions) {
       const current = await fetchShoppingSuggestionsApi().catch(() => null);
-      if (current?.suggestions) setLoaded({ viewer: viewerKey, list: current.suggestions });
+      if (current) takeOver(current);
     }
     setBusy(false);
     return res;
@@ -240,6 +253,35 @@ export function ShoppingSuggestions({ activeProfile, isAdmin, onShoppingSynced }
           </div>
         );
       })}
+
+      {decisions.length > 0 && (
+        <div className="space-y-1.5 border-t border-amber-400/30 pt-2">
+          <div className="text-[11px] font-semibold text-zinc-300">{de ? 'Entschieden' : 'Decided'}</div>
+          {decisions.map((d) => (
+            <div
+              key={d.id}
+              data-decision={d.name}
+              className="flex flex-wrap items-center gap-2 rounded-[2px] border border-zinc-800 bg-zinc-950/70 px-3 py-2"
+            >
+              <span
+                className={`rounded-[2px] px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                  d.status === 'approved' ? 'bg-emerald-400/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'
+                }`}
+              >
+                {d.status === 'approved' ? (de ? 'Genehmigt' : 'Approved') : de ? 'Abgelehnt' : 'Rejected'}
+              </span>
+              <span className="min-w-0 flex-1 truncate text-sm text-zinc-100">
+                {d.name}
+                {d.listedAs && <span className="ml-1.5 text-xs text-zinc-400">→ {d.listedAs}</span>}
+              </span>
+              <span className="text-[11px] text-zinc-500">
+                {d.byName} ·{' '}
+                {new Date(d.at).toLocaleDateString(de ? 'de-DE' : 'en-GB', { day: '2-digit', month: '2-digit' })}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
 
       {error && (
         <div role="alert" className="rounded-[2px] bg-rose-500/15 px-2.5 py-1.5 text-[11px] text-rose-300">

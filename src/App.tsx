@@ -72,6 +72,8 @@ import {
   logoutAdminSessionApi,
   ADMIN_REQUIRED_EVENT,
   SESSION_CHANGED_EVENT,
+  HUB_CHANGED_EVENT,
+  SHOPPING_SUGGESTIONS_CHANGED_EVENT,
   refreshHueLiveApi,
   refreshTransitAlertsApi,
   runAutomationNow,
@@ -399,6 +401,17 @@ export default function App() {
 
   useEffect(() => {
     const es = new EventSource('/api/events');
+    const hubChanged = () => {
+      window.dispatchEvent(new Event(HUB_CHANGED_EVENT));
+      window.dispatchEvent(new Event(SHOPPING_SUGGESTIONS_CHANGED_EVENT));
+    };
+    es.addEventListener('hub-changed', hubChanged);
+    // A reconnect (sleeping tablet, server restart) may have missed signals
+    let connected = false;
+    es.addEventListener('open', () => {
+      if (connected) hubChanged();
+      connected = true;
+    });
     es.addEventListener('snapshot', (ev) => {
       try {
         const data = JSON.parse((ev as MessageEvent<string>).data) as NetworkSnapshot;
@@ -989,6 +1002,12 @@ export default function App() {
       if (err instanceof DOMException && err.name === 'AbortError') return;
     }
   }, []);
+
+  useEffect(() => {
+    const reload = () => void reloadProfileScopedData();
+    window.addEventListener(HUB_CHANGED_EVENT, reload);
+    return () => window.removeEventListener(HUB_CHANGED_EVENT, reload);
+  }, [reloadProfileScopedData]);
 
   /** Counts profile switches, so a session check started before one cannot undo it. */
   const profileSwitchSeqRef = useRef(0);

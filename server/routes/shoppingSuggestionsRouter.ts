@@ -3,7 +3,13 @@ import express from 'express';
 import type { FamilyProfile, ShoppingCategory, ShoppingItem, ShoppingSuggestion } from '../../shared/types.js';
 import { canReviewShoppingSuggestions, canSuggestShopping } from '../../shared/profilePermissions.js';
 import { extractRequestSession, type SessionAuth } from '../profileStore.js';
-import { loadShoppingSuggestions, saveShoppingSuggestions } from '../shoppingSuggestionsStore.js';
+import {
+  addShoppingDecision,
+  loadShoppingDecisions,
+  loadShoppingSuggestions,
+  saveShoppingSuggestions,
+} from '../shoppingSuggestionsStore.js';
+import { reviewerName } from '../lib/todoRules.js';
 import { inferBringItemCategory } from '../recipesBring.js';
 
 const MAX_NAME = 80;
@@ -38,6 +44,8 @@ interface Deps {
   sessionAuth: SessionAuth;
   /** Adds an approved item to the household list and syncs it to Bring!. */
   addToHouseholdList: (item: ShoppingItem) => Promise<HouseholdListResult>;
+  /** Tells open clients that suggestions or the list changed. */
+  notifyChanged: () => void;
 }
 
 function cleanText(value: unknown, max: number): string {
@@ -48,7 +56,12 @@ function cleanText(value: unknown, max: number): string {
  * Shopping suggestions of child (`member`) profiles. They never reach the household list or Bring!
  * until a parent or admin approves them. Author and time come from the server session only.
  */
-export function createShoppingSuggestionsRouter({ getProfiles, sessionAuth, addToHouseholdList }: Deps) {
+export function createShoppingSuggestionsRouter({
+  getProfiles,
+  sessionAuth,
+  addToHouseholdList,
+  notifyChanged,
+}: Deps) {
   const router = express.Router();
 
   // Express 4 does not catch rejected handlers (e.g. an unreadable suggestions file)
@@ -73,10 +86,33 @@ export function createShoppingSuggestionsRouter({ getProfiles, sessionAuth, addT
   const visibleTo = (all: ShoppingSuggestion[], who: { profile: FamilyProfile | null; reviewer: boolean }) =>
     who.reviewer ? [...all] : all.filter((s) => s.profileId === who.profile?.id);
 
+  /** The visible suggestions and, for a child, what was decided about the own ones. */
+  const answer = async (all: ShoppingSuggestion[], who: { profile: FamilyProfile | null; reviewer: boolean }) => ({
+    ok: true,
+    suggestions: visibleTo(all, who),
+    decisions: who.reviewer || !who.profile ? [] : await loadShoppingDecisions(who.profile.id),
+  });
+
+  const decide = (
+    suggestion: ShoppingSuggestion,
+    status: 'approved' | 'rejected',
+    profile: FamilyProfile | null,
+    listedAs?: string
+  ) =>
+    addShoppingDecision({
+      id: suggestion.id,
+      name: suggestion.name,
+      listedAs,
+      profileId: suggestion.profileId,
+      status,
+      at: new Date().toISOString(),
+      byName: reviewerName(profile),
+    });
+
   router.get('/api/shopping-suggestions', handle(async (req, res) => {
     const who = caller(req, res);
     if (!who) return;
-    res.json({ ok: true, suggestions: visibleTo(await loadShoppingSuggestions(), who) });
+    res.json(await answer(await loadShoppingSuggestions(), who));
   }));
 
   router.post('/api/shopping-suggestions', handle(async (req, res) => {
@@ -110,8 +146,9 @@ export function createShoppingSuggestionsRouter({ getProfiles, sessionAuth, addT
         createdAt: new Date().toISOString(),
       });
       await saveShoppingSuggestions();
+      notifyChanged();
     }
-    res.json({ ok: true, suggestions: visibleTo(all, who) });
+    res.json(await answer(all, who));
   }));
 
   /** Withdraw (own suggestion) or reject (parent/admin). */
@@ -125,9 +162,12 @@ export function createShoppingSuggestionsRouter({ getProfiles, sessionAuth, addT
       res.status(404).json({ ok: false, error: 'Suggestion not found.' });
       return;
     }
-    all.splice(index, 1);
+    const [removed] = all.splice(index, 1);
+    // Withdrawing an own suggestion is no decision
+    if (who.reviewer) await decide(removed, 'rejected', who.profile);
     await saveShoppingSuggestions();
-    res.json({ ok: true, suggestions: visibleTo(all, who) });
+    notifyChanged();
+    res.json(await answer(all, who));
   }));
 
   router.post('/api/shopping-suggestions/:id/approve', handle(async (req, res) => {
@@ -167,8 +207,10 @@ export function createShoppingSuggestionsRouter({ getProfiles, sessionAuth, addT
       all.splice(index, 0, suggestion);
       throw err;
     }
+    await decide(suggestion, 'approved', who.profile, name === suggestion.name ? undefined : name);
     await saveShoppingSuggestions();
-    res.json({ ok: true, suggestions: visibleTo(all, who), ...result });
+    notifyChanged();
+    res.json({ ...(await answer(all, who)), ...result });
   }));
 
   return router;

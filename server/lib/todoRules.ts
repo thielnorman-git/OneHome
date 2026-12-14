@@ -1,5 +1,5 @@
 /** Write rules for to-do lists and task assignments. */
-import { type FamilyProfile, type HubData } from '../../shared/types.js';
+import { type FamilyProfile, type HubData, type TodoReview } from '../../shared/types.js';
 import { getTaskAssignedUserIds, getTaskAssignmentMode } from '../rewardsStore.js';
 import { isStrictAdminSession } from '../middleware/sessionGuards.js';
 import { getEffectiveTodoListIds } from '../../shared/profilePermissions.js';
@@ -30,6 +30,24 @@ export function syncAggregateIndividualStatus(item: HubData['todoLists'][number]
   const anyPending = ids.some((uid) => map[uid]?.status === 'pending_approval');
   item.done = allDone;
   item.status = allDone ? 'done' : anyPending ? 'pending_approval' : 'open';
+}
+
+/** Records (or with `null` removes) the review of one member on a task. */
+export function setTaskReview(
+  item: HubData['todoLists'][number]['items'][number],
+  profileId: string,
+  review: TodoReview | null
+): void {
+  if (!profileId) return;
+  const next = { ...(item.reviews ?? {}) };
+  if (review) next[profileId] = review;
+  else delete next[profileId];
+  item.reviews = Object.keys(next).length > 0 ? next : undefined;
+}
+
+/** Name shown as the reviewer; an admin session on a child's screen is not the child. */
+export function reviewerName(profile: FamilyProfile | null): string {
+  return profile && profile.role !== 'member' ? profile.displayName || profile.name : 'Admin';
 }
 
 export function isProtectedTodoItem(
@@ -83,9 +101,15 @@ export function validateTodoListsWrite(
   session: { isAdmin: boolean; profile: FamilyProfile | null }
 ): { ok: true; todoLists: HubData['todoLists'] } | { ok: false; error: string } {
   if (isStrictAdminSession(session)) {
+    // Reviews and temporary assignees are written by the approval routes only, a whole-list save keeps the stored ones
+    const storedItems = new Map(existingLists.flatMap((l) => l.items.map((it) => [it.id, it] as const)));
     const normalized = incomingLists.map((list) => ({
       ...list,
-      items: (list.items ?? []).map((it) => normalizeTodoItemAssignments(it)),
+      items: (list.items ?? []).map((it) => ({
+        ...normalizeTodoItemAssignments(it),
+        reviews: storedItems.get(it.id)?.reviews,
+        temporaryAssignee: storedItems.get(it.id)?.temporaryAssignee,
+      })),
     }));
     return { ok: true, todoLists: normalized };
   }

@@ -36,6 +36,7 @@ import {
   approveTodoItemApi,
   completeTodoItemApi,
   fetchRewardsApi,
+  HUB_CHANGED_EVENT,
   fulfillVoucherApi,
   openTreasureChestApi,
   redeemDirectRewardApi,
@@ -43,6 +44,7 @@ import {
   reopenTodoItemApi,
 } from '../api';
 import { useI18n } from '../i18n';
+import { recentReview, TaskFeedback } from './TaskFeedback';
 import {
   MONDAY_FIRST_WEEKDAYS,
   startOfIsoWeek,
@@ -224,6 +226,13 @@ export function TodoListsView({
   useEffect(() => {
     void loadRewards();
   }, [loadRewards, activeProfile?.id]);
+
+  // An approval on another device also changes points and chests
+  useEffect(() => {
+    const reload = () => void loadRewards();
+    window.addEventListener(HUB_CHANGED_EVENT, reload);
+    return () => window.removeEventListener(HUB_CHANGED_EVENT, reload);
+  }, [loadRewards]);
 
   const showToast = (kind: 'ok' | 'err', text: string) => {
     setFeedback({ kind, text });
@@ -928,6 +937,8 @@ export function TodoListsView({
         </div>
       )}
 
+      {activeProfile?.role === 'member' && <TaskFeedback todoLists={todoLists} profileId={activeProfile.id} />}
+
       {viewMode === 'tasks' ? (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Left: Lists & Family Points Overview */}
@@ -1235,10 +1246,12 @@ export function TodoListsView({
                   const pendingMemberIds = individualMulti
                     ? itemAssignees.filter((uid) => item.completionsByUser?.[uid]?.status === 'pending_approval')
                     : [];
+                  const review = activeProfile?.role === 'member' ? recentReview(item, activeProfile.id) : null;
 
                   return (
                     <div
                       key={`${listId}-${item.id}`}
+                      data-task={item.title}
                       className={`flex flex-col gap-2 rounded-2xl border p-3.5 transition sm:flex-row sm:items-center sm:justify-between ${
                         isPending
                           ? 'border-amber-500/40 bg-amber-500/5'
@@ -1296,6 +1309,16 @@ export function TodoListsView({
                             {(item.points ?? 0) > 0 && (
                               <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-300">
                                 +{item.points} Pkt.
+                              </span>
+                            )}
+                            {review?.status === 'rejected' && st === 'open' && (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                                {lang === 'de' ? 'Bitte nochmal' : 'Please try again'} · {review.byName}
+                              </span>
+                            )}
+                            {review?.status === 'approved' && isDone && (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-200">
+                                {lang === 'de' ? 'Genehmigt' : 'Approved'} · {review.byName}
                               </span>
                             )}
                             {isPending && !individualMulti && (
