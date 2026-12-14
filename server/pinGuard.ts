@@ -1,6 +1,7 @@
 /**
  * Brute-force lock for 4-digit profile PINs. Counted per profile (not per client), so switching
  * devices or addresses does not help. In memory; a correct PIN or a new PIN resets the counter.
+ * The admin password uses its own instance with a single key (see `routes/authRouter.ts`).
  */
 export interface PinGuard {
   /** Seconds the profile is still locked, 0 if a PIN may be tried. */
