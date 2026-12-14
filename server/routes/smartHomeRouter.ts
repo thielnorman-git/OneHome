@@ -28,6 +28,7 @@ export interface SmartHomeRouterDeps {
     sceneId: string,
     percent: number
   ) => Promise<{ ok: boolean; count?: number; status?: number; error?: string }>;
+  setBatteryReplaced: (entityId: string, replaced: boolean) => { ok: boolean; status?: number; error?: string };
   scheduleHueLiveRefresh: (delayMs?: number) => void;
   refreshHueLightsLive: () => Promise<boolean>;
   syncHueLiveMonitor: () => void;
@@ -72,6 +73,18 @@ export function createSmartHomeRouter(deps: SmartHomeRouterDeps): express.Router
       snapshot: sessionSnapshot(req),
     });
   });
+
+  const batteryRoute = (replaced: boolean) => (req: express.Request<{ id: string }>, res: express.Response) => {
+    if (!deps.requireSmartHomeAccess(req, res)) return;
+    const result = deps.setBatteryReplaced(req.params.id, replaced);
+    if (!result.ok) {
+      res.status(result.status ?? 400).json({ ok: false, error: result.error });
+      return;
+    }
+    res.json({ ok: true, snapshot: sessionSnapshot(req) });
+  };
+  router.post('/api/smarthome/:id/battery-replaced', batteryRoute(true));
+  router.delete('/api/smarthome/:id/battery-replaced', batteryRoute(false));
 
   router.post('/api/smarthome/room/:room/lights', async (req, res) => {
     if (!deps.requireSmartHomeAccess(req, res)) return;

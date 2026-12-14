@@ -75,6 +75,7 @@ import {
   HUB_CHANGED_EVENT,
   SHOPPING_SUGGESTIONS_CHANGED_EVENT,
   refreshHueLiveApi,
+  setBatteryReplacedApi,
   refreshTransitAlertsApi,
   runAutomationNow,
   saveHubDataApi,
@@ -713,6 +714,15 @@ export default function App() {
     }
     if (res.snapshot) setSnapshot(res.snapshot);
     return true;
+  };
+
+  const handleBatteryReplaced = async (entityId: string, replaced: boolean) => {
+    const res = await setBatteryReplacedApi(entityId, replaced);
+    if (!res.ok) {
+      showToast(res.error || (lang === 'de' ? 'Batteriestand konnte nicht geändert werden' : 'Could not update the battery'));
+      return;
+    }
+    if (res.snapshot) setSnapshot(res.snapshot);
   };
 
   const handleActivateScene = async (sceneId: string, groupId?: string) => {
@@ -2550,6 +2560,7 @@ export default function App() {
                     onRoomLights={handleRoomLights}
                     onActivateScene={handleActivateScene}
                     onSceneBrightness={handleSceneBrightness}
+                    onBatteryReplaced={handleBatteryReplaced}
                   />
                 )}
                 {tab === 'services' && (

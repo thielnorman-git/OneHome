@@ -1,4 +1,6 @@
 /** Smart Home actions applied to the live snapshot. */
+import { batteryKeyOf, batteryPercent, reportedEntity } from '../../shared/battery.js';
+import { applyStoredBatteryResets, setBatteryReset } from '../batteryResets.js';
 import { type SmartHomeActionRequest } from '../../shared/types.js';
 import { executeSmartHomeAction, setHueSceneBrightness } from '../integrations.js';
 import { computeStats } from './snapshotStats.js';
@@ -90,8 +92,20 @@ export function createEntityActions(
     return { ok: true, count: res.lightIds.length };
   }
 
+  /** Marks or unmarks the battery of an entity's device as replaced. */
+  function setBatteryReplaced(entityId: string, replaced: boolean): { ok: boolean; status?: number; error?: string } {
+    const entity = state.snapshot.smartHome.find((e) => e.id === entityId);
+    if (!entity) return { ok: false, status: 404, error: 'Entity not found' };
+    const level = batteryPercent(reportedEntity(entity));
+    if (level === null) return { ok: false, status: 400, error: 'This device reports no battery.' };
+    setBatteryReset(batteryKeyOf(entity), replaced ? { at: new Date().toISOString(), reportedPct: level } : null);
+    state.snapshot = { ...state.snapshot, smartHome: applyStoredBatteryResets(state.snapshot.smartHome) };
+    broadcastSnapshot();
+    return { ok: true };
+  }
+
   return {
-    performEntityActionOnSnapshot,
+    performEntityActionOnSnapshot, setBatteryReplaced,
     dimHueScene,
   };
 }

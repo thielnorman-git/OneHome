@@ -3,6 +3,7 @@ import { Flame, Minus, Plus, Power, Rocket, SlidersHorizontal, Sparkles } from '
 import type { SmartHomeEntity } from '@shared/types';
 import { MAX_TEMP, MIN_TEMP, clampTemp, climateState, setClimateMode, toggleBoost, type ClimateAction } from '../climate';
 import { useI18n } from '../i18n';
+import { readableDeviceName } from '@shared/deviceName';
 import { CommitSlider } from './CommitSlider';
 
 interface ThermostatDialProps {
@@ -104,7 +105,7 @@ export function ThermostatDial({ entity, onAction, onCommit }: ThermostatDialPro
           viewBox="0 0 220 205"
           role="slider"
           tabIndex={0}
-          aria-label={`${entity.name} ${lang === 'de' ? 'Zieltemperatur' : 'Target temperature'}`}
+          aria-label={`${readableDeviceName(entity.name, entity.room)} ${lang === 'de' ? 'Zieltemperatur' : 'Target temperature'}`}
           aria-valuemin={MIN_TEMP}
           aria-valuemax={MAX_TEMP}
           aria-valuenow={targetTemp}

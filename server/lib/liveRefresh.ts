@@ -7,6 +7,7 @@ import { fetchBoschEntities } from '../boschSmartHome.js';
 import { syncAllCalendars } from '../calendars.js';
 import { logEvent } from '../logger.js';
 import { computeStats, mergeServices } from './snapshotStats.js';
+import { applyStoredBatteryResets } from '../batteryResets.js';
 import { appendHistoryPoint } from '../historyStore.js';
 import { type AppContext } from '../context.js';
 
@@ -252,7 +253,7 @@ export function createLiveRefresh(
         mode: 'live' as const,
         scan: state.scanProgress,
         devices,
-        smartHome,
+        smartHome: applyStoredBatteryResets(smartHome),
         hueScenes: hue.scenes,
         services,
         calendarEvents: cal.events,

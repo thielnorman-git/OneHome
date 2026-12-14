@@ -12,6 +12,7 @@ import type {
 } from '../shared/types.js';
 import { discoverMdns, discoverSsdp } from './mdnsSsdp.js';
 import { logEvent } from './logger.js';
+import { readableDeviceName } from '../shared/deviceName.js';
 
 // ── Minimal ASN.1 DER helpers for pure-Node self-signed X.509 v3 client certs ──
 
@@ -604,7 +605,7 @@ export async function fetchBoschEntities(settings: IntegrationSettings): Promise
       const powerSvc = svcs.find((s) => s.id === 'PowerMeter');
 
       // Extract device-level health, battery, and energy attributes
-      const devAttrs: Record<string, string | number | boolean | null> = {};
+      const devAttrs: Record<string, string | number | boolean | null> = { batteryKey: `bosch:${dev.id}` };
       if (dev.status === 'UNAVAILABLE' || dev.status === 'UNDEFINED') {
         devAttrs.reachable = false;
       } else {
@@ -745,7 +746,10 @@ export async function fetchBoschEntities(settings: IntegrationSettings): Promise
         entities.push({
           id: `bosch-${dev.id}-${svc.id}`,
           entityId: `${dev.id}::${svc.id}`,
-          name: svcs.length > 1 && !controllable ? `${dev.name} (${svc.id.replace(/Level$/, '')})` : dev.name,
+          name:
+            svcs.length > 1 && !controllable
+              ? `${readableDeviceName(dev.name, room)} (${svc.id.replace(/Level$/, '')})`
+              : readableDeviceName(dev.name, room),
           source: 'bosch',
           domain,
           room,
