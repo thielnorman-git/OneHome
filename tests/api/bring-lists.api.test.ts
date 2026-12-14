@@ -74,6 +74,31 @@ describe('Bring! list selection for admins (isolated server + local Bring! mock)
     expect(disk.listName).toBe(MOCK_BRING_SECOND_LIST_NAME);
   });
 
+  it('ignores Bring! tokens sent to PUT /api/settings, e.g. from a form loaded before a rotation', async () => {
+    const loaded = await request(srv.baseUrl).get('/api/settings').set('Cookie', admin);
+    bring.revokeAllAccessTokens();
+    expect((await post('/api/bring/lists', {})).body.ok).toBe(true);
+    const rotated = await readDiskBring();
+    expect(rotated.refreshToken).not.toBe(loaded.body.bring.refreshToken);
+
+    for (const stale of [
+      loaded.body.bring,
+      { accessToken: 'forged-access', refreshToken: 'forged-refresh', userUuid: 'forged-uuid' },
+    ]) {
+      const res = await request(srv.baseUrl)
+        .put('/api/settings')
+        .set('Cookie', admin)
+        .send({ ...loaded.body, bring: { ...loaded.body.bring, ...stale, listName: 'Renamed' } });
+      expect(res.status).toBe(200);
+      const disk = await readDiskBring();
+      expect(disk.accessToken).toBe(rotated.accessToken);
+      expect(disk.refreshToken).toBe(rotated.refreshToken);
+      expect(disk.userUuid).toBe(rotated.userUuid);
+      // Everything else in the block is still saved
+      expect(disk.listName).toBe('Renamed');
+    }
+  });
+
   it('checks a newly sent password instead of answering with the stored account', async () => {
     const res = await post('/api/bring/connect', { email: 'other@example.test', password: 'wrong' });
     expect(res.body.ok).toBe(false);
