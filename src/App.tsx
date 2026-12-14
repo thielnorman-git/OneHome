@@ -1717,6 +1717,7 @@ export default function App() {
           hub={hub}
           profiles={familyProfiles}
           activeProfile={activeProfile}
+          showNetworkStats={!effectiveModules.isGuest}
           hiddenServiceIds={hiddenServiceIds}
           visibleCalendarIds={visibleCalendarIds}
           kioskLayout={settings?.dashboardPrefs?.kioskLayout}

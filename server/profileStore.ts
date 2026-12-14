@@ -253,6 +253,21 @@ export function setSessionCookies(
   }
 }
 
+/** Measurements and counts of the home network; signed-out clients get none. */
+const NO_STATS: NetworkSnapshot['stats'] = {
+  totalDevices: 0,
+  onlineDevices: 0,
+  untrustedDevices: 0,
+  smartHomeCount: 0,
+  activeLights: 0,
+  powerDrawW: 0,
+  solarGenW: 0,
+  dashboardsCount: 0,
+  webServicesCount: 0,
+  upcomingEventsCount: 0,
+  avgLatencyMs: 0,
+};
+
 export function filterSnapshotForProfile(
   snap: NetworkSnapshot,
   profile: FamilyProfile | null,
@@ -264,8 +279,13 @@ export function filterSnapshotForProfile(
 
   // Guest / Family Mode: strictly public basic data only (no cameras, smartHome, calendars, timetables, services, devices)
   if (!profile) {
+    const { localIp: _localIp, ...scan } = snap.scan;
     return {
       ...snap,
+      scan,
+      // Zeros keep the shape the views rely on; `history` is the same readings over time
+      stats: { ...NO_STATS },
+      history: [],
       devices: [],
       services: [],
       smartHome: [],

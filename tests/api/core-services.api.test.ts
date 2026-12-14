@@ -76,6 +76,18 @@ describe('Core server services', () => {
     expect(added.status).toBe(200);
     expect(added.body.devices).toContainEqual(expect.objectContaining({ ip, status: 'offline' }));
     expect((await as('get', '/api/snapshot')).body.stats.totalDevices).toBe(1);
+    // A signed-out client learns nothing about the network, neither by request nor over the stream
+    expect((await api.get('/api/snapshot')).body.stats.totalDevices).toBe(0);
+    const abort = new AbortController();
+    const stream = await fetch(`${srv.baseUrl}/api/events`, { signal: abort.signal });
+    const reader = stream.body!.getReader();
+    let text = '';
+    while (!text.includes('\n\n')) text += new TextDecoder().decode((await reader.read()).value);
+    abort.abort();
+    const first = JSON.parse(text.split('\n').find((line) => line.startsWith('data: '))!.slice('data: '.length));
+    expect(first.stats.totalDevices).toBe(0);
+    expect(first.history).toEqual([]);
+    expect(first.scan).not.toHaveProperty('localIp');
 
     const ignored = await as('post', `/api/devices/manual-${ip}/ignore`).send({});
     expect(ignored.body.ignored).toEqual([ip]);
