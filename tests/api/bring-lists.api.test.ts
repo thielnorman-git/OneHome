@@ -2,8 +2,13 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import request from 'supertest';
-import { loginAsAdmin, startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
-import { createTestProfilesFixture, createTestSettingsFixture } from '../helpers/fixtures.js';
+import { loginAsAdmin, loginAsProfile, startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
+import {
+  createParentShoppingProfile,
+  createTestProfilesFixture,
+  createTestSettingsFixture,
+  hashTestPin,
+} from '../helpers/fixtures.js';
 import {
   createMockBringSettings,
   MOCK_BRING_LIST_UUID,
@@ -28,6 +33,12 @@ describe('Bring! list selection for admins (isolated server + local Bring! mock)
   const post = (url: string, body: object) => request(srv.baseUrl).post(url).set('Cookie', admin).send(body);
 
   beforeAll(async () => {
+    // `profile-admin` has no PIN; add a second admin profile with one, plus a parent
+    const profiles = createTestProfilesFixture();
+    profiles.profiles.push(
+      { ...profiles.profiles[0], id: 'profile-admin-pin', name: 'Admin PIN', pinHash: hashTestPin('1111') } as never,
+      createParentShoppingProfile() as never
+    );
     bring = await startMockBringServer({ initialRefreshToken: INITIAL_REFRESH });
     srv = await startIsolatedServer({
       env: { ONEHOME_BRING_API_BASE: bring.baseUrl },
@@ -36,7 +47,7 @@ describe('Bring! list selection for admins (isolated server + local Bring! mock)
           ...createTestSettingsFixture({ adminPassword: PASSWORD }),
           bring: createMockBringSettings(INITIAL_REFRESH),
         },
-        profiles: createTestProfilesFixture(),
+        profiles,
       },
     });
     admin = await loginAsAdmin(srv, PASSWORD);
@@ -129,6 +140,32 @@ describe('Bring! list selection for admins (isolated server + local Bring! mock)
     const unknown = await request(srv.baseUrl).get('/api/bring/lists/does-not-exist/items').set('Cookie', admin);
     expect(unknown.body.ok).toBe(false);
     expect(unknown.body.error).toContain('HTTP 404');
+  });
+
+  it('lets a PIN-signed admin profile view other lists, but not manage the account', async () => {
+    const as = async (id: string, pin?: string) => loginAsProfile(srv, id, pin);
+    const get = (url: string, cookie: string) => request(srv.baseUrl).get(url).set('Cookie', cookie);
+    const url = `/api/bring/lists/${MOCK_BRING_SECOND_LIST_UUID}/items`;
+
+    const profileAdmin = await as('profile-admin-pin', '1111');
+    expect((await get('/api/bring/lists', profileAdmin)).body.lists).toHaveLength(2);
+    const added = await request(srv.baseUrl)
+      .post(url)
+      .set('Cookie', profileAdmin)
+      .send({ items: [{ name: 'Kohle' }] });
+    expect(added.body.ok).toBe(true);
+    expect((await get(url, profileAdmin)).body.items).toHaveLength(1);
+
+    for (const route of ['lists', 'connect', 'disconnect']) {
+      const res = await request(srv.baseUrl).post(`/api/bring/${route}`).set('Cookie', profileAdmin).send({});
+      expect(res.status).toBe(403);
+    }
+    expect((await readDiskBring()).listUuid).toBe(MOCK_BRING_LIST_UUID);
+
+    for (const cookie of [await as('profile-admin'), await as('profile-parent', '4321')]) {
+      expect((await get('/api/bring/lists', cookie)).status).toBe(403);
+      expect((await get(url, cookie)).status).toBe(403);
+    }
   });
 
   it('checks a newly sent password instead of answering with the stored account', async () => {

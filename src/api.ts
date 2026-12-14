@@ -600,6 +600,16 @@ export async function listBringListsApi(payload?: {
   return (await res.json()) as { ok: boolean; lists: Array<{ listUuid: string; name: string }>; error?: string };
 }
 
+/** List names for the list view, loaded with the stored account. */
+export async function fetchBringViewListsApi(): Promise<{
+  ok: boolean;
+  lists?: Array<{ listUuid: string; name: string }>;
+  error?: string;
+}> {
+  const res = await fetch('/api/bring/lists', { cache: 'no-store' });
+  return (await res.json()) as { ok: boolean; lists?: Array<{ listUuid: string; name: string }>; error?: string };
+}
+
 /** Admin view of another Bring! list; the household list and its default stay untouched. */
 async function bringViewListRequest(
   listUuid: string,

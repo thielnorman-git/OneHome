@@ -155,7 +155,7 @@ import { createSmartHomeRouter } from './routes/smartHomeRouter.js';
 import { createSettingsWeatherRouter } from './routes/settingsWeatherRouter.js';
 import { createTransitRouter } from './routes/transitRouter.js';
 import {
-  canEditDomain,
+  canEditDomain, canViewOtherBringLists,
   canManageTargetProfile,
   clampUserPreferences,
   needsPinForElevatedRights,
@@ -4367,6 +4367,36 @@ app.post('/api/bring/reconcile', async (req, res) => {
 // ── Admin view of another Bring! list ────────────────────────────────────────
 // Works on Bring! directly: never touches the household shopping list, inventory or `settings.bring.listUuid`.
 
+/**
+ * Guard for the list view: admin session, or a PIN-signed profile with role `admin`.
+ * Writing as a profile also needs its shopping edit right.
+ */
+function requireBringViewer(req: express.Request, res: express.Response, access: 'read' | 'write'): boolean {
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], sessionAuth);
+  if (
+    !session.isAdmin &&
+    canViewOtherBringLists(session.profile, false) &&
+    (access === 'read' || canEditDomain(session.profile, false, 'shopping'))
+  ) {
+    return true;
+  }
+  return requireAdminProfile(req, res);
+}
+
+app.get('/api/bring/lists', async (req, res) => {
+  if (!requireBringViewer(req, res, 'read')) return;
+  const result = await withBringSession(async () => {
+    if (!isBringConnected(currentSettings.bring)) {
+      return { ok: false, lists: [], error: 'Bring! ist nicht verbunden.' };
+    }
+    const listed = await listBringLists(currentSettings.bring);
+    await persistBringAuthIfChanged(listed.auth);
+    if (!listed.ok) reportBringSyncOutcome('list lookup', false, listed.error);
+    return listed;
+  });
+  res.json({ ok: result.ok, lists: result.lists, error: result.error });
+});
+
 /** Runs one Bring! call against the list in the URL and keeps rotated tokens. */
 async function withBringViewList<T extends { ok: boolean; error?: string; auth?: Parameters<typeof persistBringAuthIfChanged>[0] }>(
   listUuid: string,
@@ -4388,13 +4418,13 @@ function readBringItemName(body: unknown): string {
 }
 
 app.get('/api/bring/lists/:listUuid/items', async (req, res) => {
-  if (!requireAdminProfile(req, res)) return;
+  if (!requireBringViewer(req, res, 'read')) return;
   const result = await withBringViewList(req.params.listUuid, 'list view', fetchBringListItems);
   res.json({ ok: result.ok, items: 'purchase' in result ? result.purchase : [], error: result.error });
 });
 
 app.post('/api/bring/lists/:listUuid/items', async (req, res) => {
-  if (!requireAdminProfile(req, res)) return;
+  if (!requireBringViewer(req, res, 'write')) return;
   const { items } = (req.body ?? {}) as { items?: Array<{ name?: unknown; quantity?: unknown }> };
   const clean = (Array.isArray(items) ? items : []).flatMap((item) => {
     const name = readBringItemName(item);
@@ -4405,7 +4435,7 @@ app.post('/api/bring/lists/:listUuid/items', async (req, res) => {
 });
 
 app.post('/api/bring/lists/:listUuid/check', async (req, res) => {
-  if (!requireAdminProfile(req, res)) return;
+  if (!requireBringViewer(req, res, 'write')) return;
   const name = readBringItemName(req.body);
   if (!name) return void res.status(400).json({ ok: false, error: 'Item name is required.' });
   const result = await withBringViewList(req.params.listUuid, 'list check-off', (cfg) =>
@@ -4415,7 +4445,7 @@ app.post('/api/bring/lists/:listUuid/check', async (req, res) => {
 });
 
 app.delete('/api/bring/lists/:listUuid/items', async (req, res) => {
-  if (!requireAdminProfile(req, res)) return;
+  if (!requireBringViewer(req, res, 'write')) return;
   const name = readBringItemName(req.body);
   if (!name) return void res.status(400).json({ ok: false, error: 'Item name is required.' });
   const result = await withBringViewList(req.params.listUuid, 'list delete', (cfg) =>

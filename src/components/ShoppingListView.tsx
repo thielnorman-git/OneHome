@@ -35,14 +35,13 @@ import {
   deleteProductCatalogEntryApi,
   disconnectBringApi,
   fetchProductCatalogApi,
-  listBringListsApi,
   reconcileBringApi,
   syncBringItemsApi,
 } from '../api';
 import { useBringViewList } from '../useBringViewList';
 import { atLocalNoon, getWeekDays, startOfIsoWeek, toLocalDateKey } from './calendar/calendarUtils';
 import { useI18n } from '../i18n';
-import { canEditDomain } from '@shared/profilePermissions';
+import { canEditDomain, canViewOtherBringLists } from '@shared/profilePermissions';
 import {
   FOOD_CATALOG,
   SHOPPING_CATEGORIES,
@@ -190,7 +189,7 @@ export function ShoppingListView({
   const mealCalendar = hub.mealCalendar ?? {};
 
   // Admins may look at another Bring! list; everyone else always sees the household list
-  const canPickList = isAdmin && bringConnected;
+  const canPickList = bringConnected && canViewOtherBringLists(activeProfile, isAdmin);
   const viewList = useBringViewList({
     enabled: canPickList,
     ownerKey: activeProfile?.id ?? 'admin',
@@ -835,8 +834,8 @@ export function ShoppingListView({
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
-              {/* Connect / account management is admin-only server-side -> only offer it to admins */}
-              {isAdmin && (
+              {/* Account management needs the admin session; an admin profile only gets the list choice */}
+              {(isAdmin || canPickList) && (
                 <button
                   type="button"
                   onClick={openBringAuthModal}
@@ -848,7 +847,11 @@ export function ShoppingListView({
                 >
                   <Link2 className="h-3.5 w-3.5 text-amber-400" />
                   <span>
-                    {bringConnected
+                    {!isAdmin
+                      ? lang === 'de'
+                        ? 'Liste'
+                        : 'List'
+                      : bringConnected
                       ? lang === 'de'
                         ? 'Konto & Liste'
                         : 'Account'
@@ -1642,7 +1645,13 @@ export function ShoppingListView({
                   Bring! Integration
                 </div>
                 <h3 className="mt-0.5 text-lg font-bold text-white">
-                  {lang === 'de' ? 'Mit Bring! anmelden & verbinden' : 'Sign in & Connect Bring!'}
+                  {!isAdmin
+                    ? lang === 'de'
+                      ? 'Bring!-Liste wählen'
+                      : 'Choose Bring! list'
+                    : lang === 'de'
+                      ? 'Mit Bring! anmelden & verbinden'
+                      : 'Sign in & Connect Bring!'}
                 </h3>
               </div>
               <button
@@ -1655,6 +1664,7 @@ export function ShoppingListView({
             </div>
 
             {/* Provider Selector Buttons */}
+            {isAdmin && (
             <div className="mt-4 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
               {(
                 [
@@ -1687,9 +1697,10 @@ export function ShoppingListView({
                 );
               })}
             </div>
+            )}
 
             {/* Social Login Guidance (Google / Apple / Facebook) + Collapsible Expert Web-Session Fallback */}
-            {(authTab === 'apple' || authTab === 'google' || authTab === 'facebook') && (
+            {isAdmin && (authTab === 'apple' || authTab === 'google' || authTab === 'facebook') && (
               <div className="mt-4 space-y-3 rounded-xl border border-zinc-800 bg-zinc-950 p-4">
                 <div className="space-y-2.5 text-xs leading-relaxed text-zinc-300">
                   <p>
@@ -1800,7 +1811,7 @@ export function ShoppingListView({
 
             {/* Credentials Form OR Session Paste Form */}
             <div className="mt-4 space-y-3">
-              {authTab === 'email' ? (
+              {!isAdmin ? null : authTab === 'email' ? (
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   <div>
                     <label className="mb-1 block text-[10px] font-medium tracking-wider text-zinc-400 uppercase">
@@ -1877,7 +1888,7 @@ export function ShoppingListView({
             </div>
 
             <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800 pt-4">
-              {bringConnected ? (
+              {bringConnected && isAdmin ? (
                 <button
                   type="button"
                   onClick={() => void handleDisconnectBring()}
@@ -1898,6 +1909,7 @@ export function ShoppingListView({
                 >
                   {lang === 'de' ? 'Schließen' : 'Close'}
                 </button>
+                {isAdmin && (
                 <button
                   type="button"
                   disabled={bringConnecting}
@@ -1911,6 +1923,7 @@ export function ShoppingListView({
                   )}
                   <span>{lang === 'de' ? 'Verbinden & Listen laden' : 'Connect & Load Lists'}</span>
                 </button>
+                )}
               </div>
             </div>
           </div>

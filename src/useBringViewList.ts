@@ -5,14 +5,14 @@ import {
   checkBringViewItemApi,
   deleteBringViewItemApi,
   fetchBringViewItemsApi,
-  listBringListsApi,
+  fetchBringViewListsApi,
 } from './api';
 import { inferCategoryFromName } from './data/foodCatalog';
 
 const STORAGE_PREFIX = 'onehome_bring_view_list:';
 
 interface Options {
-  /** Verified admin session AND Bring! connected. */
+  /** `canViewOtherBringLists` AND Bring! connected. */
   enabled: boolean;
   /** Profile the choice belongs to; stored on this device only. */
   ownerKey: string;
@@ -67,8 +67,8 @@ export function useBringViewList({ enabled, ownerKey, familyListUuid, lang }: Op
 
   const reloadLists = useCallback(async () => {
     try {
-      const res = await listBringListsApi();
-      if (res.ok) setLists(res.lists);
+      const res = await fetchBringViewListsApi();
+      if (res.ok) setLists(res.lists ?? []);
       setListError(res.ok ? '' : res.error || failureText);
     } catch {
       setListError(failureText);
