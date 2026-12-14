@@ -67,6 +67,7 @@ export type NavTab =
   | 'inventory'
   | 'family'
   | 'profile'
+  | 'cameras'
   | 'admin'
   | 'automations'
   | 'logs'
@@ -305,6 +306,8 @@ interface OverviewViewProps {
   hub?: HubData;
   todoLists: TodoList[];
   activeProfile?: FamilyProfile | null;
+  /** A camera names this profile, so it may see the cameras widget without the camera permission. */
+  cameraSelected?: boolean;
   hiddenServiceIds: string[];
   visibleCalendarIds: string[];
   hiddenDashboardRooms?: string[];
@@ -328,6 +331,7 @@ export function OverviewView({
   hub,
   todoLists,
   activeProfile,
+  cameraSelected = false,
   hiddenServiceIds,
   visibleCalendarIds,
   hiddenDashboardRooms = [],
@@ -388,8 +392,8 @@ export function OverviewView({
   }, [overviewLayout?.sizes]);
 
   const effectiveModules = useMemo(
-    () => resolveEffectiveProfileModules(activeProfile ?? null, Boolean(isAdmin)),
-    [activeProfile, isAdmin]
+    () => resolveEffectiveProfileModules(activeProfile ?? null, Boolean(isAdmin), { cameraSelected }),
+    [activeProfile, isAdmin, cameraSelected]
   );
 
   const canViewCameras = effectiveModules.visible.cameras;

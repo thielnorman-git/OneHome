@@ -41,6 +41,7 @@ import {
   toggleCameraMotionApi,
 } from '../api';
 import { useI18n } from '../i18n';
+import { isCameraAccessLocked } from '@shared/profilePermissions';
 
 interface CamerasViewProps {
   isAdmin: boolean;
@@ -92,12 +93,8 @@ export function CamerasView({
   const [actionMsg, setActionMsg] = useState<string | null>(null);
 
   const profileId = activeProfile?.id;
-  const canViewCameras =
-    isAdmin ||
-    Boolean(
-      activeProfile &&
-        (activeProfile.permissions.canAccessAdmin || activeProfile.permissions.canViewCameras === true)
-    );
+  // Which cameras a profile sees is decided by the server; locked profiles do not even ask
+  const canViewCameras = isAdmin || Boolean(activeProfile && !isCameraAccessLocked(activeProfile));
 
   // Immediately wipe all camera state on profile switch, logout, or revoked permission
   useEffect(() => {

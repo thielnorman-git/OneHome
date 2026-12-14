@@ -41,6 +41,7 @@ import {
 import { useI18n } from '../i18n';
 import { getRoleLabel, ProfileAvatar } from './ProfileSwitcher';
 import { lineBadgeStyle } from './TransitAlertsView';
+import { ProfileMediaCard } from './ProfileMediaCard';
 
 interface MyProfileViewProps {
   profiles: FamilyProfile[];
@@ -558,6 +559,8 @@ export function MyProfileView({
           {errorMsg}
         </div>
       )}
+
+      <ProfileMediaCard key={activeProfile.id} profile={activeProfile} onProfilesChanged={onProfilesChanged} />
 
       {/* Personal Module Visibility (strictly within Admin-allowed modules; Admin-locked modules are never shown) */}
       {adminAllowedModules.length > 0 && (

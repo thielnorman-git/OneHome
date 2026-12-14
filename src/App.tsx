@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   canReviewShoppingSuggestions,
   resolveEffectiveProfileModules,
+  canProfileViewCamera,
+  hasSelectedCamera,
   restrictPinlessProfile,
 } from '@shared/profilePermissions';
 import {
@@ -69,6 +71,7 @@ import {
   loadClientSession,
   logoutAdminSessionApi,
   ADMIN_REQUIRED_EVENT,
+  SESSION_CHANGED_EVENT,
   refreshHueLiveApi,
   refreshTransitAlertsApi,
   runAutomationNow,
@@ -117,6 +120,7 @@ import { MediaMiniPlayer } from './components/MediaMiniPlayer';
 import { useMediaPlayback } from './context/MediaPlaybackContext';
 import { MealsRecipesView } from './components/MealsRecipesView';
 import { MyProfileView } from './components/MyProfileView';
+import { CamerasView } from './components/CamerasView';
 import { PinPadModal, ProfileAvatar, ProfileSwitcher } from './components/ProfileSwitcher';
 import { ProfileGateModal } from './components/ProfileGateModal';
 import { PantryShoppingView } from './components/PantryShoppingView';
@@ -146,6 +150,8 @@ const PRIMARY_NAV_ITEMS: Array<{
   { id: 'todos', labelKey: 'nav.todos', icon: CheckSquare },
   { id: 'media', labelKey: 'nav.media', icon: Music },
   { id: 'services', labelKey: 'nav.services', icon: Globe },
+  // Only for profiles with shared cameras but without the Smart Home tab, which hosts them otherwise
+  { id: 'cameras', labelKey: 'nav.cameras', icon: Video },
 ];
 
 const ADMIN_SUB_ITEMS: Array<{
@@ -381,6 +387,17 @@ export default function App() {
   useEffect(() => {
     void loadSnapshot();
     void loadAuxData();
+  }, [loadSnapshot, loadAuxData]);
+
+  // The live stream keeps the rights it was opened with: reopen it after every sign-in or sign-out
+  const [sessionEpoch, setSessionEpoch] = useState(0);
+  useEffect(() => {
+    const bump = () => setSessionEpoch((n) => n + 1);
+    window.addEventListener(SESSION_CHANGED_EVENT, bump);
+    return () => window.removeEventListener(SESSION_CHANGED_EVENT, bump);
+  }, []);
+
+  useEffect(() => {
     const es = new EventSource('/api/events');
     es.addEventListener('snapshot', (ev) => {
       try {
@@ -392,7 +409,7 @@ export default function App() {
       }
     });
     return () => es.close();
-  }, [loadSnapshot, loadAuxData]);
+  }, [sessionEpoch]);
 
   // Trigger an immediate lightweight Hue bridge sync when opening Smart Home / Overview or waking the browser tab
   useEffect(() => {
@@ -1033,6 +1050,7 @@ export default function App() {
       (tab === 'calendars' && !nextEff.visible.calendars) ||
       (tab === 'timetables' && !nextEff.visible.timetables) ||
       (tab === 'transit' && !nextEff.visible.transit) ||
+      tab === 'cameras' ||
       (tab === 'todos' && !nextEff.visible.todos) ||
       (tab === 'meals' && !nextEff.visible.meals) ||
       (tab === 'shopping' && !nextEff.visible.shopping) ||
@@ -1407,26 +1425,19 @@ export default function App() {
       .sort((a, b) => b.count - a.count || a.room.localeCompare(b.room));
   }, [snapshot?.smartHome, lang]);
 
+  // Camera rights as the server sees them: without a PIN even an admin profile has member rights
+  const cameraProfile =
+    storedActiveProfile && !isAdmin
+      ? restrictPinlessProfile(storedActiveProfile, Boolean(storedActiveProfile.hasPin))
+      : activeProfile;
   const accessibleCamerasCount = useMemo(() => {
     const camCfg = settings?.cameras;
     if (!camCfg?.enabled) return 0;
-    const hasProfilePerm =
-      isAdmin ||
-      Boolean(
-        activeProfile &&
-          (activeProfile.permissions.canAccessAdmin || activeProfile.permissions.canViewCameras === true)
-      );
-    if (!hasProfilePerm) return 0;
-    return (camCfg.cameras ?? []).filter((c) => {
-      if (!c.enabled) return false;
-      if (isAdmin || activeProfile?.permissions.canAccessAdmin) return true;
-      if (c.accessMode === 'admin_only') return false;
-      if (c.accessMode === 'selected_profiles') {
-        return Boolean(activeProfile && c.allowedProfileIds.includes(activeProfile.id));
-      }
-      return c.accessMode === 'all_family';
-    }).length;
-  }, [settings?.cameras, isAdmin, activeProfile]);
+    return (camCfg.cameras ?? []).filter(
+      (c) => c.enabled && (isAdmin || Boolean(cameraProfile && canProfileViewCamera(c, cameraProfile)))
+    ).length;
+  }, [settings?.cameras, isAdmin, cameraProfile]);
+  const cameraSelected = hasSelectedCamera(settings?.cameras, cameraProfile);
 
   const kioskMediaWidgetVisible = useMemo(() => {
     const kl = settings?.dashboardPrefs?.kioskLayout;
@@ -1476,8 +1487,8 @@ export default function App() {
   };
 
   const effectiveModules = useMemo(
-    () => resolveEffectiveProfileModules(activeProfile, isAdmin),
-    [activeProfile, isAdmin]
+    () => resolveEffectiveProfileModules(activeProfile, isAdmin, { cameraSelected }),
+    [activeProfile, isAdmin, cameraSelected]
   );
 
   // Parents and admins see on every page that children wait for an approval
@@ -1512,10 +1523,11 @@ export default function App() {
       if (item.id === 'shopping') return v.shopping || v.inventory;
       if (item.id === 'meals') return v.meals;
       if (item.id === 'transit') return v.transit;
+      if (item.id === 'cameras') return !v.smarthome && v.cameras && accessibleCamerasCount > 0;
       if (item.id === 'profile') return Boolean(activeProfile);
       return true;
     });
-  }, [effectiveModules, activeProfile]);
+  }, [effectiveModules, activeProfile, accessibleCamerasCount]);
 
   const renderPrimaryTabItemsClassic = (orientation: 'horizontal' | 'vertical') => (
     <>
@@ -2452,6 +2464,7 @@ export default function App() {
                 )}
                 {tab === 'overview' && (
                   <OverviewView
+                    cameraSelected={cameraSelected}
                     key={activeProfile?.id || 'family'}
                     snapshot={snapshot}
                     weather={weather}
@@ -2539,6 +2552,9 @@ export default function App() {
                     activeProfile={activeProfile}
                     onSyncCalendars={handleSyncCalendars}
                   />
+                )}
+                {tab === 'cameras' && canViewCameras && (
+                  <CamerasView isAdmin={isAdmin} activeProfile={activeProfile} />
                 )}
                 {tab === 'transit' && (
                   <TransitAlertsView
@@ -2857,6 +2873,27 @@ export default function App() {
               </>
             )}
 
+            {activeProfile && (
+              <>
+                <div className="my-2 border-t border-slate-800/80" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    selectTab('profile');
+                    setMobileNavOpen(false);
+                  }}
+                  className={`flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${
+                    tab === 'profile'
+                      ? 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/40'
+                      : 'text-slate-300 hover:bg-slate-900 hover:text-white'
+                  }`}
+                >
+                  <ProfileAvatar profile={activeProfile} size="xs" />
+                  <span>{lang === 'de' ? 'Mein Profil' : 'My Profile'}</span>
+                </button>
+              </>
+            )}
+
             {/* Quick Touch-Friendly Profile Switcher inside Drawer */}
             {familyProfiles.length > 0 && (
               <div className="mt-3 border-t border-slate-800/80 pt-3">
@@ -2881,12 +2918,7 @@ export default function App() {
                         }`}
                       >
                         <span className="flex min-w-0 items-center gap-2.5">
-                          <span
-                            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[11px] font-bold text-white"
-                            style={{ backgroundColor: prof.color || '#0ea5e9' }}
-                          >
-                            {prof.avatar || prof.initials || prof.name.slice(0, 2).toUpperCase()}
-                          </span>
+                          <ProfileAvatar profile={prof} size="xs" />
                           <span className="truncate">{prof.displayName || prof.name}</span>
                         </span>
                         <span className="flex shrink-0 items-center gap-1">
