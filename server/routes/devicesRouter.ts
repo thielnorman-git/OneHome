@@ -97,7 +97,8 @@ export function createDevicesRouter(ctx: AppContext, deps: Deps) {
       delete nextOverrides[key];
       delete nextOverrides[device.ip];
     } else {
-      const prev = nextOverrides[key] ?? {};
+      // A device that gained a MAC after it was edited still has its override under the IP
+      const prev = nextOverrides[key] ?? nextOverrides[device.ip] ?? {};
       nextOverrides[key] = {
         category: category ?? prev.category ?? device.category,
         customName:
@@ -147,6 +148,17 @@ export function createDevicesRouter(ctx: AppContext, deps: Deps) {
     const mac = body.mac?.trim() ? body.mac.trim().toUpperCase() : undefined;
     const category = body.category || 'unknown';
     const entry = { id, name, ip, mac, category, addedAt: new Date().toISOString() };
+
+    // What is typed in now replaces an earlier rename or category of this address
+    const knownMac = state.snapshot.devices.find((d) => d.ip === ip)?.mac?.toUpperCase();
+    const staleKeys = [ip, mac, knownMac].filter(
+      (k): k is string => Boolean(k && state.settings.deviceOverrides?.[k])
+    );
+    if (staleKeys.length > 0) {
+      const nextOverrides = { ...state.settings.deviceOverrides };
+      for (const k of staleKeys) delete nextOverrides[k];
+      state.settings = await saveSettings({ ...state.settings, deviceOverrides: nextOverrides });
+    }
 
     const nextManual = [
       ...(state.hub.manualDevices ?? []).filter((d) => d.ip !== ip && d.id !== id),
