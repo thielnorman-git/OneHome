@@ -1,5 +1,3 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import type {
   SocialPlatform,
   TransitAlert,
@@ -15,11 +13,8 @@ import type {
   TransitStopConfig,
 } from '../shared/types.js';
 
-import { getDataDir } from './dataDir.js';
-import { writeJsonAtomic } from './atomicFile.js';
-
-const DATA_DIR = getDataDir();
-const TRANSIT_CACHE_FILE = path.join(DATA_DIR, 'transit-cache.json');
+import { openDatabase } from './db/connection.js';
+import { readTransit, writeTransit } from './db/repo.js';
 
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -1128,26 +1123,11 @@ async function fetchBvgApiData(settings: TransitSocialSettings): Promise<{
   };
 }
 
-// ── Cache Persistence (`data/transit-cache.json`) ────────────────────────────
+// ── Cache Persistence (table `cache_transit`) ────────────────────────────────
 
 export async function loadTransitCache(): Promise<TransitFeedSnapshot> {
-  try {
-    await fs.mkdir(DATA_DIR, { recursive: true });
-    const raw = await fs.readFile(TRANSIT_CACHE_FILE, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<TransitFeedSnapshot>;
-    return {
-      updatedAt: parsed.updatedAt || new Date().toISOString(),
-      alerts: Array.isArray(parsed.alerts) ? parsed.alerts : [],
-      departures: Array.isArray(parsed.departures) ? parsed.departures : [],
-      channelStatuses: Array.isArray(parsed.channelStatuses) ? parsed.channelStatuses : [],
-      stats: parsed.stats ?? {
-        totalScanned: 0,
-        relevantCount: Array.isArray(parsed.alerts) ? parsed.alerts.length : 0,
-        filteredOutCount: 0,
-        activeChannels: 0,
-      },
-    };
-  } catch {
+  const parsed = readTransit(openDatabase()) as Partial<TransitFeedSnapshot> | null | undefined;
+  if (!parsed) {
     return {
       updatedAt: new Date().toISOString(),
       alerts: [],
@@ -1156,10 +1136,22 @@ export async function loadTransitCache(): Promise<TransitFeedSnapshot> {
       stats: { totalScanned: 0, relevantCount: 0, filteredOutCount: 0, activeChannels: 0 },
     };
   }
+  return {
+    updatedAt: parsed.updatedAt || new Date().toISOString(),
+    alerts: Array.isArray(parsed.alerts) ? parsed.alerts : [],
+    departures: Array.isArray(parsed.departures) ? parsed.departures : [],
+    channelStatuses: Array.isArray(parsed.channelStatuses) ? parsed.channelStatuses : [],
+    stats: parsed.stats ?? {
+      totalScanned: 0,
+      relevantCount: Array.isArray(parsed.alerts) ? parsed.alerts.length : 0,
+      filteredOutCount: 0,
+      activeChannels: 0,
+    },
+  };
 }
 
 export async function saveTransitCache(snapshot: TransitFeedSnapshot): Promise<TransitFeedSnapshot> {
-  await writeJsonAtomic(TRANSIT_CACHE_FILE, snapshot);
+  writeTransit(openDatabase(), snapshot);
   return snapshot;
 }
 

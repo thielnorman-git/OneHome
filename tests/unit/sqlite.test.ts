@@ -54,11 +54,18 @@ describe('SQLite persistence (isolated ONEHOME_DATA_DIR)', () => {
       ],
     },
     'hub.json': {
-      mealPlan: [],
-      mealCalendar: {},
-      savedRecipes: [],
+      mealPlan: [{ day: 'Montag', breakfast: '', lunch: 'Suppe', dinner: '', ingredients: ['Lauch'] }],
+      mealCalendar: { '2026-12-14': { breakfast: '', lunch: '', dinner: 'Pesto', ingredients: ['Basilikum'] } },
+      savedRecipes: [
+        { id: 'rec-shared', title: 'Alter Stand im Hub', ingredients: [], instructions: '' },
+        { id: 'rec-hub', title: 'Nur im Hub', ingredients: ['2 Eier'], instructions: 'Braten' },
+      ],
       mediaPresets: [{ id: 'm', title: 'Radio' }],
       manualDevices: [{ id: 'man-1', ip: '192.168.1.99' }],
+      knownDevices: { 'AA:BB:CC:DD:EE:FF': { id: 'dev-1', ip: '192.168.1.50', mac: 'AA:BB:CC:DD:EE:FF' } },
+      deletedDeviceIds: [],
+      ignoredDeviceIds: ['192.168.1.200', 'dev-9'],
+      futureField: { kept: true },
       shoppingList: [
         { id: 'shop-1', name: 'Milch', checked: false },
         { id: 'shop-1', name: 'Brot', checked: true },
@@ -82,7 +89,41 @@ describe('SQLite persistence (isolated ONEHOME_DATA_DIR)', () => {
       decisions: [],
     },
     'history.json': [{ ts: '2026-12-01T00:00:00.000Z', online: 3 }],
-    'settings.json': { dashboardPrefs: { language: 'de' } },
+    'settings.json': {
+      schemaVersion: 1,
+      dashboardPrefs: { language: 'de', adminPasswordHash: 'scrypt$v1$cc$dd' },
+      hue: { enabled: true, bridgeIp: '192.168.1.100', apiKey: 'HUE-SECRET' },
+      bring: { enabled: true, refreshToken: 'BRING-REFRESH' },
+      calendars: [{ id: 'wu', type: 'webuntis', enabled: true, username: 'u', password: 'UNTIS-SECRET' }],
+      // A field no release knows must survive
+      demoMode: false,
+    },
+    'recipes.json': {
+      version: 1,
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      recipes: [
+        { id: 'rec-shared', title: 'Aus der Datei', ingredients: ['500 g Mehl', 'Salz'], instructions: 'Kneten' },
+        { id: 'rec-file', title: 'Nur in der Datei', ingredients: [], instructions: '' },
+      ],
+    },
+    'inventory.json': {
+      version: 1,
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      items: [{ id: 'pantry-1', name: 'Mehl', quantity: 2, unit: 'kg', trackingMode: 'quantity' }],
+    },
+    'productCatalog.json': {
+      version: 1,
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      entries: [{ id: 'cat-1', name: 'Mehl', defaultUnit: 'kg' }],
+    },
+    'webuntis-cache.json': {
+      wu: {
+        events: [{ id: 'wu-old', sourceId: 'wu', title: 'Mathe', start: '2026-12-01T08:00:00.000Z' }],
+        extras: { sourceId: 'wu', syncedAt: '2026-12-01T12:00:00.000Z', homeworks: [] },
+      },
+      'wu-removed': { events: [{ id: 'x', title: 'Alt', start: '2025-11-01T08:00:00.000Z' }] },
+    },
+    'transit-cache.json': { updatedAt: '2026-12-01T00:00:00.000Z', alerts: [{ id: 'a' }], departures: [] },
   };
 
   const writeFixtures = async (files: Record<string, unknown> = FIXTURES) => {
@@ -115,7 +156,7 @@ describe('SQLite persistence (isolated ONEHOME_DATA_DIR)', () => {
     expect(db.pragma('journal_mode', { simple: true })).toBe('wal');
     expect(db.pragma('foreign_key_check')).toEqual([]);
     expect(db.pragma('integrity_check', { simple: true })).toBe('ok');
-    expect(await count('imports')).toBe(7);
+    expect(await count('imports')).toBe(14);
     // The orphan session is dropped
     expect(await count('profile_sessions')).toBe(1);
     // Relational columns and child tables come from the stored objects
@@ -168,7 +209,7 @@ describe('SQLite persistence (isolated ONEHOME_DATA_DIR)', () => {
     expect((await fs.readdir(dir)).filter((name) => name.startsWith('json-backup-'))).toHaveLength(1);
   });
 
-  it.each(Object.keys(FIXTURES).filter((name) => name !== 'settings.json'))(
+  it.each(Object.keys(FIXTURES).filter((name) => name !== 'transit-cache.json'))(
     'aborts on a defective %s, imports nothing and names the file',
     async (broken) => {
       await writeFixtures();
@@ -178,6 +219,8 @@ describe('SQLite persistence (isolated ONEHOME_DATA_DIR)', () => {
 
       expect(await count('imports')).toBe(0);
       expect(await count('profiles')).toBe(0);
+      expect(await count('settings')).toBe(0);
+      expect(await count('recipes')).toBe(0);
       expect(await fs.readFile(path.join(dir, broken), 'utf8')).toBe('{ "broken');
       expect((await fs.readdir(dir)).filter((name) => name.startsWith('json-backup-'))).toEqual([]);
     }
@@ -223,13 +266,27 @@ describe('SQLite persistence (isolated ONEHOME_DATA_DIR)', () => {
     const { outDir, files } = exportToJson(dir);
 
     expect(await readFiles(Object.keys(FIXTURES))).toEqual(afterSave);
-    expect(files.sort()).toEqual(Object.keys(FIXTURES).filter((n) => n !== 'settings.json').sort());
+    expect(files.sort()).toEqual(Object.keys(FIXTURES).sort());
     const read = async (name: string) => JSON.parse(await fs.readFile(path.join(outDir, name), 'utf8'));
 
     const exportedHub = await read('hub.json');
     expect(exportedHub.shoppingList.map((i: { name: string }) => i.name)).toEqual(['Milch', 'Brot', 'Neu']);
     expect(exportedHub.todoLists).toEqual((JSON.parse(originals['hub.json']) as any).todoLists);
-    expect(exportedHub.manualDevices).toEqual((FIXTURES['hub.json'] as any).manualDevices);
+    const sourceHub = FIXTURES['hub.json'] as any;
+    for (const field of ['mealPlan', 'mealCalendar', 'mediaPresets', 'manualDevices', 'knownDevices']) {
+      expect(exportedHub[field], field).toEqual(sourceHub[field]);
+    }
+    expect(exportedHub.deletedDeviceIds).toEqual([]);
+    expect(exportedHub.ignoredDeviceIds).toEqual(sourceHub.ignoredDeviceIds);
+    expect(exportedHub.futureField).toEqual({ kept: true });
+    expect(exportedHub.savedRecipes.map((r: { id: string }) => r.id)).toEqual(['rec-shared', 'rec-file', 'rec-hub']);
+    // The export carries every secret: it is the way back, not an API response
+    expect(await read('settings.json')).toEqual(FIXTURES['settings.json']);
+    expect(await read('webuntis-cache.json')).toEqual(FIXTURES['webuntis-cache.json']);
+    expect(await read('transit-cache.json')).toEqual(FIXTURES['transit-cache.json']);
+    expect((await read('recipes.json')).recipes).toEqual(exportedHub.savedRecipes);
+    expect((await read('inventory.json')).items[0]).toMatchObject({ id: 'pantry-1', name: 'Mehl', quantity: 2 });
+    expect((await read('productCatalog.json')).entries[0]).toMatchObject({ id: 'cat-1', name: 'Mehl' });
     expect((await read('profile-sessions.json')).sessions).toEqual([
       (FIXTURES['profile-sessions.json'] as any).sessions[0],
     ]);
@@ -246,12 +303,177 @@ describe('SQLite persistence (isolated ONEHOME_DATA_DIR)', () => {
       for (const name of files.filter((n) => n !== 'profiles.json')) {
         const a = await read(name);
         const b = JSON.parse(await fs.readFile(path.join(again.outDir, name), 'utf8'));
-        if (name === 'rewards.json') delete a.updatedAt, delete b.updatedAt;
+        if (['rewards.json', 'recipes.json', 'inventory.json', 'productCatalog.json'].includes(name)) {
+          delete a.updatedAt, delete b.updatedAt;
+        }
         expect(b).toEqual(a);
       }
     } finally {
       (await import('../../server/db/connection.js')).closeDatabases();
       await fs.rm(second, { recursive: true, force: true });
     }
+  });
+
+  it('merges both recipe lists into one book, the file winning for the same recipe', async () => {
+    await writeFixtures();
+    await importAll();
+    const { loadRecipesStore, saveRecipesStore } = await import('../../server/recipesStore.js');
+    const { loadHubData } = await import('../../server/hubStore.js');
+
+    const book = await loadRecipesStore();
+    expect(book.map((r) => [r.id, r.title])).toEqual([
+      ['rec-shared', 'Aus der Datei'],
+      ['rec-file', 'Nur in der Datei'],
+      ['rec-hub', 'Nur im Hub'],
+    ]);
+    expect((await loadHubData()).savedRecipes).toEqual(book);
+    const db = await open();
+    const ingredients = () =>
+      db.prepare('SELECT recipe_id, raw, name, unit FROM recipe_ingredients ORDER BY recipe_id, position').all();
+    expect(ingredients()).toContainEqual({ recipe_id: 'rec-shared', raw: '500 g Mehl', name: 'Mehl', unit: 'g' });
+    expect(ingredients()).toHaveLength(3);
+
+    await saveRecipesStore(book.filter((r) => r.id !== 'rec-shared'));
+    expect(ingredients()).toEqual([expect.objectContaining({ recipe_id: 'rec-hub' })]);
+  });
+
+  it('keeps pantry, catalog, devices and caches across a restart', async () => {
+    await writeFixtures();
+    await importAll();
+    const inventory = await import('../../server/inventoryStore.js');
+    await inventory.saveInventoryStore([...(await inventory.loadInventoryStore()), { id: 'pantry-2', name: 'Salz' } as any]);
+    (await import('../../server/db/connection.js')).closeDatabases();
+
+    expect((await inventory.loadInventoryStore()).map((i) => i.id)).toEqual(['pantry-1', 'pantry-2']);
+    expect((await inventory.loadProductCatalogStore()).map((e) => e.name)).toEqual(['Mehl']);
+    const hub = await (await import('../../server/hubStore.js')).loadHubData();
+    expect(hub.ignoredDeviceIds).toEqual(['192.168.1.200', 'dev-9']);
+    expect(Object.keys(hub.knownDevices!)).toEqual(['AA:BB:CC:DD:EE:FF']);
+    const { loadTransitCache, saveTransitCache } = await import('../../server/transitSocial.js');
+    const transit = await loadTransitCache();
+    expect(transit.alerts).toEqual([{ id: 'a' }]);
+    await saveTransitCache({ ...transit, alerts: [] });
+    expect((await loadTransitCache()).alerts).toEqual([]);
+    expect(await count('cache_transit')).toBe(1);
+  });
+
+  it('keeps secrets in the database and redacts them for clients as before', async () => {
+    await writeFixtures();
+    await importAll();
+    const { loadSettings, saveSettings, preserveExistingSecrets } = await import('../../server/configStore.js');
+    const { sanitizeSettingsForClient } = await import('../../server/lib/settingsSanitize.js');
+    const stored = await loadSettings();
+    expect(stored.hue.apiKey).toBe('HUE-SECRET');
+    expect((stored as any).demoMode).toBe(false);
+
+    const redacted = sanitizeSettingsForClient(stored, false);
+    expect(JSON.stringify(redacted)).not.toMatch(/HUE-SECRET|BRING-REFRESH|UNTIS-SECRET|scrypt/);
+    // Saving what a client got back must not wipe anything
+    await saveSettings(preserveExistingSecrets(stored, redacted));
+    const after = await loadSettings();
+    expect(after.hue.apiKey).toBe('HUE-SECRET');
+    expect(after.bring?.refreshToken).toBe('BRING-REFRESH');
+    expect(after.calendars[0].password).toBe('UNTIS-SECRET');
+    expect(after.dashboardPrefs.adminPasswordHash).toBe('scrypt$v1$cc$dd');
+  });
+
+  it('never answers a database without settings with anything but the defaults, and writes no JSON file', async () => {
+    await importAll();
+    const { loadSettings, saveSettings, DEFAULT_SETTINGS } = await import('../../server/configStore.js');
+    const settings = await loadSettings();
+    expect(settings).toEqual(DEFAULT_SETTINGS);
+    await saveSettings({ ...settings, customSubnet: '10.0.0.0/24' });
+    expect((await loadSettings()).customSubnet).toBe('10.0.0.0/24');
+    expect((await fs.readdir(dir)).filter((name) => name.endsWith('.json'))).toEqual([]);
+  });
+
+  it('skips a defective transit cache, which the next sync rebuilds', async () => {
+    await writeFixtures();
+    await fs.writeFile(path.join(dir, 'transit-cache.json'), '{ "broken', 'utf8');
+    await importAll();
+    expect(await count('cache_transit')).toBe(0);
+    expect(await count('recipes')).toBe(3);
+  });
+
+  it('adds the second-release domains to a database of the first one without importing the others again', async () => {
+    const Database = (await import('better-sqlite3')).default;
+    const { MIGRATIONS } = await import('../../server/db/schema.js');
+    const { writeTodoLists } = await import('../../server/db/repo.js');
+    const old = new Database(path.join(dir, 'onehome.db'));
+    old.exec(MIGRATIONS[0]);
+    old.pragma('user_version = 1');
+    for (const domain of ['profiles', 'profile_sessions', 'todos', 'shopping', 'rewards', 'shopping_suggestions', 'history']) {
+      old.prepare('INSERT INTO imports VALUES (?, NULL, NULL, 0, ?)').run(domain, '2026-12-14');
+    }
+    writeTodoLists(old, [{ id: 'kept', name: 'Aus der Datenbank', color: '#000', items: [] }]);
+    old.close();
+    await writeFixtures();
+
+    await importAll();
+
+    const db = await open();
+    expect(db.pragma('user_version', { simple: true })).toBe(MIGRATIONS.length);
+    expect(await count('imports')).toBe(14);
+    expect(db.prepare('SELECT id FROM todo_lists').pluck().all()).toEqual(['kept']);
+    expect(await count('recipes')).toBe(3);
+    expect(await count('settings')).toBeGreaterThan(0);
+  });
+
+  describe('WebUntis history', () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    const source = { id: 'wu', name: 'Schule', type: 'webuntis', enabled: true, url: 'https://untis.invalid', school: 's' };
+    const eventIds = async () => {
+      const { loadCachedWebUntisData } = await import('../../server/webuntis.js');
+      return (await loadCachedWebUntisData([source as any])).events.map((e) => e.id);
+    };
+
+    it('reads the history from the data dir and keeps it when a sync fails', async () => {
+      await writeFixtures();
+      await importAll();
+      // The working directory of the test has its own `data/`; only the configured data dir counts
+      expect(await eventIds()).toEqual(['wu-old']);
+
+      vi.stubGlobal('fetch', async () => {
+        throw new Error('offline');
+      });
+      const { fetchWebUntisSource } = await import('../../server/webuntis.js');
+      const result = await fetchWebUntisSource({ ...source, username: 'u', password: 'p' } as any);
+      expect(result.error).toBeTruthy();
+      expect(result.events.map((e) => e.id)).toEqual(['wu-old']);
+      expect(await eventIds()).toEqual(['wu-old']);
+    });
+
+    it('adds the lessons of a sync without dropping past days or other sources', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-12-14T10:00:00.000Z'));
+      try {
+        await writeFixtures();
+        await importAll();
+        vi.stubGlobal('fetch', async (_url: string, init?: { body?: string }) => {
+          const method = init?.body ? JSON.parse(init.body).method : undefined;
+          const results: Record<string, unknown> = {
+            authenticate: { sessionId: 's', personType: 5, personId: 1 },
+            getTimetable: [{ id: 7, date: 20261215, startTime: 800, endTime: 845 }],
+          };
+          return method && method in results
+            ? new Response(JSON.stringify({ result: results[method] }))
+            : new Response('', { status: 404 });
+        });
+
+        const { fetchWebUntisSource } = await import('../../server/webuntis.js');
+        const result = await fetchWebUntisSource({ ...source, username: 'u', password: 'p' } as any);
+
+        expect(result.error).toBeUndefined();
+        const stored = await eventIds();
+        expect(stored).toHaveLength(2);
+        expect(stored[0]).toBe('wu-old');
+        const db = await open();
+        const perSource = db.prepare('SELECT count(*) FROM cache_webuntis_events WHERE source_id = ?').pluck();
+        expect(perSource.get('wu-removed')).toBe(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });

@@ -1,6 +1,4 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import request from 'supertest';
 import { loginAsAdmin, loginAsProfile, startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
 import {
@@ -9,6 +7,7 @@ import {
   createTestSettingsFixture,
   hashTestPin,
 } from '../helpers/fixtures.js';
+import { readStored } from '../helpers/storeReader.js';
 import {
   createMockBringSettings,
   MOCK_BRING_LIST_UUID,
@@ -27,8 +26,7 @@ describe('Bring! list selection for admins (isolated server + local Bring! mock)
   let admin: string;
 
   const readDiskBring = async () => {
-    const raw = await fs.readFile(path.join(srv.dataDir, 'settings.json'), 'utf8');
-    return (JSON.parse(raw) as { bring: Record<string, string> }).bring;
+    return readStored<{ bring: Record<string, string> }>(srv.dataDir, 'settings.json').bring;
   };
   const post = (url: string, body: object) => request(srv.baseUrl).post(url).set('Cookie', admin).send(body);
 

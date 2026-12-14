@@ -2,26 +2,45 @@
  * One-time import of the JSON files into `onehome.db`, per domain. A row in `imports` marks a domain
  * as done, so an emptied list stays empty and later releases can add domains to an existing database.
  * The files are read strictly: a missing one means defaults, a defective one aborts the start. All
- * JSON files are copied to `json-backup-<timestamp>/` first; the originals are not touched.
+ * JSON files are copied to `json-backup-<timestamp>/` first; the originals are not touched. Only the
+ * transit cache is rebuilt by the next sync, so a defective one is skipped.
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { FamilyProfile, HubData, RewardsStoreData, TodoList } from '../../shared/types.js';
+import type {
+  FamilyProfile,
+  HubData,
+  MealRecipe,
+  PantryItem,
+  ProductCatalogEntry,
+  RewardsStoreData,
+  TodoList,
+} from '../../shared/types.js';
 import { getDataDir } from '../dataDir.js';
 import { DEFAULT_HUB_DATA, normalizeHubProfiles } from '../hubStore.js';
+import { cleanCatalogEntry, cleanPantryItem } from '../inventoryStore.js';
 import { logEvent } from '../logger.js';
 import { cleanProfileRecord } from '../profileStore.js';
+import { cleanRecipeRecord } from '../recipesStore.js';
 import { createDefaultRewardsStore, normalizeRewardsData } from '../rewardsStore.js';
 import { openDatabase, type Db } from './connection.js';
 import {
   appendHistory,
+  setValue,
+  writeCollection,
+  writeHubRest,
   writeProfiles,
   writeRewards,
+  writeSettings,
   writeShopping,
   writeSuggestions,
   writeTodoLists,
+  writeTransit,
+  writeWebUntisSource,
+  type HubRest,
   type SessionRow,
+  type WebUntisCacheRecord,
 } from './repo.js';
 
 const MAX_HISTORY = 48;
@@ -265,6 +284,158 @@ function planHistory(reader: Reader): Plan {
   };
 }
 
+/** A collection file is the list itself or an object holding it under `field`. */
+function collection<T>(reader: Reader, name: string, field: string): T[] | undefined {
+  const source = reader.read(name);
+  if (!source) return undefined;
+  const value = Array.isArray(source.value) ? source.value : (source.value as JsonRecord | null)?.[field];
+  return reader.records<T>(name, value, field);
+}
+
+function planSettings(reader: Reader): Plan {
+  const settings = reader.object('settings.json');
+  return {
+    source: reader.read('settings.json'),
+    write: (db) => ({ settings: settings ? writeSettings(db, settings) : 0 }),
+  };
+}
+
+/** One recipe book from `recipes.json` and `hub.savedRecipes`; the file wins for the same recipe. */
+function planRecipes(reader: Reader): Plan {
+  const book = collection<MealRecipe>(reader, 'recipes.json', 'recipes');
+  const hub = reader.object('hub.json');
+  const saved = reader.optionalRecords<MealRecipe>('hub.json', hub?.savedRecipes ?? undefined, 'savedRecipes');
+  const list = [...(book ?? [])];
+  const ids = new Set(list.map((recipe) => recipe.id));
+  const titleOf = (recipe: MealRecipe) => String(recipe.title ?? '').trim().toLowerCase();
+  const titles = new Set(list.map(titleOf));
+  for (const recipe of saved ?? []) {
+    if (recipe.id ? !ids.has(recipe.id) : !titles.has(titleOf(recipe))) list.push(recipe);
+  }
+  // Neither file knows a recipe book: a new installation gets the sample recipe
+  if (!book && !saved) list.push(...(DEFAULT_HUB_DATA.savedRecipes ?? []));
+  const recipes = uniqueIds(list.map(cleanRecipeRecord), 'recipe');
+  return {
+    source: reader.read('recipes.json') ?? reader.read('hub.json'),
+    write: (db) => {
+      writeCollection(db, 'recipes', recipes);
+      return { recipes: recipes.length };
+    },
+  };
+}
+
+function planPantry(reader: Reader): Plan {
+  const stored = collection<PantryItem>(reader, 'inventory.json', 'items') ?? [];
+  const items = uniqueIds(stored.map(cleanPantryItem), 'pantry item');
+  return {
+    source: reader.read('inventory.json'),
+    write: (db) => {
+      writeCollection(db, 'pantry_items', items);
+      return { pantry_items: items.length };
+    },
+  };
+}
+
+function planCatalog(reader: Reader): Plan {
+  const stored = collection<ProductCatalogEntry>(reader, 'productCatalog.json', 'entries') ?? [];
+  const entries = uniqueIds(stored.map(cleanCatalogEntry), 'product');
+  return {
+    source: reader.read('productCatalog.json'),
+    write: (db) => {
+      writeCollection(db, 'catalog_products', entries);
+      return { catalog_products: entries.length };
+    },
+  };
+}
+
+/** What `hub.json` still held: meal plan, media favourites, devices and fields this release ignores. */
+function planHub(reader: Reader): Plan {
+  const name = 'hub.json';
+  const {
+    mealPlan,
+    mealCalendar,
+    mediaPresets,
+    knownDevices,
+    manualDevices,
+    deletedDeviceIds,
+    ignoredDeviceIds,
+    // Imported by their own domains
+    familyProfiles: _profiles,
+    todoLists: _todos,
+    shoppingList: _shopping,
+    inventory: _purchases,
+    savedRecipes: _recipes,
+    ...extra
+  } = (reader.object(name) ?? {}) as JsonRecord;
+
+  const list = <T>(value: unknown, field: string) => reader.optionalRecords<T>(name, value ?? undefined, field);
+  const keyed = <T>(value: unknown, field: string): Record<string, T> | undefined => {
+    if (value === undefined || value === null) return undefined;
+    if (!isRecord(value)) fail(reader.pathOf(name), `${field} is not an object`);
+    reader.records(name, Object.values(value), field);
+    return value as Record<string, T>;
+  };
+  const strings = (value: unknown, field: string): string[] | undefined => {
+    if (value === undefined || value === null) return undefined;
+    if (!Array.isArray(value) || !value.every((entry) => typeof entry === 'string')) {
+      fail(reader.pathOf(name), `${field} is not a list of ids`);
+    }
+    return value;
+  };
+
+  const rest: HubRest = {
+    mealPlan: list<HubRest['mealPlan'][number]>(mealPlan, 'mealPlan') ?? [],
+    mealCalendar: keyed(mealCalendar, 'mealCalendar') ?? {},
+    mediaPresets: uniqueIds(list<HubRest['mediaPresets'][number]>(mediaPresets, 'mediaPresets') ?? [], 'media favourite'),
+    knownDevices: keyed(knownDevices, 'knownDevices'),
+    manualDevices: list(manualDevices, 'manualDevices'),
+    deletedDeviceIds: strings(deletedDeviceIds, 'deletedDeviceIds'),
+    ignoredDeviceIds: strings(ignoredDeviceIds, 'ignoredDeviceIds'),
+  };
+  return {
+    source: reader.read(name),
+    write: (db) => {
+      if (Object.keys(extra).length > 0) setValue(db, 'hub.extra', extra);
+      return writeHubRest(db, rest);
+    },
+  };
+}
+
+/** The WebUntis cache is a history that no sync can fetch again. */
+function planWebUntis(reader: Reader): Plan {
+  const name = 'webuntis-cache.json';
+  const sources = Object.entries(reader.object(name) ?? {}).map(([sourceId, record]) => {
+    if (!isRecord(record)) fail(reader.pathOf(name), `source "${sourceId}" is not an object`);
+    reader.optionalRecords(name, record.events, `events of "${sourceId}"`);
+    return [sourceId, record as WebUntisCacheRecord] as const;
+  });
+  return {
+    source: reader.read(name),
+    write: (db) => {
+      let events = 0;
+      for (const [sourceId, record] of sources) events += writeWebUntisSource(db, sourceId, record);
+      return { cache_webuntis_extras: sources.length, cache_webuntis_events: events };
+    },
+  };
+}
+
+function planTransit(reader: Reader): Plan {
+  let source: SourceFile | null = null;
+  try {
+    source = reader.read('transit-cache.json');
+  } catch (err) {
+    console.warn(`[db] Skipping the transit cache: ${(err as Error).message}`);
+  }
+  const snapshot = source && isRecord(source.value) ? source.value : null;
+  return {
+    source,
+    write: (db) => {
+      if (snapshot) writeTransit(db, snapshot);
+      return { cache_transit: snapshot ? 1 : 0 };
+    },
+  };
+}
+
 /** In import order: sessions need the profiles. */
 const DOMAINS: Array<{ name: string; file: string; plan: (reader: Reader) => Plan }> = [
   { name: 'profiles', file: 'profiles.json', plan: planProfiles },
@@ -274,6 +445,13 @@ const DOMAINS: Array<{ name: string; file: string; plan: (reader: Reader) => Pla
   { name: 'rewards', file: 'rewards.json', plan: planRewards },
   { name: 'shopping_suggestions', file: 'shopping-suggestions.json', plan: planSuggestions },
   { name: 'history', file: 'history.json', plan: planHistory },
+  { name: 'settings', file: 'settings.json', plan: planSettings },
+  { name: 'recipes', file: 'recipes.json', plan: planRecipes },
+  { name: 'pantry', file: 'inventory.json', plan: planPantry },
+  { name: 'catalog', file: 'productCatalog.json', plan: planCatalog },
+  { name: 'hub', file: 'hub.json', plan: planHub },
+  { name: 'webuntis_cache', file: 'webuntis-cache.json', plan: planWebUntis },
+  { name: 'transit_cache', file: 'transit-cache.json', plan: planTransit },
 ];
 
 /** Copies every JSON file of the data dir, owner-only, and checks each copy. */

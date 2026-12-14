@@ -1,9 +1,8 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import request from 'supertest';
 import { loginAsProfile, startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
 import { createTestProfilesFixture, createTestSettingsFixture } from '../helpers/fixtures.js';
+import { readStored } from '../helpers/storeReader.js';
 import {
   createMockBringSettings,
   createParentShoppingProfile,
@@ -21,8 +20,7 @@ describe('Bring! sync (isolated server + local Bring! mock)', () => {
   const INITIAL_REFRESH = 'mock-refresh-initial';
 
   const readDiskBring = async () => {
-    const raw = await fs.readFile(path.join(srv.dataDir, 'settings.json'), 'utf8');
-    return (JSON.parse(raw) as { bring: Record<string, string> }).bring;
+    return readStored<{ bring: Record<string, string> }>(srv.dataDir, 'settings.json').bring;
   };
 
   let kidCookie: string;

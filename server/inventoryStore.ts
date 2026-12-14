@@ -1,5 +1,3 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import type {
   InventoryBaseUnit,
   InventoryLocation,
@@ -61,24 +59,8 @@ import {
   sanitizeCatalogProductName,
   type CulinaryUnitKind,
 } from '../shared/ingredientMatching.js';
-import { getDataDir } from './dataDir.js';
-import { writeJsonAtomic } from './atomicFile.js';
-
-const DATA_DIR = getDataDir();
-export const INVENTORY_FILE = path.join(DATA_DIR, 'inventory.json');
-export const PRODUCT_CATALOG_FILE = path.join(DATA_DIR, 'productCatalog.json');
-
-interface InventoryDiskFile {
-  version: 1;
-  updatedAt: string;
-  items: PantryItem[];
-}
-
-interface ProductCatalogDiskFile {
-  version: 1;
-  updatedAt: string;
-  entries: ProductCatalogEntry[];
-}
+import { openDatabase } from './db/connection.js';
+import { readCollection, writeCollection } from './db/repo.js';
 
 export function normalizeInventoryKey(name: string): string {
   return normalizeIngredientKey(name);
@@ -343,28 +325,12 @@ export function cleanPantryItem(raw: Partial<PantryItem>): PantryItem {
 }
 
 export async function loadInventoryStore(): Promise<PantryItem[]> {
-  try {
-    const raw = await fs.readFile(INVENTORY_FILE, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<InventoryDiskFile> | PantryItem[];
-    const list = Array.isArray(parsed)
-      ? parsed
-      : Array.isArray(parsed.items)
-        ? parsed.items
-        : [];
-    return list.map(cleanPantryItem);
-  } catch {
-    return [];
-  }
+  return readCollection<PantryItem>(openDatabase(), 'pantry_items').map(cleanPantryItem);
 }
 
 export async function saveInventoryStore(items: PantryItem[]): Promise<PantryItem[]> {
   const cleaned = items.map(cleanPantryItem);
-  const payload: InventoryDiskFile = {
-    version: 1,
-    updatedAt: new Date().toISOString(),
-    items: cleaned,
-  };
-  await writeJsonAtomic(INVENTORY_FILE, payload);
+  writeCollection(openDatabase(), 'pantry_items', cleaned);
   return cleaned;
 }
 
@@ -436,58 +402,43 @@ export function cleanCatalogEntry(raw: Partial<ProductCatalogEntry>): ProductCat
 }
 
 export async function loadProductCatalogStore(): Promise<ProductCatalogEntry[]> {
-  try {
-    const raw = await fs.readFile(PRODUCT_CATALOG_FILE, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<ProductCatalogDiskFile> | ProductCatalogEntry[];
-    const list = Array.isArray(parsed)
-      ? parsed
-      : Array.isArray(parsed.entries)
-        ? parsed.entries
-        : [];
-    // Auto-clean legacy quantity/recipe junk entries & deduplicate by normalizedKey
-    const seen = new Set<string>();
-    const cleaned: ProductCatalogEntry[] = [];
-    let modified = false;
-    for (const item of list) {
-      const cleanName = sanitizeCatalogProductName(String(item.name ?? ''));
-      if (!cleanName || cleanName.length < 2) {
-        modified = true;
-        continue;
-      }
-      if (cleanName !== item.name) modified = true;
-      const entry = cleanCatalogEntry({ ...item, name: cleanName });
-      if (!entry.normalizedKey || seen.has(entry.normalizedKey)) {
-        modified = true;
-        continue;
-      }
-      seen.add(entry.normalizedKey);
-      cleaned.push(entry);
+  const list = readCollection<ProductCatalogEntry>(openDatabase(), 'catalog_products');
+  // Auto-clean legacy quantity/recipe junk entries & deduplicate by normalizedKey
+  const seen = new Set<string>();
+  const cleaned: ProductCatalogEntry[] = [];
+  let modified = false;
+  for (const item of list) {
+    const cleanName = sanitizeCatalogProductName(String(item.name ?? ''));
+    if (!cleanName || cleanName.length < 2) {
+      modified = true;
+      continue;
     }
-    if (modified) {
-      await saveProductCatalogStore(cleaned);
+    if (cleanName !== item.name) modified = true;
+    const entry = cleanCatalogEntry({ ...item, name: cleanName });
+    if (!entry.normalizedKey || seen.has(entry.normalizedKey)) {
+      modified = true;
+      continue;
     }
-    return cleaned;
-  } catch {
-    return [];
+    seen.add(entry.normalizedKey);
+    cleaned.push(entry);
   }
+  if (modified) {
+    await saveProductCatalogStore(cleaned);
+  }
+  return cleaned;
 }
 
 export async function saveProductCatalogStore(
   entries: ProductCatalogEntry[]
 ): Promise<ProductCatalogEntry[]> {
   const cleaned = entries.map(cleanCatalogEntry);
-  const payload: ProductCatalogDiskFile = {
-    version: 1,
-    updatedAt: new Date().toISOString(),
-    entries: cleaned,
-  };
-  await writeJsonAtomic(PRODUCT_CATALOG_FILE, payload);
+  writeCollection(openDatabase(), 'catalog_products', cleaned);
   return cleaned;
 }
 
 /**
  * Self-learning catalog: automatically adds any new product (from OneHome shopping list, Bring! sync, or basics)
- * whose `normalizedKey` is not yet in `data/productCatalog.json`, using smart keyword defaults.
+ * whose `normalizedKey` is not yet in the product catalog, using smart keyword defaults.
  */
 export function learnProductsIntoCatalog(
   current: ProductCatalogEntry[],
@@ -539,7 +490,7 @@ export function learnProductsIntoCatalog(
 }
 
 /**
- * Books purchased items (from OneHome shopping list or Bring! sync) into `data/inventory.json`,
+ * Books purchased items (from OneHome shopping list or Bring! sync) into the pantry,
  * applying master data (unit, location, shelfLifeClass, trackingMode) from the self-learning Product Catalog.
  */
 export function bookPurchasesIntoPantry(

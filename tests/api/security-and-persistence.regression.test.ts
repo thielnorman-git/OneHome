@@ -154,7 +154,7 @@ describe('Security & Persistence Regressions (Isolated Subprocess)', () => {
   );
 
   it(
-    'PERSISTENCE [server/index.ts:2030-2041]: PUT /api/hub preserves manualDevices in hub.json',
+    'PERSISTENCE [server/index.ts:2030-2041]: PUT /api/hub preserves manualDevices in the stored hub',
     async () => {
       const cookie = await adminLogin();
       const addRes = await request(srv.baseUrl)
@@ -175,7 +175,7 @@ describe('Security & Persistence Regressions (Isolated Subprocess)', () => {
         .send({ ...hubBefore.body, shoppingList: [] });
       expect(putRes.status).toBe(200);
 
-      const rawHub = JSON.parse(await fs.readFile(path.join(srv.dataDir, 'hub.json'), 'utf8'));
+      const rawHub = readStored(srv.dataDir, 'hub.json');
       expect(Array.isArray(rawHub.manualDevices)).toBe(true);
       expect(rawHub.manualDevices.some((d: any) => d.ip === '192.168.178.222')).toBe(true);
     }
@@ -211,9 +211,7 @@ describe('Security & Persistence Regressions (Isolated Subprocess)', () => {
         .send({ password: 'StrongPassword!2026' });
       expect(unlockRes.status).toBe(200);
 
-      const settingsDisk = JSON.parse(
-        await fs.readFile(path.join(srv.dataDir, 'settings.json'), 'utf8')
-      );
+      const settingsDisk = readStored(srv.dataDir, 'settings.json');
       expect(settingsDisk.dashboardPrefs.adminPasswordHash).toMatch(/^scrypt\$v1\$/);
 
       // Forged static cookie `oh_admin_session=1` must NOT grant admin even while a real session is active
@@ -397,10 +395,8 @@ describe('Security & Persistence Regressions (Isolated Subprocess)', () => {
       // adminPasswordHash is never echoed back to clients
       expect(putRes.body.settings.dashboardPrefs.adminPasswordHash).toBe('');
 
-      // 3. Verify on-disk settings.json preserved ALL existing secrets intact
-      const diskSettings = JSON.parse(
-        await fs.readFile(path.join(srv.dataDir, 'settings.json'), 'utf8')
-      );
+      // 3. Verify the stored settings preserved ALL existing secrets intact
+      const diskSettings = readStored(srv.dataDir, 'settings.json');
       expect(diskSettings.dashboardPrefs.language).toBe('en');
       expect(diskSettings.hue.apiKey).toBe('TEST_HUE_SECRET_KEY_999');
       expect(diskSettings.boschSmartHome.clientKeyPem).toContain('TEST_BOSCH_KEY_PEM');

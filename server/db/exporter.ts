@@ -7,17 +7,24 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import { DATABASE_FILE, type Db } from './connection.js';
 import {
+  collectionUpdatedAt,
   getValue,
+  readCollection,
   readHistory,
+  readHubRest,
   readProfiles,
   readRewards,
   readSessionRows,
+  readSettings,
   readShopping,
   readSuggestions,
   readTodoLists,
+  readTransit,
+  readWebUntisCache,
+  type StampedCollection,
 } from './repo.js';
 
-/** File name -> content, for every imported domain. `hub.json` keeps what still lives in the file. */
+/** File name -> content, for every imported domain. */
 export function buildLegacyFiles(db: Db, dataDir: string): Record<string, unknown> {
   const imported = new Set(db.prepare('SELECT domain FROM imports').pluck().all() as string[]);
   const files: Record<string, unknown> = {};
@@ -33,11 +40,37 @@ export function buildLegacyFiles(db: Db, dataDir: string): Record<string, unknow
     files['profile-sessions.json'] = { version: 1, sessions: readSessionRows(db) };
   }
   if (imported.has('todos') && imported.has('shopping')) {
-    const hubFile = path.join(dataDir, 'hub.json');
-    const rest = fs.existsSync(hubFile) ? JSON.parse(fs.readFileSync(hubFile, 'utf8')) : {};
-    const { inventory: _stale, ...kept } = rest;
-    files['hub.json'] = { ...kept, todoLists: readTodoLists(db), ...readShopping(db) };
+    let rest: Record<string, unknown>;
+    if (imported.has('hub')) {
+      rest = {
+        ...getValue<Record<string, unknown>>(db, 'hub.extra'),
+        ...readHubRest(db),
+        savedRecipes: readCollection(db, 'recipes'),
+      };
+    } else {
+      // A database of the first SQLite release: the other fields still live in the file
+      const hubFile = path.join(dataDir, 'hub.json');
+      rest = fs.existsSync(hubFile) ? JSON.parse(fs.readFileSync(hubFile, 'utf8')) : {};
+      delete rest.inventory;
+    }
+    files['hub.json'] = { ...rest, todoLists: readTodoLists(db), ...readShopping(db) };
   }
+
+  // Empty collections are exported too: they must replace the older file that is still in the data dir
+  const collections: Array<[string, string, StampedCollection, string]> = [
+    ['recipes', 'recipes.json', 'recipes', 'recipes'],
+    ['pantry', 'inventory.json', 'pantry_items', 'items'],
+    ['catalog', 'productCatalog.json', 'catalog_products', 'entries'],
+  ];
+  for (const [domain, file, table, field] of collections) {
+    if (!imported.has(domain)) continue;
+    files[file] = { version: 1, updatedAt: collectionUpdatedAt(db, table), [field]: readCollection(db, table) };
+  }
+  const settings = imported.has('settings') ? readSettings(db) : null;
+  if (settings) files['settings.json'] = settings;
+  if (imported.has('webuntis_cache')) files['webuntis-cache.json'] = readWebUntisCache(db);
+  const transit = imported.has('transit_cache') ? readTransit(db) : undefined;
+  if (transit) files['transit-cache.json'] = transit;
   if (imported.has('rewards')) files['rewards.json'] = readRewards(db);
   if (imported.has('shopping_suggestions')) files['shopping-suggestions.json'] = readSuggestions(db);
   if (imported.has('history')) files['history.json'] = readHistory(db, 48);

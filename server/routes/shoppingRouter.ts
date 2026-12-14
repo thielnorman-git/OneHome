@@ -246,7 +246,7 @@ export function createShoppingRouter(ctx: AppContext, deps: Deps) {
     res.json({ ok: result.ok, error: result.error });
   });
 
-  // ── Household Pantry / Inventory API (`data/inventory.json`, 3-role protected, Guest denied) ──
+  // ── Household Pantry / Inventory API (table `pantry_items`, 3-role protected, Guest denied) ──
 
   router.get('/api/inventory', (req, res) => {
     const session = requireInventoryAccess(req, res);
@@ -390,7 +390,7 @@ export function createShoppingRouter(ctx: AppContext, deps: Deps) {
     res.json({ ok: true, bookedCount, items: state.inventory });
   });
 
-  // ── Self-Learning Shopping Product Catalog API (`data/productCatalog.json`) ──
+  // ── Self-Learning Shopping Product Catalog API (table `catalog_products`) ──
 
   router.get('/api/catalog', (req, res) => {
     const profiles = state.hub.familyProfiles ?? [];

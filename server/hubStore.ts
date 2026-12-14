@@ -1,15 +1,18 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs/promises';
-import path from 'node:path';
-import type { FamilyPermissions, FamilyProfile, FamilyRole, HubData } from '../shared/types.js';
+import type { FamilyPermissions, FamilyProfile, FamilyRole, HubData, MealRecipe } from '../shared/types.js';
 
-import { getDataDir } from './dataDir.js';
-import { writeJsonAtomic } from './atomicFile.js';
 import { openDatabase } from './db/connection.js';
-import { readShopping, readTodoLists, writeShopping, writeTodoLists } from './db/repo.js';
-
-const DATA_DIR = getDataDir();
-const HUB_FILE = path.join(DATA_DIR, 'hub.json');
+import {
+  readCollection,
+  readHubRest,
+  readShopping,
+  readTodoLists,
+  writeCollection,
+  writeHubRest,
+  writeShopping,
+  writeTodoLists,
+} from './db/repo.js';
+import { cleanRecipeRecord } from './recipesStore.js';
 
 export function deriveInitials(name: string): string {
   const parts = name
@@ -433,56 +436,36 @@ export function normalizeHubProfiles(stored: unknown): FamilyProfile[] {
   return profiles;
 }
 
-/**
- * The household document. Task lists, shopping list and purchase log come from `onehome.db`, the
- * rest still from `hub.json`.
- */
+/** The household document, put together from `onehome.db`. */
 export async function loadHubData(): Promise<HubData> {
-  // Outside the try: a database error must never be answered with defaults that the next save writes
+  // No fallback on errors: a database error must never be answered with defaults that the next save writes
   const db = openDatabase();
-  const todoLists = readTodoLists(db);
+  const rest = readHubRest(db);
   const { shoppingList, inventory } = readShopping(db);
-  try {
-    await fs.mkdir(DATA_DIR, { recursive: true });
-    const raw = await fs.readFile(HUB_FILE, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<HubData>;
-    return {
-      mealPlan: Array.isArray(parsed.mealPlan) ? parsed.mealPlan : [],
-      mealCalendar:
-        parsed.mealCalendar && typeof parsed.mealCalendar === 'object' ? parsed.mealCalendar : {},
-      savedRecipes: Array.isArray(parsed.savedRecipes) ? parsed.savedRecipes : DEFAULT_HUB_DATA.savedRecipes,
-      shoppingList,
-      mediaPresets: Array.isArray(parsed.mediaPresets) && parsed.mediaPresets.length ? parsed.mediaPresets : DEFAULT_HUB_DATA.mediaPresets,
-      todoLists,
-      familyProfiles: normalizeHubProfiles(parsed.familyProfiles),
-      ...(parsed.knownDevices && typeof parsed.knownDevices === 'object' && !Array.isArray(parsed.knownDevices)
-        ? { knownDevices: parsed.knownDevices }
-        : {}),
-      ...(Array.isArray(parsed.manualDevices) ? { manualDevices: parsed.manualDevices } : {}),
-      ...(Array.isArray(parsed.deletedDeviceIds) ? { deletedDeviceIds: parsed.deletedDeviceIds } : {}),
-      ...(Array.isArray(parsed.ignoredDeviceIds) ? { ignoredDeviceIds: parsed.ignoredDeviceIds } : {}),
-      ...(inventory ? { inventory } : {}),
-    };
-  } catch {
-    return {
-      ...structuredClone(DEFAULT_HUB_DATA),
-      mealCalendar: {},
-      shoppingList,
-      todoLists,
-      ...(inventory ? { inventory } : {}),
-    };
-  }
+  return {
+    ...rest,
+    savedRecipes: readCollection<MealRecipe>(db, 'recipes'),
+    shoppingList,
+    mediaPresets: rest.mediaPresets.length ? rest.mediaPresets : DEFAULT_HUB_DATA.mediaPresets,
+    todoLists: readTodoLists(db),
+    // Replaced by the profile store right after loading
+    familyProfiles: normalizeHubProfiles(undefined),
+    ...(inventory ? { inventory } : {}),
+  };
 }
 
 export async function saveHubData(next: HubData): Promise<HubData> {
-  // Single Source of Truth: familyProfiles live in the profile store, tasks, shopping list and purchase
-  // log in `onehome.db`. None of them is written to `data/hub.json`; the full object is returned.
-  const { familyProfiles: _omittedProfiles, todoLists, shoppingList, inventory, ...diskPayload } = next;
+  // Single Source of Truth: familyProfiles live in the profile store and are not written here.
+  // `savedRecipes` is the recipe book itself (same table as `recipesStore`); if absent it stays as is.
+  const savedRecipes = next.savedRecipes
+    ?.filter((recipe) => typeof recipe === 'object' && recipe !== null)
+    .map(cleanRecipeRecord);
   const db = openDatabase();
   db.transaction(() => {
-    writeTodoLists(db, todoLists ?? []);
-    writeShopping(db, shoppingList ?? [], inventory);
+    writeTodoLists(db, next.todoLists ?? []);
+    writeShopping(db, next.shoppingList ?? [], next.inventory);
+    writeHubRest(db, next);
+    if (savedRecipes) writeCollection(db, 'recipes', savedRecipes);
   })();
-  await writeJsonAtomic(HUB_FILE, diskPayload);
-  return next;
+  return savedRecipes ? { ...next, savedRecipes } : next;
 }

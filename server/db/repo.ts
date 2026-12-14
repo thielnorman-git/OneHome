@@ -4,7 +4,9 @@
  * profile save does not cascade into the running sessions.
  */
 import type {
+  CalendarEvent,
   FamilyProfile,
+  HubData,
   InventoryItem,
   RewardsStoreData,
   ShoppingItem,
@@ -12,6 +14,7 @@ import type {
   ShoppingSuggestionDecision,
   TelemetryPoint,
   TodoList,
+  WebUntisSourceExtras,
 } from '../../shared/types.js';
 import type { Db } from './connection.js';
 
@@ -210,6 +213,192 @@ export function writeSuggestions(
     replace(db, 'shopping_suggestions', data.suggestions);
     replace(db, 'shopping_decisions', data.decisions);
   })();
+}
+
+// ── Recipes, pantry, product catalog ────────────────────────────────────────
+
+/** Collections whose JSON file carried an `updatedAt`; its kv entry also says "was written once". */
+export type StampedCollection = 'recipes' | 'pantry_items' | 'catalog_products';
+
+export const collectionUpdatedAt = (db: Db, table: StampedCollection): string | undefined =>
+  getValue<string>(db, `${table}.updatedAt`);
+
+export const readCollection = <T>(db: Db, table: StampedCollection): T[] => documents<T>(db, table);
+
+export function writeCollection(
+  db: Db,
+  table: StampedCollection,
+  values: unknown[],
+  updatedAt = new Date().toISOString()
+): void {
+  db.transaction(() => {
+    const changes = db.prepare('SELECT total_changes()').pluck();
+    const before = changes.get();
+    replace(db, table, values);
+    // Stamped only for real changes: the hub is saved often (SD card)
+    if (changes.get() !== before || collectionUpdatedAt(db, table) === undefined) {
+      setValue(db, `${table}.updatedAt`, updatedAt);
+    }
+  })();
+}
+
+// ── Settings ────────────────────────────────────────────────────────────────
+
+/** The stored settings object, or null if none were ever saved. */
+export function readSettings(db: Db): Record<string, unknown> | null {
+  const rows = db.prepare('SELECT key, data FROM settings ORDER BY position').all() as Array<{
+    key: string;
+    data: string;
+  }>;
+  if (rows.length === 0) return null;
+  return Object.fromEntries(rows.map((row) => [row.key, JSON.parse(row.data)]));
+}
+
+/** Returns the number of stored fields; `undefined` fields are left out, as in JSON. */
+export function writeSettings(db: Db, settings: object): number {
+  const rows = Object.entries(settings)
+    .filter(([, value]) => value !== undefined)
+    .map(([key, value], position) => ({ key, position, value }));
+  db.transaction(() => {
+    deleteMissing(db, 'settings', 'key', rows);
+    upsert(db, 'settings', 'key', rows);
+  })();
+  return rows.length;
+}
+
+// ── Rest of the household document ──────────────────────────────────────────
+
+/** Meal plan, media favourites and devices as stored; optional fields are absent if never set. */
+export type HubRest = Pick<
+  HubData,
+  'mealPlan' | 'mealCalendar' | 'mediaPresets' | 'knownDevices' | 'manualDevices' | 'deletedDeviceIds' | 'ignoredDeviceIds'
+>;
+
+/** A keyed object as rows; entries without a value are dropped, as in JSON. */
+const entryRows = (record: object): Row[] =>
+  Object.entries(record)
+    .filter(([, value]) => value !== undefined)
+    .map(([key, value], position) => ({ key, position, value }));
+
+function replaceEntries(db: Db, table: string, keyColumn: string, record: object): void {
+  const rows = entryRows(record);
+  deleteMissing(db, table, keyColumn, rows);
+  upsert(db, table, keyColumn, rows);
+}
+
+function readEntries<T>(db: Db, table: string, keyColumn: string): Record<string, T> {
+  const rows = db.prepare(`SELECT ${keyColumn} AS key, data FROM ${table} ORDER BY position`).all() as Array<{
+    key: string;
+    data: string;
+  }>;
+  return Object.fromEntries(rows.map((row) => [row.key, JSON.parse(row.data) as T]));
+}
+
+/** Number of rows `writeHubRest` leaves in each table. */
+export function writeHubRest(db: Db, hub: HubRest): Record<string, number> {
+  const known = hub.knownDevices ?? {};
+  const ignored = hub.ignoredDeviceIds ?? [];
+  db.transaction(() => {
+    replace(db, 'meal_plan', hub.mealPlan ?? []);
+    replaceEntries(db, 'meal_calendar', 'date_key', hub.mealCalendar ?? {});
+    replace(db, 'media_presets', hub.mediaPresets ?? []);
+    replace(db, 'manual_devices', hub.manualDevices ?? []);
+    replaceEntries(db, 'known_devices', 'device_key', known);
+    replace(db, 'ignored_devices', ignored, 'id', (value) => (typeof value === 'string' && value ? value : undefined));
+    // Optional hub fields: "empty" and "not there" are told apart, as they were in the file
+    setValue(db, 'hub.hasKnownDevices', Boolean(hub.knownDevices));
+    setValue(db, 'hub.hasManualDevices', Array.isArray(hub.manualDevices));
+    setValue(db, 'hub.hasIgnoredDeviceIds', Array.isArray(hub.ignoredDeviceIds));
+    if (hub.deletedDeviceIds === undefined) db.prepare("DELETE FROM kv WHERE key = 'hub.deletedDeviceIds'").run();
+    else setValue(db, 'hub.deletedDeviceIds', hub.deletedDeviceIds);
+  })();
+  return {
+    meal_plan: (hub.mealPlan ?? []).length,
+    meal_calendar: entryRows(hub.mealCalendar ?? {}).length,
+    media_presets: (hub.mediaPresets ?? []).length,
+    manual_devices: (hub.manualDevices ?? []).length,
+    known_devices: entryRows(known).length,
+    ignored_devices: ignored.length,
+  };
+}
+
+export function readHubRest(db: Db): HubRest {
+  const deletedDeviceIds = getValue<string[]>(db, 'hub.deletedDeviceIds');
+  return {
+    mealPlan: documents(db, 'meal_plan'),
+    mealCalendar: readEntries(db, 'meal_calendar', 'date_key'),
+    mediaPresets: documents(db, 'media_presets'),
+    ...(getValue<boolean>(db, 'hub.hasKnownDevices')
+      ? { knownDevices: readEntries<NonNullable<HubData['knownDevices']>[string]>(db, 'known_devices', 'device_key') }
+      : {}),
+    ...(getValue<boolean>(db, 'hub.hasManualDevices') ? { manualDevices: documents(db, 'manual_devices') } : {}),
+    ...(deletedDeviceIds ? { deletedDeviceIds } : {}),
+    ...(getValue<boolean>(db, 'hub.hasIgnoredDeviceIds') ? { ignoredDeviceIds: documents(db, 'ignored_devices') } : {}),
+  };
+}
+
+// ── Caches ──────────────────────────────────────────────────────────────────
+
+export interface WebUntisCacheRecord {
+  events?: CalendarEvent[];
+  extras?: WebUntisSourceExtras;
+}
+
+export function readWebUntisCache(db: Db): Record<string, WebUntisCacheRecord> {
+  const events = db.prepare('SELECT data FROM cache_webuntis_events WHERE source_id = ? ORDER BY position').pluck();
+  const sources = db.prepare('SELECT source_id, data FROM cache_webuntis_extras ORDER BY position').all() as Array<{
+    source_id: string;
+    data: string;
+  }>;
+  return Object.fromEntries(
+    sources.map((source) => {
+      const extras = JSON.parse(source.data) as WebUntisSourceExtras | null;
+      return [
+        source.source_id,
+        {
+          events: (events.all(source.source_id) as string[]).map((data) => JSON.parse(data) as CalendarEvent),
+          ...(extras ? { extras } : {}),
+        },
+      ];
+    })
+  );
+}
+
+/**
+ * Replaces the cache of one source only, so that syncs of two sources running side by side cannot
+ * overwrite each other's history. Returns the number of events stored for it.
+ */
+export function writeWebUntisSource(db: Db, sourceId: string, record: WebUntisCacheRecord): number {
+  const used = new Set<string>();
+  const rows = toRows(
+    record.events ?? [],
+    (event) => `${sourceId}|${idOf(event) ?? `row-${used.size}`}`,
+    used
+  ).map((row) => ({ ...row, extra: { source_id: sourceId } }));
+  db.transaction(() => {
+    const position =
+      (db.prepare('SELECT position FROM cache_webuntis_extras WHERE source_id = ?').pluck().get(sourceId) as
+        | number
+        | undefined) ??
+      (db.prepare('SELECT coalesce(max(position) + 1, 0) FROM cache_webuntis_extras').pluck().get() as number);
+    upsert(db, 'cache_webuntis_extras', 'source_id', [{ key: sourceId, position, value: record.extras ?? null }]);
+    const keep = new Set(rows.map((r) => r.key));
+    const remove = db.prepare('DELETE FROM cache_webuntis_events WHERE id = ?');
+    const stored = db.prepare('SELECT id FROM cache_webuntis_events WHERE source_id = ?').pluck();
+    for (const key of stored.all(sourceId) as string[]) {
+      if (!keep.has(key)) remove.run(key);
+    }
+    upsert(db, 'cache_webuntis_events', 'id', rows);
+  })();
+  return rows.length;
+}
+
+export function readTransit(db: Db): unknown {
+  return documents(db, 'cache_transit')[0];
+}
+
+export function writeTransit(db: Db, snapshot: unknown): void {
+  upsert(db, 'cache_transit', 'id', [{ key: 'snapshot', position: 0, value: snapshot }]);
 }
 
 // ── Telemetry history ───────────────────────────────────────────────────────

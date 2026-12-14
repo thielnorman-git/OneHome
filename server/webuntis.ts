@@ -1,16 +1,14 @@
 /**
  * Rich WebUntis integration for OneHome:
  * - Full timetable sync across configurable past & future weeks (default: 6w back, 3w ahead)
- * - Persistent rolling history cache (data/webuntis-cache.json) so previous days are NEVER deleted
+ * - Persistent rolling history cache (tables cache_webuntis_*) so previous days are NEVER deleted
  * - Structured fetching for Homeworks, Exams/Klassenarbeiten, Teacher Messages (with date-ref extraction),
  *   Student Absences / Tardiness (Verspätungen), and Classbook entries (Klassenbucheinträge)
  * - Fault-tolerant per-endpoint handling (403/404 on optional endpoints never break the sync)
  * - Combined RFC 5545 .ics export (inspired by WebUntisKalenderExport)
  */
-import fs from 'node:fs/promises';
-import path from 'node:path';
-import { getDataDir } from './dataDir.js';
-import { writeJsonAtomic } from './atomicFile.js';
+import { openDatabase } from './db/connection.js';
+import { readWebUntisCache, writeWebUntisSource } from './db/repo.js';
 import type {
   CalendarEvent,
   CalendarSource,
@@ -27,8 +25,6 @@ import type {
   WebUntisSourceExtras,
 } from '../shared/types.js';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
-const CACHE_FILE = path.join(DATA_DIR, 'webuntis-cache.json');
 const MAX_HISTORY_DAYS = 365; // Full school-year retention in local cache
 const DEFAULT_WEEKS_BACK = 6;
 const DEFAULT_WEEKS_AHEAD = 3;
@@ -1024,20 +1020,16 @@ async function fetchClassbookEntries(
 // ─── Persistent Rolling History Cache ───────────────────────────────────────
 
 async function readCacheFile(): Promise<WebUntisCacheFile> {
-  try {
-    const raw = await fs.readFile(CACHE_FILE, 'utf8');
-    const parsed = JSON.parse(raw) as WebUntisCacheFile;
-    return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch {
-    return {};
-  }
+  // A database error must throw: an empty cache here would replace the history with fresh data only
+  return readWebUntisCache(openDatabase()) as WebUntisCacheFile;
 }
 
-async function writeCacheFile(cache: WebUntisCacheFile): Promise<void> {
+async function writeCacheRecord(sourceId: string, record: CachedSourceRecord): Promise<void> {
   try {
-    await writeJsonAtomic(path.join(getDataDir(), 'webuntis-cache.json'), cache);
-  } catch {
+    writeWebUntisSource(openDatabase(), sourceId, record);
+  } catch (err) {
     // Non-fatal: disk persistence failure must not break sync
+    console.warn(`[webuntis] could not store the history cache: ${(err as Error).message}`);
   }
 }
 
@@ -1678,8 +1670,7 @@ export async function fetchWebUntisSource(source: CalendarSource): Promise<{
       },
     };
 
-    cache[source.id] = { events: mergedEvents, extras: mergedExtras };
-    await writeCacheFile(cache);
+    await writeCacheRecord(source.id, { events: mergedEvents, extras: mergedExtras });
 
     return { events: mergedEvents, extras: mergedExtras };
   } catch (err) {
