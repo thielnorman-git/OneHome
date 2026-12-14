@@ -12,6 +12,7 @@ import type {
 } from '../shared/types.js';
 import { discoverMdns, discoverSsdp } from './mdnsSsdp.js';
 import { logEvent } from './logger.js';
+import { readableDeviceName } from '../shared/deviceName.js';
 
 // ── Minimal ASN.1 DER helpers for pure-Node self-signed X.509 v3 client certs ──
 
@@ -745,7 +746,10 @@ export async function fetchBoschEntities(settings: IntegrationSettings): Promise
         entities.push({
           id: `bosch-${dev.id}-${svc.id}`,
           entityId: `${dev.id}::${svc.id}`,
-          name: svcs.length > 1 && !controllable ? `${dev.name} (${svc.id.replace(/Level$/, '')})` : dev.name,
+          name:
+            svcs.length > 1 && !controllable
+              ? `${readableDeviceName(dev.name, room)} (${svc.id.replace(/Level$/, '')})`
+              : readableDeviceName(dev.name, room),
           source: 'bosch',
           domain,
           room,

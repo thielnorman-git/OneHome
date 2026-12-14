@@ -2,6 +2,7 @@ import { Flame, Minus, Plus, Power, Rocket, Sparkles } from 'lucide-react';
 import type { SmartHomeEntity } from '@shared/types';
 import { clampTemp, climateState, setClimateMode, toggleBoost, type ClimateAction } from '../climate';
 import { useI18n } from '../i18n';
+import { readableDeviceName } from '@shared/deviceName';
 
 interface HeatingControlProps {
   entity: SmartHomeEntity;
@@ -32,7 +33,7 @@ export function HeatingControl({ entity, onAction }: HeatingControlProps) {
           <span className="truncate">
             {currentTemp !== undefined
               ? `${lang === 'de' ? 'Ist' : 'Current'} ${currentTemp.toFixed(1)}°C`
-              : entity.name}
+              : readableDeviceName(entity.name, entity.room)}
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-2">

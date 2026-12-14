@@ -39,7 +39,7 @@ const snapshot = {
   smartHome: [
     entity('hue-1', 'Stehlampe', 'hue', 'light', { entityId: '1', numericValue: 40 }),
     entity('hue-2', 'Deckenlampe', 'hue', 'light', { entityId: '2', numericValue: 40 }),
-    entity('bosch-1', 'Raumklima', 'bosch', 'climate', {
+    entity('bosch-1', '-RoomClimateControl-', 'bosch', 'climate', {
       state: 'heat',
       numericValue: 21,
       unit: '°C',
@@ -61,27 +61,27 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => srv?.stop());
 
-async function openSmartHome(page: Page) {
+async function openSmartHome(page: Page, data: typeof snapshot = snapshot) {
   const calls: Array<{ path: string; body: unknown }> = [];
   let release: () => void = () => {};
   const gate = { hold: false, wait: Promise.resolve() };
 
   await page.route('**/api/weather**', (r) => r.fulfill({ json: { ok: true, weather: null } }));
-  await page.route('**/api/snapshot', (r) => r.fulfill({ json: snapshot }));
+  await page.route('**/api/snapshot', (r) => r.fulfill({ json: data }));
   await page.route('**/api/events', (r) =>
     r.fulfill({
       contentType: 'text/event-stream',
-      body: `retry: 600000\nevent: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`,
+      body: `retry: 600000\nevent: snapshot\ndata: ${JSON.stringify(data)}\n\n`,
     })
   );
-  await page.route('**/api/hue/refresh', (r) => r.fulfill({ json: { ok: true, updated: false, snapshot } }));
+  await page.route('**/api/hue/refresh', (r) => r.fulfill({ json: { ok: true, updated: false, snapshot: data } }));
   await page.route(/\/api\/(smarthome\/|hue\/scenes\/)/, async (route) => {
     calls.push({
       path: new URL(route.request().url()).pathname,
       body: route.request().postDataJSON() as unknown,
     });
     if (gate.hold) await gate.wait;
-    await route.fulfill({ json: { ok: true, count: 2, snapshot } });
+    await route.fulfill({ json: { ok: true, count: 2, snapshot: data } });
   });
 
   await page.goto(srv.baseUrl);
@@ -90,9 +90,13 @@ async function openSmartHome(page: Page) {
   await page.getByLabel(/Administrator-Passwort/).fill(PASSWORD);
   await page.getByRole('button', { name: /Entsperren/ }).click();
   await expect(profileGate).toBeHidden();
-  await page.locator('.oh-mobile-trigger').click();
-  await page.locator('.oh-mobile-drawer-root nav').getByRole('button', { name: /Smart Home/ }).first().click();
-  await expect(page.getByRole('tab', { name: /Übersicht/ })).toBeVisible();
+  if (await page.locator('.oh-mobile-trigger').filter({ visible: true }).count()) {
+    await page.locator('.oh-mobile-trigger').click();
+    await page.locator('.oh-mobile-drawer-root nav').getByRole('button', { name: /Smart Home/ }).first().click();
+  } else {
+    await page.getByRole('tab', { name: /^Smart Home/ }).first().click();
+  }
+  await expect(page.getByRole('tablist', { name: 'Smart Home Views' })).toBeVisible();
 
   return {
     calls,
@@ -125,6 +129,21 @@ const noSidewaysScroll = (page: Page) =>
 test('#34 iPhone: heating can be used on all three tabs', async ({ page }) => {
   const { calls } = await openSmartHome(page);
 
+  await expect(page.getByRole('tablist', { name: 'Smart Home Views' }).getByRole('tab')).toHaveText([
+    'Übersicht',
+    'Licht & Szenen',
+    'Heizung & Klima',
+    'Kameras',
+    'Geräte',
+    'Energie & Wartung',
+  ]);
+
+  // The three main tabs are fully visible without swiping
+  for (const name of ['Übersicht', 'Licht & Szenen', 'Heizung & Klima']) {
+    const box = await page.getByRole('tablist', { name: 'Smart Home Views' }).getByRole('tab', { name }).boundingBox();
+    expect(box!.x + box!.width, name).toBeLessThanOrEqual(390);
+  }
+
   // Overview: light and heating on the same room card
   const heating = page.getByRole('group', { name: 'Heizung Wohnzimmer' });
   await expect(page.getByRole('slider', { name: 'Helligkeit Raum Wohnzimmer' })).toBeVisible();
@@ -136,16 +155,26 @@ test('#34 iPhone: heating can be used on all three tabs', async ({ page }) => {
   expect(await noSidewaysScroll(page)).toBe(true);
 
   // Hue: lamps and scenes, no thermostats
-  await page.getByRole('tab', { name: /Hue/ }).click();
-  await expect(page.getByRole('slider', { name: 'Helligkeit Stehlampe' })).toBeVisible();
-  await expect(page.getByRole('slider', { name: 'Helligkeit Szene Entspannen' })).toBeVisible();
+  await page.getByRole('tab', { name: /Licht & Szenen/ }).click();
+  // One compact card per room: a single brightness slider, scenes as chips, lamps folded away
+  await expect(page.getByRole('main').getByRole('slider')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Entspannen', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Stehlampe', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Einzelne Lampen' }).click();
+  await page.getByRole('button', { name: 'Stehlampe', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Stehlampe', exact: true })).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(() => calls.at(-1)?.body).toEqual({ action: 'turn_off' });
+  await expect(page.getByRole('main').getByRole('slider')).toHaveCount(1);
   await expect(page.getByRole('slider', { name: /Zieltemperatur/ })).toHaveCount(0);
   expect(await noSidewaysScroll(page)).toBe(true);
 
   // Heating: the full thermostat with current and target temperature, modes and boost
-  await page.getByRole('tab', { name: /Heizung/ }).click();
-  await expect(page.getByRole('slider', { name: 'Raumklima Zieltemperatur' })).toBeVisible();
+  await page.getByRole('tab', { name: 'Heizung & Klima', exact: true }).click();
+  await expect(page.getByRole('slider', { name: 'Wohnzimmer Zieltemperatur' })).toBeVisible();
   await expect(page.getByText('19.5°C')).toBeVisible();
+  // Headed by the room, not by the technical device name
+  await expect(page.getByRole('main').getByText('Wohnzimmer', { exact: true })).toBeVisible();
+  await expect(page.getByRole('main')).not.toContainText('RoomClimateControl');
   for (const name of ['Auto', 'Heizen', 'Aus', 'Boost']) {
     await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
   }
@@ -155,54 +184,86 @@ test('#34 iPhone: heating can be used on all three tabs', async ({ page }) => {
   expect(await noSidewaysScroll(page)).toBe(true);
 });
 
-test('#35 iPhone: a lamp slider reacts at once, sends once and does not jump back', async ({ page }) => {
+test('#35 iPhone: the room slider reacts at once, sends once and does not jump back', async ({ page }) => {
   const server = await openSmartHome(page);
-  await page.getByRole('tab', { name: /Hue/ }).click();
-  const slider = page.getByRole('slider', { name: 'Helligkeit Stehlampe' });
+  await page.getByRole('tab', { name: /Licht & Szenen/ }).click();
+  const label = 'Helligkeit Raum Wohnzimmer';
+  const slider = page.getByRole('slider', { name: label });
 
-  await drag(page, 'Helligkeit Stehlampe', [45, 55, 65, 75]);
+  await drag(page, label, [45, 55, 65, 75]);
   await expect(slider).toHaveValue('75');
   await expect.poll(() => server.calls.length).toBe(1);
   // The answer still carries the old 40 %
   await page.waitForTimeout(600);
-  expect(server.calls).toEqual([{ path: '/api/smarthome/hue-1/action', body: { action: 'set_brightness', value: 75 } }]);
+  expect(server.calls).toEqual([{ path: '/api/smarthome/room/Wohnzimmer/lights', body: { brightness: 75 } }]);
   await expect(slider).toHaveValue('75');
 
   // While a request is under way, only the newest value waits for its turn
   server.holdResponses();
-  await drag(page, 'Helligkeit Stehlampe', [80]);
+  await drag(page, label, [80]);
   await expect.poll(() => server.calls.length).toBe(2);
-  await drag(page, 'Helligkeit Stehlampe', [85]);
+  await drag(page, label, [85]);
   await page.waitForTimeout(350);
-  await drag(page, 'Helligkeit Stehlampe', [90]);
+  await drag(page, label, [90]);
   await page.waitForTimeout(350);
   expect(server.calls).toHaveLength(2);
   server.answer();
   await expect.poll(() => server.calls.length).toBe(3);
-  expect(server.calls[2].body).toEqual({ action: 'set_brightness', value: 90 });
+  expect(server.calls[2].body).toEqual({ brightness: 90 });
   await expect(slider).toHaveValue('90');
 
   // After the protection time the server value counts again
   await expect(slider).toHaveValue('40', { timeout: 8_000 });
 });
 
-test('#36 iPhone: scene brightness dims all lamps of the scene with one call', async ({ page }) => {
+test('#36 iPhone: after choosing a scene the one room slider dims its lamps with one call', async ({ page }) => {
   const { calls } = await openSmartHome(page);
+  const label = 'Helligkeit Raum Wohnzimmer';
+  const chip = page.getByRole('button', { name: 'Entspannen', exact: true });
 
-  // Overview: the slider belongs to the scene that was chosen
-  await expect(page.getByRole('slider', { name: 'Helligkeit Szene Entspannen' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Entspannen', exact: true }).click();
-  await drag(page, 'Helligkeit Szene Entspannen', [50, 60, 70]);
-  await expect(page.getByRole('slider', { name: 'Helligkeit Raum Wohnzimmer' })).toHaveValue('70');
+  await chip.click();
+  await expect(chip).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('slider', { name: /^Helligkeit/ })).toHaveCount(1);
+  await drag(page, label, [50, 60, 70]);
+  await expect(page.getByRole('slider', { name: label })).toHaveValue('70');
   await expect.poll(() => calls.length).toBe(2);
   expect(calls.map((c) => c.path)).toEqual(['/api/hue/scenes/sc-1/activate', '/api/hue/scenes/sc-1/brightness']);
   expect(calls[1].body).toEqual({ brightness: 70 });
 
-  // Hue tab: the single lamps follow as well
-  await page.getByRole('tab', { name: /Hue/ }).click();
-  await drag(page, 'Helligkeit Szene Entspannen', [30]);
-  await expect(page.getByRole('slider', { name: 'Helligkeit Stehlampe' })).toHaveValue('30');
-  await expect(page.getByRole('slider', { name: 'Helligkeit Deckenlampe' })).toHaveValue('30');
-  await expect.poll(() => calls.at(-1)?.body).toEqual({ brightness: 30 });
+  // The choice also holds on the light tab
+  await page.getByRole('tab', { name: /Licht & Szenen/ }).click();
+  await drag(page, label, [30]);
+  await expect.poll(() => calls.at(-1)).toEqual({ path: '/api/hue/scenes/sc-1/brightness', body: { brightness: 30 } });
+
   expect(calls).toHaveLength(3);
+});
+
+test('#37 wall display: six rooms fit on one screen in a grid of room cards', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  const rooms = ['Wohnzimmer', 'Küche', 'Schlafzimmer', 'Kinderzimmer Florian', 'Kinderzimmer Max Ben', 'Bad'];
+  await openSmartHome(page, {
+    ...snapshot,
+    smartHome: rooms.flatMap((room, r) => snapshot.smartHome.map((e) => ({ ...e, id: `${e.id}-${r}`, room }))),
+    hueScenes: rooms.flatMap((room, r) =>
+      ['Entspannen', 'Konzentrieren', 'Nachtlicht'].map((name, s) => ({
+        ...snapshot.hueScenes[0],
+        id: `sc-${r}-${s}`,
+        name,
+        room,
+      }))
+    ),
+  });
+
+  for (const tab of ['Übersicht', 'Licht & Szenen']) {
+    await page.getByRole('tablist', { name: 'Smart Home Views' }).getByRole('tab', { name: tab }).click();
+    await expect(page.getByRole('slider', { name: /^Helligkeit/ })).toHaveCount(6);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollHeight - document.documentElement.clientHeight),
+      `${tab} scrolls on the wall display`
+    ).toBeLessThanOrEqual(0);
+  }
+  const tops = await page
+    .locator('main section[aria-label]')
+    .evaluateAll((cards) => cards.map((c) => Math.round(c.getBoundingClientRect().top)));
+  expect(tops.filter((top) => top === tops[0])).toHaveLength(3);
 });
