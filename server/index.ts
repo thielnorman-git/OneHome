@@ -6301,7 +6301,9 @@ httpServer.listen(PORT, () => {
       `Motion detected on "${ev.cameraName}" (${ev.scorePct}%) -> saved ${ev.fileName}`
     );
   });
-  void performFullRefresh();
+  // `ONEHOME_DISABLE_STARTUP_SCAN=1` is a test-only override: the LAN sweep stalls file writes for
+  // several seconds right after startup and would probe the real network from an isolated instance.
+  if (process.env.ONEHOME_DISABLE_STARTUP_SCAN !== '1') void performFullRefresh();
   // Periodic flag-based Bring! shopping list sync (every 60 seconds) — removes completed items & books into inventory
   setTimeout(() => {
     if (isBringConfiguredForAutoSync()) {

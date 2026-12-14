@@ -127,6 +127,8 @@ export async function startIsolatedServer(options: IsolatedServerOptions = {}): 
     cwd: tmpDir,
     env: {
       ...process.env,
+      // No LAN sweep on startup: it delays file writes (flaky logins) and probes the real network
+      ONEHOME_DISABLE_STARTUP_SCAN: '1',
       ...options.env,
       PORT: String(port),
       HTTPS: 'false',
