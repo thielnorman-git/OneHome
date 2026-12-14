@@ -548,16 +548,11 @@ export function preserveExistingSecrets(
         incoming.bring?.password,
         canClear('bring.password')
       ),
-      accessToken: keepSecretOpt(
-        existing.bring?.accessToken,
-        incoming.bring?.accessToken,
-        canClear('bring.accessToken')
-      ),
-      refreshToken: keepSecretOpt(
-        existing.bring?.refreshToken,
-        incoming.bring?.refreshToken,
-        canClear('bring.refreshToken')
-      ),
+      // The Bring! session belongs to the server: it rotates the tokens on its own, so whatever a
+      // client sends back may already be used up. Only `/api/bring/*` sets these fields.
+      accessToken: canClear('bring.accessToken') ? undefined : existing.bring?.accessToken,
+      refreshToken: canClear('bring.refreshToken') ? undefined : existing.bring?.refreshToken,
+      userUuid: existing.bring?.userUuid,
     },
     transitSocial: incoming.transitSocial
       ? {
