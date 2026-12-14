@@ -197,7 +197,7 @@ function enumerateSweepIps(parsed: ParsedCidr, localIp?: string): string[] {
   return ips;
 }
 
-function isPrivateIpv4(ip: string): boolean {
+export function isPrivateIpv4(ip: string): boolean {
   if (ip.startsWith('169.254.') || ip.startsWith('127.')) return false;
   if (ip.startsWith('10.') || ip.startsWith('192.168.')) return true;
   if (ip.startsWith('172.')) {

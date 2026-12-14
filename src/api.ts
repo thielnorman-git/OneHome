@@ -268,9 +268,15 @@ export async function testIntegrationConnection(
   return (await res.json()) as { ok: boolean; message: string };
 }
 
+/** The server's error message, or the status if it sent none. */
+async function errorText(res: Response): Promise<string> {
+  const data = (await res.json().catch(() => null)) as { error?: string } | null;
+  return data?.error ?? `HTTP ${res.status}`;
+}
+
 export async function discoverHueBridgesApi(): Promise<DiscoveredHueBridge[]> {
   const res = await fetch('/api/hue/discover');
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) throw new Error(await errorText(res));
   const data = (await res.json()) as { bridges: DiscoveredHueBridge[] };
   return data.bridges ?? [];
 }
@@ -311,7 +317,7 @@ export async function refreshHueLiveApi(): Promise<{
 export async function discoverBoschControllersApi(ip?: string): Promise<DiscoveredBoschController[]> {
   const qs = ip?.trim() ? `?ip=${encodeURIComponent(ip.trim())}` : '';
   const res = await fetch(`/api/bosch/discover${qs}`);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) throw new Error(await errorText(res));
   const data = (await res.json()) as { controllers: DiscoveredBoschController[] };
   return data.controllers ?? [];
 }
