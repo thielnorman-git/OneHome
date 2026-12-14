@@ -21,6 +21,10 @@ export interface MockBringServer {
     /** Fails reading the account's lists. */
     failListsFetch: boolean;
     purchase: Array<{ name: string; specification: string }>;
+    /** Items of the second list. */
+    secondPurchase: Array<{ name: string; specification: string }>;
+    /** Items of the second list that were checked off (`recently`). */
+    secondRecently: string[];
     refreshCalls: number;
   };
   revokeAllAccessTokens: () => void;
@@ -49,6 +53,8 @@ export async function startMockBringServer(options: {
     failListFetch: false,
     failListsFetch: false,
     purchase: [...(options.purchase ?? [])],
+    secondPurchase: [],
+    secondRecently: [],
     refreshCalls: 0,
   };
 
@@ -115,12 +121,19 @@ export async function startMockBringServer(options: {
       return;
     }
 
-    // The second list stays empty
+    // The second list starts empty
     if (req.method === 'GET' && p === `/bringlists/${MOCK_BRING_SECOND_LIST_UUID}`) {
-      json(res, 200, { purchase: [], recently: [] });
+      json(res, 200, { purchase: state.secondPurchase, recently: [] });
       return;
     }
     if (req.method === 'PUT' && p === `/bringlists/${MOCK_BRING_SECOND_LIST_UUID}`) {
+      const body = await readBody(req);
+      const add = body.get('purchase');
+      const recently = body.get('recently');
+      const gone = recently || body.get('remove');
+      if (add) state.secondPurchase.push({ name: add, specification: body.get('specification') ?? '' });
+      if (gone) state.secondPurchase = state.secondPurchase.filter((i) => i.name !== gone);
+      if (recently) state.secondRecently.push(recently);
       res.writeHead(204);
       res.end();
       return;

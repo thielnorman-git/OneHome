@@ -35,13 +35,13 @@ import {
   deleteProductCatalogEntryApi,
   disconnectBringApi,
   fetchProductCatalogApi,
-  listBringListsApi,
   reconcileBringApi,
   syncBringItemsApi,
 } from '../api';
+import { useBringViewList } from '../useBringViewList';
 import { atLocalNoon, getWeekDays, startOfIsoWeek, toLocalDateKey } from './calendar/calendarUtils';
 import { useI18n } from '../i18n';
-import { canEditDomain } from '@shared/profilePermissions';
+import { canEditDomain, canViewOtherBringLists } from '@shared/profilePermissions';
 import {
   FOOD_CATALOG,
   SHOPPING_CATEGORIES,
@@ -179,8 +179,6 @@ export function ShoppingListView({
   const [loginPassword, setLoginPassword] = useState(bring?.password ?? '');
   const [sessionPaste, setSessionPaste] = useState('');
   const [manualUuid, setManualUuid] = useState(bring?.userUuid ?? '');
-  const [bringLists, setBringLists] = useState<Array<{ listUuid: string; name: string }>>([]);
-  const [pickedListUuid, setPickedListUuid] = useState(bring?.listUuid ?? '');
   const [bringConnecting, setBringConnecting] = useState(false);
   const [bringModalMsg, setBringModalMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [copiedSnippet, setCopiedSnippet] = useState(false);
@@ -190,9 +188,20 @@ export function ShoppingListView({
   const savedRecipes = hub.savedRecipes ?? [];
   const mealCalendar = hub.mealCalendar ?? {};
 
+  // Admins may look at another Bring! list; everyone else always sees the household list
+  const canPickList = bringConnected && canViewOtherBringLists(activeProfile, isAdmin);
+  const viewList = useBringViewList({
+    enabled: canPickList,
+    ownerKey: activeProfile?.id ?? 'admin',
+    familyListUuid: bring?.listUuid,
+    lang,
+  });
+  const otherListUuid = viewList.listUuid;
+  const shownList = otherListUuid ? viewList.items : hub.shoppingList;
+
   const activeNamesLower = useMemo(
-    () => new Set(hub.shoppingList.filter((i) => !i.checked).map((i) => i.name.trim().toLowerCase())),
-    [hub.shoppingList]
+    () => new Set(shownList.filter((i) => !i.checked).map((i) => i.name.trim().toLowerCase())),
+    [shownList]
   );
 
   const [learnedCatalog, setLearnedCatalog] = useState<import('@shared/types').ProductCatalogEntry[]>([]);
@@ -340,7 +349,7 @@ export function ShoppingListView({
     sourceLabel: string
   ) => {
     if (!canEdit) return;
-    const existing = new Set(hub.shoppingList.filter((i) => !i.checked).map((i) => i.name.trim().toLowerCase()));
+    const existing = new Set(shownList.filter((i) => !i.checked).map((i) => i.name.trim().toLowerCase()));
     const additions: ShoppingItem[] = [];
     ingredients.forEach((raw, idx) => {
       const name = (typeof raw === 'string' ? raw : raw.name).trim();
@@ -369,12 +378,16 @@ export function ShoppingListView({
       );
       return;
     }
-    await onSaveHub({ shoppingList: [...hub.shoppingList, ...additions] });
-    setSelectedForBring((prev) => {
-      const next = new Set(prev);
-      for (const a of additions) next.add(a.id);
-      return next;
-    });
+    if (otherListUuid) {
+      if (!(await viewList.add(additions))) return;
+    } else {
+      await onSaveHub({ shoppingList: [...hub.shoppingList, ...additions] });
+      setSelectedForBring((prev) => {
+        const next = new Set(prev);
+        for (const a of additions) next.add(a.id);
+        return next;
+      });
+    }
     setImportFeedback(
       lang === 'de'
         ? `${additions.length} Artikel aus „${sourceLabel}“ übernommen.`
@@ -386,7 +399,12 @@ export function ShoppingListView({
     if (!canEdit) return;
     const label = lang === 'de' ? catItem.nameDe : catItem.nameEn;
     const lower = label.toLowerCase();
-    const existingOpen = hub.shoppingList.find((i) => !i.checked && i.name.trim().toLowerCase() === lower);
+    const existingOpen = shownList.find((i) => !i.checked && i.name.trim().toLowerCase() === lower);
+    if (otherListUuid) {
+      if (existingOpen) await viewList.remove(existingOpen.name);
+      else await viewList.add([{ name: label, quantity: catItem.defaultQty }]);
+      return;
+    }
     if (existingOpen) {
       await onSaveHub({ shoppingList: hub.shoppingList.filter((i) => i.id !== existingOpen.id) });
       setSelectedForBring((prev) => {
@@ -422,6 +440,14 @@ export function ShoppingListView({
         : newItemCat;
     const qty = override ? newItemQty.trim() || override.defaultQty : newItemQty.trim() || undefined;
 
+    if (otherListUuid) {
+      if (!(await viewList.add([{ name, quantity: qty }]))) return;
+      setNewItemName('');
+      setNewItemQty('');
+      setShowSuggestions(false);
+      return;
+    }
+
     const item: ShoppingItem = {
       id: `shop-${Date.now()}`,
       name,
@@ -442,6 +468,12 @@ export function ShoppingListView({
 
   const toggleItemChecked = async (id: string) => {
     if (!canEdit) return;
+    if (otherListUuid) {
+      // Checking off only moves the item to "recently" in Bring! - no household inventory booking
+      const viewed = shownList.find((i) => i.id === id);
+      if (viewed) await viewList.checkOff(viewed.name);
+      return;
+    }
     const target = hub.shoppingList.find((i) => i.id === id);
     const becomingChecked = target ? !target.checked : false;
     await onSaveHub({
@@ -482,6 +514,11 @@ export function ShoppingListView({
   };
 
   const deleteItem = async (id: string) => {
+    if (otherListUuid) {
+      const viewed = shownList.find((i) => i.id === id);
+      if (viewed) await viewList.remove(viewed.name);
+      return;
+    }
     await onSaveHub({ shoppingList: hub.shoppingList.filter((i) => i.id !== id) });
     setSelectedForBring((prev) => {
       const next = new Set(prev);
@@ -507,24 +544,13 @@ export function ShoppingListView({
     setSelectedForBring(new Set(hub.shoppingList.filter((i) => !i.checked).map((i) => i.id)));
   };
 
-  const openBringAuthModal = async () => {
+  const openBringAuthModal = () => {
     setShowBringModal(true);
     setBringModalMsg(null);
     setLoginEmail(bring?.email ?? '');
     setLoginPassword(bring?.password ?? '');
-    setPickedListUuid(bring?.listUuid ?? '');
     if (bring?.authProvider) setAuthTab(bring.authProvider);
-    if (bringConnected) {
-      const failed =
-        lang === 'de' ? 'Bring!-Listen konnten nicht geladen werden.' : 'Could not load Bring! lists.';
-      try {
-        const res = await listBringListsApi();
-        if (res.ok) setBringLists(res.lists);
-        else setBringModalMsg({ ok: false, text: res.error || failed });
-      } catch {
-        setBringModalMsg({ ok: false, text: failed });
-      }
-    }
+    if (canPickList) void viewList.reloadLists();
   };
 
   const handleConnectBring = async () => {
@@ -554,7 +580,6 @@ export function ShoppingListView({
           accessToken: parsed.accessToken,
           refreshToken: parsed.refreshToken,
           userUuid: parsed.userUuid || manualUuid.trim() || undefined,
-          listUuid: pickedListUuid || undefined,
         };
       } else {
         if (!loginEmail.trim() || !loginPassword.trim()) {
@@ -571,7 +596,6 @@ export function ShoppingListView({
           authProvider: authTab,
           email: loginEmail.trim(),
           password: loginPassword,
-          listUuid: pickedListUuid || undefined,
         };
       }
 
@@ -581,11 +605,10 @@ export function ShoppingListView({
         return;
       }
 
-      setBringLists(res.lists);
       if (res.bring) {
-        setPickedListUuid(res.bring.listUuid ?? '');
         onBringSettingsChanged?.(res.bring, res.connected ?? true);
       }
+      void viewList.reloadLists();
       setBringModalMsg({
         ok: true,
         text:
@@ -598,49 +621,10 @@ export function ShoppingListView({
     }
   };
 
-  const handleSelectBringList = async (listUuid: string) => {
-    const picked = bringLists.find((l) => l.listUuid === listUuid);
-    const previousUuid = pickedListUuid;
-    setPickedListUuid(listUuid);
-    setBringModalMsg(null);
-    const failed =
-      lang === 'de'
-        ? `Liste „${picked?.name ?? listUuid}“ konnte nicht ausgewählt werden.`
-        : `Could not select list "${picked?.name ?? listUuid}".`;
-    try {
-      const res = await connectBringApi({
-        authProvider: bring?.authProvider ?? authTab,
-        listUuid,
-        listName: picked?.name,
-      });
-      if (!res.ok || !res.bring) {
-        setPickedListUuid(previousUuid);
-        setBringModalMsg({ ok: false, text: res.error || failed });
-        return;
-      }
-      onBringSettingsChanged?.(res.bring, res.connected ?? true);
-      // The server falls back to another list if the requested one is gone
-      if (res.bring.listUuid !== listUuid) {
-        setBringLists(res.lists);
-        setPickedListUuid(res.bring.listUuid ?? '');
-        setBringModalMsg({ ok: false, text: failed });
-        return;
-      }
-      setBringModalMsg({
-        ok: true,
-        text: lang === 'de' ? `Aktive Liste geändert auf „${picked?.name ?? listUuid}“.` : `Switched to "${picked?.name ?? listUuid}".`,
-      });
-    } catch {
-      setPickedListUuid(previousUuid);
-      setBringModalMsg({ ok: false, text: failed });
-    }
-  };
-
   const handleDisconnectBring = async () => {
     const res = await disconnectBringApi();
     if (res.ok && res.bring) {
       onBringSettingsChanged?.(res.bring, false);
-      setBringLists([]);
       setLoginPassword('');
       setSessionPaste('');
       setBringModalMsg({
@@ -686,12 +670,16 @@ export function ShoppingListView({
 
   const handlePullFromBring = async () => {
     if (!bringConnected) {
-      void openBringAuthModal();
+      openBringAuthModal();
       return;
     }
     setBringPulling(true);
     setBringStatus(null);
     try {
+      if (otherListUuid) {
+        await viewList.reload();
+        return;
+      }
       const res = await reconcileBringApi();
       if (!res.ok) {
         setBringStatus({ ok: false, text: res.error || 'Bring! Abgleich fehlgeschlagen.' });
@@ -718,7 +706,7 @@ export function ShoppingListView({
 
   const handleSendToBring = async () => {
     if (!bringConnected) {
-      void openBringAuthModal();
+      openBringAuthModal();
       return;
     }
     const itemsToSend = (
@@ -749,8 +737,33 @@ export function ShoppingListView({
     }
   };
 
-  const openItems = hub.shoppingList.filter((i) => !i.checked);
-  const checkedItems = hub.shoppingList.filter((i) => i.checked);
+  const openItems = shownList.filter((i) => !i.checked);
+  const checkedItems = shownList.filter((i) => i.checked);
+  const familyListName = bring?.listName || (lang === 'de' ? 'Familienliste' : 'Household list');
+  const otherListName = viewList.lists.find((l) => l.listUuid === otherListUuid)?.name ?? '';
+  const listSelect = (
+    <select
+      value={otherListUuid}
+      onChange={(e) => {
+        setEditingItemId(null);
+        setImportFeedback(null);
+        viewList.select(e.target.value);
+      }}
+      aria-label={lang === 'de' ? 'Angezeigte Bring!-Liste' : 'Displayed Bring! list'}
+      className="min-h-[44px] max-w-full rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
+    >
+      <option value="">
+        {familyListName} ({lang === 'de' ? 'Familie' : 'household'})
+      </option>
+      {viewList.lists
+        .filter((l) => l.listUuid !== bring?.listUuid)
+        .map((l) => (
+          <option key={l.listUuid} value={l.listUuid}>
+            {l.name}
+          </option>
+        ))}
+    </select>
+  );
   const selectedCount = hub.shoppingList.filter((i) => selectedForBring.has(i.id)).length;
   const cardShell = isSwiss
     ? 'rounded-[2px] border border-zinc-800 bg-zinc-900 shadow-none'
@@ -775,7 +788,7 @@ export function ShoppingListView({
             </span>
           </div>
           <div className="flex items-center gap-3 text-xs">
-            {openItems.length > 0 && canEdit && bringConnected && (
+            {openItems.length > 0 && canEdit && bringConnected && !otherListUuid && (
               <button
                 type="button"
                 onClick={selectedCount > 0 ? () => setSelectedForBring(new Set()) : selectAllUnchecked}
@@ -811,7 +824,7 @@ export function ShoppingListView({
               {bringConnected ? (
                 <span className="truncate text-zinc-300">
                   {bring?.authProvider ? `${PROVIDER_LABELS[bring.authProvider]} · ` : ''}
-                  {bring?.listName || (lang === 'de' ? 'Verbunden' : 'Connected')}
+                  {otherListName || bring?.listName || (lang === 'de' ? 'Verbunden' : 'Connected')}
                 </span>
               ) : (
                 <span className="text-zinc-400">
@@ -821,11 +834,11 @@ export function ShoppingListView({
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
-              {/* Connect / account management is admin-only server-side -> only offer it to admins */}
-              {isAdmin && (
+              {/* Account management needs the admin session; an admin profile only gets the list choice */}
+              {(isAdmin || canPickList) && (
                 <button
                   type="button"
-                  onClick={() => void openBringAuthModal()}
+                  onClick={openBringAuthModal}
                   className={`inline-flex items-center gap-1.5 border px-2.5 py-1.5 text-[11px] font-semibold transition ${
                     isSwiss
                       ? 'rounded-[2px] border-zinc-700 bg-zinc-900 text-zinc-200 hover:border-amber-400 hover:text-amber-300'
@@ -834,7 +847,11 @@ export function ShoppingListView({
                 >
                   <Link2 className="h-3.5 w-3.5 text-amber-400" />
                   <span>
-                    {bringConnected
+                    {!isAdmin
+                      ? lang === 'de'
+                        ? 'Liste'
+                        : 'List'
+                      : bringConnected
                       ? lang === 'de'
                         ? 'Konto & Liste'
                         : 'Account'
@@ -865,6 +882,7 @@ export function ShoppingListView({
                     <span>{lang === 'de' ? 'Laden' : 'Pull'}</span>
                   </button>
 
+                  {!otherListUuid && (
                   <button
                     type="button"
                     disabled={(selectedCount === 0 && openItems.length === 0) || bringSyncing}
@@ -886,10 +904,30 @@ export function ShoppingListView({
                         : `${lang === 'de' ? 'Alle senden' : 'Send all'} (${openItems.length})`}
                     </span>
                   </button>
+                  )}
                 </>
               )}
             </div>
           </div>
+
+          {canPickList && (
+            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+              {listSelect}
+              {otherListUuid && (
+                <span className="text-[11px] text-amber-300">
+                  {lang === 'de'
+                    ? 'Nur deine Ansicht. Abhaken bucht nichts in den Bestand.'
+                    : 'Only your view. Checking off does not book into stock.'}
+                </span>
+              )}
+            </div>
+          )}
+
+          {canPickList && viewList.error && (
+            <div role="alert" className="mt-2 rounded-[2px] bg-rose-500/15 px-2.5 py-1.5 text-[11px] text-rose-300">
+              {viewList.error}
+            </div>
+          )}
 
           {bringStatus && (
             <div
@@ -1048,11 +1086,15 @@ export function ShoppingListView({
 
         {/* Active Items Grouped by Supermarket Aisle */}
         <div className="space-y-4">
-          {hub.shoppingList.length === 0 ? (
+          {shownList.length === 0 ? (
             <div className="rounded-[2px] border border-dashed border-zinc-800 p-8 text-center text-xs text-zinc-500">
-              {lang === 'de'
-                ? 'Deine Einkaufsliste ist leer – tippe Artikel ein oder wähle rechts aus dem Lebensmittelkatalog.'
-                : 'Your shopping list is empty — type items above or pick from the food catalog on the right.'}
+              {viewList.loading
+                ? lang === 'de'
+                  ? 'Bring!-Liste wird geladen…'
+                  : 'Loading Bring! list…'
+                : lang === 'de'
+                  ? 'Deine Einkaufsliste ist leer – tippe Artikel ein oder wähle rechts aus dem Lebensmittelkatalog.'
+                  : 'Your shopping list is empty — type items above or pick from the food catalog on the right.'}
             </div>
           ) : (
             <>
@@ -1125,7 +1167,7 @@ export function ShoppingListView({
                               </div>
                             ) : (
                               <>
-                                {canEdit && bringConnected && (
+                                {canEdit && bringConnected && !otherListUuid && (
                                   <input
                                     type="checkbox"
                                     checked={isSelected}
@@ -1157,18 +1199,20 @@ export function ShoppingListView({
                                 </button>
                                 {canEdit && (
                                   <div className="flex items-center gap-1">
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setEditingItemId(item.id);
-                                        setEditName(item.name);
-                                        setEditQty(item.quantity ?? '');
-                                        setEditCat(item.category);
-                                      }}
-                                      className="p-1 text-zinc-500 hover:text-amber-400"
-                                    >
-                                      <Edit3 className="h-3.5 w-3.5" />
-                                    </button>
+                                    {!otherListUuid && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setEditingItemId(item.id);
+                                          setEditName(item.name);
+                                          setEditQty(item.quantity ?? '');
+                                          setEditCat(item.category);
+                                        }}
+                                        className="p-1 text-zinc-500 hover:text-amber-400"
+                                      >
+                                        <Edit3 className="h-3.5 w-3.5" />
+                                      </button>
+                                    )}
                                     <button
                                       type="button"
                                       onClick={() => void deleteItem(item.id)}
@@ -1231,7 +1275,7 @@ export function ShoppingListView({
                 </div>
               )}
               {/* Purchased / Household Stock (Inventory booked from Bring! & OneHome check-offs) */}
-              {(hub.inventory ?? []).length > 0 && (
+              {!otherListUuid && (hub.inventory ?? []).length > 0 && (
                 <div className="space-y-1.5 pt-3">
                   <div className="flex items-center justify-between border-b border-emerald-500/25 pb-1">
                     <span className="text-[11px] font-semibold tracking-wider text-emerald-400 uppercase">
@@ -1601,7 +1645,13 @@ export function ShoppingListView({
                   Bring! Integration
                 </div>
                 <h3 className="mt-0.5 text-lg font-bold text-white">
-                  {lang === 'de' ? 'Mit Bring! anmelden & verbinden' : 'Sign in & Connect Bring!'}
+                  {!isAdmin
+                    ? lang === 'de'
+                      ? 'Bring!-Liste wählen'
+                      : 'Choose Bring! list'
+                    : lang === 'de'
+                      ? 'Mit Bring! anmelden & verbinden'
+                      : 'Sign in & Connect Bring!'}
                 </h3>
               </div>
               <button
@@ -1614,6 +1664,7 @@ export function ShoppingListView({
             </div>
 
             {/* Provider Selector Buttons */}
+            {isAdmin && (
             <div className="mt-4 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
               {(
                 [
@@ -1646,9 +1697,10 @@ export function ShoppingListView({
                 );
               })}
             </div>
+            )}
 
             {/* Social Login Guidance (Google / Apple / Facebook) + Collapsible Expert Web-Session Fallback */}
-            {(authTab === 'apple' || authTab === 'google' || authTab === 'facebook') && (
+            {isAdmin && (authTab === 'apple' || authTab === 'google' || authTab === 'facebook') && (
               <div className="mt-4 space-y-3 rounded-xl border border-zinc-800 bg-zinc-950 p-4">
                 <div className="space-y-2.5 text-xs leading-relaxed text-zinc-300">
                   <p>
@@ -1759,7 +1811,7 @@ export function ShoppingListView({
 
             {/* Credentials Form OR Session Paste Form */}
             <div className="mt-4 space-y-3">
-              {authTab === 'email' ? (
+              {!isAdmin ? null : authTab === 'email' ? (
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   <div>
                     <label className="mb-1 block text-[10px] font-medium tracking-wider text-zinc-400 uppercase">
@@ -1809,28 +1861,18 @@ export function ShoppingListView({
                 </div>
               ) : null}
 
-              {/* Bring! List Picker when lists are loaded */}
-              {bringLists.length > 0 && (
+              {canPickList && (
                 <div>
-                  <label className="mb-1 block text-[10px] font-medium tracking-wider text-zinc-400 uppercase">
-                    {lang === 'de' ? 'Aktive Bring!-Einkaufsliste' : 'Active Bring! List'}
-                  </label>
-                  <select
-                    value={bringLists.some((l) => l.listUuid === pickedListUuid) ? pickedListUuid : ''}
-                    onChange={(e) => void handleSelectBringList(e.target.value)}
-                    className="w-full rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
-                  >
-                    {!bringLists.some((l) => l.listUuid === pickedListUuid) && (
-                      <option value="" disabled>
-                        {lang === 'de' ? 'Liste wählen…' : 'Choose a list…'}
-                      </option>
-                    )}
-                    {bringLists.map((l) => (
-                      <option key={l.listUuid} value={l.listUuid}>
-                        {l.name}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="mb-1 text-[10px] font-medium tracking-wider text-zinc-400 uppercase">
+                    {lang === 'de' ? 'Angezeigte Liste (nur für dich)' : 'Displayed list (only for you)'}
+                  </div>
+                  {listSelect}
+                  <p className="mt-1 text-[11px] text-zinc-500">
+                    {lang === 'de'
+                      ? 'Die Familienliste für alle legst du in den Admin-Einstellungen fest.'
+                      : 'Set the household list for everyone in the admin settings.'}
+                  </p>
+                  {viewList.error && <p className="mt-1 text-[11px] text-rose-300">{viewList.error}</p>}
                 </div>
               )}
 
@@ -1846,7 +1888,7 @@ export function ShoppingListView({
             </div>
 
             <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800 pt-4">
-              {bringConnected ? (
+              {bringConnected && isAdmin ? (
                 <button
                   type="button"
                   onClick={() => void handleDisconnectBring()}
@@ -1867,6 +1909,7 @@ export function ShoppingListView({
                 >
                   {lang === 'de' ? 'Schließen' : 'Close'}
                 </button>
+                {isAdmin && (
                 <button
                   type="button"
                   disabled={bringConnecting}
@@ -1880,6 +1923,7 @@ export function ShoppingListView({
                   )}
                   <span>{lang === 'de' ? 'Verbinden & Listen laden' : 'Connect & Load Lists'}</span>
                 </button>
+                )}
               </div>
             </div>
           </div>

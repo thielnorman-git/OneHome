@@ -44,6 +44,19 @@ export function canEditDomain(
   return typeof p.canEditInventory === 'boolean' ? p.canEditInventory : p.canEditShopping === true;
 }
 
+/**
+ * Who may switch the own shopping view to another Bring! list (server guard AND UI): a verified admin
+ * session, or a signed-in profile with role `admin`. Pass the effective profile (after
+ * `restrictPinlessProfile`), so an admin profile without PIN does not count. Grants no account
+ * management and no change of the household list.
+ */
+export function canViewOtherBringLists(
+  profile: Pick<FamilyProfile, 'role'> | null | undefined,
+  isAdmin: boolean
+): boolean {
+  return isAdmin || profile?.role === 'admin';
+}
+
 export interface EffectiveProfileModules {
   isGuest: boolean;
   /** Whether Admin/Parent permits this profile to access the module at all */
