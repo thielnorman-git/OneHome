@@ -72,6 +72,13 @@ test.describe.serial('Celebrations (E2E)', () => {
     await expect(confetti(page).locator('span')).toHaveCount(90);
     await expect(confetti(page)).toHaveCSS('pointer-events', 'none');
     expect(await overflowX(page)).toBeLessThanOrEqual(0);
+    // Really visible: pieces fall through the screen, above every dialog layer
+    await expect(confetti(page)).toHaveCSS('z-index', '70');
+    const tops = () =>
+      confetti(page).evaluate((el) => [...el.children].map((piece) => piece.getBoundingClientRect().top));
+    const before = await tops();
+    await expect.poll(async () => (await tops()).filter((top, i) => top > before[i] + 40).length).toBeGreaterThan(20);
+    expect((await tops()).some((top) => top > 0 && top < 844)).toBe(true);
     await expect(confetti(page)).toHaveCount(0, { timeout: 6000 });
     expect(errors).toEqual([]);
     await context.close();
@@ -82,7 +89,23 @@ test.describe.serial('Celebrations (E2E)', () => {
     const { context, page, errors } = await openTasks(browser, 'Lina Kind', '1234', 'no-preference');
     await page.getByRole('button', { name: /Schatztruhen/ }).first().click();
 
-    const first = await openBronzeChest(page);
+    // Hold the answer back to look at the closed chest
+    let release = () => {};
+    const answered = new Promise<void>((resolve) => (release = resolve));
+    await page.route('**/api/rewards/chests/open', async (route) => {
+      await answered;
+      await route.continue();
+    });
+    await page.getByRole('button', { name: /Truhe öffnen \(50 Pkt\.\)/ }).click();
+    const first = page.getByRole('dialog', { name: 'Bronze-Truhe' });
+    const chest = first.getByTestId('treasure-chest');
+    await expect(chest).toHaveAttribute('data-state', 'closed');
+    await expect(chest).toHaveCSS('animation-name', 'oh-chest-shake');
+    release();
+    await expect(chest).toHaveAttribute('data-state', 'open');
+    await expect(chest.locator('.oh-chest-lid')).not.toHaveCSS('transform', 'none');
+    await expect(chest.locator('.oh-chest-prize')).toHaveCSS('opacity', '1');
+    await page.unroute('**/api/rewards/chests/open');
     await expect(confetti(page)).toHaveCount(1);
     const box = await first.getByTestId('treasure-chest').boundingBox();
     expect(box!.width).toBeGreaterThanOrEqual(160);

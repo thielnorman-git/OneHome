@@ -97,7 +97,9 @@ test.describe.serial('Task approval and recipient (E2E)', () => {
     expect((await points())('profile-sibling')).toBe(0);
 
     await dialog.getByRole('button', { name: 'Freigeben' }).click();
+    await expect(page.getByTestId('confetti')).toHaveCount(1);
     await expect(page.getByText('+5 Pkt. an Ben Kind')).toBeVisible();
+    await expect(page.getByTestId('confetti')).toHaveCount(0, { timeout: 6000 });
     const now = await points();
     expect([now('profile-kid'), now('profile-sibling')]).toEqual([5, 5]);
 
@@ -110,6 +112,13 @@ test.describe.serial('Task approval and recipient (E2E)', () => {
     await signIn(page, 'Paula Eltern', '4321');
     await page.setViewportSize({ width: 390, height: 844 });
 
+    // On a phone the tasks come before the family card, and the tick box is big enough for a finger
+    const card = page.locator('[data-member-progress="profile-kid"]');
+    const tick = task(page, 'Aufgabe eltern').getByTitle('Abhaken');
+    expect((await tick.boundingBox())!.y).toBeLessThan((await card.boundingBox())!.y);
+    expect((await tick.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect((await tick.boundingBox())!.width).toBeGreaterThanOrEqual(44);
+
     await task(page, 'Aufgabe eltern').getByTitle('Abhaken').click();
     const dialog = picker(page);
     await dialog.getByRole('button', { name: 'Abbrechen' }).click();
@@ -119,8 +128,12 @@ test.describe.serial('Task approval and recipient (E2E)', () => {
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
     ).toBeLessThanOrEqual(0);
-    // The assignee is listed first
-    await expect(dialog.getByRole('button').first()).toHaveText('Lina Kind');
+    // The assignee is listed first, and the dialog fits the screen
+    await expect(dialog.getByRole('button').first()).toHaveAccessibleName('Lina Kind');
+    await expect(dialog).toContainText('Zugewiesen');
+    const size = (await dialog.boundingBox())!;
+    expect(size.y).toBeGreaterThanOrEqual(0);
+    expect(size.y + size.height).toBeLessThanOrEqual(844);
 
     await dialog.getByRole('button', { name: 'Paula Eltern' }).click();
     await expect(page.getByText('+5 Pkt. an Paula Eltern')).toBeVisible();

@@ -86,7 +86,7 @@ test.describe.serial('Task view (E2E)', () => {
       for (const id of tasks) await expect(page.locator(`[data-task="Aufgabe ${id}"]`)).toBeVisible();
 
       await page.getByRole('button', { name: /Schatztruhen/ }).first().click();
-      await expect(page.getByText('Kino').first()).toBeVisible();
+      await expect(page.getByText('Kino').filter({ visible: true }).first()).toBeVisible();
 
       expect(errors).toEqual([]);
       await context.close();
