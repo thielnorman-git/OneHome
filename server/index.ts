@@ -89,6 +89,8 @@ import {
   importChefkochRecipe,
   listBringLists,
   reconcileBringWithShoppingList,
+  fetchBringListItems,
+  removeItemsFromBring,
   searchChefkochRecipes,
   sendItemsToBring,
 } from './recipesBring.js';
@@ -4092,6 +4094,18 @@ async function persistBringAuthIfChanged(
   });
 }
 
+let bringSessionQueue: Promise<unknown> = Promise.resolve();
+
+/**
+ * Serializes Bring! calls: they share one session with single-use refresh tokens, so parallel calls
+ * could write an already consumed token back to disk. Read `currentSettings.bring` inside `task`.
+ */
+function withBringSession<T>(task: () => Promise<T>): Promise<T> {
+  const run = bringSessionQueue.then(task);
+  bringSessionQueue = run.catch(() => undefined);
+  return run;
+}
+
 let lastBringSyncError = '';
 
 /**
@@ -4124,18 +4138,21 @@ app.post('/api/bring/lists', async (req, res) => {
     refreshToken?: string;
     userUuid?: string;
   };
-  const result = await listBringLists({
-    email: email ?? currentSettings.bring.email,
-    password: password ?? currentSettings.bring.password,
-    accessToken: accessToken ?? currentSettings.bring.accessToken,
-    refreshToken: refreshToken ?? currentSettings.bring.refreshToken,
-    userUuid: userUuid ?? currentSettings.bring.userUuid,
-  });
   // Only persist tokens when the request used the stored credentials (not ad-hoc test credentials)
   const usedStoredCredentials = !email && !password && !accessToken && !refreshToken && !userUuid;
-  if (usedStoredCredentials) {
-    await persistBringAuthIfChanged(result.auth);
-  } else if (
+  const result = await withBringSession(async () => {
+    const listed = await listBringLists({
+      email: email ?? currentSettings.bring.email,
+      password: password ?? currentSettings.bring.password,
+      accessToken: accessToken ?? currentSettings.bring.accessToken,
+      refreshToken: refreshToken ?? currentSettings.bring.refreshToken,
+      userUuid: userUuid ?? currentSettings.bring.userUuid,
+    });
+    if (usedStoredCredentials) await persistBringAuthIfChanged(listed.auth);
+    return listed;
+  });
+  if (
+    !usedStoredCredentials &&
     result.ok &&
     result.auth &&
     (result.auth.access_token !== currentSettings.bring.accessToken ||
@@ -4245,16 +4262,16 @@ function isBringConfiguredForAutoSync(): boolean {
  * Runs a Bring! reconcile. Concurrent callers (60s server timer, UI auto-sync, manual "Laden")
  * share the in-flight run and receive its real result instead of a silent no-op.
  */
-function runBringAutoReconcile(overrideListUuid?: string): Promise<BringReconcileOutcome> {
+function runBringAutoReconcile(): Promise<BringReconcileOutcome> {
   if (bringReconcileInFlight) return bringReconcileInFlight;
-  const run = runBringAutoReconcileOnce(overrideListUuid).finally(() => {
+  const run = withBringSession(runBringAutoReconcileOnce).finally(() => {
     bringReconcileInFlight = null;
   });
   bringReconcileInFlight = run;
   return run;
 }
 
-async function runBringAutoReconcileOnce(overrideListUuid?: string): Promise<{
+async function runBringAutoReconcileOnce(): Promise<{
   ok: boolean;
   changed: boolean;
   removedCount: number;
@@ -4265,7 +4282,7 @@ async function runBringAutoReconcileOnce(overrideListUuid?: string): Promise<{
   inventory: NonNullable<typeof currentHubData.inventory>;
   error?: string;
 }> {
-  if (!overrideListUuid && !isBringConfiguredForAutoSync()) {
+  if (!isBringConfiguredForAutoSync()) {
     return {
       ok: false,
       changed: false,
@@ -4279,12 +4296,8 @@ async function runBringAutoReconcileOnce(overrideListUuid?: string): Promise<{
     };
   }
 
-  const cfg = {
-    ...currentSettings.bring,
-    listUuid: overrideListUuid || currentSettings.bring.listUuid,
-  };
   const result = await reconcileBringWithShoppingList(
-    cfg,
+    currentSettings.bring,
     currentHubData.shoppingList ?? [],
     currentHubData.inventory ?? []
   );
@@ -4346,9 +4359,69 @@ async function runBringAutoReconcileOnce(overrideListUuid?: string): Promise<{
 
 app.post('/api/bring/reconcile', async (req, res) => {
   if (!requireShoppingEditor(req, res)) return;
-  const { listUuid } = (req.body ?? {}) as { listUuid?: string };
-  const result = await runBringAutoReconcile(listUuid);
+  // The household list comes from the admin settings only; a `listUuid` in the body is ignored
+  const result = await runBringAutoReconcile();
   res.json({ ...result, pantry: currentInventory });
+});
+
+// ── Admin view of another Bring! list ────────────────────────────────────────
+// Works on Bring! directly: never touches the household shopping list, inventory or `settings.bring.listUuid`.
+
+/** Runs one Bring! call against the list in the URL and keeps rotated tokens. */
+async function withBringViewList<T extends { ok: boolean; error?: string; auth?: Parameters<typeof persistBringAuthIfChanged>[0] }>(
+  listUuid: string,
+  context: string,
+  task: (cfg: IntegrationSettings['bring']) => Promise<T>
+): Promise<T | { ok: false; error: string }> {
+  return withBringSession(async () => {
+    if (!isBringConnected(currentSettings.bring)) return { ok: false, error: 'Bring! ist nicht verbunden.' };
+    const result = await task({ ...currentSettings.bring, listUuid });
+    await persistBringAuthIfChanged(result.auth);
+    if (!result.ok) reportBringSyncOutcome(context, false, result.error);
+    return result;
+  });
+}
+
+function readBringItemName(body: unknown): string {
+  const name = (body as { name?: unknown } | undefined)?.name;
+  return typeof name === 'string' ? name.trim() : '';
+}
+
+app.get('/api/bring/lists/:listUuid/items', async (req, res) => {
+  if (!requireAdminProfile(req, res)) return;
+  const result = await withBringViewList(req.params.listUuid, 'list view', fetchBringListItems);
+  res.json({ ok: result.ok, items: 'purchase' in result ? result.purchase : [], error: result.error });
+});
+
+app.post('/api/bring/lists/:listUuid/items', async (req, res) => {
+  if (!requireAdminProfile(req, res)) return;
+  const { items } = (req.body ?? {}) as { items?: Array<{ name?: unknown; quantity?: unknown }> };
+  const clean = (Array.isArray(items) ? items : []).flatMap((item) => {
+    const name = readBringItemName(item);
+    return name ? [{ name, quantity: typeof item.quantity === 'string' ? item.quantity : undefined }] : [];
+  });
+  const result = await withBringViewList(req.params.listUuid, 'list add', (cfg) => sendItemsToBring(cfg, clean));
+  res.json({ ok: result.ok, error: result.error });
+});
+
+app.post('/api/bring/lists/:listUuid/check', async (req, res) => {
+  if (!requireAdminProfile(req, res)) return;
+  const name = readBringItemName(req.body);
+  if (!name) return void res.status(400).json({ ok: false, error: 'Item name is required.' });
+  const result = await withBringViewList(req.params.listUuid, 'list check-off', (cfg) =>
+    removeItemsFromBring(cfg, [name], 'recently')
+  );
+  res.json({ ok: result.ok, error: result.error });
+});
+
+app.delete('/api/bring/lists/:listUuid/items', async (req, res) => {
+  if (!requireAdminProfile(req, res)) return;
+  const name = readBringItemName(req.body);
+  if (!name) return void res.status(400).json({ ok: false, error: 'Item name is required.' });
+  const result = await withBringViewList(req.params.listUuid, 'list delete', (cfg) =>
+    removeItemsFromBring(cfg, [name])
+  );
+  res.json({ ok: result.ok, error: result.error });
 });
 
 // ── Household Pantry / Inventory API (`data/inventory.json`, 3-role protected, Guest denied) ──
@@ -4831,17 +4904,15 @@ app.post('/api/shopping-list/from-recipe', async (req, res) => {
 
 app.post('/api/bring/sync', async (req, res) => {
   if (!requireShoppingEditor(req, res)) return;
-  const { items, listUuid } = (req.body ?? {}) as {
+  const { items } = (req.body ?? {}) as {
     items?: Array<{ name: string; quantity?: string }>;
-    listUuid?: string;
   };
-  const cfg = {
-    ...currentSettings.bring,
-    listUuid: listUuid || currentSettings.bring.listUuid,
-  };
-  const result = await sendItemsToBring(cfg, Array.isArray(items) ? items : []);
-  // Persist refreshed tokens regardless of the outcome (rotated refresh tokens must not be lost)
-  await persistBringAuthIfChanged(result.auth);
+  const result = await withBringSession(async () => {
+    const sent = await sendItemsToBring(currentSettings.bring, Array.isArray(items) ? items : []);
+    // Persist refreshed tokens regardless of the outcome (rotated refresh tokens must not be lost)
+    await persistBringAuthIfChanged(sent.auth);
+    return sent;
+  });
   if (!result.ok) reportBringSyncOutcome('send', false, result.error);
   res.json({
     ok: result.ok,

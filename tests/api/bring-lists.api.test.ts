@@ -99,6 +99,38 @@ describe('Bring! list selection for admins (isolated server + local Bring! mock)
     }
   });
 
+  it('works on another list for an admin without touching the household list', async () => {
+    expect((await post('/api/bring/connect', { listUuid: MOCK_BRING_LIST_UUID })).body.ok).toBe(true);
+    bring.state.purchase = [{ name: 'Milch', specification: '' }];
+    const url = `/api/bring/lists/${MOCK_BRING_SECOND_LIST_UUID}`;
+    const readItems = async () => (await request(srv.baseUrl).get(`${url}/items`).set('Cookie', admin)).body.items;
+
+    expect((await request(srv.baseUrl).get(`${url}/items`)).status).toBe(403);
+    expect((await request(srv.baseUrl).post(`${url}/check`).send({ name: 'Grillkohle' })).status).toBe(403);
+
+    await post(`${url}/items`, { items: [{ name: 'Grillkohle' }, { name: 'Senf', quantity: '1' }] });
+    expect(await readItems()).toEqual([
+      { name: 'Grillkohle', specification: '' },
+      { name: 'Senf', specification: '1' },
+    ]);
+    expect((await post(`${url}/check`, { name: 'Grillkohle' })).body.ok).toBe(true);
+    await request(srv.baseUrl).delete(`${url}/items`).set('Cookie', admin).send({ name: 'Senf' });
+    expect(await readItems()).toEqual([]);
+    expect(bring.state.secondRecently).toEqual(['Grillkohle']);
+
+    // A list override on the household routes is ignored
+    await post('/api/bring/reconcile', { listUuid: MOCK_BRING_SECOND_LIST_UUID });
+    await post('/api/bring/sync', { items: [{ name: 'Brot' }], listUuid: MOCK_BRING_SECOND_LIST_UUID });
+    expect(bring.state.secondPurchase).toEqual([]);
+    // Reconcile and send went to the household list
+    expect(bring.state.purchase.map((i) => i.name)).toEqual(expect.arrayContaining(['Milch', 'Brot']));
+    expect((await readDiskBring()).listUuid).toBe(MOCK_BRING_LIST_UUID);
+
+    const unknown = await request(srv.baseUrl).get('/api/bring/lists/does-not-exist/items').set('Cookie', admin);
+    expect(unknown.body.ok).toBe(false);
+    expect(unknown.body.error).toContain('HTTP 404');
+  });
+
   it('checks a newly sent password instead of answering with the stored account', async () => {
     const res = await post('/api/bring/connect', { email: 'other@example.test', password: 'wrong' });
     expect(res.body.ok).toBe(false);

@@ -757,11 +757,12 @@ function normalizeBringName(name: string): string {
 }
 
 /**
- * Removes items from the open Bring! shopping list (`remove` operation).
+ * Removes items from the open Bring! shopping list: `remove` deletes them, `recently` checks them off.
  */
 export async function removeItemsFromBring(
   cfg: BringSettings,
-  itemNames: string[]
+  itemNames: string[],
+  operation: 'remove' | 'recently' = 'remove'
 ): Promise<{
   ok: boolean;
   removedCount: number;
@@ -792,7 +793,7 @@ export async function removeItemsFromBring(
     for (const name of uniqueNames) {
       const body = new URLSearchParams({
         uuid: targetListUuid,
-        remove: name,
+        [operation]: name,
       });
       const req = await bringFetchWithAutoRefresh(
         {

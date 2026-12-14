@@ -600,6 +600,34 @@ export async function listBringListsApi(payload?: {
   return (await res.json()) as { ok: boolean; lists: Array<{ listUuid: string; name: string }>; error?: string };
 }
 
+/** Admin view of another Bring! list; the household list and its default stay untouched. */
+async function bringViewListRequest(
+  listUuid: string,
+  path: 'items' | 'check',
+  method: 'GET' | 'POST' | 'DELETE',
+  body?: object
+): Promise<{ ok: boolean; items?: Array<{ name: string; specification: string }>; error?: string }> {
+  const res = await fetch(`/api/bring/lists/${encodeURIComponent(listUuid)}/${path}`, {
+    method,
+    cache: 'no-store',
+    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return (await res.json()) as {
+    ok: boolean;
+    items?: Array<{ name: string; specification: string }>;
+    error?: string;
+  };
+}
+
+export const fetchBringViewItemsApi = (listUuid: string) => bringViewListRequest(listUuid, 'items', 'GET');
+export const addBringViewItemsApi = (listUuid: string, items: Array<{ name: string; quantity?: string }>) =>
+  bringViewListRequest(listUuid, 'items', 'POST', { items });
+export const checkBringViewItemApi = (listUuid: string, name: string) =>
+  bringViewListRequest(listUuid, 'check', 'POST', { name });
+export const deleteBringViewItemApi = (listUuid: string, name: string) =>
+  bringViewListRequest(listUuid, 'items', 'DELETE', { name });
+
 export async function connectBringApi(payload: {
   authProvider?: 'email' | 'apple' | 'google' | 'facebook' | 'token';
   email?: string;
@@ -640,7 +668,7 @@ export async function disconnectBringApi(): Promise<{
   return (await res.json()) as { ok: boolean; bring?: IntegrationSettings['bring']; connected?: boolean };
 }
 
-export async function reconcileBringApi(listUuid?: string): Promise<{
+export async function reconcileBringApi(): Promise<{
   ok: boolean;
   changed: boolean;
   removedCount: number;
@@ -655,7 +683,7 @@ export async function reconcileBringApi(listUuid?: string): Promise<{
   const res = await fetch('/api/bring/reconcile', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ listUuid }),
+    body: JSON.stringify({}),
   });
   return (await res.json()) as {
     ok: boolean;
@@ -889,13 +917,12 @@ export async function deleteProductCatalogEntryApi(
 }
 
 export async function syncBringItemsApi(
-  items: Array<{ name: string; quantity?: string }>,
-  listUuid?: string
+  items: Array<{ name: string; quantity?: string }>
 ): Promise<{ ok: boolean; sentCount: number; error?: string }> {
   const res = await fetch('/api/bring/sync', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ items, listUuid }),
+    body: JSON.stringify({ items }),
   });
   return (await res.json()) as { ok: boolean; sentCount: number; error?: string };
 }
