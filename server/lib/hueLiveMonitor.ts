@@ -1,6 +1,7 @@
 /** Live Philips Hue sync (event stream plus fallback poll). */
 import { fetchHueEntities, fetchHueLightsStateOnly, startHueEventStream } from '../integrations.js';
 import { computeStats } from './snapshotStats.js';
+import { applyStoredBatteryResets } from '../batteryResets.js';
 import { logEvent } from '../logger.js';
 import { type AppContext } from '../context.js';
 import { type SseClientEntry } from './sse.js';
@@ -51,7 +52,7 @@ export function createHueLiveMonitor(
           const nonHueLights = state.snapshot.smartHome.filter((e) => !(e.source === 'hue' && e.domain !== 'hub'));
           const nextBase = {
             ...state.snapshot,
-            smartHome: [...nonHueLights, ...fullHue.entities],
+            smartHome: applyStoredBatteryResets([...nonHueLights, ...fullHue.entities]),
             hueScenes: fullHue.scenes.length > 0 ? fullHue.scenes : state.snapshot.hueScenes,
           };
           state.snapshot = { ...nextBase, stats: computeStats(nextBase) };

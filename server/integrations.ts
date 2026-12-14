@@ -347,6 +347,7 @@ export async function fetchHueEntities(settings: IntegrationSettings): Promise<{
             model: sensor.modelid ?? null,
             type: sensor.type ?? 'Hue Sensor',
             batteryLevel: sensor.config.battery,
+            batteryKey: `hue:${macPrefix}`,
             reachable: sensor.config.reachable ?? true,
           },
           deviceIp: settings.hue.bridgeIp.trim(),

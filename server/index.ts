@@ -81,7 +81,7 @@ const ctx: AppContext = {
 const { sseClients, broadcastSnapshot, broadcastHubChanged } = createSseHub(ctx);
 const { refreshHueLightsLive, scheduleHueLiveRefresh, stopHueLiveMonitor, syncHueLiveMonitor } =
   createHueLiveMonitor(ctx, { sseClients, broadcastSnapshot });
-const { performEntityActionOnSnapshot, dimHueScene } = createEntityActions(ctx, {
+const { performEntityActionOnSnapshot, dimHueScene, setBatteryReplaced } = createEntityActions(ctx, {
   broadcastSnapshot,
   scheduleHueLiveRefresh,
 });
@@ -147,6 +147,7 @@ app.use(
     requireSmartHomeAccess,
     performEntityActionOnSnapshot,
     dimHueScene,
+    setBatteryReplaced,
     scheduleHueLiveRefresh,
     refreshHueLightsLive,
     syncHueLiveMonitor,

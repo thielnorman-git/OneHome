@@ -3,6 +3,8 @@
  * once, send sparingly and do not jump back. Every Smart Home call is answered by the test itself.
  */
 import { expect, test, type Page } from '@playwright/test';
+import { applyBatteryResets } from '../../shared/battery.js';
+import type { SmartHomeEntity } from '../../shared/types.js';
 import { createTestProfilesFixture, createTestSettingsFixture } from '../helpers/fixtures.js';
 import { startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
 
@@ -266,4 +268,33 @@ test('#37 wall display: six rooms fit on one screen in a grid of room cards', as
     .locator('main section[aria-label]')
     .evaluateAll((cards) => cards.map((c) => Math.round(c.getBoundingClientRect().top)));
   expect(tops.filter((top) => top === tops[0])).toHaveLength(3);
+});
+
+test('#38 iPhone: a replaced battery shows 100 % at once and can be undone', async ({ page }) => {
+  const button = entity('hue-sensor-4', 'SmartButton Flo', 'hue', 'sensor', {
+    state: '5%',
+    numericValue: 5,
+    unit: '%',
+    controllable: false,
+    attributes: { batteryLevel: 5, batteryKey: 'hue:aa' },
+  }) as SmartHomeEntity;
+  const data = { ...snapshot, smartHome: [...snapshot.smartHome, button] } as typeof snapshot;
+  await openSmartHome(page, data);
+  const methods: string[] = [];
+  await page.route('**/api/smarthome/hue-sensor-4/battery-replaced', (route) => {
+    const method = route.request().method();
+    methods.push(method);
+    const resets = method === 'POST' ? { 'hue:aa': { at: now, reportedPct: 5 } } : {};
+    const smartHome = applyBatteryResets(data.smartHome as SmartHomeEntity[], resets).entities;
+    return route.fulfill({ json: { ok: true, snapshot: { ...data, smartHome } } });
+  });
+
+  await page.getByRole('tab', { name: 'Energie & Wartung' }).click();
+  const main = page.getByRole('main');
+  await main.getByRole('button', { name: 'Batterie gewechselt' }).click();
+  await expect(main.getByText('100%')).toBeVisible();
+  await expect(main.getByText(/Gewechselt am/)).toBeVisible();
+  await main.getByRole('button', { name: 'Rückgängig' }).click();
+  await expect(main.getByRole('button', { name: 'Batterie gewechselt' })).toBeVisible();
+  expect(methods).toEqual(['POST', 'DELETE']);
 });

@@ -50,6 +50,7 @@ import {
 } from '../smartHomeControls';
 import { climateState } from '../climate';
 import { readableDeviceName } from '@shared/deviceName';
+import { batteryPercent } from '@shared/battery';
 import { CamerasView } from './CamerasView';
 import { useI18n } from '../i18n';
 
@@ -77,7 +78,10 @@ interface SmartHomeViewProps {
   onRoomLights: (room: string, state: 'on' | 'off', brightness?: number) => void | Promise<boolean | void>;
   onActivateScene?: (sceneId: string, groupId?: string) => void;
   onSceneBrightness?: (sceneId: string, brightness: number) => void | Promise<boolean | void>;
+  onBatteryReplaced?: (entityId: string, replaced: boolean) => void | Promise<void>;
 }
+
+const isRecent = (at: unknown) => typeof at === 'string' && Date.now() - Date.parse(at) < 24 * 60 * 60 * 1000;
 
 const COLOR_SWATCHES = ['#ff7b3b', '#ffd4a3', '#22d3ee', '#818cf8', '#f472b6', '#34d399'];
 
@@ -149,6 +153,7 @@ export function SmartHomeView({
   onRoomLights,
   onActivateScene,
   onSceneBrightness,
+  onBatteryReplaced,
 }: SmartHomeViewProps) {
   const { lang } = useI18n();
   // What is shown: the server snapshot with the changes that are still on their way
@@ -279,21 +284,6 @@ export function SmartHomeView({
 
   // ── Maintenance Analysis ───────────────────────────────────────────────────
   const maintenanceData = useMemo(() => {
-    const getBatteryPct = (e: SmartHomeEntity): number | null => {
-      for (const k of ['battery', 'batteryLevel', 'battery_level', 'batteryPct']) {
-        const val = e.attributes[k];
-        if (typeof val === 'number' && Number.isFinite(val)) return Math.round(val);
-        if (typeof val === 'string' && /^\d+(\.\d+)?%?$/.test(val.trim())) {
-          return Math.round(parseFloat(val));
-        }
-      }
-      if (e.unit === '%' && /batt/i.test(e.name) && typeof e.numericValue === 'number') {
-        return Math.round(e.numericValue);
-      }
-      if (e.attributes.lowBattery === true) return 10;
-      return null;
-    };
-
     const isUnreachable = (e: SmartHomeEntity): boolean => {
       const st = String(e.state ?? '').toLowerCase();
       if (st === 'unavailable' || st === 'offline' || st === 'unreachable' || st === 'unknown') return true;
@@ -315,7 +305,7 @@ export function SmartHomeView({
     let totalBatteryCount = 0;
     let totalOfflineCount = 0;
     for (const e of entities) {
-      const batteryPct = getBatteryPct(e);
+      const batteryPct = batteryPercent(e);
       const offline = isUnreachable(e);
       const isLow = batteryPct !== null && batteryPct <= 30;
       if (batteryPct === null && !offline) continue;
@@ -1905,7 +1895,10 @@ export function SmartHomeView({
                       ? []
                       : showAllBatteries
                         ? rm.batteries
-                        : rm.batteries.filter((b) => b.isLow);
+                        : rm.batteries.filter(
+                            // A just replaced battery stays in sight, so it can be undone
+                            (b) => b.isLow || isRecent(b.entity.attributes.batteryReplacedAt)
+                          );
                   const shownOffline = maintSection === 'battery' ? [] : rm.unreachable;
                   if (shownBatts.length === 0 && shownOffline.length === 0) return null;
 
@@ -1970,6 +1963,34 @@ export function SmartHomeView({
                                 style={{ width: `${Math.max(4, Math.min(100, batteryPct))}%` }}
                               />
                             </div>
+                            {onBatteryReplaced && typeof entity.attributes.batteryReplacedAt === 'string' ? (
+                              <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                                <span>
+                                  {lang === 'de' ? 'Gewechselt am' : 'Replaced on'}{' '}
+                                  {new Date(entity.attributes.batteryReplacedAt).toLocaleDateString(
+                                    lang === 'de' ? 'de-DE' : 'en-GB'
+                                  )}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => void onBatteryReplaced(entity.id, false)}
+                                  className="min-h-[44px] rounded-xl px-2 font-medium text-slate-300 underline hover:text-white"
+                                >
+                                  {lang === 'de' ? 'Rückgängig' : 'Undo'}
+                                </button>
+                              </div>
+                            ) : (
+                              onBatteryReplaced &&
+                              batteryPct < 100 && (
+                                <button
+                                  type="button"
+                                  onClick={() => void onBatteryReplaced(entity.id, true)}
+                                  className="mt-2 min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-900 text-xs font-semibold text-slate-200 hover:border-emerald-500/50"
+                                >
+                                  {lang === 'de' ? 'Batterie gewechselt' : 'Battery replaced'}
+                                </button>
+                              )
+                            )}
                           </div>
                         ))}
 

@@ -605,7 +605,7 @@ export async function fetchBoschEntities(settings: IntegrationSettings): Promise
       const powerSvc = svcs.find((s) => s.id === 'PowerMeter');
 
       // Extract device-level health, battery, and energy attributes
-      const devAttrs: Record<string, string | number | boolean | null> = {};
+      const devAttrs: Record<string, string | number | boolean | null> = { batteryKey: `bosch:${dev.id}` };
       if (dev.status === 'UNAVAILABLE' || dev.status === 'UNDEFINED') {
         devAttrs.reachable = false;
       } else {

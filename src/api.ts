@@ -208,6 +208,16 @@ export async function setHueSceneBrightnessApi(
   return (await res.json()) as { ok: boolean; count?: number; error?: string; snapshot?: NetworkSnapshot };
 }
 
+export async function setBatteryReplacedApi(
+  entityId: string,
+  replaced: boolean
+): Promise<{ ok: boolean; error?: string; snapshot?: NetworkSnapshot }> {
+  const res = await fetch(`/api/smarthome/${encodeURIComponent(entityId)}/battery-replaced`, {
+    method: replaced ? 'POST' : 'DELETE',
+  });
+  return (await res.json()) as { ok: boolean; error?: string; snapshot?: NetworkSnapshot };
+}
+
 export async function sendDeviceWol(id: string): Promise<{ ok: boolean; mac?: string; error?: string }> {
   const res = await fetch(`/api/devices/${encodeURIComponent(id)}/wol`, { method: 'POST' });
   return (await res.json()) as { ok: boolean; mac?: string; error?: string };
