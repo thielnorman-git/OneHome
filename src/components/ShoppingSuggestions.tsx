@@ -7,6 +7,7 @@ import {
   createShoppingSuggestionApi,
   deleteShoppingSuggestionApi,
   fetchShoppingSuggestionsApi,
+  SHOPPING_SUGGESTIONS_CHANGED_EVENT,
   type ShoppingSuggestionsResponse,
 } from '../api';
 import { useI18n } from '../i18n';
@@ -63,6 +64,18 @@ export function ShoppingSuggestions({ activeProfile, isAdmin, onShoppingSynced }
     const timer = window.setInterval(() => void run(fetchShoppingSuggestionsApi), REFRESH_MS);
     return () => window.clearInterval(timer);
   }, [enabled, run]);
+
+  // Changes made outside this box (catalog tiles). Takes over the list only, so a shown error stays.
+  useEffect(() => {
+    if (!enabled) return;
+    const reload = async () => {
+      const res = await fetchShoppingSuggestionsApi().catch(() => null);
+      if (res?.suggestions) setLoaded({ viewer: viewerKey, list: res.suggestions });
+    };
+    const onChanged = () => void reload();
+    window.addEventListener(SHOPPING_SUGGESTIONS_CHANGED_EVENT, onChanged);
+    return () => window.removeEventListener(SHOPPING_SUGGESTIONS_CHANGED_EVENT, onChanged);
+  }, [enabled, viewerKey]);
 
   const act = async (request: () => Promise<ShoppingSuggestionsResponse>) => {
     setBusy(true);

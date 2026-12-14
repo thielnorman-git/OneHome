@@ -669,8 +669,11 @@ async function suggestionRequest(
 }
 
 export const fetchShoppingSuggestionsApi = () => suggestionRequest('', 'GET');
-export const createShoppingSuggestionApi = (name: string, quantity?: string) =>
-  suggestionRequest('', 'POST', { name, quantity });
+export const createShoppingSuggestionApi = (
+  name: string,
+  quantity?: string,
+  category?: import('@shared/types').ShoppingCategory
+) => suggestionRequest('', 'POST', { name, quantity, category });
 export const deleteShoppingSuggestionApi = (id: string) =>
   suggestionRequest(`/${encodeURIComponent(id)}`, 'DELETE');
 export const approveShoppingSuggestionApi = (id: string, name: string, quantity: string) =>

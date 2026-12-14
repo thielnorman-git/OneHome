@@ -32,6 +32,7 @@ import type {
 import {
   bookInventoryPurchaseApi,
   connectBringApi,
+  createShoppingSuggestionApi,
   deleteProductCatalogEntryApi,
   disconnectBringApi,
   fetchProductCatalogApi,
@@ -42,7 +43,7 @@ import { useBringViewList } from '../useBringViewList';
 import { ShoppingSuggestions } from './ShoppingSuggestions';
 import { atLocalNoon, getWeekDays, startOfIsoWeek, toLocalDateKey } from './calendar/calendarUtils';
 import { useI18n } from '../i18n';
-import { canEditDomain, canViewOtherBringLists } from '@shared/profilePermissions';
+import { canEditDomain, canSuggestShopping, canViewOtherBringLists } from '@shared/profilePermissions';
 import {
   FOOD_CATALOG,
   SHOPPING_CATEGORIES,
@@ -186,6 +187,16 @@ export function ShoppingListView({
 
   // Same rule as the server guards (guests without profile are read-only)
   const canEdit = canEditDomain(activeProfile, isAdmin, 'shopping');
+  // Children with access to the shopping module suggest catalog items instead of adding them
+  const canSuggest = !canEdit && canSuggestShopping(activeProfile);
+  const [suggestNote, setSuggestNote] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!suggestNote) return;
+    const timer = window.setTimeout(() => setSuggestNote(null), 3500);
+    return () => window.clearTimeout(timer);
+  }, [suggestNote]);
+
   const savedRecipes = hub.savedRecipes ?? [];
   const mealCalendar = hub.mealCalendar ?? {};
 
@@ -393,6 +404,24 @@ export function ShoppingListView({
       lang === 'de'
         ? `${additions.length} Artikel aus „${sourceLabel}“ übernommen.`
         : `Added ${additions.length} item(s) from "${sourceLabel}".`
+    );
+  };
+
+  const suggestCatalogItem = async (catItem: FoodCatalogItem) => {
+    const de = lang === 'de';
+    const label = de ? catItem.nameDe : catItem.nameEn;
+    if (activeNamesLower.has(label.toLowerCase())) {
+      setSuggestNote({ ok: true, text: de ? `„${label}“ steht schon auf der Liste.` : `"${label}" is already on the list.` });
+      return;
+    }
+    const res = await createShoppingSuggestionApi(label, catItem.defaultQty, catItem.category).catch(() => null);
+    setSuggestNote(
+      res?.ok
+        ? { ok: true, text: de ? `„${label}“ als Vorschlag eingereicht` : `"${label}" sent as a suggestion` }
+        : {
+            ok: false,
+            text: res?.error || (de ? 'Vorschlag konnte nicht gesendet werden.' : 'Could not send the suggestion.'),
+          }
     );
   };
 
@@ -1441,6 +1470,14 @@ export function ShoppingListView({
               </div>
             )}
 
+            {canSuggest && (
+              <p className="text-[11px] text-amber-300">
+                {lang === 'de'
+                  ? 'Tippe auf einen Artikel, um ihn deinen Eltern vorzuschlagen.'
+                  : 'Tap an item to suggest it to your parents.'}
+              </p>
+            )}
+
             {/* Bring!-Style 1-Click Tile Grid */}
             <div className="grid max-h-[540px] grid-cols-2 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-3">
               {filteredCatalog.map((item) => {
@@ -1451,13 +1488,13 @@ export function ShoppingListView({
                   <div
                     key={item.id}
                     data-catalog-tile={item.id}
-                    aria-disabled={!canEdit || undefined}
+                    aria-disabled={(!canEdit && !canSuggest) || undefined}
                     className={`group relative flex flex-col items-start justify-between border p-2.5 text-left transition ${
                       isSwiss ? 'rounded-[2px]' : 'rounded-2xl'
                     } ${
                       onList
                         ? 'border-emerald-400/60 bg-emerald-400/15 text-emerald-200'
-                        : !canEdit
+                        : !canEdit && !canSuggest
                           ? isSwiss
                             ? 'border-zinc-800 bg-zinc-950/80 text-zinc-400'
                             : 'border-slate-800 bg-slate-950/70 text-slate-400'
@@ -1468,8 +1505,11 @@ export function ShoppingListView({
                   >
                     <button
                       type="button"
-                      disabled={!canEdit}
-                      onClick={() => void addCatalogItemToggle(item)}
+                      disabled={!canEdit && !canSuggest}
+                      onClick={() => void (canSuggest ? suggestCatalogItem(item) : addCatalogItemToggle(item))}
+                      aria-label={
+                        canSuggest ? (lang === 'de' ? `„${label}“ vorschlagen` : `Suggest "${label}"`) : undefined
+                      }
                       className="flex w-full flex-col items-start text-left disabled:cursor-default"
                     >
                       <div className="flex w-full items-center justify-between">
@@ -1478,6 +1518,8 @@ export function ShoppingListView({
                           <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
                         ) : canEdit ? (
                           <Plus className="h-3 w-3 text-zinc-600 group-hover:text-amber-400" />
+                        ) : canSuggest ? (
+                          <Plus className="h-3.5 w-3.5 text-amber-400" />
                         ) : null}
                       </div>
                       <div className="mt-2 w-full pr-4">
@@ -1632,6 +1674,17 @@ export function ShoppingListView({
           </div>
         )}
       </aside>
+
+      {suggestNote && (
+        <div
+          role={suggestNote.ok ? 'status' : 'alert'}
+          className={`pointer-events-none fixed inset-x-3 bottom-24 z-50 mx-auto max-w-sm rounded-[2px] px-4 py-3 text-center text-sm font-semibold text-zinc-950 shadow-2xl ${
+            suggestNote.ok ? 'bg-amber-400' : 'bg-rose-400'
+          }`}
+        >
+          {suggestNote.text}
+        </div>
+      )}
 
       {/* ── BRING! AUTH & LIST MODAL (Apple ID / Google / Facebook / Email) ── */}
       {showBringModal && (

@@ -881,6 +881,8 @@ export interface ShoppingSuggestion {
   id: string;
   name: string;
   quantity?: string;
+  /** Set when picked from the food catalog; otherwise inferred from the name on approval. */
+  category?: ShoppingCategory;
   profileId: string;
   profileName: string;
   createdAt: string;

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import express from 'express';
-import type { FamilyProfile, ShoppingItem, ShoppingSuggestion } from '../../shared/types.js';
+import type { FamilyProfile, ShoppingCategory, ShoppingItem, ShoppingSuggestion } from '../../shared/types.js';
 import { canReviewShoppingSuggestions, canSuggestShopping } from '../../shared/profilePermissions.js';
 import { extractRequestSession, type SessionAuth } from '../profileStore.js';
 import { loadShoppingSuggestions, saveShoppingSuggestions } from '../shoppingSuggestionsStore.js';
@@ -9,6 +9,23 @@ import { inferBringItemCategory } from '../recipesBring.js';
 const MAX_NAME = 80;
 const MAX_QUANTITY = 40;
 const MAX_OPEN_PER_PROFILE = 30;
+
+const CATEGORIES: Record<ShoppingCategory, true> = {
+  Produce: true,
+  Dairy: true,
+  Bakery: true,
+  Meat: true,
+  Pantry: true,
+  Frozen: true,
+  Drinks: true,
+  Household: true,
+  Other: true,
+};
+
+/** A client value outside the known list is dropped. */
+function cleanCategory(value: unknown): ShoppingCategory | undefined {
+  return typeof value === 'string' && Object.hasOwn(CATEGORIES, value) ? (value as ShoppingCategory) : undefined;
+}
 
 export interface HouseholdListResult {
   shoppingList: ShoppingItem[];
@@ -70,7 +87,7 @@ export function createShoppingSuggestionsRouter({ getProfiles, sessionAuth, addT
       res.status(403).json({ ok: false, error: 'Forbidden: this profile cannot suggest shopping items.' });
       return;
     }
-    const body = (req.body ?? {}) as { name?: unknown; quantity?: unknown };
+    const body = (req.body ?? {}) as { name?: unknown; quantity?: unknown; category?: unknown };
     const name = cleanText(body.name, MAX_NAME);
     if (!name) {
       res.status(400).json({ ok: false, error: 'Item name is required.' });
@@ -87,6 +104,7 @@ export function createShoppingSuggestionsRouter({ getProfiles, sessionAuth, addT
         id: crypto.randomUUID(),
         name,
         quantity: cleanText(body.quantity, MAX_QUANTITY) || undefined,
+        category: cleanCategory(body.category),
         profileId: profile.id,
         profileName: profile.displayName || profile.name,
         createdAt: new Date().toISOString(),
@@ -137,7 +155,8 @@ export function createShoppingSuggestionsRouter({ getProfiles, sessionAuth, addT
         id: `shop-${suggestion.id}`,
         name,
         quantity,
-        category: inferBringItemCategory(name),
+        // A renamed item may belong elsewhere
+        category: (name === suggestion.name && suggestion.category) || inferBringItemCategory(name),
         checked: false,
         addedAt: new Date().toISOString(),
         syncedWithBring: false,
