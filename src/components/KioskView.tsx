@@ -212,6 +212,8 @@ interface KioskViewProps {
   hub: HubData;
   profiles: FamilyProfile[];
   activeProfile: FamilyProfile | null;
+  /** False for guests, who get no network or energy readings from the server. */
+  showNetworkStats: boolean;
   hiddenServiceIds: string[];
   visibleCalendarIds: string[];
   kioskLayout?: KioskModuleConfig[];
@@ -240,6 +242,7 @@ export function KioskView({
   hub,
   profiles,
   activeProfile,
+  showNetworkStats,
   hiddenServiceIds,
   visibleCalendarIds,
   kioskLayout,
@@ -557,18 +560,22 @@ export function KioskView({
               onRequestSelectProfile={onRequestSelectProfile}
             />
           )}
-          <div className="flex items-center gap-2 rounded-2xl border border-slate-800 bg-slate-900/80 px-3.5 py-2 text-xs tabular-nums">
-            <Wifi className="h-4 w-4 text-cyan-400" />
-            <span>
-              <strong>{snapshot.stats.onlineDevices}</strong> online · {snapshot.stats.avgLatencyMs} ms
-            </span>
-          </div>
-          <div className="flex items-center gap-2 rounded-2xl border border-slate-800 bg-slate-900/80 px-3.5 py-2 text-xs tabular-nums">
-            <Zap className="h-4 w-4 text-emerald-400" />
-            <span>
-              Solar <strong>{snapshot.stats.solarGenW}W</strong> · <strong>{snapshot.stats.powerDrawW}W</strong>
-            </span>
-          </div>
+          {showNetworkStats && (
+            <>
+              <div data-testid="kiosk-network-stat" className="flex items-center gap-2 rounded-2xl border border-slate-800 bg-slate-900/80 px-3.5 py-2 text-xs tabular-nums">
+                <Wifi className="h-4 w-4 text-cyan-400" />
+                <span>
+                  <strong>{snapshot.stats.onlineDevices}</strong> online · {snapshot.stats.avgLatencyMs} ms
+                </span>
+              </div>
+              <div data-testid="kiosk-network-stat" className="flex items-center gap-2 rounded-2xl border border-slate-800 bg-slate-900/80 px-3.5 py-2 text-xs tabular-nums">
+                <Zap className="h-4 w-4 text-emerald-400" />
+                <span>
+                  Solar <strong>{snapshot.stats.solarGenW}W</strong> · <strong>{snapshot.stats.powerDrawW}W</strong>
+                </span>
+              </div>
+            </>
+          )}
 
           {/* Auto-hidden controls only fade out; they stay interactive so the first click / tap on the
               wall display triggers the action directly (previously the first one only revealed them). */}

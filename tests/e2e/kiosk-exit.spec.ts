@@ -142,6 +142,7 @@ test.describe.serial('Kiosk exit — admin password fallback (no admin PIN)', ()
     await preparePage(page, pageErrors);
     await chooseViaGate(page, srv.baseUrl, { name: /Peter Eltern/, pin: '4321' });
     await enterKiosk(page, 'profile-parent-exit');
+    await expect(page.getByTestId('kiosk-network-stat')).toHaveCount(2);
 
     await pressExitOnce(page, 'touch');
     await expectKioskLeft(page);
@@ -205,6 +206,19 @@ test.describe.serial('Kiosk exit — admin password fallback (no admin PIN)', ()
 
     await pressExitOnce(page, 'mouse');
     await expectKioskLeft(page);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('K6. guest Kiosk shows no network or energy readings', async ({ page }) => {
+    const pageErrors: string[] = [];
+    await preparePage(page, pageErrors);
+    await page.goto(srv.baseUrl, { waitUntil: 'domcontentloaded' });
+    await page.evaluate(() =>
+      sessionStorage.setItem('oh-session-v2', JSON.stringify({ profileId: '', isAdmin: false, chosen: true }))
+    );
+    await enterKiosk(page);
+
+    await expect(page.getByTestId('kiosk-network-stat')).toHaveCount(0);
     expect(pageErrors).toEqual([]);
   });
 });
