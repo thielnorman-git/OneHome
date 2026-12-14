@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import request from 'supertest';
-import { startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
+import { loginAsProfile, startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
 import { createTestProfilesFixture, createTestSettingsFixture } from '../helpers/fixtures.js';
 import {
   createMockBringSettings,
@@ -25,6 +25,9 @@ describe('Bring! sync (isolated server + local Bring! mock)', () => {
     return (JSON.parse(raw) as { bring: Record<string, string> }).bring;
   };
 
+  let kidCookie: string;
+  let parentCookie: string;
+
   beforeAll(async () => {
     bring = await startMockBringServer({
       initialRefreshToken: INITIAL_REFRESH,
@@ -42,6 +45,8 @@ describe('Bring! sync (isolated server + local Bring! mock)', () => {
         profiles,
       },
     });
+    kidCookie = await loginAsProfile(srv, 'profile-kid', '1234');
+    parentCookie = await loginAsProfile(srv, 'profile-parent', '4321');
   });
 
   afterAll(async () => {
@@ -50,7 +55,7 @@ describe('Bring! sync (isolated server + local Bring! mock)', () => {
   });
 
   it('exposes bringConnected to non-admin profiles without leaking Bring! secrets', async () => {
-    const res = await request(srv.baseUrl).get('/api/settings').set('X-Active-Profile-Id', 'profile-parent');
+    const res = await request(srv.baseUrl).get('/api/settings').set('Cookie', parentCookie);
     expect(res.status).toBe(200);
     expect(res.body.configuredSecrets?.bringConnected).toBe(true);
     expect(res.body.bring.accessToken).toBe('');
@@ -70,14 +75,14 @@ describe('Bring! sync (isolated server + local Bring! mock)', () => {
 
     const kidReconcile = await request(srv.baseUrl)
       .post('/api/bring/reconcile')
-      .set('X-Active-Profile-Id', 'profile-kid')
+      .set('Cookie', kidCookie)
       .send({});
     expect(kidReconcile.status).toBe(403);
 
     // Listing lists accepts raw credentials and persists tokens -> admin only
     const parentLists = await request(srv.baseUrl)
       .post('/api/bring/lists')
-      .set('X-Active-Profile-Id', 'profile-parent')
+      .set('Cookie', parentCookie)
       .send({});
     expect(parentLists.status).toBe(403);
 
@@ -88,7 +93,7 @@ describe('Bring! sync (isolated server + local Bring! mock)', () => {
   it('reconciles for a non-admin profile with canEditShopping and persists the refreshed token', async () => {
     const res = await request(srv.baseUrl)
       .post('/api/bring/reconcile')
-      .set('X-Active-Profile-Id', 'profile-parent')
+      .set('Cookie', parentCookie)
       .send({});
     expect(res.status).toBe(200);
     expect(res.body.ok).toBe(true);
@@ -107,7 +112,7 @@ describe('Bring! sync (isolated server + local Bring! mock)', () => {
 
     const failed = await request(srv.baseUrl)
       .post('/api/bring/reconcile')
-      .set('X-Active-Profile-Id', 'profile-parent')
+      .set('Cookie', parentCookie)
       .send({});
     expect(failed.status).toBe(200);
     expect(failed.body.ok).toBe(false);
@@ -126,7 +131,7 @@ describe('Bring! sync (isolated server + local Bring! mock)', () => {
     bring.state.failListFetch = false;
     const recovered = await request(srv.baseUrl)
       .post('/api/bring/reconcile')
-      .set('X-Active-Profile-Id', 'profile-parent')
+      .set('Cookie', parentCookie)
       .send({});
     expect(recovered.body.ok).toBe(true);
     expect(srv.getLogs()).toContain('[bring] sync recovered');

@@ -140,6 +140,8 @@ import { applyCleanupPurge, buildCleanupAudit } from './cleanup.js';
 import { isHttpsEnabled, loadOrCreateHttpsCert } from './httpsCert.js';
 import { createAuthRouter } from './routes/authRouter.js';
 import { createAdminSessionStore } from './adminSessions.js';
+import { createProfileSessionStore } from './profileSessions.js';
+import { createPinGuard } from './pinGuard.js';
 import { createSmartHomeRouter } from './routes/smartHomeRouter.js';
 import { createSettingsWeatherRouter } from './routes/settingsWeatherRouter.js';
 import { createTransitRouter } from './routes/transitRouter.js';
@@ -147,7 +149,9 @@ import {
   canEditDomain,
   canManageTargetProfile,
   clampUserPreferences,
+  needsPinForElevatedRights,
   resolveEffectiveProfileModules,
+  restrictPinlessProfile,
   type EditDomain,
 } from '../shared/profilePermissions.js';
 import { mergeDuplicateIngredients } from '../shared/ingredientMatching.js';
@@ -180,6 +184,9 @@ import {
   saveProfilesStore,
   setSessionCookies,
   getAdminCookieToken,
+  getProfileSessionToken,
+  setProfileSessionCookie,
+  type SessionAuth,
 } from './profileStore.js';
 import {
   attemptBoschPairing,
@@ -269,9 +276,25 @@ function isValidAdminToken(token: string): boolean {
   return adminSessions.isValid(token);
 }
 
+const profileSessions = createProfileSessionStore(path.join(getDataDir(), 'profile-sessions.json'));
+const pinGuard = createPinGuard();
+const sessionAuth: SessionAuth = {
+  isValidAdminToken,
+  getProfileIdForToken: (token) => profileSessions.resolve(token),
+};
+// A profile session in use is extended (server and cookie), so the wall display stays signed in
+app.use((req, res, next) => {
+  const token = getProfileSessionToken(req);
+  if (token && profileSessions.renew(token)) {
+    setProfileSessionCookie(res, token, HTTPS_ENABLED || req.secure);
+  }
+  next();
+});
+
 interface SseClientEntry {
   res: Response;
-  profileId?: string;
+  /** Profile session token of this stream, '' for guests; re-checked on every broadcast. */
+  profileToken: string;
   /** Admin session token of this stream, '' for non-admin clients; re-checked on every broadcast. */
   adminToken: string;
 }
@@ -340,8 +363,10 @@ function broadcastSnapshot(): void {
   const profiles = currentHubData.familyProfiles ?? [];
   for (const client of sseClients) {
     try {
-      const profile = client.profileId ? profiles.find((p) => p.id === client.profileId) ?? null : null;
+      const profileId = profileSessions.resolve(client.profileToken);
+      const stored = profileId ? profiles.find((p) => p.id === profileId) ?? null : null;
       const isAdmin = Boolean(client.adminToken) && isValidAdminToken(client.adminToken);
+      const profile = stored && !isAdmin ? restrictPinlessProfile(stored, Boolean(stored.pinHash)) : stored;
       const filtered = filterSnapshotForProfile(snapshot, profile, isAdmin);
       client.res.write(`event: snapshot\ndata: ${JSON.stringify(filtered)}\n\n`);
     } catch {
@@ -1020,7 +1045,7 @@ app.get('/api/system/update-status', async (req, res) => {
   const session = extractRequestSession(
     req,
     currentHubData.familyProfiles ?? [],
-    isValidAdminToken
+    sessionAuth
   );
   const canUpdate = isStrictAdminSession(session);
   const checkedAt = new Date().toISOString();
@@ -1107,7 +1132,7 @@ app.post('/api/system/update', async (req, res) => {
   const session = extractRequestSession(
     req,
     currentHubData.familyProfiles ?? [],
-    isValidAdminToken
+    sessionAuth
   );
   if (!isStrictAdminSession(session)) {
     res.status(403).json({
@@ -1199,10 +1224,10 @@ app.post('/api/system/update', async (req, res) => {
 });
 
 app.get('/api/events', (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], sessionAuth);
   const clientEntry: SseClientEntry = {
     res,
-    profileId: session.profileId,
+    profileToken: session.profile ? getProfileSessionToken(req) : '',
     adminToken: session.isAdmin ? getAdminCookieToken(req) : '',
   };
   res.setHeader('Content-Type', 'text/event-stream');
@@ -1230,7 +1255,7 @@ app.get('/api/events', (req, res) => {
 });
 
 app.get('/api/snapshot', (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], sessionAuth);
   res.json(filterSnapshotForProfile(snapshot, session.profile, session.isAdmin));
 });
 
@@ -1242,7 +1267,7 @@ app.post('/api/scan', (req, res) => {
 
 app.post('/api/calendars/events', async (req, res) => {
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, isValidAdminToken);
+  const session = extractRequestSession(req, profiles, sessionAuth);
   const allowed =
     session.isAdmin ||
     Boolean(session.profile && (session.profile.role === 'admin' || session.profile.role === 'parent'));
@@ -1339,7 +1364,7 @@ app.post('/api/calendars/events', async (req, res) => {
 // Direct Google / iCal Calendar Source CRUD (Admin & Parent) with profile assignment + creator stamping
 app.post('/api/calendars/sources', async (req, res) => {
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, isValidAdminToken);
+  const session = extractRequestSession(req, profiles, sessionAuth);
   const allowed =
     session.isAdmin ||
     Boolean(session.profile && (session.profile.role === 'admin' || session.profile.role === 'parent'));
@@ -1425,7 +1450,7 @@ app.post('/api/calendars/sources', async (req, res) => {
 app.delete('/api/calendars/sources/:id', async (req, res) => {
   const { id } = req.params;
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, isValidAdminToken);
+  const session = extractRequestSession(req, profiles, sessionAuth);
   const allowed =
     session.isAdmin ||
     Boolean(session.profile && (session.profile.role === 'admin' || session.profile.role === 'parent'));
@@ -1535,7 +1560,7 @@ app.get('/api/webuntis/:sourceId/export.ics', (req, res) => {
 });
 
 function requireSmartHomeAccess(req: express.Request, res: express.Response): boolean {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], sessionAuth);
   const allowed =
     session.isAdmin ||
     Boolean(session.profile && (session.profile.permissions.canManageSmartHome || session.profile.permissions.canAccessAdmin));
@@ -1556,7 +1581,7 @@ app.use(
     },
     getSnapshot: () => snapshot,
     getProfiles: () => currentHubData.familyProfiles ?? [],
-    isValidAdminToken,
+    sessionAuth,
     requireAdminProfile,
     requireSmartHomeAccess,
     performEntityActionOnSnapshot,
@@ -1866,7 +1891,7 @@ app.use(
   createSettingsWeatherRouter({
     getSettings: () => currentSettings,
     getProfiles: () => currentHubData.familyProfiles ?? [],
-    isValidAdminToken,
+    sessionAuth,
     sanitizeSettingsForClient,
     requireAdminProfile,
     saveOverviewLayout: async (profileKey, layout) => {
@@ -1890,7 +1915,7 @@ app.use(
 );
 
 app.get('/api/hub', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], sessionAuth);
   const reset = resetRecurringTasksForToday(currentHubData.todoLists);
   if (reset.changed) {
     currentHubData = await saveHubData({ ...currentHubData, todoLists: reset.lists });
@@ -1900,7 +1925,7 @@ app.get('/api/hub', async (req, res) => {
 
 app.put('/api/hub', async (req, res) => {
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, isValidAdminToken);
+  const session = extractRequestSession(req, profiles, sessionAuth);
   if (!session.isAdmin && !session.profile) {
     res.status(403).json({ ok: false, error: 'Forbidden: guest mode is read-only.' });
     return;
@@ -2401,7 +2426,7 @@ async function awardCompletedTask(params: {
 
 app.get('/api/rewards', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], sessionAuth);
   if (!session.isAdmin && !session.profile) {
     res.status(403).json({ ok: false, error: 'Forbidden: guest mode cannot access rewards.' });
     return;
@@ -2414,7 +2439,7 @@ app.get('/api/rewards', (req, res) => {
 });
 
 app.put('/api/rewards/config', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], sessionAuth);
   if (!isRewardsManager(session)) {
     res.status(403).json({ ok: false, error: 'Nur Admin oder Eltern dürfen Belohnungen & Schatztruhen konfigurieren.' });
     return;
@@ -2444,7 +2469,7 @@ app.put('/api/rewards/config', async (req, res) => {
 });
 
 app.post('/api/rewards/points/adjust', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], sessionAuth);
   if (!isRewardsManager(session)) {
     res.status(403).json({ ok: false, error: 'Nur Admin oder Eltern dürfen Punkte manuell anpassen.' });
     return;
@@ -2475,7 +2500,7 @@ app.post('/api/rewards/points/adjust', async (req, res) => {
 });
 
 app.post('/api/rewards/streak/adjust', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], sessionAuth);
   if (!isRewardsManager(session)) {
     res.status(403).json({ ok: false, error: 'Nur Admin oder Eltern dürfen den Streak korrigieren.' });
     return;
@@ -2500,7 +2525,7 @@ app.post('/api/rewards/streak/adjust', async (req, res) => {
 });
 
 app.post('/api/rewards/chests/open', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], sessionAuth);
   if (!session.profile && !session.isAdmin) {
     res.status(403).json({ ok: false, error: 'Bitte wähle zuerst ein Profil aus.' });
     return;
@@ -2616,7 +2641,7 @@ app.post('/api/rewards/chests/open', async (req, res) => {
 });
 
 app.post('/api/rewards/direct/redeem', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], sessionAuth);
   if (!session.profile && !session.isAdmin) {
     res.status(403).json({ ok: false, error: 'Bitte wähle zuerst ein Profil aus.' });
     return;
@@ -2675,7 +2700,7 @@ app.post('/api/rewards/direct/redeem', async (req, res) => {
 });
 
 app.post('/api/rewards/vouchers/:id/fulfill', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], sessionAuth);
   if (!isRewardsManager(session)) {
     res.status(403).json({ ok: false, error: 'Nur Admin oder Eltern dürfen Gutscheine abhaken.' });
     return;
@@ -2694,7 +2719,7 @@ app.post('/api/rewards/vouchers/:id/fulfill', async (req, res) => {
 });
 
 app.post('/api/todos/:listId/items/:itemId/complete', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], sessionAuth);
   if (!session.profile && !session.isAdmin) {
     res.status(403).json({ ok: false, error: 'Gastmodus ist schreibgeschützt.' });
     return;
@@ -2834,7 +2859,7 @@ app.post('/api/todos/:listId/items/:itemId/complete', async (req, res) => {
 });
 
 app.post('/api/todos/:listId/items/:itemId/approve', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], sessionAuth);
   if (!isRewardsManager(session)) {
     res.status(403).json({ ok: false, error: 'Nur Admin oder Eltern dürfen Aufgaben freigeben.' });
     return;
@@ -2907,7 +2932,7 @@ app.post('/api/todos/:listId/items/:itemId/approve', async (req, res) => {
 });
 
 app.post('/api/todos/:listId/items/:itemId/reject', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], sessionAuth);
   if (!isRewardsManager(session)) {
     res.status(403).json({ ok: false, error: 'Nur Admin oder Eltern dürfen Freigaben zurücksetzen.' });
     return;
@@ -2946,7 +2971,7 @@ app.post('/api/todos/:listId/items/:itemId/reject', async (req, res) => {
 });
 
 app.post('/api/todos/:listId/items/:itemId/reopen', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], sessionAuth);
   if (!session.profile && !session.isAdmin) {
     res.status(403).json({ ok: false, error: 'Gastmodus ist schreibgeschützt.' });
     return;
@@ -3030,7 +3055,7 @@ app.post('/api/todos/:listId/items/:itemId/reopen', async (req, res) => {
 // Admin-only unfiltered list of ALL current To-Do lists & tasks (used by Admin Family Profile Editor)
 app.get('/api/admin/todo-lists', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], sessionAuth);
   if (!isStrictAdminSession(session)) {
     res.status(403).json({ ok: false, error: 'Forbidden: Nur Administratoren dürfen alle Aufgabenlisten abrufen.' });
     return;
@@ -3043,7 +3068,7 @@ app.get('/api/admin/todo-lists', async (req, res) => {
 });
 
 app.post('/api/todos/seed-defaults', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], sessionAuth);
   if (!isStrictAdminSession(session)) {
     res.status(403).json({ ok: false, error: 'Forbidden: Nur Administratoren dürfen Vorlagen mit Münzwerten importieren.' });
     return;
@@ -3122,6 +3147,12 @@ function applyProfileTaskAssignments(
   }));
 }
 
+/** A new PIN signs out every other device of the profile and lifts a PIN lock. */
+async function endSessionsAfterPinChange(req: express.Request, profileId: string): Promise<void> {
+  pinGuard.reset(profileId);
+  await profileSessions.revokeProfile(profileId, getProfileSessionToken(req));
+}
+
 app.post('/api/profiles', async (req, res) => {
   const existing = currentHubData.familyProfiles ?? [];
   if (existing.length > 0 && !requireAdminProfile(req, res)) return;
@@ -3132,7 +3163,7 @@ app.post('/api/profiles', async (req, res) => {
     res.status(400).json({ ok: false, error: 'Profile name is required.' });
     return;
   }
-  const session = extractRequestSession(req, existing, isValidAdminToken);
+  const session = extractRequestSession(req, existing, sessionAuth);
   const wantsTaskAssignment = Boolean(
     payload.syncTodoAssignments ||
       (Array.isArray(payload.assignedTaskIds) && payload.assignedTaskIds.length > 0) ||
@@ -3246,7 +3277,7 @@ app.put('/api/profiles/:id', async (req, res) => {
     return;
   }
 
-  const session = extractRequestSession(req, existing, isValidAdminToken);
+  const session = extractRequestSession(req, existing, sessionAuth);
   const actorIsStrictAdmin = isStrictAdminSession(session);
   const actorIsGodAdmin = session.isAdmin;
 
@@ -3370,6 +3401,7 @@ app.put('/api/profiles/:id', async (req, res) => {
     familyProfiles: persistedProfiles,
     todoLists: nextTodoLists,
   });
+  if (nextPinHash !== target.pinHash) await endSessionsAfterPinChange(req, id);
   logEvent('info', 'profiles', `Updated family profile "${updated.displayName}" (${updated.role})`);
   res.json({
     ok: true,
@@ -3384,7 +3416,7 @@ app.put('/api/profiles/:id', async (req, res) => {
 app.patch('/api/profiles/:id/personal', async (req, res) => {
   const { id } = req.params;
   const existingForAuth = currentHubData.familyProfiles ?? [];
-  const personalSession = extractRequestSession(req, existingForAuth, isValidAdminToken);
+  const personalSession = extractRequestSession(req, existingForAuth, sessionAuth);
   const canEditPersonal =
     personalSession.isAdmin ||
     Boolean(personalSession.profile && personalSession.profile.id === id);
@@ -3406,7 +3438,7 @@ app.patch('/api/profiles/:id/personal', async (req, res) => {
     return;
   }
 
-  const session = extractRequestSession(req, existing, isValidAdminToken);
+  const session = extractRequestSession(req, existing, sessionAuth);
 
   // Optional self-service PIN change — ONLY allowed if Admin delegated `canChangeOwnPin` or Admin session
   let nextPinHash = target.pinHash;
@@ -3416,6 +3448,11 @@ app.patch('/api/profiles/:id/personal', async (req, res) => {
       return;
     }
     const trimmedPin = String(body.pin).trim();
+    // Otherwise anyone could pick a PIN-less parent/admin profile, set a PIN and gain its rights
+    if (trimmedPin && !session.isAdmin && needsPinForElevatedRights(target.role, Boolean(target.pinHash))) {
+      res.status(403).json({ ok: false, error: 'The first PIN of this profile must be set by an admin.' });
+      return;
+    }
     if (trimmedPin === '') {
       nextPinHash = undefined;
     } else if (!/^\d{4}$/.test(trimmedPin)) {
@@ -3510,6 +3547,7 @@ app.patch('/api/profiles/:id/personal', async (req, res) => {
     ...currentHubData,
     familyProfiles: persistedProfiles,
   });
+  if (nextPinHash !== target.pinHash) await endSessionsAfterPinChange(req, id);
   logEvent('info', 'profiles', `Updated personal settings for "${updated.displayName}"`);
   res.json({
     ok: true,
@@ -3540,6 +3578,7 @@ app.delete('/api/profiles/:id', async (req, res) => {
   });
   await removeProfileBackgroundFiles(id);
   await removeProfileAvatarFiles(id);
+  await profileSessions.revokeProfile(id);
   if (currentSettings.dashboardPrefs?.activeProfileId === id) {
     currentSettings = await saveSettings({
       ...currentSettings,
@@ -3640,7 +3679,7 @@ app.post('/api/profiles/:id/background', express.json({ limit: '5mb' }), async (
     return;
   }
 
-  const session = extractRequestSession(req, existing, isValidAdminToken);
+  const session = extractRequestSession(req, existing, sessionAuth);
   const actorIsGodAdmin = session.isAdmin;
   const actorIsSelf = Boolean(session.profile && session.profile.id === target.id);
   if (!actorIsGodAdmin && !actorIsSelf) {
@@ -3708,7 +3747,7 @@ app.delete('/api/profiles/:id/background', async (req, res) => {
     return;
   }
 
-  const session = extractRequestSession(req, existing, isValidAdminToken);
+  const session = extractRequestSession(req, existing, sessionAuth);
   const actorIsGodAdmin = session.isAdmin;
   const actorIsSelf = Boolean(session.profile && session.profile.id === target.id);
   if (!actorIsGodAdmin && !actorIsSelf) {
@@ -3793,7 +3832,7 @@ app.post('/api/profiles/:id/avatar', express.json({ limit: '5mb' }), async (req,
     return;
   }
 
-  const session = extractRequestSession(req, existing, isValidAdminToken);
+  const session = extractRequestSession(req, existing, sessionAuth);
   const actorIsGodAdmin = session.isAdmin;
   const actorIsSelf = Boolean(session.profile && session.profile.id === target.id);
   if (!actorIsGodAdmin && !actorIsSelf) {
@@ -3861,7 +3900,7 @@ app.delete('/api/profiles/:id/avatar', async (req, res) => {
     return;
   }
 
-  const session = extractRequestSession(req, existing, isValidAdminToken);
+  const session = extractRequestSession(req, existing, sessionAuth);
   const actorIsGodAdmin = session.isAdmin;
   const actorIsSelf = Boolean(session.profile && session.profile.id === target.id);
   if (!actorIsGodAdmin && !actorIsSelf) {
@@ -3894,25 +3933,18 @@ app.delete('/api/profiles/:id/avatar', async (req, res) => {
   });
 });
 
-app.post('/api/profiles/:id/verify-pin', async (req, res) => {
-  const { id } = req.params;
-  const { pin } = (req.body ?? {}) as { pin?: string };
+/** Verifies a profile PIN and counts wrong attempts. Callers check the lock (`pinGuard`) first. */
+async function checkProfilePin(id: string, cleanPin: string): Promise<boolean> {
   const existing = currentHubData.familyProfiles ?? [];
   const target = existing.find((p) => p.id === id);
-  if (!target) {
-    res.status(404).json({ ok: false, error: 'Profile not found.' });
-    return;
+  if (!target?.pinHash) return false;
+  // Counted before any await, so parallel guesses cannot slip past the lock
+  if (!verifyProfilePin(cleanPin, target.pinHash)) {
+    pinGuard.recordFailure(id);
+    logEvent('warn', 'profiles', `Wrong PIN for profile "${target.displayName}"`);
+    return false;
   }
-  if (!target.pinHash) {
-    res.json({ ok: true });
-    return;
-  }
-  const cleanPin = String(pin ?? '').trim();
-  const valid = verifyProfilePin(cleanPin, target.pinHash);
-  if (!valid) {
-    res.status(401).json({ ok: false, error: 'Invalid 4-digit PIN.' });
-    return;
-  }
+  pinGuard.reset(id);
   // Seamlessly upgrade legacy unsalted SHA-256 PIN hash to salted scrypt on valid verification
   if (isLegacyProfilePinHash(target.pinHash)) {
     const upgraded = normalizeProfile({
@@ -3927,6 +3959,31 @@ app.post('/api/profiles/:id/verify-pin', async (req, res) => {
       ...currentHubData,
       familyProfiles: persistedProfiles,
     });
+  }
+  return true;
+}
+
+app.post('/api/profiles/:id/verify-pin', async (req, res) => {
+  const { id } = req.params;
+  const { pin } = (req.body ?? {}) as { pin?: string };
+  const target = (currentHubData.familyProfiles ?? []).find((p) => p.id === id);
+  if (!target) {
+    res.status(404).json({ ok: false, error: 'Profile not found.' });
+    return;
+  }
+  if (!target.pinHash) {
+    res.json({ ok: true });
+    return;
+  }
+  const locked = pinGuard.retryAfterSeconds(id);
+  if (locked > 0) {
+    res.setHeader('Retry-After', String(locked));
+    res.status(429).json({ ok: false, code: 'pin_locked', error: 'Too many wrong PINs. Try again later.' });
+    return;
+  }
+  if (!(await checkProfilePin(id, String(pin ?? '').trim()))) {
+    res.status(401).json({ ok: false, error: 'Invalid 4-digit PIN.' });
+    return;
   }
   res.json({ ok: true });
 });
@@ -3956,7 +4013,7 @@ app.get('/api/recipes/chefkoch/preview', async (req, res) => {
 
 app.post('/api/recipes/chefkoch/import', async (req, res) => {
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, isValidAdminToken);
+  const session = extractRequestSession(req, profiles, sessionAuth);
   const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
   if (!eff.visible.meals || (!session.isAdmin && session.profile && !session.profile.permissions.canEditMeals)) {
     res.status(403).json({ ok: false, error: 'Forbidden: no permission to import recipes.' });
@@ -3972,7 +4029,7 @@ app.post('/api/recipes/chefkoch/import', async (req, res) => {
   // Immediately persist imported Chefkoch recipe as a full standalone local record in `data/recipes.json`
   if (saveToBook !== false) {
     const profiles = currentHubData.familyProfiles ?? [];
-    const session = extractRequestSession(req, profiles, isValidAdminToken);
+    const session = extractRequestSession(req, profiles, sessionAuth);
     const creatorName =
       session.profile?.displayName || session.profile?.name || (session.isAdmin ? 'Admin' : undefined);
 
@@ -4033,7 +4090,7 @@ app.post('/api/recipes/chefkoch/import', async (req, res) => {
  * Guests (no profile) and profiles without shopping edit rights get 403.
  */
 function requireShoppingEditor(req: express.Request, res: express.Response): boolean {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], sessionAuth);
   if (canEditDomain(session.profile, session.isAdmin, 'shopping')) return true;
   res.status(403).json({ ok: false, error: 'Forbidden: shopping edit permission required.' });
   return false;
@@ -4330,7 +4387,7 @@ app.post('/api/bring/reconcile', async (req, res) => {
 
 function requireInventoryAccess(req: express.Request, res: express.Response) {
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, isValidAdminToken);
+  const session = extractRequestSession(req, profiles, sessionAuth);
   const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
   if (!eff.visible.inventory) {
     res.status(403).json({ ok: false, error: 'Forbidden: no access to household inventory.' });
@@ -4503,7 +4560,7 @@ app.post('/api/inventory/book', async (req, res) => {
 
 app.get('/api/catalog', (req, res) => {
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, isValidAdminToken);
+  const session = extractRequestSession(req, profiles, sessionAuth);
   const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
   if (!eff.visible.shopping && !eff.visible.inventory) {
     res.status(403).json({ ok: false, error: 'Forbidden.' });
@@ -4593,7 +4650,7 @@ app.post('/api/inventory/consume-recipe', async (req, res) => {
 // Live recipe list from `data/recipes.json` with automatic Pantry stock evaluation (`complete` | `partial` | `missing`)
 app.get('/api/recipes', (req, res) => {
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, isValidAdminToken);
+  const session = extractRequestSession(req, profiles, sessionAuth);
   const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
   if (!eff.visible.meals) {
     res.status(403).json({ ok: false, error: 'Forbidden.' });
@@ -4615,7 +4672,7 @@ app.get('/api/recipes', (req, res) => {
 // Persistent Recipe Edit (`PUT /api/recipes/:id`) in `data/recipes.json` with normalizedKey recalculation & mealCalendar sync
 app.put('/api/recipes/:id', async (req, res) => {
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, isValidAdminToken);
+  const session = extractRequestSession(req, profiles, sessionAuth);
   const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
   if (!eff.visible.meals || (!session.isAdmin && session.profile && !session.profile.permissions.canEditMeals)) {
     res.status(403).json({ ok: false, error: 'Forbidden.' });
@@ -4696,7 +4753,7 @@ app.put('/api/recipes/:id', async (req, res) => {
 // Persistent Recipe Delete (`DELETE /api/recipes/:id`) from `data/recipes.json`
 app.delete('/api/recipes/:id', async (req, res) => {
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, isValidAdminToken);
+  const session = extractRequestSession(req, profiles, sessionAuth);
   const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
   if (!eff.visible.meals || (!session.isAdmin && session.profile && !session.profile.permissions.canEditMeals)) {
     res.status(403).json({ ok: false, error: 'Forbidden.' });
@@ -4714,7 +4771,7 @@ app.delete('/api/recipes/:id', async (req, res) => {
 // Transfer ONLY missing recipe ingredient differences to OneHome shopping list + Product Catalog + Bring!
 app.post('/api/shopping-list/from-recipe', async (req, res) => {
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, isValidAdminToken);
+  const session = extractRequestSession(req, profiles, sessionAuth);
   const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
   if (!eff.visible.shopping || !canEditDomain(session.profile, session.isAdmin, 'shopping')) {
     res.status(403).json({ ok: false, error: 'Forbidden: shopping edit permission required.' });
@@ -4900,6 +4957,9 @@ app.use(
     isLegacyAdminPasswordHash,
     getAdminAutoLogoutMinutes,
     adminSessions,
+    profileSessions,
+    pinGuard,
+    checkProfilePin,
     requireAdminProfile,
   })
 );
@@ -4917,7 +4977,7 @@ function resolveSpotifyConfigForRequest(req: express.Request): {
   hasUserTokens: boolean;
 } {
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, isValidAdminToken);
+  const session = extractRequestSession(req, profiles, sessionAuth);
   // Strictly resolve ONLY from the authenticated/active session profile (never fall back to admin/default/other profile!)
   const profile = session.profile;
 
@@ -5276,7 +5336,7 @@ function requireAdminProfile(req: express.Request, res: express.Response): boole
   const token = getAdminCookieToken(req);
   if (token && adminSessions.isExpired(token)) {
     adminSessions.revoke(token);
-    setSessionCookies(res, '', false, HTTPS_ENABLED || req.secure);
+    setSessionCookies(res, getProfileSessionToken(req), '', HTTPS_ENABLED || req.secure);
     res.status(401).json({
       ok: false,
       code: 'admin_required',
@@ -5285,7 +5345,7 @@ function requireAdminProfile(req: express.Request, res: express.Response): boole
     });
     return false;
   }
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], sessionAuth);
   if (!session.isAdmin) {
     res.status(403).json({ ok: false, code: 'admin_required', error: 'Forbidden: admin authentication required.' });
     return false;
@@ -5408,14 +5468,14 @@ app.use(createTransitRouter({ getSettings: () => currentSettings }));
 function extractCameraAuthCtx(
   req: express.Request
 ): { isAdmin: boolean; profileId?: string; profile?: FamilyProfile | null } {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], sessionAuth);
   return { isAdmin: session.isAdmin, profileId: session.profileId, profile: session.profile };
 }
 
 app.get('/api/cameras', async (req, res) => {
   const ctx = extractCameraAuthCtx(req);
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, isValidAdminToken);
+  const session = extractRequestSession(req, profiles, sessionAuth);
   const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
   if (!eff.visible.cameras) {
     res.status(403).json({ ok: false, error: 'Forbidden: no camera access.' });
@@ -5710,7 +5770,7 @@ function canUseLanProxy(req: http.IncomingMessage): boolean {
   const session = extractRequestSession(
     req as express.Request,
     currentHubData.familyProfiles ?? [],
-    isValidAdminToken
+    sessionAuth
   );
   if (session.isAdmin) return true;
   if (!session.profile) return false;

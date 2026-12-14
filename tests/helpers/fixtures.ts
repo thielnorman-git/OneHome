@@ -113,6 +113,8 @@ export function createParentShoppingProfile() {
     id: 'profile-parent',
     name: 'Paula Eltern',
     role: 'parent',
+    // Without a PIN a parent profile only gets member rights
+    pinHash: hashTestPin('4321'),
     color: '#f59e0b',
     initials: 'PE',
     avatarEmoji: '🛒',

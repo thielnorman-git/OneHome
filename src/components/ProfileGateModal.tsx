@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ArrowLeft, Home, Lock, Shield, Unlock } from 'lucide-react';
 import type { FamilyProfile } from '@shared/types';
+import { needsPinForElevatedRights } from '@shared/profilePermissions';
 import { useI18n } from '../i18n';
 import { Dialog } from './ui/Dialog';
 
@@ -140,6 +141,11 @@ export function ProfileGateModal({
                         {prof.displayName || prof.name}
                       </div>
                       <div className="text-[11px] text-slate-400">
+                        {needsPinForElevatedRights(prof.role, Boolean(prof.hasPin))
+                          ? lang === 'de'
+                            ? 'Ohne PIN: nur Mitgliederrechte · '
+                            : 'No PIN: member rights only · '
+                          : ''}
                         {prof.role === 'admin'
                           ? 'Admin'
                           : prof.role === 'parent'

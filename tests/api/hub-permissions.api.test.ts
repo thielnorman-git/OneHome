@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import request from 'supertest';
-import { startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
+import { loginAsProfile, startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
 import {
   createParentShoppingProfile,
   createTestProfilesFixture,
@@ -26,11 +26,12 @@ describe('Hub / inventory / catalog write permissions (isolated server)', () => 
       shoppingList?: Array<{ id: string; name: string; checked?: boolean }>;
     };
 
+  const sessionCookies: Record<string, string> = {};
   const asProfile = (profileId: string) => ({
-    put: (url: string) => request(srv.baseUrl).put(url).set('X-Active-Profile-Id', profileId),
-    post: (url: string) => request(srv.baseUrl).post(url).set('X-Active-Profile-Id', profileId),
-    get: (url: string) => request(srv.baseUrl).get(url).set('X-Active-Profile-Id', profileId),
-    del: (url: string) => request(srv.baseUrl).delete(url).set('X-Active-Profile-Id', profileId),
+    put: (url: string) => request(srv.baseUrl).put(url).set('Cookie', sessionCookies[profileId]),
+    post: (url: string) => request(srv.baseUrl).post(url).set('Cookie', sessionCookies[profileId]),
+    get: (url: string) => request(srv.baseUrl).get(url).set('Cookie', sessionCookies[profileId]),
+    del: (url: string) => request(srv.baseUrl).delete(url).set('Cookie', sessionCookies[profileId]),
   });
 
   beforeAll(async () => {
@@ -46,6 +47,9 @@ describe('Hub / inventory / catalog write permissions (isolated server)', () => 
         profiles,
       },
     });
+
+    sessionCookies[KID] = await loginAsProfile(srv, KID, '1234');
+    sessionCookies[PARENT] = await loginAsProfile(srv, PARENT, '4321');
 
     const login = await request(srv.baseUrl).post('/api/admin/auth/unlock').send({ password: ADMIN_PASSWORD });
     expect(login.status).toBe(200);

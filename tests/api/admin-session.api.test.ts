@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import request from 'supertest';
-import { loginAsAdmin, startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
+import { loginAsAdmin, loginAsProfile, startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
 import {
   createParentShoppingProfile,
   createTestProfilesFixture,
@@ -136,7 +136,8 @@ describe('Admin rights require this device\'s own admin session cookie', () => {
 
   it('parents still manage member profiles, but not admins', async () => {
     const asParent = (url: string) =>
-      request(srv.baseUrl).put(url).set('X-Active-Profile-Id', 'profile-parent');
+      request(srv.baseUrl).put(url).set('Cookie', parentCookie);
+    const parentCookie = await loginAsProfile(srv, 'profile-parent', '4321');
     expect((await asParent(`/api/profiles/${KID}`).send({ name: 'Lina Kind' })).status).toBe(200);
     expect((await asParent(`/api/profiles/${ADMIN}`).send({ name: 'Hijacked' })).status).toBe(403);
   });

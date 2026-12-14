@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import request from 'supertest';
-import { loginAsAdmin, startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
+import { loginAsAdmin, loginAsProfile, startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
 import {
   createTestProfilesFixture,
   createTestSettingsFixture,
@@ -118,7 +118,7 @@ describe('Security & Persistence Regressions (Isolated Subprocess)', () => {
       // 1. Upload avatar
       const avatarRes = await request(srv.baseUrl)
         .post('/api/profiles/profile-admin/avatar')
-        .set('X-Active-Profile-Id', 'profile-admin')
+        .set('Cookie', await loginAsProfile(srv, 'profile-admin'))
         .send({ dataUrl: TINY_PNG_DATA_URL });
       expect(avatarRes.status).toBe(200);
       expect(avatarRes.body.profile.avatarImageUrl).toContain('/api/profile-avatars/');
@@ -130,7 +130,7 @@ describe('Security & Persistence Regressions (Isolated Subprocess)', () => {
       // 2. Upload background
       const bgRes = await request(srv.baseUrl)
         .post('/api/profiles/profile-admin/background')
-        .set('X-Active-Profile-Id', 'profile-admin')
+        .set('Cookie', await loginAsProfile(srv, 'profile-admin'))
         .send({ dataUrl: TINY_PNG_DATA_URL });
       expect(bgRes.status).toBe(200);
       expect(bgRes.body.profile.backgroundImageUrl).toContain('/api/profile-backgrounds/');
@@ -143,7 +143,7 @@ describe('Security & Persistence Regressions (Isolated Subprocess)', () => {
       // 4. Delete background — avatar file and avatarImageUrl must remain intact
       const delBgRes = await request(srv.baseUrl)
         .delete('/api/profiles/profile-admin/background')
-        .set('X-Active-Profile-Id', 'profile-admin');
+        .set('Cookie', await loginAsProfile(srv, 'profile-admin'));
       expect(delBgRes.status).toBe(200);
       expect(delBgRes.body.profile.avatarImageUrl).toContain('/api/profile-avatars/');
 
@@ -260,7 +260,7 @@ describe('Security & Persistence Regressions (Isolated Subprocess)', () => {
 
       // A second client without (or with a forged) admin cookie, while the admin is logged in elsewhere
       for (const cookie of [undefined, 'oh_admin_session=1']) {
-        for (const body of [{}, { profileId: '' }, { profileId: 'profile-admin' }, { profileId: 'profile-kid' }]) {
+        for (const body of [{}, { profileId: '' }, { profileId: 'profile-admin' }, { profileId: 'profile-kid', pin: '1234' }]) {
           const res = await select(body, cookie);
           expect(res.status).toBe(200);
           expect(res.body.isAdmin).toBe(false);
@@ -278,7 +278,7 @@ describe('Security & Persistence Regressions (Isolated Subprocess)', () => {
       }
 
       // Switching that client to a profile without admin access ends the session
-      const toKid = await select({ profileId: 'profile-kid' }, adminCookie);
+      const toKid = await select({ profileId: 'profile-kid', pin: '1234' }, adminCookie);
       expect(toKid.body.isAdmin).toBe(false);
       expect(await adminStatus()).toBe(403);
     }
@@ -300,7 +300,7 @@ describe('Security & Persistence Regressions (Isolated Subprocess)', () => {
         (
           await request(srv.baseUrl)
             .patch('/api/profiles/profile-admin/personal')
-            .set('X-Active-Profile-Id', 'profile-kid')
+            .set('Cookie', await loginAsProfile(srv, 'profile-kid', '1234'))
             .send({ mealWishes: ['hacked'] })
         ).status
       ).toBe(403);
@@ -339,7 +339,7 @@ describe('Security & Persistence Regressions (Isolated Subprocess)', () => {
       // Non-admin member profile saves its own widget size (cannot spoof another profileKey)
       const memberRes = await request(srv.baseUrl)
         .put('/api/overview-layout')
-        .set('X-Active-Profile-Id', 'profile-kid')
+        .set('Cookie', await loginAsProfile(srv, 'profile-kid', '1234'))
         .send({
           profileKey: 'profile-admin',
           layout: {
@@ -425,7 +425,7 @@ describe('Security & Persistence Regressions (Isolated Subprocess)', () => {
 
       const kidRes = await request(srv.baseUrl)
         .put('/api/profiles/reorder')
-        .set('X-Active-Profile-Id', 'profile-kid')
+        .set('Cookie', await loginAsProfile(srv, 'profile-kid', '1234'))
         .send({ orderedIds: ['profile-kid', 'profile-admin'] });
       expect(kidRes.status).toBe(403);
 

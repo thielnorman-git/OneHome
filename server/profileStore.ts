@@ -9,14 +9,19 @@ import {
   getEffectiveCalendarIds,
   getEffectiveTodoListIds,
   resolveEffectiveProfileModules,
+  restrictPinlessProfile,
 } from '../shared/profilePermissions.js';
 import { normalizeProfile } from './hubStore.js';
 import { getDataDir } from './dataDir.js';
 import { writeJsonAtomic } from './atomicFile.js';
+import { PROFILE_SESSION_IDLE_MS } from './profileSessions.js';
 
 const DATA_DIR = getDataDir();
 export const PROFILES_FILE = path.join(DATA_DIR, 'profiles.json');
-export const PROFILE_COOKIE_NAME = 'oh_active_profile';
+/** Holds the token of a server-verified profile session (see `profileSessions.ts`). */
+export const PROFILE_SESSION_COOKIE_NAME = 'oh_profile_session';
+/** Former plain-text profile id cookie. Never read any more, only cleared. */
+const LEGACY_PROFILE_COOKIE_NAME = 'oh_active_profile';
 export const ADMIN_COOKIE_NAME = 'oh_admin_session';
 
 interface ProfilesDiskFile {
@@ -206,39 +211,51 @@ export function parseCookies(cookieHeader: string | undefined): Record<string, s
 export function extractRequestSession(
   req: express.Request,
   profiles: FamilyProfile[],
-  isValidAdminToken: AdminTokenCheck
+  auth: SessionAuth
 ): {
   profileId?: string;
   profile: FamilyProfile | null;
   isAdmin: boolean;
 } {
   const explicitGuest =
-    req.query.guest === '1' || req.headers['x-onehome-guest'] === '1';
+    req.query?.guest === '1' || req.headers['x-onehome-guest'] === '1';
   if (explicitGuest) {
     return { profileId: undefined, profile: null, isAdmin: false };
   }
 
-  const cookies = parseCookies(req.headers.cookie);
-  const headerProfile =
-    (typeof req.headers['x-active-profile-id'] === 'string' && req.headers['x-active-profile-id']) ||
-    (typeof req.headers['x-onehome-profile'] === 'string' && req.headers['x-onehome-profile']) ||
-    (typeof req.query.profileId === 'string' && req.query.profileId) ||
-    cookies[PROFILE_COOKIE_NAME] ||
-    '';
-
-  const profileId = headerProfile.trim() || undefined;
-  const profile = profileId ? profiles.find((p) => p.id === profileId) ?? null : null;
+  // The profile comes from the server-verified session only. A profile id named by the client never
+  // grants anything; if it names somebody else than the session (stale tab), it is treated as guest.
+  const sessionProfileId = auth.getProfileIdForToken(getProfileSessionToken(req));
+  const claimedId =
+    (typeof req.headers['x-active-profile-id'] === 'string' && req.headers['x-active-profile-id'].trim()) || '';
+  const stored =
+    sessionProfileId && (!claimedId || claimedId === sessionProfileId)
+      ? profiles.find((p) => p.id === sessionProfileId) ?? null
+      : null;
 
   // Admin privilege requires a verified server-side admin session + matching HttpOnly cookie token.
   // Never trust unverified query params (?admin=1) or client headers (x-onehome-admin).
   const isAdmin =
-    hasValidAdminCookie(req, isValidAdminToken) &&
-    (!profile || Boolean(profile.permissions.canAccessAdmin));
+    hasValidAdminCookie(req, auth.isValidAdminToken) &&
+    (!stored || Boolean(stored.permissions.canAccessAdmin));
 
-  return { profileId, profile, isAdmin };
+  const profile = stored && !isAdmin ? restrictPinlessProfile(stored, Boolean(stored.pinHash)) : stored;
+
+  return { profileId: profile?.id, profile, isAdmin };
 }
 
 export type AdminTokenCheck = (token: string) => boolean;
+
+export interface SessionAuth {
+  isValidAdminToken: AdminTokenCheck;
+  /** Profile id behind a profile session token, undefined if the token is unknown or expired. */
+  getProfileIdForToken: (token: string) => string | undefined;
+}
+
+/** Profile session token sent by this request, or '' if it carries none. */
+export function getProfileSessionToken(req: express.Request): string {
+  return parseCookies(req.headers.cookie)[PROFILE_SESSION_COOKIE_NAME] ?? '';
+}
 
 /** Admin session token sent by this request, or '' if it carries none. */
 export function getAdminCookieToken(req: express.Request): string {
@@ -251,26 +268,28 @@ export function hasValidAdminCookie(req: express.Request, isValidAdminToken: Adm
   return token.length > 0 && isValidAdminToken(token);
 }
 
+const cookieFlags = (isHttps: boolean) => `Path=/; SameSite=Lax; HttpOnly${isHttps ? '; Secure' : ''}`;
+
+export function setProfileSessionCookie(res: express.Response, token: string, isHttps: boolean): void {
+  const maxAge = token ? Math.floor(PROFILE_SESSION_IDLE_MS / 1000) : 0;
+  res.append(
+    'Set-Cookie',
+    `${PROFILE_SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; ${cookieFlags(isHttps)}; Max-Age=${maxAge}`
+  );
+}
+
+/** Sets or clears both session cookies of this device. */
 export function setSessionCookies(
   res: express.Response,
-  profileId: string,
-  adminTokenOrFlag: string | boolean,
+  profileToken: string,
+  adminToken: string,
   isHttps: boolean
 ): void {
-  const baseFlags = `Path=/; SameSite=Lax; HttpOnly${isHttps ? '; Secure' : ''}`;
-  if (profileId) {
-    res.append('Set-Cookie', `${PROFILE_COOKIE_NAME}=${encodeURIComponent(profileId)}; ${baseFlags}; Max-Age=86400`);
-  } else {
-    res.append('Set-Cookie', `${PROFILE_COOKIE_NAME}=; ${baseFlags}; Max-Age=0`);
-  }
-  const tokenVal =
-    typeof adminTokenOrFlag === 'string'
-      ? adminTokenOrFlag
-      : adminTokenOrFlag
-        ? '1'
-        : '';
-  if (tokenVal) {
-    res.append('Set-Cookie', `${ADMIN_COOKIE_NAME}=${encodeURIComponent(tokenVal)}; ${baseFlags}; Max-Age=86400`);
+  const baseFlags = cookieFlags(isHttps);
+  setProfileSessionCookie(res, profileToken, isHttps);
+  res.append('Set-Cookie', `${LEGACY_PROFILE_COOKIE_NAME}=; ${baseFlags}; Max-Age=0`);
+  if (adminToken) {
+    res.append('Set-Cookie', `${ADMIN_COOKIE_NAME}=${encodeURIComponent(adminToken)}; ${baseFlags}; Max-Age=86400`);
   } else {
     res.append('Set-Cookie', `${ADMIN_COOKIE_NAME}=; ${baseFlags}; Max-Age=0`);
   }

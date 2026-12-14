@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
-import { loginAsAdmin, startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
+import { loginAsAdmin, loginAsProfile, startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
 import {
   createTestProfilesFixture,
   createTestSettingsFixture,
@@ -96,10 +96,10 @@ describe('Core Flows API (7 Flows — Isolated Subprocess)', () => {
 
     const switchRes = await request(srv.baseUrl)
       .post('/api/session/profile')
-      .send({ profileId: 'profile-kid', isAdmin: false });
+      .send({ profileId: 'profile-kid', pin: '1234' });
     expect(switchRes.status).toBe(200);
     const cookies = switchRes.headers['set-cookie'] ?? [];
-    expect(cookies.some((c: string) => c.includes('oh_active_profile=profile-kid'))).toBe(true);
+    expect(cookies.some((c: string) => /^oh_profile_session=[0-9a-f]{64};.*HttpOnly/.test(c))).toBe(true);
   });
 
   it('Flow 5: Dashboard Loading — health, snapshot, hub, and rewards endpoints respond cleanly', async () => {
@@ -109,7 +109,7 @@ describe('Core Flows API (7 Flows — Isolated Subprocess)', () => {
 
     const snapshotRes = await request(srv.baseUrl)
       .get('/api/snapshot')
-      .set('X-Active-Profile-Id', 'profile-admin');
+      .set('Cookie', await loginAsProfile(srv, 'profile-admin'));
     expect(snapshotRes.status).toBe(200);
     expect(snapshotRes.body).toHaveProperty('devices');
     expect(snapshotRes.body).toHaveProperty('smartHome');
@@ -118,14 +118,14 @@ describe('Core Flows API (7 Flows — Isolated Subprocess)', () => {
 
     const hubRes = await request(srv.baseUrl)
       .get('/api/hub')
-      .set('X-Active-Profile-Id', 'profile-admin');
+      .set('Cookie', await loginAsProfile(srv, 'profile-admin'));
     expect(hubRes.status).toBe(200);
     expect(hubRes.body).toHaveProperty('todoLists');
     expect(hubRes.body).toHaveProperty('shoppingList');
 
     const rewardsRes = await request(srv.baseUrl)
       .get('/api/rewards')
-      .set('X-Active-Profile-Id', 'profile-admin');
+      .set('Cookie', await loginAsProfile(srv, 'profile-admin'));
     expect(rewardsRes.status).toBe(200);
     expect(rewardsRes.body).toHaveProperty('rewards');
   });
@@ -133,7 +133,7 @@ describe('Core Flows API (7 Flows — Isolated Subprocess)', () => {
   it('Flow 6: Calendar Loading — snapshot returns configured calendar sources and events', async () => {
     const snapshotRes = await request(srv.baseUrl)
       .get('/api/snapshot')
-      .set('X-Active-Profile-Id', 'profile-admin');
+      .set('Cookie', await loginAsProfile(srv, 'profile-admin'));
     expect(snapshotRes.status).toBe(200);
     expect(Array.isArray(snapshotRes.body.calendarSources)).toBe(true);
     expect(Array.isArray(snapshotRes.body.calendarEvents)).toBe(true);

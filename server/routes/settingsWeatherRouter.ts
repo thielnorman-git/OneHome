@@ -1,7 +1,7 @@
 import express from 'express';
 import type { FamilyProfile, IntegrationSettings, ProfileOverviewLayout, WidgetSize } from '../../shared/types.js';
 import { isRedactedOrEmptySecret } from '../configStore.js';
-import { extractRequestSession } from '../profileStore.js';
+import { extractRequestSession, type SessionAuth } from '../profileStore.js';
 import { fetchWeatherForecast, searchWeatherLocations } from '../weather.js';
 import { testBoschConnection } from '../boschSmartHome.js';
 import { syncAllCalendars } from '../calendars.js';
@@ -30,7 +30,7 @@ function sanitizeOverviewLayout(raw: unknown): ProfileOverviewLayout {
 export interface SettingsWeatherRouterDeps {
   getSettings: () => IntegrationSettings;
   getProfiles: () => FamilyProfile[];
-  isValidAdminToken: (token: string) => boolean;
+  sessionAuth: SessionAuth;
   sanitizeSettingsForClient: (settings: IntegrationSettings, isAdmin: boolean) => IntegrationSettings;
   requireAdminProfile: (req: express.Request, res: express.Response) => boolean;
   saveOverviewLayout: (profileKey: string, layout: ProfileOverviewLayout) => Promise<ProfileOverviewLayout>;
@@ -40,12 +40,12 @@ export function createSettingsWeatherRouter(deps: SettingsWeatherRouterDeps): ex
   const router = express.Router();
 
   router.get('/api/settings', (req, res) => {
-    const session = extractRequestSession(req, deps.getProfiles(), deps.isValidAdminToken);
+    const session = extractRequestSession(req, deps.getProfiles(), deps.sessionAuth);
     res.json(deps.sanitizeSettingsForClient(deps.getSettings(), session.isAdmin));
   });
 
   router.put('/api/overview-layout', async (req, res) => {
-    const session = extractRequestSession(req, deps.getProfiles(), deps.isValidAdminToken);
+    const session = extractRequestSession(req, deps.getProfiles(), deps.sessionAuth);
     if (!session.isAdmin && !session.profile) {
       res.status(403).json({ ok: false, error: 'Forbidden: profile or admin session required.' });
       return;
