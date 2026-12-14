@@ -90,6 +90,7 @@ interface AdminCenterViewProps {
   onSaveRules: (rules: AutomationRule[]) => Promise<void>;
   onRunRule: (id: string) => Promise<void>;
   onSaveSettings: (next: IntegrationSettings) => Promise<void>;
+  onBringSettingsChanged: (bring: IntegrationSettings['bring'], connected: boolean) => void;
   onUpdateAppearance: (patch: {
     designPreset?: DesignPreset;
     colorMode?: ColorMode;
@@ -130,6 +131,7 @@ export function AdminCenterView({
   onSaveRules,
   onRunRule,
   onSaveSettings,
+  onBringSettingsChanged,
   onUpdateAppearance,
 }: AdminCenterViewProps) {
   const { lang, t } = useI18n();
@@ -770,6 +772,7 @@ export function AdminCenterView({
           allSmartHomeRooms={allSmartHomeRooms}
           profiles={profiles}
           onSaveSettings={onSaveSettings}
+          onBringSettingsChanged={onBringSettingsChanged}
           onUpdateAppearance={onUpdateAppearance}
         />
       )}

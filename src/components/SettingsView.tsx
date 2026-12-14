@@ -22,6 +22,7 @@ import type {
 } from '@shared/types';
 import {
   fetchSettings,
+  connectBringApi,
   listBringListsApi,
   searchBvgStopsApi,
   searchTransitCatalogApi,
@@ -31,6 +32,7 @@ import {
   testTransitFilterApi,
   updateAdminPasswordApi,
 } from '../api';
+import { applySavedBring, newBringPassword, omitUnchangedBringTokens } from '../bringSettings';
 import { useI18n } from '../i18n';
 import { getKioskModuleLabel, normalizeKioskLayout } from './KioskView';
 import { HuePairingWidget } from './HuePairingWidget';
@@ -50,6 +52,8 @@ interface SettingsViewProps {
   smartHomeRooms?: Array<{ room: string; count: number }>;
   allSmartHomeRooms?: Array<{ room: string; count: number }>;
   profiles?: FamilyProfile[];
+  /** Bring! was connected or its list changed here (already saved by the server). */
+  onBringSettingsChanged?: (bring: IntegrationSettings['bring'], connected: boolean) => void;
   onSaveSettings: (next: IntegrationSettings) => Promise<void>;
   onUpdateAppearance?: (patch: {
     designPreset?: DesignPreset;
@@ -75,6 +79,7 @@ export function SettingsView({
   smartHomeRooms = [],
   allSmartHomeRooms = [],
   profiles = [],
+  onBringSettingsChanged,
   onSaveSettings,
   onUpdateAppearance,
 }: SettingsViewProps) {
@@ -107,6 +112,32 @@ export function SettingsView({
   const [bringLists, setBringLists] = useState<Array<{ listUuid: string; name: string }>>([]);
   const [bringMsg, setBringMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [loadingBring, setLoadingBring] = useState(false);
+  const bringConnected = Boolean(savedBaseline?.configuredSecrets?.bringConnected);
+
+  /** Lists of the connected account, using the tokens stored on the server. */
+  const loadStoredBringLists = async () => {
+    setLoadingBring(true);
+    setBringMsg(null);
+    try {
+      const res = await listBringListsApi();
+      if (res.ok) setBringLists(res.lists);
+      else setBringMsg({ ok: false, text: res.error || bringLoadError });
+    } catch {
+      setBringMsg({ ok: false, text: bringLoadError });
+    } finally {
+      setLoadingBring(false);
+    }
+  };
+  const bringLoadError =
+    lang === 'de' ? 'Bring!-Listen konnten nicht geladen werden.' : 'Could not load Bring! lists.';
+
+  useEffect(() => {
+    if (activeSettingsTab === 'media' && bringConnected && bringLists.length === 0) {
+      void loadStoredBringLists();
+    }
+    // Only when the section is opened or the account gets connected, not on every list change
+  }, [activeSettingsTab, bringConnected]);
+
   const [editingWebUntisId, setEditingWebUntisId] = useState<string | null>(null);
   const [editingIcsCalId, setEditingIcsCalId] = useState<string | null>(null);
 
@@ -156,13 +187,98 @@ export function SettingsView({
     return <div className="p-8 text-sm text-slate-400">Loading configuration…</div>;
   }
 
+  // ── Bring! account & list ────────────────────────────────────────────────────
+
+  const typedBringPassword = savedBaseline ? newBringPassword(form.bring, savedBaseline.bring) : '';
+
+  /** `/api/bring/connect` saves on the server, so the form and its baseline follow the response. */
+  const connectBring = async (
+    payload: Parameters<typeof connectBringApi>[0],
+    fallbackError: string,
+    successText: (listName: string) => string
+  ) => {
+    setLoadingBring(true);
+    setBringMsg(null);
+    try {
+      const res = await connectBringApi(payload);
+      const saved = res.bring;
+      if (!res.ok || !saved) {
+        setBringMsg({ ok: false, text: res.error || fallbackError });
+        return;
+      }
+      const sent = payload.password ? (['email', 'password'] as const) : [];
+      const connected = res.connected ?? true;
+      const follow = (target: IntegrationSettings, loaded: IntegrationSettings): IntegrationSettings => ({
+        ...target,
+        bring: applySavedBring(target.bring, loaded.bring, saved, [...sent]),
+        configuredSecrets: target.configuredSecrets
+          ? { ...target.configuredSecrets, bringConnected: connected }
+          : target.configuredSecrets,
+      });
+      if (savedBaseline) {
+        setForm((prev) => (prev ? follow(prev, savedBaseline) : prev));
+        setSavedBaseline(follow(savedBaseline, savedBaseline));
+      }
+      setBringLists(res.lists);
+      onBringSettingsChanged?.(saved, connected);
+      // The server falls back to another list if the requested one is gone
+      if (payload.listUuid && saved.listUuid !== payload.listUuid) {
+        setBringMsg({ ok: false, text: fallbackError });
+        return;
+      }
+      setBringMsg({ ok: true, text: successText(saved.listName ?? '') });
+    } catch {
+      setBringMsg({ ok: false, text: fallbackError });
+    } finally {
+      setLoadingBring(false);
+    }
+  };
+
+  const handleBringAccountButton = () => {
+    const email = form.bring.email.trim();
+    const emailChanged = email !== (savedBaseline?.bring.email ?? '').trim();
+    if (typedBringPassword) {
+      void connectBring(
+        { authProvider: 'email', email: emailChanged ? email : undefined, password: typedBringPassword },
+        lang === 'de' ? 'Bring!-Anmeldung fehlgeschlagen.' : 'Bring! sign-in failed.',
+        (listName) =>
+          lang === 'de' ? `Verbunden. Aktive Liste: „${listName}“.` : `Connected. Active list: "${listName}".`
+      );
+    } else if (emailChanged) {
+      setBringMsg({
+        ok: false,
+        text:
+          lang === 'de'
+            ? 'Für ein anderes Konto bitte auch das Passwort eingeben.'
+            : 'Enter the password as well to use another account.',
+      });
+    } else {
+      void loadStoredBringLists();
+    }
+  };
+
+  const handleSelectBringList = (listUuid: string) => {
+    const picked = bringLists.find((l) => l.listUuid === listUuid);
+    if (!picked) return;
+    void connectBring(
+      { listUuid, listName: picked.name },
+      lang === 'de'
+        ? `Liste „${picked.name}“ konnte nicht ausgewählt werden.`
+        : `Could not select list "${picked.name}".`,
+      () => (lang === 'de' ? `Aktive Liste gespeichert: „${picked.name}“.` : `Active list saved: "${picked.name}".`)
+    );
+  };
+
   // ── Persistence ──────────────────────────────────────────────────────────────
+
+  const persistSettings = (next: IntegrationSettings) =>
+    onSaveSettings(omitUnchangedBringTokens(next, savedBaseline));
 
   const handleSave = async () => {
     setSaving(true);
     setSavedNotice(false);
     try {
-      await onSaveSettings(form);
+      await persistSettings(form);
       setSavedBaseline(structuredClone(form));
       setSavedNotice(true);
     } finally {
@@ -325,7 +441,7 @@ export function SettingsView({
             setForm(nextSettings);
             setCalendarSaveNotice(null);
             setSaving(true);
-            void onSaveSettings(nextSettings)
+            void persistSettings(nextSettings)
               .then(() => {
                 setSavedBaseline(nextSettings);
                 setSavedNotice(true);
@@ -366,7 +482,7 @@ export function SettingsView({
             setForm(nextSettings);
             setCalendarSaveNotice(null);
             setSaving(true);
-            void onSaveSettings(nextSettings)
+            void persistSettings(nextSettings)
               .then(() => {
                 setSavedBaseline(nextSettings);
                 setSavedNotice(true);
@@ -1167,39 +1283,15 @@ export function SettingsView({
             </div>
             <button
               type="button"
-              disabled={loadingBring || !form.bring.email || !form.bring.password}
-              onClick={async () => {
-                setLoadingBring(true);
-                setBringMsg(null);
-                try {
-                  const res = await listBringListsApi({
-                    email: form.bring.email,
-                    password: form.bring.password,
-                  });
-                  if (res.ok) {
-                    setBringLists(res.lists);
-                    setBringMsg({ ok: true, text: `Loaded ${res.lists.length} Bring! list(s).` });
-                    if (res.lists.length > 0 && !form.bring.listUuid) {
-                      setForm({
-                        ...form,
-                        bring: {
-                          ...form.bring,
-                          enabled: true,
-                          listUuid: res.lists[0].listUuid,
-                          listName: res.lists[0].name,
-                        },
-                      });
-                    }
-                  } else {
-                    setBringMsg({ ok: false, text: res.error || 'Could not load Bring! lists.' });
-                  }
-                } finally {
-                  setLoadingBring(false);
-                }
-              }}
+              disabled={loadingBring || (!bringConnected && !(form.bring.email && typedBringPassword))}
+              onClick={handleBringAccountButton}
               className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
             >
-              {loadingBring ? 'Loading…' : 'Load Bring! Lists'}
+              {loadingBring
+                ? 'Loading…'
+                : typedBringPassword
+                  ? 'Sign in & load lists'
+                  : 'Load Bring! Lists'}
             </button>
           </div>
 
@@ -1220,20 +1312,17 @@ export function SettingsView({
             />
             {bringLists.length > 0 ? (
               <select
-                value={form.bring.listUuid ?? ''}
-                onChange={(e) => {
-                  const picked = bringLists.find((l) => l.listUuid === e.target.value);
-                  setForm({
-                    ...form,
-                    bring: {
-                      ...form.bring,
-                      listUuid: e.target.value,
-                      listName: picked?.name ?? '',
-                    },
-                  });
-                }}
+                aria-label="Bring! list"
+                value={bringLists.some((l) => l.listUuid === form.bring.listUuid) ? form.bring.listUuid : ''}
+                disabled={loadingBring}
+                onChange={(e) => handleSelectBringList(e.target.value)}
                 className="rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs text-slate-100"
               >
+                {!bringLists.some((l) => l.listUuid === form.bring.listUuid) && (
+                  <option value="" disabled>
+                    {lang === 'de' ? 'Liste wählen…' : 'Choose a list…'}
+                  </option>
+                )}
                 {bringLists.map((l) => (
                   <option key={l.listUuid} value={l.listUuid}>
                     {l.name}
@@ -1252,7 +1341,10 @@ export function SettingsView({
           </div>
 
           {bringMsg && (
-            <p className={`text-[11px] ${bringMsg.ok ? 'text-emerald-400' : 'text-rose-400'}`}>
+            <p
+              role={bringMsg.ok ? 'status' : 'alert'}
+              className={`text-[11px] ${bringMsg.ok ? 'text-emerald-400' : 'text-rose-400'}`}
+            >
               {bringMsg.text}
             </p>
           )}

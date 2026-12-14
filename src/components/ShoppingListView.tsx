@@ -515,8 +515,15 @@ export function ShoppingListView({
     setPickedListUuid(bring?.listUuid ?? '');
     if (bring?.authProvider) setAuthTab(bring.authProvider);
     if (bringConnected) {
-      const res = await listBringListsApi().catch(() => ({ ok: false, lists: [] }));
-      if (res.ok) setBringLists(res.lists);
+      const failed =
+        lang === 'de' ? 'Bring!-Listen konnten nicht geladen werden.' : 'Could not load Bring! lists.';
+      try {
+        const res = await listBringListsApi();
+        if (res.ok) setBringLists(res.lists);
+        else setBringModalMsg({ ok: false, text: res.error || failed });
+      } catch {
+        setBringModalMsg({ ok: false, text: failed });
+      }
     }
   };
 
@@ -593,18 +600,39 @@ export function ShoppingListView({
 
   const handleSelectBringList = async (listUuid: string) => {
     const picked = bringLists.find((l) => l.listUuid === listUuid);
+    const previousUuid = pickedListUuid;
     setPickedListUuid(listUuid);
-    const res = await connectBringApi({
-      authProvider: bring?.authProvider ?? authTab,
-      listUuid,
-      listName: picked?.name,
-    });
-    if (res.ok && res.bring) {
+    setBringModalMsg(null);
+    const failed =
+      lang === 'de'
+        ? `Liste „${picked?.name ?? listUuid}“ konnte nicht ausgewählt werden.`
+        : `Could not select list "${picked?.name ?? listUuid}".`;
+    try {
+      const res = await connectBringApi({
+        authProvider: bring?.authProvider ?? authTab,
+        listUuid,
+        listName: picked?.name,
+      });
+      if (!res.ok || !res.bring) {
+        setPickedListUuid(previousUuid);
+        setBringModalMsg({ ok: false, text: res.error || failed });
+        return;
+      }
       onBringSettingsChanged?.(res.bring, res.connected ?? true);
+      // The server falls back to another list if the requested one is gone
+      if (res.bring.listUuid !== listUuid) {
+        setBringLists(res.lists);
+        setPickedListUuid(res.bring.listUuid ?? '');
+        setBringModalMsg({ ok: false, text: failed });
+        return;
+      }
       setBringModalMsg({
         ok: true,
         text: lang === 'de' ? `Aktive Liste geändert auf „${picked?.name ?? listUuid}“.` : `Switched to "${picked?.name ?? listUuid}".`,
       });
+    } catch {
+      setPickedListUuid(previousUuid);
+      setBringModalMsg({ ok: false, text: failed });
     }
   };
 
@@ -1788,10 +1816,15 @@ export function ShoppingListView({
                     {lang === 'de' ? 'Aktive Bring!-Einkaufsliste' : 'Active Bring! List'}
                   </label>
                   <select
-                    value={pickedListUuid}
+                    value={bringLists.some((l) => l.listUuid === pickedListUuid) ? pickedListUuid : ''}
                     onChange={(e) => void handleSelectBringList(e.target.value)}
                     className="w-full rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
                   >
+                    {!bringLists.some((l) => l.listUuid === pickedListUuid) && (
+                      <option value="" disabled>
+                        {lang === 'de' ? 'Liste wählen…' : 'Choose a list…'}
+                      </option>
+                    )}
                     {bringLists.map((l) => (
                       <option key={l.listUuid} value={l.listUuid}>
                         {l.name}

@@ -6,7 +6,8 @@ import type { AddressInfo } from 'node:net';
  * Never talks to the real Bring! service. Simulates:
  *  - access tokens that can be revoked (-> HTTP 401),
  *  - single-use refresh tokens that rotate on every refresh (like real OAuth refresh rotation),
- *  - a list endpoint that can be forced to fail (HTTP 500).
+ *  - two lists ("OneHome" and a second one with its own items),
+ *  - list endpoints that can be forced to fail (HTTP 500).
  */
 export interface MockBringServer {
   /** Base URL to pass as `ONEHOME_BRING_API_BASE`. */
@@ -15,7 +16,10 @@ export interface MockBringServer {
     validAccessTokens: Set<string>;
     validRefreshTokens: Set<string>;
     tokenCounter: number;
+    /** Fails reading the items of a list. */
     failListFetch: boolean;
+    /** Fails reading the account's lists. */
+    failListsFetch: boolean;
     purchase: Array<{ name: string; specification: string }>;
     refreshCalls: number;
   };
@@ -25,6 +29,8 @@ export interface MockBringServer {
 
 export const MOCK_BRING_USER_UUID = 'mock-user-uuid';
 export const MOCK_BRING_LIST_UUID = 'mock-list-uuid';
+export const MOCK_BRING_SECOND_LIST_UUID = 'mock-list-uuid-2';
+export const MOCK_BRING_SECOND_LIST_NAME = 'Wochenende';
 
 async function readBody(req: http.IncomingMessage): Promise<URLSearchParams> {
   const chunks: Buffer[] = [];
@@ -41,6 +47,7 @@ export async function startMockBringServer(options: {
     validRefreshTokens: new Set<string>([options.initialRefreshToken]),
     tokenCounter: 0,
     failListFetch: false,
+    failListsFetch: false,
     purchase: [...(options.purchase ?? [])],
     refreshCalls: 0,
   };
@@ -95,7 +102,27 @@ export async function startMockBringServer(options: {
     }
 
     if (req.method === 'GET' && p === `/bringusers/${MOCK_BRING_USER_UUID}/lists`) {
-      json(res, 200, { lists: [{ listUuid: MOCK_BRING_LIST_UUID, name: 'OneHome' }] });
+      if (state.failListsFetch) {
+        json(res, 500, { error: 'mock failure' });
+        return;
+      }
+      json(res, 200, {
+        lists: [
+          { listUuid: MOCK_BRING_LIST_UUID, name: 'OneHome' },
+          { listUuid: MOCK_BRING_SECOND_LIST_UUID, name: MOCK_BRING_SECOND_LIST_NAME },
+        ],
+      });
+      return;
+    }
+
+    // The second list stays empty
+    if (req.method === 'GET' && p === `/bringlists/${MOCK_BRING_SECOND_LIST_UUID}`) {
+      json(res, 200, { purchase: [], recently: [] });
+      return;
+    }
+    if (req.method === 'PUT' && p === `/bringlists/${MOCK_BRING_SECOND_LIST_UUID}`) {
+      res.writeHead(204);
+      res.end();
       return;
     }
 
