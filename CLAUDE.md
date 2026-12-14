@@ -103,7 +103,7 @@
 ## 6. Aktueller Ist-Stand bei Übergabe & Offene Baustellen
 - **Branch, Commit-Hash & `git status`:**
   - **Aktiver Branch:** `main` (`remotes/origin/HEAD -> origin/main`, `remotes/origin/main`; kein `beta`-Branch angelegt). `feat/bring-sync-fix` (P1-Fix `95f5065` + Schreibrechte `1490490`) wurde nach Abnahme auf der Testinstanz (Port 3101) per Merge-Commit nach `main` übernommen und lokal gelöscht.
-  - **Stand vor dem Merge:** `15acc71` — `feat(ux): add profile reordering, Chefkoch pagination (24+ results) & recipe preview dialog`. Die Check-Ergebnisse unten beziehen sich noch auf diesen Commit; den aktuellen Stand siehe §5 (81 Vitest-, 21 Playwright-Tests).
+  - **Stand vor dem Merge:** `15acc71` — `feat(ux): add profile reordering, Chefkoch pagination (24+ results) & recipe preview dialog`. Die Check-Ergebnisse unten beziehen sich noch auf diesen Commit; den aktuellen Stand siehe §5.
   - **`git status` bei Übergabe:** Sauberer Working Tree vor Erstellung von `CLAUDE.md` — keine lokal modifizierten Dateien in `src/components/` mehr vorhanden (nach Übergabe-Vorbereitung liegt ausschließlich `CLAUDE.md` als untracked Datei vor).
 - **Verifizierte Check-Ergebnisse (ausgeführt auf `15acc71`):**
   - `npm run typecheck`: **PASS** (Exit `0`; `tsc --noEmit && tsc -p tsconfig.server.json --noEmit`).
@@ -120,7 +120,7 @@
   1a. **Folge-Branch (nicht umgesetzt) — Bring!-Sync-Architektur / Source of Truth:** ereignisbasierter Abgleich statt Voll-Reconcile. Am Handy in Bring! eingetragene Artikel dürfen von OneHome **niemals** gelöscht werden; strikte Trennung zwischen Einkaufsliste und Warenbestand (Abhaken in Bring! ≠ automatische Buchung ohne klare Regel). Löst zugleich Punkt 3 (Reconcile-Race).
   1b. **Einkaufslisten-Vorschläge für Kinder (nach Abnahme auf 3101 mit Bring!-Mock nach `main` gemergt; Pi-Rollout und Live-Check offen):** siehe §3.4 und §4. Vor dem Pi-Rollout: Erwachsene brauchen Rolle `parent`/`admin` **mit PIN**, sonst können sie nur vorschlagen.
   1h. **Freigabe-Zähler für Kinder-Vorschläge (`feat/shopping-dashboard-badge`, `04d293c`; nach Abnahme auf 3101 nach `main` gemergt, Pi-Rollout und Live-Check offen):** siehe §4 „Einkaufsvorschläge“. Keine Server- oder Rechteänderung.
-  1i. **Katalog-Vorschläge für Kinder (`feat/shopping-catalog-child-suggestions`, noch nicht nach `main` gemergt):** siehe §4 „Einkaufsvorschläge“.
+  1i. **Katalog-Vorschläge für Kinder (`feat/shopping-catalog-child-suggestions`, `576ac3d`; nach Abnahme auf 3101 mit Bring!-Mock nach `main` gemergt, Pi-Rollout und Live-Check offen):** siehe §4 „Einkaufsvorschläge“.
   1c. **Folge-Branch (nicht umgesetzt) — Urheber-Anzeige an Einkaufslisten-Einträgen:** Jeder Eintrag zeigt, wer ihn hinzugefügt hat (z. B. `Milch · Papa`, `Lutsch · Lina`).
      - Ist-Stand: `ShoppingItem.createdByProfileId`/`createdByName` existieren, werden aber vom Client gesetzt und nur teilweise angezeigt (offene Einträge in `ShoppingListView`).
      - Offen: Urheber serverseitig aus der Session setzen (nicht dem Client vertrauen), Anzeige einheitlich in allen Ansichten (inkl. erledigt und Dashboard-Widget), Umgang mit aus Bring! importierten Artikeln (z. B. „Bring!“ als Quelle).
