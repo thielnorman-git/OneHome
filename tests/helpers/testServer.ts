@@ -189,3 +189,18 @@ export async function startIsolatedServer(options: IsolatedServerOptions = {}): 
     stop,
   };
 }
+
+/**
+ * Unlocks a fresh admin session and returns its `Cookie` header value. Admin rights exist only with
+ * this cookie — selecting an admin profile (header, cookie or query) grants nothing.
+ */
+export async function loginAsAdmin(srv: IsolatedServer, password: string): Promise<string> {
+  const res = await fetch(`${srv.baseUrl}/api/admin/auth/unlock`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password }),
+  });
+  const cookie = res.headers.getSetCookie().find((c) => /^oh_admin_session=[^;]/.test(c));
+  if (!res.ok || !cookie) throw new Error(`Admin unlock failed: HTTP ${res.status}`);
+  return cookie.split(';')[0];
+}

@@ -185,7 +185,7 @@ export function resolveEffectiveProfileModules(
 
 /**
  * Checks whether `actor` (or Admin session) is permitted to edit `target` profile.
- * - Admin: God Mode (can edit any profile)
+ * - Admin session: God Mode (can edit any profile). An admin *profile* alone grants nothing.
  * - Parent: may edit `member` profiles if `canManageMembers !== false`
  * - Member: cannot edit other profiles
  */
@@ -194,7 +194,7 @@ export function canManageTargetProfile(
   actorIsAdmin: boolean,
   target: FamilyProfile
 ): boolean {
-  if (actorIsAdmin || actor?.role === 'admin' || actor?.permissions.canAccessAdmin) return true;
+  if (actorIsAdmin) return true;
   if (
     actor &&
     actor.role === 'parent' &&

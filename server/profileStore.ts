@@ -206,7 +206,7 @@ export function parseCookies(cookieHeader: string | undefined): Record<string, s
 export function extractRequestSession(
   req: express.Request,
   profiles: FamilyProfile[],
-  adminSessionTokenOrValid: string | boolean | null
+  isValidAdminToken: AdminTokenCheck
 ): {
   profileId?: string;
   profile: FamilyProfile | null;
@@ -232,28 +232,23 @@ export function extractRequestSession(
   // Admin privilege requires a verified server-side admin session + matching HttpOnly cookie token.
   // Never trust unverified query params (?admin=1) or client headers (x-onehome-admin).
   const isAdmin =
-    hasValidAdminCookie(req, adminSessionTokenOrValid) &&
+    hasValidAdminCookie(req, isValidAdminToken) &&
     (!profile || Boolean(profile.permissions.canAccessAdmin));
 
   return { profileId, profile, isAdmin };
 }
 
-/** True only if this very request carries the cookie of the running admin session. */
-export function hasValidAdminCookie(
-  req: express.Request,
-  adminSessionTokenOrValid: string | boolean | null
-): boolean {
-  const cookieToken = parseCookies(req.headers.cookie)[ADMIN_COOKIE_NAME] ?? '';
-  if (typeof adminSessionTokenOrValid === 'string' && adminSessionTokenOrValid.length > 0 && cookieToken.length > 0) {
-    try {
-      const a = Buffer.from(cookieToken, 'utf8');
-      const b = Buffer.from(adminSessionTokenOrValid, 'utf8');
-      return a.length === b.length && crypto.timingSafeEqual(a, b);
-    } catch {
-      return false;
-    }
-  }
-  return adminSessionTokenOrValid === true && cookieToken === '1';
+export type AdminTokenCheck = (token: string) => boolean;
+
+/** Admin session token sent by this request, or '' if it carries none. */
+export function getAdminCookieToken(req: express.Request): string {
+  return parseCookies(req.headers.cookie)[ADMIN_COOKIE_NAME] ?? '';
+}
+
+/** True only if this very request carries the cookie of a running admin session. */
+export function hasValidAdminCookie(req: express.Request, isValidAdminToken: AdminTokenCheck): boolean {
+  const token = getAdminCookieToken(req);
+  return token.length > 0 && isValidAdminToken(token);
 }
 
 export function setSessionCookies(

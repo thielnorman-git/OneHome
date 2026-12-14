@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import request from 'supertest';
-import { startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
+import { loginAsAdmin, startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
 import {
   createTestProfilesFixture,
   createTestSettingsFixture,
@@ -21,6 +21,7 @@ const TINY_PNG_DATA_URL =
  */
 describe('Security & Persistence Regressions (Isolated Subprocess)', () => {
   let srv: IsolatedServer;
+  const adminLogin = () => loginAsAdmin(srv, 'StrongPassword!2026');
 
   beforeAll(async () => {
     srv = await startIsolatedServer({
@@ -88,7 +89,7 @@ describe('Security & Persistence Regressions (Isolated Subprocess)', () => {
 
       const badBinRes = await request(srv.baseUrl)
         .post('/api/cameras/test')
-        .set('X-Active-Profile-Id', 'profile-admin')
+        .set('Cookie', await adminLogin())
         .send({
           url: 'rtsp://127.0.0.1:554/stream',
           ffmpegPath: '/bin/sh',
@@ -106,7 +107,7 @@ describe('Security & Persistence Regressions (Isolated Subprocess)', () => {
 
       const authLoopbackRes = await request(srv.baseUrl)
         .get(`/api/lan-proxy/${encodedOrigin}/api/health`)
-        .set('X-Active-Profile-Id', 'profile-admin');
+        .set('Cookie', await adminLogin());
       expect([400, 403]).toContain(authLoopbackRes.status);
     }
   );
@@ -154,21 +155,22 @@ describe('Security & Persistence Regressions (Isolated Subprocess)', () => {
   it(
     'PERSISTENCE [server/index.ts:2030-2041]: PUT /api/hub preserves manualDevices in hub.json',
     async () => {
+      const cookie = await adminLogin();
       const addRes = await request(srv.baseUrl)
         .post('/api/devices/manual')
-        .set('X-Active-Profile-Id', 'profile-admin')
+        .set('Cookie', cookie)
         .send({ name: 'Test Printer', ip: '192.168.178.222', category: 'printer' });
       expect([200, 201]).toContain(addRes.status);
 
       const hubBefore = await request(srv.baseUrl)
         .get('/api/hub')
-        .set('X-Active-Profile-Id', 'profile-admin');
+        .set('Cookie', cookie);
       expect(hubBefore.status).toBe(200);
 
       // Save hub (e.g. shopping list update)
       const putRes = await request(srv.baseUrl)
         .put('/api/hub')
-        .set('X-Active-Profile-Id', 'profile-admin')
+        .set('Cookie', cookie)
         .send({ ...hubBefore.body, shoppingList: [] });
       expect(putRes.status).toBe(200);
 
@@ -389,7 +391,7 @@ describe('Security & Persistence Regressions (Isolated Subprocess)', () => {
 
       const putRes = await request(srv.baseUrl)
         .put('/api/settings')
-        .set('X-Active-Profile-Id', 'profile-admin')
+        .set('Cookie', await adminLogin())
         .send(modifiedPayload);
       expect(putRes.status).toBe(200);
       expect(putRes.body.settings.dashboardPrefs.language).toBe('en');
@@ -428,9 +430,10 @@ describe('Security & Persistence Regressions (Isolated Subprocess)', () => {
       expect(kidRes.status).toBe(403);
 
       // Admin reorders profiles
+      const cookie = await adminLogin();
       const reorderRes = await request(srv.baseUrl)
         .put('/api/profiles/reorder')
-        .set('X-Active-Profile-Id', 'profile-admin')
+        .set('Cookie', cookie)
         .send({ orderedIds: ['profile-kid', 'profile-admin'] });
       expect(reorderRes.status).toBe(200);
       expect(reorderRes.body.profiles.map((p: any) => p.id)).toEqual([
@@ -455,7 +458,7 @@ describe('Security & Persistence Regressions (Isolated Subprocess)', () => {
       // Restore original order
       await request(srv.baseUrl)
         .put('/api/profiles/reorder')
-        .set('X-Active-Profile-Id', 'profile-admin')
+        .set('Cookie', cookie)
         .send({ orderedIds: ['profile-admin', 'profile-kid'] });
     }
   );

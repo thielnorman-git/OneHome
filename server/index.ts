@@ -139,6 +139,7 @@ import { attemptHuePairing, discoverHueBridges } from './hueDiscovery.js';
 import { applyCleanupPurge, buildCleanupAudit } from './cleanup.js';
 import { isHttpsEnabled, loadOrCreateHttpsCert } from './httpsCert.js';
 import { createAuthRouter } from './routes/authRouter.js';
+import { createAdminSessionStore } from './adminSessions.js';
 import { createSmartHomeRouter } from './routes/smartHomeRouter.js';
 import { createSettingsWeatherRouter } from './routes/settingsWeatherRouter.js';
 import { createTransitRouter } from './routes/transitRouter.js';
@@ -178,6 +179,7 @@ import {
   loadProfilesStore,
   saveProfilesStore,
   setSessionCookies,
+  getAdminCookieToken,
 } from './profileStore.js';
 import {
   attemptBoschPairing,
@@ -262,10 +264,16 @@ currentHubData = {
 }
 let liveHistory: TelemetryPoint[] = await loadHistory();
 let automationLogs: AutomationLogEntry[] = [];
+const adminSessions = createAdminSessionStore(getAdminAutoLogoutMinutes);
+function isValidAdminToken(token: string): boolean {
+  return adminSessions.isValid(token);
+}
+
 interface SseClientEntry {
   res: Response;
   profileId?: string;
-  isAdmin: boolean;
+  /** Admin session token of this stream, '' for non-admin clients; re-checked on every broadcast. */
+  adminToken: string;
 }
 
 const sseClients = new Set<SseClientEntry>();
@@ -330,11 +338,10 @@ function safeJsonForScript(obj: unknown): string {
 function broadcastSnapshot(): void {
   if (sseClients.size === 0) return;
   const profiles = currentHubData.familyProfiles ?? [];
-  const adminStillActive = isAdminSessionActive();
   for (const client of sseClients) {
     try {
       const profile = client.profileId ? profiles.find((p) => p.id === client.profileId) ?? null : null;
-      const isAdmin = client.isAdmin && adminStillActive;
+      const isAdmin = Boolean(client.adminToken) && isValidAdminToken(client.adminToken);
       const filtered = filterSnapshotForProfile(snapshot, profile, isAdmin);
       client.res.write(`event: snapshot\ndata: ${JSON.stringify(filtered)}\n\n`);
     } catch {
@@ -1013,7 +1020,7 @@ app.get('/api/system/update-status', async (req, res) => {
   const session = extractRequestSession(
     req,
     currentHubData.familyProfiles ?? [],
-    getActiveAdminSessionToken()
+    isValidAdminToken
   );
   const canUpdate = isStrictAdminSession(session);
   const checkedAt = new Date().toISOString();
@@ -1100,7 +1107,7 @@ app.post('/api/system/update', async (req, res) => {
   const session = extractRequestSession(
     req,
     currentHubData.familyProfiles ?? [],
-    getActiveAdminSessionToken()
+    isValidAdminToken
   );
   if (!isStrictAdminSession(session)) {
     res.status(403).json({
@@ -1192,11 +1199,11 @@ app.post('/api/system/update', async (req, res) => {
 });
 
 app.get('/api/events', (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
   const clientEntry: SseClientEntry = {
     res,
     profileId: session.profileId,
-    isAdmin: session.isAdmin,
+    adminToken: session.isAdmin ? getAdminCookieToken(req) : '',
   };
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
@@ -1223,7 +1230,7 @@ app.get('/api/events', (req, res) => {
 });
 
 app.get('/api/snapshot', (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
   res.json(filterSnapshotForProfile(snapshot, session.profile, session.isAdmin));
 });
 
@@ -1235,7 +1242,7 @@ app.post('/api/scan', (req, res) => {
 
 app.post('/api/calendars/events', async (req, res) => {
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, getActiveAdminSessionToken());
+  const session = extractRequestSession(req, profiles, isValidAdminToken);
   const allowed =
     session.isAdmin ||
     Boolean(session.profile && (session.profile.role === 'admin' || session.profile.role === 'parent'));
@@ -1332,7 +1339,7 @@ app.post('/api/calendars/events', async (req, res) => {
 // Direct Google / iCal Calendar Source CRUD (Admin & Parent) with profile assignment + creator stamping
 app.post('/api/calendars/sources', async (req, res) => {
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, getActiveAdminSessionToken());
+  const session = extractRequestSession(req, profiles, isValidAdminToken);
   const allowed =
     session.isAdmin ||
     Boolean(session.profile && (session.profile.role === 'admin' || session.profile.role === 'parent'));
@@ -1418,7 +1425,7 @@ app.post('/api/calendars/sources', async (req, res) => {
 app.delete('/api/calendars/sources/:id', async (req, res) => {
   const { id } = req.params;
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, getActiveAdminSessionToken());
+  const session = extractRequestSession(req, profiles, isValidAdminToken);
   const allowed =
     session.isAdmin ||
     Boolean(session.profile && (session.profile.role === 'admin' || session.profile.role === 'parent'));
@@ -1528,7 +1535,7 @@ app.get('/api/webuntis/:sourceId/export.ics', (req, res) => {
 });
 
 function requireSmartHomeAccess(req: express.Request, res: express.Response): boolean {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
   const allowed =
     session.isAdmin ||
     Boolean(session.profile && (session.profile.permissions.canManageSmartHome || session.profile.permissions.canAccessAdmin));
@@ -1549,7 +1556,7 @@ app.use(
     },
     getSnapshot: () => snapshot,
     getProfiles: () => currentHubData.familyProfiles ?? [],
-    getActiveAdminSessionToken,
+    isValidAdminToken,
     requireAdminProfile,
     requireSmartHomeAccess,
     performEntityActionOnSnapshot,
@@ -1859,7 +1866,7 @@ app.use(
   createSettingsWeatherRouter({
     getSettings: () => currentSettings,
     getProfiles: () => currentHubData.familyProfiles ?? [],
-    getActiveAdminSessionToken,
+    isValidAdminToken,
     sanitizeSettingsForClient,
     requireAdminProfile,
     saveOverviewLayout: async (profileKey, layout) => {
@@ -1883,7 +1890,7 @@ app.use(
 );
 
 app.get('/api/hub', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
   const reset = resetRecurringTasksForToday(currentHubData.todoLists);
   if (reset.changed) {
     currentHubData = await saveHubData({ ...currentHubData, todoLists: reset.lists });
@@ -1893,7 +1900,7 @@ app.get('/api/hub', async (req, res) => {
 
 app.put('/api/hub', async (req, res) => {
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, getActiveAdminSessionToken());
+  const session = extractRequestSession(req, profiles, isValidAdminToken);
   if (!session.isAdmin && !session.profile) {
     res.status(403).json({ ok: false, error: 'Forbidden: guest mode is read-only.' });
     return;
@@ -1913,13 +1920,16 @@ app.put('/api/hub', async (req, res) => {
     ['deletedDeviceIds', 'admin'],
     ['ignoredDeviceIds', 'admin'],
   ];
-  const isAdminCapable = Boolean(session.isAdmin || session.profile?.permissions.canAccessAdmin);
   for (const [field, rule] of HUB_FIELD_RULES) {
     if (body[field] === undefined) continue;
     if (JSON.stringify(body[field]) === JSON.stringify(currentHubData[field])) continue;
-    const allowed = rule === 'admin' ? isAdminCapable : canEditDomain(session.profile, session.isAdmin, rule);
+    const allowed = rule === 'admin' ? session.isAdmin : canEditDomain(session.profile, session.isAdmin, rule);
     if (!allowed) {
-      res.status(403).json({ ok: false, error: `Forbidden: no permission to modify "${field}".` });
+      res.status(403).json({
+        ok: false,
+        ...(rule === 'admin' ? { code: 'admin_required' } : {}),
+        error: `Forbidden: no permission to modify "${field}".`,
+      });
       return;
     }
   }
@@ -1941,10 +1951,7 @@ app.put('/api/hub', async (req, res) => {
     }
   }
   let nextProfiles = currentHubData.familyProfiles ?? [];
-  const canEditProfilesViaHub = Boolean(
-    session.isAdmin || session.profile?.permissions.canManageProfiles || session.profile?.permissions.canAccessAdmin
-  );
-  if (Array.isArray(body.familyProfiles) && canEditProfilesViaHub) {
+  if (Array.isArray(body.familyProfiles) && session.isAdmin) {
     const existingById = new Map((currentHubData.familyProfiles ?? []).map((p) => [p.id, p]));
     const candidate = body.familyProfiles.map((p) => {
       const prev = existingById.get(p.id);
@@ -2048,8 +2055,8 @@ app.put('/api/hub', async (req, res) => {
 });
 
 // ── To-Do Workflow, Four-Eyes Approval, Points, 5-Day Streaks & Treasure Chests ──
-function isStrictAdminSession(session: { isAdmin: boolean; profile: FamilyProfile | null }): boolean {
-  return Boolean(session.isAdmin || session.profile?.role === 'admin');
+function isStrictAdminSession(session: { isAdmin: boolean }): boolean {
+  return session.isAdmin;
 }
 
 function isRewardsManager(session: { isAdmin: boolean; profile: FamilyProfile | null }): boolean {
@@ -2394,7 +2401,7 @@ async function awardCompletedTask(params: {
 
 app.get('/api/rewards', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
   if (!session.isAdmin && !session.profile) {
     res.status(403).json({ ok: false, error: 'Forbidden: guest mode cannot access rewards.' });
     return;
@@ -2407,7 +2414,7 @@ app.get('/api/rewards', (req, res) => {
 });
 
 app.put('/api/rewards/config', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
   if (!isRewardsManager(session)) {
     res.status(403).json({ ok: false, error: 'Nur Admin oder Eltern dürfen Belohnungen & Schatztruhen konfigurieren.' });
     return;
@@ -2437,7 +2444,7 @@ app.put('/api/rewards/config', async (req, res) => {
 });
 
 app.post('/api/rewards/points/adjust', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
   if (!isRewardsManager(session)) {
     res.status(403).json({ ok: false, error: 'Nur Admin oder Eltern dürfen Punkte manuell anpassen.' });
     return;
@@ -2468,7 +2475,7 @@ app.post('/api/rewards/points/adjust', async (req, res) => {
 });
 
 app.post('/api/rewards/streak/adjust', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
   if (!isRewardsManager(session)) {
     res.status(403).json({ ok: false, error: 'Nur Admin oder Eltern dürfen den Streak korrigieren.' });
     return;
@@ -2493,7 +2500,7 @@ app.post('/api/rewards/streak/adjust', async (req, res) => {
 });
 
 app.post('/api/rewards/chests/open', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
   if (!session.profile && !session.isAdmin) {
     res.status(403).json({ ok: false, error: 'Bitte wähle zuerst ein Profil aus.' });
     return;
@@ -2609,7 +2616,7 @@ app.post('/api/rewards/chests/open', async (req, res) => {
 });
 
 app.post('/api/rewards/direct/redeem', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
   if (!session.profile && !session.isAdmin) {
     res.status(403).json({ ok: false, error: 'Bitte wähle zuerst ein Profil aus.' });
     return;
@@ -2668,7 +2675,7 @@ app.post('/api/rewards/direct/redeem', async (req, res) => {
 });
 
 app.post('/api/rewards/vouchers/:id/fulfill', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
   if (!isRewardsManager(session)) {
     res.status(403).json({ ok: false, error: 'Nur Admin oder Eltern dürfen Gutscheine abhaken.' });
     return;
@@ -2687,7 +2694,7 @@ app.post('/api/rewards/vouchers/:id/fulfill', async (req, res) => {
 });
 
 app.post('/api/todos/:listId/items/:itemId/complete', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
   if (!session.profile && !session.isAdmin) {
     res.status(403).json({ ok: false, error: 'Gastmodus ist schreibgeschützt.' });
     return;
@@ -2827,7 +2834,7 @@ app.post('/api/todos/:listId/items/:itemId/complete', async (req, res) => {
 });
 
 app.post('/api/todos/:listId/items/:itemId/approve', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
   if (!isRewardsManager(session)) {
     res.status(403).json({ ok: false, error: 'Nur Admin oder Eltern dürfen Aufgaben freigeben.' });
     return;
@@ -2900,7 +2907,7 @@ app.post('/api/todos/:listId/items/:itemId/approve', async (req, res) => {
 });
 
 app.post('/api/todos/:listId/items/:itemId/reject', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
   if (!isRewardsManager(session)) {
     res.status(403).json({ ok: false, error: 'Nur Admin oder Eltern dürfen Freigaben zurücksetzen.' });
     return;
@@ -2939,7 +2946,7 @@ app.post('/api/todos/:listId/items/:itemId/reject', async (req, res) => {
 });
 
 app.post('/api/todos/:listId/items/:itemId/reopen', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
   if (!session.profile && !session.isAdmin) {
     res.status(403).json({ ok: false, error: 'Gastmodus ist schreibgeschützt.' });
     return;
@@ -3023,7 +3030,7 @@ app.post('/api/todos/:listId/items/:itemId/reopen', async (req, res) => {
 // Admin-only unfiltered list of ALL current To-Do lists & tasks (used by Admin Family Profile Editor)
 app.get('/api/admin/todo-lists', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
   if (!isStrictAdminSession(session)) {
     res.status(403).json({ ok: false, error: 'Forbidden: Nur Administratoren dürfen alle Aufgabenlisten abrufen.' });
     return;
@@ -3036,7 +3043,7 @@ app.get('/api/admin/todo-lists', async (req, res) => {
 });
 
 app.post('/api/todos/seed-defaults', async (req, res) => {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
   if (!isStrictAdminSession(session)) {
     res.status(403).json({ ok: false, error: 'Forbidden: Nur Administratoren dürfen Vorlagen mit Münzwerten importieren.' });
     return;
@@ -3125,7 +3132,7 @@ app.post('/api/profiles', async (req, res) => {
     res.status(400).json({ ok: false, error: 'Profile name is required.' });
     return;
   }
-  const session = extractRequestSession(req, existing, getActiveAdminSessionToken());
+  const session = extractRequestSession(req, existing, isValidAdminToken);
   const wantsTaskAssignment = Boolean(
     payload.syncTodoAssignments ||
       (Array.isArray(payload.assignedTaskIds) && payload.assignedTaskIds.length > 0) ||
@@ -3239,11 +3246,9 @@ app.put('/api/profiles/:id', async (req, res) => {
     return;
   }
 
-  const session = extractRequestSession(req, existing, getActiveAdminSessionToken());
+  const session = extractRequestSession(req, existing, isValidAdminToken);
   const actorIsStrictAdmin = isStrictAdminSession(session);
-  const actorIsGodAdmin =
-    session.isAdmin ||
-    Boolean(session.profile && (session.profile.role === 'admin' || session.profile.permissions.canAccessAdmin));
+  const actorIsGodAdmin = session.isAdmin;
 
   if (!canManageTargetProfile(session.profile, actorIsGodAdmin, target)) {
     res.status(403).json({ ok: false, error: 'Forbidden: insufficient permissions to edit this profile.' });
@@ -3379,10 +3384,9 @@ app.put('/api/profiles/:id', async (req, res) => {
 app.patch('/api/profiles/:id/personal', async (req, res) => {
   const { id } = req.params;
   const existingForAuth = currentHubData.familyProfiles ?? [];
-  const personalSession = extractRequestSession(req, existingForAuth, getActiveAdminSessionToken());
+  const personalSession = extractRequestSession(req, existingForAuth, isValidAdminToken);
   const canEditPersonal =
     personalSession.isAdmin ||
-    Boolean(personalSession.profile?.permissions.canManageProfiles || personalSession.profile?.permissions.canAccessAdmin) ||
     Boolean(personalSession.profile && personalSession.profile.id === id);
   if (!canEditPersonal) {
     res.status(403).json({ ok: false, error: 'Forbidden: cannot modify another profile.' });
@@ -3402,7 +3406,7 @@ app.patch('/api/profiles/:id/personal', async (req, res) => {
     return;
   }
 
-  const session = extractRequestSession(req, existing, getActiveAdminSessionToken());
+  const session = extractRequestSession(req, existing, isValidAdminToken);
 
   // Optional self-service PIN change — ONLY allowed if Admin delegated `canChangeOwnPin` or Admin session
   let nextPinHash = target.pinHash;
@@ -3636,10 +3640,8 @@ app.post('/api/profiles/:id/background', express.json({ limit: '5mb' }), async (
     return;
   }
 
-  const session = extractRequestSession(req, existing, getActiveAdminSessionToken());
-  const actorIsGodAdmin =
-    session.isAdmin ||
-    Boolean(session.profile && (session.profile.role === 'admin' || session.profile.permissions.canAccessAdmin));
+  const session = extractRequestSession(req, existing, isValidAdminToken);
+  const actorIsGodAdmin = session.isAdmin;
   const actorIsSelf = Boolean(session.profile && session.profile.id === target.id);
   if (!actorIsGodAdmin && !actorIsSelf) {
     res.status(403).json({
@@ -3706,10 +3708,8 @@ app.delete('/api/profiles/:id/background', async (req, res) => {
     return;
   }
 
-  const session = extractRequestSession(req, existing, getActiveAdminSessionToken());
-  const actorIsGodAdmin =
-    session.isAdmin ||
-    Boolean(session.profile && (session.profile.role === 'admin' || session.profile.permissions.canAccessAdmin));
+  const session = extractRequestSession(req, existing, isValidAdminToken);
+  const actorIsGodAdmin = session.isAdmin;
   const actorIsSelf = Boolean(session.profile && session.profile.id === target.id);
   if (!actorIsGodAdmin && !actorIsSelf) {
     res.status(403).json({
@@ -3793,10 +3793,8 @@ app.post('/api/profiles/:id/avatar', express.json({ limit: '5mb' }), async (req,
     return;
   }
 
-  const session = extractRequestSession(req, existing, getActiveAdminSessionToken());
-  const actorIsGodAdmin =
-    session.isAdmin ||
-    Boolean(session.profile && (session.profile.role === 'admin' || session.profile.permissions.canAccessAdmin));
+  const session = extractRequestSession(req, existing, isValidAdminToken);
+  const actorIsGodAdmin = session.isAdmin;
   const actorIsSelf = Boolean(session.profile && session.profile.id === target.id);
   if (!actorIsGodAdmin && !actorIsSelf) {
     res.status(403).json({
@@ -3863,10 +3861,8 @@ app.delete('/api/profiles/:id/avatar', async (req, res) => {
     return;
   }
 
-  const session = extractRequestSession(req, existing, getActiveAdminSessionToken());
-  const actorIsGodAdmin =
-    session.isAdmin ||
-    Boolean(session.profile && (session.profile.role === 'admin' || session.profile.permissions.canAccessAdmin));
+  const session = extractRequestSession(req, existing, isValidAdminToken);
+  const actorIsGodAdmin = session.isAdmin;
   const actorIsSelf = Boolean(session.profile && session.profile.id === target.id);
   if (!actorIsGodAdmin && !actorIsSelf) {
     res.status(403).json({
@@ -3960,7 +3956,7 @@ app.get('/api/recipes/chefkoch/preview', async (req, res) => {
 
 app.post('/api/recipes/chefkoch/import', async (req, res) => {
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, getActiveAdminSessionToken());
+  const session = extractRequestSession(req, profiles, isValidAdminToken);
   const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
   if (!eff.visible.meals || (!session.isAdmin && session.profile && !session.profile.permissions.canEditMeals)) {
     res.status(403).json({ ok: false, error: 'Forbidden: no permission to import recipes.' });
@@ -3976,7 +3972,7 @@ app.post('/api/recipes/chefkoch/import', async (req, res) => {
   // Immediately persist imported Chefkoch recipe as a full standalone local record in `data/recipes.json`
   if (saveToBook !== false) {
     const profiles = currentHubData.familyProfiles ?? [];
-    const session = extractRequestSession(req, profiles, getActiveAdminSessionToken());
+    const session = extractRequestSession(req, profiles, isValidAdminToken);
     const creatorName =
       session.profile?.displayName || session.profile?.name || (session.isAdmin ? 'Admin' : undefined);
 
@@ -4037,7 +4033,7 @@ app.post('/api/recipes/chefkoch/import', async (req, res) => {
  * Guests (no profile) and profiles without shopping edit rights get 403.
  */
 function requireShoppingEditor(req: express.Request, res: express.Response): boolean {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
   if (canEditDomain(session.profile, session.isAdmin, 'shopping')) return true;
   res.status(403).json({ ok: false, error: 'Forbidden: shopping edit permission required.' });
   return false;
@@ -4334,7 +4330,7 @@ app.post('/api/bring/reconcile', async (req, res) => {
 
 function requireInventoryAccess(req: express.Request, res: express.Response) {
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, getActiveAdminSessionToken());
+  const session = extractRequestSession(req, profiles, isValidAdminToken);
   const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
   if (!eff.visible.inventory) {
     res.status(403).json({ ok: false, error: 'Forbidden: no access to household inventory.' });
@@ -4507,7 +4503,7 @@ app.post('/api/inventory/book', async (req, res) => {
 
 app.get('/api/catalog', (req, res) => {
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, getActiveAdminSessionToken());
+  const session = extractRequestSession(req, profiles, isValidAdminToken);
   const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
   if (!eff.visible.shopping && !eff.visible.inventory) {
     res.status(403).json({ ok: false, error: 'Forbidden.' });
@@ -4597,7 +4593,7 @@ app.post('/api/inventory/consume-recipe', async (req, res) => {
 // Live recipe list from `data/recipes.json` with automatic Pantry stock evaluation (`complete` | `partial` | `missing`)
 app.get('/api/recipes', (req, res) => {
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, getActiveAdminSessionToken());
+  const session = extractRequestSession(req, profiles, isValidAdminToken);
   const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
   if (!eff.visible.meals) {
     res.status(403).json({ ok: false, error: 'Forbidden.' });
@@ -4619,7 +4615,7 @@ app.get('/api/recipes', (req, res) => {
 // Persistent Recipe Edit (`PUT /api/recipes/:id`) in `data/recipes.json` with normalizedKey recalculation & mealCalendar sync
 app.put('/api/recipes/:id', async (req, res) => {
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, getActiveAdminSessionToken());
+  const session = extractRequestSession(req, profiles, isValidAdminToken);
   const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
   if (!eff.visible.meals || (!session.isAdmin && session.profile && !session.profile.permissions.canEditMeals)) {
     res.status(403).json({ ok: false, error: 'Forbidden.' });
@@ -4700,7 +4696,7 @@ app.put('/api/recipes/:id', async (req, res) => {
 // Persistent Recipe Delete (`DELETE /api/recipes/:id`) from `data/recipes.json`
 app.delete('/api/recipes/:id', async (req, res) => {
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, getActiveAdminSessionToken());
+  const session = extractRequestSession(req, profiles, isValidAdminToken);
   const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
   if (!eff.visible.meals || (!session.isAdmin && session.profile && !session.profile.permissions.canEditMeals)) {
     res.status(403).json({ ok: false, error: 'Forbidden.' });
@@ -4718,7 +4714,7 @@ app.delete('/api/recipes/:id', async (req, res) => {
 // Transfer ONLY missing recipe ingredient differences to OneHome shopping list + Product Catalog + Bring!
 app.post('/api/shopping-list/from-recipe', async (req, res) => {
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, getActiveAdminSessionToken());
+  const session = extractRequestSession(req, profiles, isValidAdminToken);
   const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
   if (!eff.visible.shopping || !canEditDomain(session.profile, session.isAdmin, 'shopping')) {
     res.status(403).json({ ok: false, error: 'Forbidden: shopping edit permission required.' });
@@ -4880,8 +4876,6 @@ function hasAdminPassword(): boolean {
   return Boolean(currentSettings.dashboardPrefs.adminPasswordHash || currentSettings.dashboardPrefs.adminPin);
 }
 
-let adminSessionLastActivityMs = 0;
-let activeAdminSessionToken = '';
 
 function getAdminAutoLogoutMinutes(): number {
   const raw = currentSettings.dashboardPrefs?.adminAutoLogoutMinutes;
@@ -4889,31 +4883,6 @@ function getAdminAutoLogoutMinutes(): number {
   return 60;
 }
 
-function isAdminSessionExpired(): boolean {
-  if (!adminSessionLastActivityMs) return false;
-  const mins = getAdminAutoLogoutMinutes();
-  if (mins <= 0) return false;
-  return Date.now() - adminSessionLastActivityMs > mins * 60_000;
-}
-
-function isAdminSessionActive(): boolean {
-  return adminSessionLastActivityMs > 0 && activeAdminSessionToken.length > 0 && !isAdminSessionExpired();
-}
-
-function getActiveAdminSessionToken(): string | null {
-  return isAdminSessionActive() ? activeAdminSessionToken : null;
-}
-
-function issueAdminSessionToken(): string {
-  adminSessionLastActivityMs = Date.now();
-  activeAdminSessionToken = crypto.randomBytes(32).toString('hex');
-  return activeAdminSessionToken;
-}
-
-function clearAdminSessionState(): void {
-  adminSessionLastActivityMs = 0;
-  activeAdminSessionToken = '';
-}
 
 // Auth, Session & Admin Logs routes mounted via server/routes/authRouter.ts
 app.use(
@@ -4930,13 +4899,7 @@ app.use(
     hashAdminPassword,
     isLegacyAdminPasswordHash,
     getAdminAutoLogoutMinutes,
-    isAdminSessionExpired,
-    getActiveAdminSessionToken,
-    touchAdminSession: () => {
-      if (adminSessionLastActivityMs > 0) adminSessionLastActivityMs = Date.now();
-    },
-    issueAdminSessionToken,
-    clearAdminSessionState,
+    adminSessions,
     requireAdminProfile,
   })
 );
@@ -4954,7 +4917,7 @@ function resolveSpotifyConfigForRequest(req: express.Request): {
   hasUserTokens: boolean;
 } {
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, getActiveAdminSessionToken());
+  const session = extractRequestSession(req, profiles, isValidAdminToken);
   // Strictly resolve ONLY from the authenticated/active session profile (never fall back to admin/default/other profile!)
   const profile = session.profile;
 
@@ -5308,21 +5271,26 @@ app.post('/api/media/resolve', async (req, res) => {
   res.json(meta);
 });
 
+/** Admin rights come only from this request's own admin session cookie, never from a chosen profile. */
 function requireAdminProfile(req: express.Request, res: express.Response): boolean {
-  if (isAdminSessionExpired()) {
-    adminSessionLastActivityMs = 0;
+  const token = getAdminCookieToken(req);
+  if (token && adminSessions.isExpired(token)) {
+    adminSessions.revoke(token);
     setSessionCookies(res, '', false, HTTPS_ENABLED || req.secure);
-    res.status(401).json({ ok: false, expired: true, error: 'Admin session expired due to inactivity.' });
+    res.status(401).json({
+      ok: false,
+      code: 'admin_required',
+      expired: true,
+      error: 'Admin session expired due to inactivity.',
+    });
     return false;
   }
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
-  const isAuthorizedAdmin =
-    session.isAdmin || Boolean(session.profile && session.profile.permissions.canAccessAdmin);
-  if (!isAuthorizedAdmin) {
-    res.status(403).json({ ok: false, error: 'Forbidden: admin authentication required.' });
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
+  if (!session.isAdmin) {
+    res.status(403).json({ ok: false, code: 'admin_required', error: 'Forbidden: admin authentication required.' });
     return false;
   }
-  if (adminSessionLastActivityMs > 0) adminSessionLastActivityMs = Date.now();
+  adminSessions.touch(token);
   return true;
 }
 
@@ -5440,14 +5408,14 @@ app.use(createTransitRouter({ getSettings: () => currentSettings }));
 function extractCameraAuthCtx(
   req: express.Request
 ): { isAdmin: boolean; profileId?: string; profile?: FamilyProfile | null } {
-  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], getActiveAdminSessionToken());
+  const session = extractRequestSession(req, currentHubData.familyProfiles ?? [], isValidAdminToken);
   return { isAdmin: session.isAdmin, profileId: session.profileId, profile: session.profile };
 }
 
 app.get('/api/cameras', async (req, res) => {
   const ctx = extractCameraAuthCtx(req);
   const profiles = currentHubData.familyProfiles ?? [];
-  const session = extractRequestSession(req, profiles, getActiveAdminSessionToken());
+  const session = extractRequestSession(req, profiles, isValidAdminToken);
   const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
   if (!eff.visible.cameras) {
     res.status(403).json({ ok: false, error: 'Forbidden: no camera access.' });
@@ -5742,7 +5710,7 @@ function canUseLanProxy(req: http.IncomingMessage): boolean {
   const session = extractRequestSession(
     req as express.Request,
     currentHubData.familyProfiles ?? [],
-    getActiveAdminSessionToken()
+    isValidAdminToken
   );
   if (session.isAdmin) return true;
   if (!session.profile) return false;

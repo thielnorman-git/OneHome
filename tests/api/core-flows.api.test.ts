@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
-import { startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
+import { loginAsAdmin, startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
 import {
   createTestProfilesFixture,
   createTestSettingsFixture,
@@ -68,9 +68,13 @@ describe('Core Flows API (7 Flows — Isolated Subprocess)', () => {
   });
 
   it('Flow 3: Logout — clears admin session and cookies', async () => {
-    const res = await request(srv.baseUrl).post('/api/admin/auth/logout');
+    const cookie = await loginAsAdmin(srv, 'TestAdminPassword!2026');
+    const res = await request(srv.baseUrl).post('/api/admin/auth/logout').set('Cookie', cookie);
     expect(res.status).toBe(200);
     expect(res.body.ok).toBe(true);
+    // The session is really gone, not just the browser cookie
+    const after = await request(srv.baseUrl).get('/api/admin/logs').set('Cookie', cookie);
+    expect(after.status).toBe(403);
   });
 
   it('Flow 4: Profile Switching — lists profiles, verifies PIN, and sets active profile session', async () => {

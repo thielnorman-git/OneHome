@@ -68,6 +68,14 @@ export function setApiSessionContext(session: StoredClientSession): void {
   }
 }
 
+/** Fired when the server rejected a write because this device holds no admin session. */
+export const ADMIN_REQUIRED_EVENT = 'oh:admin-required';
+
+async function announceAdminRequired(res: Response): Promise<void> {
+  const body = (await res.json().catch(() => null)) as { code?: string } | null;
+  if (body?.code === 'admin_required') window.dispatchEvent(new Event(ADMIN_REQUIRED_EVENT));
+}
+
 // Automatically attach X-Active-Profile-Id + same-origin cookies on every /api/* request
 if (typeof window !== 'undefined' && !(window as unknown as { __ohFetchWrapped?: boolean }).__ohFetchWrapped) {
   (window as unknown as { __ohFetchWrapped?: boolean }).__ohFetchWrapped = true;
@@ -87,7 +95,11 @@ if (typeof window !== 'undefined' && !(window as unknown as { __ohFetchWrapped?:
       if (currentApiIsAdmin && !headers.has('x-onehome-admin')) {
         headers.set('x-onehome-admin', '1');
       }
-      return origFetch(input, { ...initOpts, headers, credentials: 'same-origin' });
+      const method = (initOpts?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
+      return origFetch(input, { ...initOpts, headers, credentials: 'same-origin' }).then((res) => {
+        if (method !== 'GET' && (res.status === 401 || res.status === 403)) void announceAdminRequired(res.clone());
+        return res;
+      });
     }
     return origFetch(input, initOpts);
   };
@@ -463,10 +475,10 @@ export async function resolveMediaUrlApi(url: string): Promise<{
   };
 }
 
-export async function fetchAdminAuthStatusApi(): Promise<{ configured: boolean }> {
+export async function fetchAdminAuthStatusApi(): Promise<{ configured: boolean; authenticated?: boolean }> {
   const res = await fetch('/api/admin/auth/status');
   if (!res.ok) return { configured: false };
-  return (await res.json()) as { configured: boolean };
+  return (await res.json()) as { configured: boolean; authenticated?: boolean };
 }
 
 export async function unlockAdminApi(
