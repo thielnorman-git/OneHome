@@ -18,8 +18,10 @@ flowchart LR
 |---|---|
 | `shared/types.ts` / `shared/profilePermissions.ts` | Gemeinsame TypeScript-Modelle & Rollen-/Berechtigungslogik (`admin` > `parent` > `member`) |
 | `shared/rewardsLogic.ts` | Aufgaben-Zuweisungen (`assignedUserIds`, `individual` vs. `first_wins`), ISO-8601-Wochenlogik (Mo–So), 5-Tage-Streak & Schatztruhen |
-| `server/index.ts` | Express-Server, SSE-Push (session-gefiltert), Admin-RBAC, Profil-Avatare/-Hintergrundfotos, GitHub-Update-Endpunkte & Router-Orchestrierung |
-| `server/routes/` | Modulare Express-Router (`authRouter.ts`, `smartHomeRouter.ts`, `settingsWeatherRouter.ts`, `transitRouter.ts`) |
+| `server/index.ts` | Composition Root: lädt den Zustand, verdrahtet Dienste und Router in Montage-Reihenfolge, liefert das gebaute Frontend aus |
+| `server/context.ts` / `server/middleware/` | Gemeinsame Typen (`AppState`, `AppContext`), Session-Guards und Verlängerung der Profil-Sitzung |
+| `server/lib/` | Zustand laden (`appState.ts`), HTTP(S)-Server mit Zertifikat, WS-Upgrade und Shutdown (`httpServer.ts`), Dienste (`createX(ctx, deps)`: SSE, Scan, Automationen, Bring!-Sync, Hue-Live) und reine Helfer |
+| `server/routes/` | Alle Express-Router. System: `systemRouter`, `calendarRouter`, `devicesRouter`, `mediaRouter`, `camerasRouter`, `lanProxyRouter`, `settingsWeatherRouter`, `smartHomeRouter`, `transitRouter`, `authRouter`. Haushalt: `hubRouter`, `rewardsRouter`, `todosRouter`, `profilesRouter`, `recipesRouter`, `shoppingRouter`, `shoppingSuggestionsRouter` |
 | `server/atomicFile.ts` / `server/dataDir.ts` | Atomares JSON-Schreiben (Temp-Datei + Rename mit File-Queue) & zentraler Datenpfad (`ONEHOME_DATA_DIR`) |
 | `server/configStore.ts` | Laden & atomares Speichern von `data/settings.json` inkl. Redaktion sensibler Felder für Nicht-Admins |
 | `server/hubStore.ts` / `server/profileStore.ts` | Laden & atomares Speichern von `data/hub.json` & `data/profiles.json` (`profiles.json` als Single Source of Truth, `scrypt$v1$`-PIN-Hashing) |
