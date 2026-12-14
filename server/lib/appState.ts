@@ -14,6 +14,12 @@ import { loadCachedWebUntisData } from '../webuntis.js';
 export async function loadAppState(): Promise<AppState> {
   let settings = await loadSettings();
   let hub = await loadHubData();
+  // Single Source of Truth: load/migrate profiles from data/profiles.json. This comes before every
+  // start-up write, so a defective profiles.json aborts the start with the data dir untouched.
+  hub = {
+    ...hub,
+    familyProfiles: await loadProfilesStore(hub.familyProfiles),
+  };
   const inventory = await loadInventoryStore();
   const productCatalog = await loadProductCatalogStore();
   const recipes = await loadRecipesStore(hub.savedRecipes);
@@ -29,11 +35,6 @@ export async function loadAppState(): Promise<AppState> {
       hub = await saveHubData({ ...hub, todoLists: reset.lists });
     }
   }
-  // Single Source of Truth: load/migrate profiles from data/profiles.json
-  hub = {
-    ...hub,
-    familyProfiles: await loadProfilesStore(hub.familyProfiles),
-  };
 
   // One-time privacy migration: assign any legacy untagged Spotify favorites to the primary Spotify-linked/admin profile
   {
