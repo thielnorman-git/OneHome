@@ -347,17 +347,20 @@ body {
   padding-bottom: env(safe-area-inset-bottom);
 }
 
-/* Single-line scrollable tab strip utility */
-.oh-tab-strip {
-  display: flex;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-  scrollbar-width: none;
-  gap: 0.375rem;
-}
-.oh-tab-strip::-webkit-scrollbar {
-  display: none;
+/* Single-line scrollable tab strip component. Lives in the components layer so that display
+   utilities such as `hidden` / `md:flex` on the same element still win (unlayered CSS would not). */
+@layer components {
+  .oh-tab-strip {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 0.375rem;
+  }
+  .oh-tab-strip::-webkit-scrollbar {
+    display: none;
+  }
 }
 
 /* Avoid visual clutter from nested frame-in-frame boxes */
