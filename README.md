@@ -121,6 +121,27 @@ Einstellungen, Profile, Aufgaben, Einkauf, Rezepte und Caches liegen in **`data/
 
 - **Zurück nach JSON** (für ältere Versionen): `docker compose exec onehome node dist-server/server/db/exportCli.js`, ohne Docker `npm run db:export`.
 
+### Kaputte Umlaute reparieren (`db:repair`)
+
+Für mehrfach falsch kodierte Texte aus alten Daten („heiÃŸ“ statt „heiß“). Ohne `--apply` wird nur angezeigt, was sich ändern würde.
+
+```bash
+# Docker: erst ansehen, dann mit gestopptem OneHome schreiben
+docker compose exec onehome node dist-server/server/db/repairCli.js
+docker compose stop onehome
+docker compose run --rm onehome node dist-server/server/db/repairCli.js --apply
+docker compose start onehome
+
+# ohne Docker (nach `npm run build`)
+npm run db:repair                              # onehome.db ansehen
+npm run db:repair -- --apply                   # schreiben, OneHome vorher stoppen
+npm run db:repair -- --json-dir <Ordner>       # JSON-Dateien, ebenfalls erst ohne --apply
+```
+
+- Vor jedem Schreiben entsteht eine Sicherung in `repair-backup-<timestamp>/` neben den Daten (enthält Passwörter und Tokens). Rückweg: OneHome stoppen, `onehome.db`, `-wal`, `-shm` wegbenennen und die gesicherte `onehome.db` an ihre Stelle kopieren.
+- Passwörter, Tokens und IDs werden nicht verändert. Nicht sicher reparierbare Texte bleiben stehen und werden aufgelistet.
+- Umbenannte Artikel, die schon in Bring! standen, werden neu dorthin gesendet. Den kaputten Eintrag danach in Bring! löschen; kommt er vorher als neuer Artikel zurück, auch in OneHome löschen.
+
 ---
 
 ## GitHub-Sync & Weitere Dokumentation

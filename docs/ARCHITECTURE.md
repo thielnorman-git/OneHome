@@ -22,7 +22,7 @@ flowchart LR
 | `server/context.ts` / `server/middleware/` | Gemeinsame Typen (`AppState`, `AppContext`), Session-Guards und Verlängerung der Profil-Sitzung |
 | `server/lib/` | Zustand laden (`appState.ts`), HTTP(S)-Server mit Zertifikat, WS-Upgrade und Shutdown (`httpServer.ts`), Dienste (`createX(ctx, deps)`: SSE, Scan, Automationen, Bring!-Sync, Hue-Live) und reine Helfer |
 | `server/routes/` | Alle Express-Router. System: `systemRouter`, `calendarRouter`, `devicesRouter`, `mediaRouter`, `camerasRouter`, `lanProxyRouter`, `settingsWeatherRouter`, `smartHomeRouter`, `transitRouter`, `authRouter`. Haushalt: `hubRouter`, `rewardsRouter`, `todosRouter`, `profilesRouter`, `recipesRouter`, `shoppingRouter`, `shoppingSuggestionsRouter` |
-| `server/db/` | SQLite-Persistenz: Verbindung (`connection.ts`), Schema-Migrationen (`schema.ts`), Lese-/Schreibfunktionen (`repo.ts`), einmaliger JSON-Import (`autoImport.ts`), Export zurück nach JSON (`exporter.ts`, `npm run db:export`) |
+| `server/db/` | SQLite-Persistenz: Verbindung (`connection.ts`), Schema-Migrationen (`schema.ts`), Lese-/Schreibfunktionen (`repo.ts`), einmaliger JSON-Import (`autoImport.ts`), Export zurück nach JSON (`exporter.ts`, `npm run db:export`), Mojibake-Reparatur (`repair.ts`, `npm run db:repair`, siehe README) |
 | `server/atomicFile.ts` / `server/dataDir.ts` | Atomares Schreiben von Dateien (Temp-Datei + Rename mit File-Queue) & zentraler Datenpfad (`ONEHOME_DATA_DIR`) |
 | `server/configStore.ts` | Laden & Speichern der Einstellungen (Tabelle `settings`), Schutz bestehender Secrets beim Speichern |
 | `server/hubStore.ts` / `server/profileStore.ts` | Haushaltsdokument & Familienprofile aus `onehome.db` (Profil-Tabelle als Single Source of Truth, `scrypt$v1$`-PIN-Hashing) |

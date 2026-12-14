@@ -19,6 +19,7 @@
     "build": "tsc -p tsconfig.server.json && vite build",
     "start": "node dist-server/server/index.js",
     "db:export": "node dist-server/server/db/exportCli.js",
+    "db:repair": "node dist-server/server/db/repairCli.js",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
     "test": "vitest run",
     "test:unit": "vitest run tests/unit",
