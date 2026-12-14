@@ -5,11 +5,12 @@ import {
   ALL_PROFILE_MODULES,
   clampUserPreferences,
   getEffectiveCalendarIds,
-  getEffectiveTodoListIds,
+  getFullTodoListIds,
   resolveEffectiveProfileModules,
   restrictPinlessProfile,
 } from '../shared/profilePermissions.js';
 import { normalizeProfile } from './hubStore.js';
+import { getTaskAssignedUserIds } from './rewardsStore.js';
 import { openDatabase } from './db/connection.js';
 import { readProfiles, writeProfiles } from './db/repo.js';
 import { PROFILE_SESSION_IDLE_MS } from './profileSessions.js';
@@ -384,13 +385,18 @@ export function filterHubForProfile(
     };
   }
 
-  const effectiveTodos = new Set(getEffectiveTodoListIds(profile));
   // Admins always see ALL task lists (including newly created lists) so nothing is hidden in Aufgaben or Profile Admin
+  const fullListIds = getFullTodoListIds(profile);
   const todoLists = !eff.visible.todos
     ? []
-    : profile.role === 'admin' || effectiveTodos.size === 0
+    : fullListIds === null
       ? hub.todoLists ?? []
-      : (hub.todoLists ?? []).filter((t) => effectiveTodos.has(t.id));
+      : (hub.todoLists ?? []).flatMap((list) => {
+          if (fullListIds.has(list.id)) return [list];
+          // A task assigned to this profile has to reach it, whichever list it lives in
+          const own = list.items.filter((item) => getTaskAssignedUserIds(item).includes(profile.id));
+          return own.length > 0 ? [{ ...list, items: own }] : [];
+        });
 
   return {
     ...hub,

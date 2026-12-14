@@ -39,18 +39,28 @@ export function createTodosRouter(ctx: AppContext, { broadcastHubChanged, awardC
 
     const manager = isRewardsManager(session);
     const assignedIds = getTaskAssignedUserIds(item);
-    const completerId =
-      (manager && body.profileId ? String(body.profileId).trim() : session.profile?.id) ||
-      assignedIds[0] ||
-      '';
-
-    if (assignedIds.length > 0 && completerId && !assignedIds.includes(completerId) && !manager) {
+    const ownId = session.profile?.id ?? '';
+    if (!manager && assignedIds.length > 0 && !assignedIds.includes(ownId)) {
       res.status(403).json({ ok: false, error: 'Diese Aufgabe ist anderen Familienmitgliedern zugewiesen.' });
       return;
     }
 
+    // Credit follows the assignment, not whoever ticks the box: a parent checking off a child's task
+    // must not collect its points. With several assignees and none of them acting, nobody is credited.
+    const claimedId = manager && body.profileId ? String(body.profileId).trim() : '';
+    const completerId =
+      assignedIds.length === 0
+        ? claimedId || ownId
+        : [claimedId, ownId].find((id) => assignedIds.includes(id)) ??
+          (assignedIds.length === 1 ? assignedIds[0] : '');
+
     const completerProfile = (state.hub.familyProfiles ?? []).find((p) => p.id === completerId);
-    const completerName = completerProfile?.displayName || completerProfile?.name || 'Familie';
+    const completerName =
+      completerProfile?.displayName ||
+      completerProfile?.name ||
+      session.profile?.displayName ||
+      session.profile?.name ||
+      'Familie';
     const nowIso = new Date().toISOString();
     const today = todayDateIso();
 
@@ -233,7 +243,8 @@ export function createTodosRouter(ctx: AppContext, { broadcastHubChanged, awardC
       res.json({ ok: true, todoLists: state.hub.todoLists, rewards: state.rewards, pointsAwarded: 0 });
       return;
     }
-    const memberId = item.completedByProfileId || getTaskAssignedUserIds(item)[0] || '';
+    const assignees = getTaskAssignedUserIds(item);
+    const memberId = item.completedByProfileId || (assignees.length === 1 ? assignees[0] : '');
     item.done = true;
     item.status = 'done';
     item.approvedByProfileId = session.profile?.id;

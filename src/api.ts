@@ -1712,6 +1712,20 @@ export async function saveRewardsConfigApi(payload: {
   };
 }
 
+export async function deleteRewardApi(
+  rewardId: string
+): Promise<{ ok: boolean; rewards?: import('@shared/types').RewardsStoreData; error?: string }> {
+  const res = await fetch(`/api/rewards/items/${encodeURIComponent(rewardId)}`, {
+    method: 'DELETE',
+    headers: getActiveProfileHeaders(),
+  });
+  return (await res.json()) as {
+    ok: boolean;
+    rewards?: import('@shared/types').RewardsStoreData;
+    error?: string;
+  };
+}
+
 export async function adjustMemberPointsApi(payload: {
   profileId: string;
   delta: number;

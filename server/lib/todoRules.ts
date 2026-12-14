@@ -2,7 +2,7 @@
 import { type FamilyProfile, type HubData, type TodoReview } from '../../shared/types.js';
 import { getTaskAssignedUserIds, getTaskAssignmentMode } from '../rewardsStore.js';
 import { isStrictAdminSession } from '../middleware/sessionGuards.js';
-import { getEffectiveTodoListIds } from '../../shared/profilePermissions.js';
+import { getFullTodoListIds } from '../../shared/profilePermissions.js';
 
 export function sameStringList(a: string[], b: string[]): boolean {
   const sa = [...a].sort();
@@ -119,7 +119,7 @@ export function validateTodoListsWrite(
     return { ok: false, error: 'Forbidden: guest mode is read-only.' };
   }
 
-  const allowedListIds = new Set(getEffectiveTodoListIds(profile));
+  const fullListIds = getFullTodoListIds(profile);
   const existingById = new Map(existingLists.map((l) => [l.id, l]));
   const incomingById = new Map(incomingLists.map((l) => [l.id, l]));
 
@@ -134,13 +134,21 @@ export function validateTodoListsWrite(
 
   for (const existingList of existingLists) {
     const incomingList = incomingById.get(existingList.id);
-    if (!incomingList) {
-      // If list wasn't visible to this profile, keep it intact; otherwise block list deletion
-      const isHiddenForProfile = allowedListIds.size > 0 && !allowedListIds.has(existingList.id);
-      if (isHiddenForProfile) {
-        mergedLists.push(existingList);
-        continue;
+    // Of a list it is not assigned to, the profile only holds its own tasks: keep the stored list and
+    // refuse anything that differs from it
+    if (fullListIds !== null && !fullListIds.has(existingList.id)) {
+      const stored = new Map(existingList.items.map((it) => [it.id, it]));
+      const changed = (incomingList?.items ?? []).some((it) => {
+        const prev = stored.get(it.id);
+        return !prev || !isTodoItemUnchanged(prev, it);
+      });
+      if (changed || (incomingList && incomingList.name !== existingList.name)) {
+        return { ok: false, error: 'Forbidden: Diese Aufgabenliste ist deinem Profil nicht zugewiesen.' };
       }
+      mergedLists.push(existingList);
+      continue;
+    }
+    if (!incomingList) {
       return { ok: false, error: 'Forbidden: Nur Administratoren dürfen Aufgabenlisten löschen.' };
     }
 

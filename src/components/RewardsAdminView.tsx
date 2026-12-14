@@ -25,6 +25,7 @@ import type {
 import {
   adjustMemberPointsApi,
   adjustMemberStreakApi,
+  deleteRewardApi,
   fetchRewardsApi,
   fulfillVoucherApi,
   saveRewardsConfigApi,
@@ -66,6 +67,7 @@ export function RewardsAdminView({
 
   // Reward Pool Modal (no backdrop click-to-close!)
   const [editingReward, setEditingReward] = useState<RewardPoolItem | null>(null);
+  const [deletingReward, setDeletingReward] = useState<RewardPoolItem | null>(null);
 
   // Manual Points Adjustment inputs per profile
   const [pointsDelta, setPointsDelta] = useState<Record<string, string>>({});
@@ -159,9 +161,23 @@ export function RewardsAdminView({
     setEditingReward(null);
   };
 
-  const handleDeleteReward = async (id: string) => {
-    const nextRewards = rewards.filter((r) => r.id !== id);
-    await persistConfig(chests, nextRewards, streakRule);
+  const handleDeleteReward = async () => {
+    if (!deletingReward) return;
+    setSaving(true);
+    try {
+      const res = await deleteRewardApi(deletingReward.id);
+      if (!res.ok || !res.rewards) {
+        showMsg('err', res.error || (lang === 'de' ? 'Löschen fehlgeschlagen.' : 'Delete failed.'));
+        return;
+      }
+      // Only the pool: unsaved edits of chests and streak rule stay in the form
+      setData(res.rewards);
+      setRewards(res.rewards.rewards);
+      showMsg('ok', lang === 'de' ? 'Belohnung gelöscht.' : 'Reward deleted.');
+    } finally {
+      setSaving(false);
+      setDeletingReward(null);
+    }
   };
 
   const handleAdjustPoints = async (profileId: string) => {
@@ -557,14 +573,16 @@ export function RewardsAdminView({
                   <button
                     type="button"
                     onClick={() => setEditingReward({ ...r, chestIds: [...r.chestIds] })}
-                    className="rounded-lg border border-slate-700 bg-slate-900 p-2 text-slate-300 hover:text-white"
+                    aria-label={lang === 'de' ? `${r.title} bearbeiten` : `Edit ${r.title}`}
+                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-slate-300 hover:text-white"
                   >
                     <Edit3 className="h-3.5 w-3.5" />
                   </button>
                   <button
                     type="button"
-                    onClick={() => void handleDeleteReward(r.id)}
-                    className="rounded-lg border border-slate-800 bg-slate-900 p-2 text-slate-500 hover:text-rose-400"
+                    onClick={() => setDeletingReward(r)}
+                    aria-label={lang === 'de' ? `${r.title} löschen` : `Delete ${r.title}`}
+                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-slate-800 bg-slate-900 text-slate-500 hover:text-rose-400"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -699,6 +717,48 @@ export function RewardsAdminView({
                 </div>
               );
             })}
+          </div>
+        </div>
+      )}
+
+      {/* ── Delete confirmation (no backdrop close) ── */}
+      {deletingReward && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="reward-delete-title"
+            className="w-full max-w-sm space-y-3 rounded-3xl border border-slate-700 bg-slate-900 p-5 shadow-2xl"
+          >
+            <h3 id="reward-delete-title" className="text-sm font-bold text-white">
+              {lang === 'de' ? 'Belohnung löschen?' : 'Delete reward?'}
+            </h3>
+            <p className="text-xs text-slate-300">
+              <span className="font-semibold">
+                {deletingReward.icon || '🎁'} {deletingReward.title}
+              </span>{' '}
+              {lang === 'de'
+                ? 'wird aus dem Pool entfernt. Bereits gewonnene Gutscheine bleiben erhalten.'
+                : 'will be removed from the pool. Vouchers already won are kept.'}
+            </p>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                autoFocus
+                onClick={() => setDeletingReward(null)}
+                className="min-h-[44px] rounded-xl border border-slate-700 px-4 text-xs font-medium text-slate-300 hover:bg-slate-800"
+              >
+                {lang === 'de' ? 'Abbrechen' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void handleDeleteReward()}
+                className="min-h-[44px] rounded-xl bg-rose-500 px-4 text-xs font-semibold text-white hover:bg-rose-400 disabled:opacity-45"
+              >
+                {lang === 'de' ? 'Endgültig löschen' : 'Delete'}
+              </button>
+            </div>
           </div>
         </div>
       )}

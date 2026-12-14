@@ -43,6 +43,7 @@ import {
   rejectTodoItemApi,
   reopenTodoItemApi,
 } from '../api';
+import { getFullTodoListIds } from '@shared/profilePermissions';
 import { useI18n } from '../i18n';
 import { recentReview, TaskFeedback } from './TaskFeedback';
 import {
@@ -158,9 +159,14 @@ export function TodoListsView({
     isAdminUser || (activeProfile && activeProfile.permissions.canEditTodos)
   );
 
+  // Lists not assigned to the profile only show its own tasks; the server refuses writes to them
+  const fullListIds = !isAdminUser && activeProfile ? getFullTodoListIds(activeProfile) : null;
+  const isWritableList = (listId: string) => fullListIds === null || fullListIds.has(listId);
+
   const canModifyTask = (item: TodoItem): boolean => {
     if (isAdminUser) return true;
     if (!activeProfile || !activeProfile.permissions.canEditTodos) return false;
+    if (!todoLists.some((l) => isWritableList(l.id) && l.items.some((i) => i.id === item.id))) return false;
     if ((item.points ?? 0) > 0) return false;
     if (item.requiresApproval || item.linkedChestId || item.unlocksBonusChestId) return false;
     if (item.recurrence && item.recurrence !== 'once') return false;
@@ -612,6 +618,19 @@ export function TodoListsView({
           lang === 'de'
             ? `+${res.pointsAwarded ?? 0} Pkt. · Bonus-Truhe „${b.chestName}“ freigeschaltet!`
             : `+${res.pointsAwarded ?? 0} pts · Bonus chest "${b.chestName}" unlocked!`
+        );
+      } else if (
+        (res.pointsAwarded ?? 0) === 0 &&
+        (item.points ?? 0) > 0 &&
+        !individual &&
+        getTaskAssigneeIds(item).length > 1 &&
+        !(activeProfile && getTaskAssigneeIds(item).includes(activeProfile.id))
+      ) {
+        showToast(
+          'ok',
+          lang === 'de'
+            ? 'Erledigt — ohne Punkte, weil offen ist, wer es gemacht hat.'
+            : 'Done — no points, since it is unclear who did it.'
         );
       } else if ((res.pointsAwarded ?? 0) > 0) {
         showToast(
@@ -1143,7 +1162,7 @@ export function TodoListsView({
             </div>
 
             {/* Quick-Add Bar (Admins: full task + coins; Non-Admins with canEditTodos: 0-pt personal note only) */}
-            {canCreatePersonalNote && activeList && statusFilter !== 'approval' && (
+            {canCreatePersonalNote && activeList && isWritableList(activeList.id) && statusFilter !== 'approval' && (
               <div className="space-y-2 rounded-2xl border border-slate-800/80 bg-slate-950/60 p-3">
                 <div className="flex flex-col gap-2 sm:flex-row">
                   <input

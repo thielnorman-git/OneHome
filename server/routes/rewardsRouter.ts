@@ -62,6 +62,27 @@ export function createRewardsRouter(ctx: AppContext) {
     res.json({ ok: true, rewards: state.rewards });
   });
 
+  // Removes one reward only, so a client with an outdated pool cannot bring others back or drop new
+  // ones. Vouchers already won keep their own copy of title and icon.
+  router.delete('/api/rewards/items/:id', async (req, res) => {
+    const session = extractRequestSession(req, state.hub.familyProfiles ?? [], sessionAuth);
+    if (!isRewardsManager(session)) {
+      res.status(403).json({ ok: false, error: 'Nur Admin oder Eltern dürfen Belohnungen löschen.' });
+      return;
+    }
+    const reward = state.rewards.rewards.find((r) => r.id === req.params.id);
+    if (!reward) {
+      res.status(404).json({ ok: false, error: 'Belohnung nicht gefunden.' });
+      return;
+    }
+    state.rewards = await saveRewardsStore({
+      ...state.rewards,
+      rewards: state.rewards.rewards.filter((r) => r.id !== reward.id),
+    });
+    logEvent('info', 'rewards', `Deleted reward "${reward.title}"`);
+    res.json({ ok: true, rewards: state.rewards });
+  });
+
   router.post('/api/rewards/points/adjust', async (req, res) => {
     const session = extractRequestSession(req, state.hub.familyProfiles ?? [], sessionAuth);
     if (!isRewardsManager(session)) {

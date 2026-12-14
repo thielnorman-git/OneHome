@@ -473,6 +473,8 @@ export function createProfilesRouter(
     state.hub = await saveHubData({
       ...state.hub,
       familyProfiles: persistedRemaining,
+      // Otherwise points of these tasks would be credited to an account nobody owns
+      todoLists: applyProfileTaskAssignments(state.hub.todoLists, id, []),
     });
     await removeProfileBackgroundFiles(id);
     await removeProfileAvatarFiles(id);
