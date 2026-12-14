@@ -87,7 +87,10 @@ describe('Core server services', () => {
     const first = JSON.parse(text.split('\n').find((line) => line.startsWith('data: '))!.slice('data: '.length));
     expect(first.stats.totalDevices).toBe(0);
     expect(first.history).toEqual([]);
-    expect(first.scan).not.toHaveProperty('localIp');
+    for (const field of ['localIp', 'subnet', 'gatewayIp']) expect(first.scan).not.toHaveProperty(field);
+    expect(first.scan.warnings).toEqual([]);
+    expect(first.automations).toEqual([]);
+    expect(first.automationLogs).toEqual([]);
 
     const ignored = await as('post', `/api/devices/manual-${ip}/ignore`).send({});
     expect(ignored.body.ignored).toEqual([ip]);
