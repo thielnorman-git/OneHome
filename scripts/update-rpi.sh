@@ -2,7 +2,8 @@
 # OneHome Raspberry Pi Update Script (Docker & Node.js/systemd)
 # Usage:
 #   ./scripts/update-rpi.sh           # Standard update (git pull + rebuild + restart with HTTPS=true)
-#   ./scripts/update-rpi.sh --backup  # Create data backup before updating
+#   ./scripts/update-rpi.sh --backup  # Create data backup before updating (OneHome is stopped while it
+#                                     # is copied: onehome.db must not be copied while it is written)
 #   ./scripts/update-rpi.sh --prune   # Also remove old unused Docker images after update
 
 set -euo pipefail
@@ -51,15 +52,25 @@ fi
 export BUILD_COMMIT="$(git rev-parse --short HEAD)"
 
 if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+  COMPOSE=(docker compose -f docker-compose.yml -f docker-compose.linux-host.yml)
   if [ "${DO_BACKUP}" -eq 1 ]; then
-    echo "==> [Backup] Sichere Docker-Volume nach ./backups/..."
     mkdir -p "${REPO_DIR}/backups"
     VOL_NAME="$(docker volume ls --format '{{.Name}}' | grep -E 'onehome_data$' | head -n 1 || true)"
     if [ -n "${VOL_NAME}" ]; then
+      echo "==> [Backup] Baue das neue Image vorab, damit OneHome nur für die Sicherung steht..."
+      "${COMPOSE[@]}" build
+      echo "==> [Backup] Stoppe OneHome und sichere das Docker-Volume nach ./backups/..."
       STAMP="$(date +%Y-%m-%d_%H-%M-%S)"
-      docker run --rm -v "${VOL_NAME}:/data" -v "${REPO_DIR}/backups:/backup" alpine \
-        tar czf "/backup/onehome-data-${STAMP}.tar.gz" -C /data .
-      echo "    Backup erstellt: backups/onehome-data-${STAMP}.tar.gz"
+      ARCHIVE="onehome-data-${STAMP}.tar.gz"
+      "${COMPOSE[@]}" stop onehome
+      # The archive holds passwords and tokens: owner-only, and owned by the user who runs the update
+      if ! docker run --rm -v "${VOL_NAME}:/data:ro" -v "${REPO_DIR}/backups:/backup" alpine \
+        sh -c "umask 077 && tar czf /backup/${ARCHIVE} -C /data . && chown $(id -u):$(id -g) /backup/${ARCHIVE}"; then
+        echo "❌ Backup fehlgeschlagen. OneHome wird unverändert wieder gestartet, kein Update." >&2
+        "${COMPOSE[@]}" start onehome
+        exit 1
+      fi
+      echo "    Backup erstellt: backups/${ARCHIVE}"
     else
       echo "    Hinweis: Kein Volume *onehome_data gefunden, Backup übersprungen."
     fi
@@ -78,10 +89,29 @@ if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; 
   fi
 else
   echo "==> [2/4] Docker nicht gefunden – nutze lokales Node.js-Update..."
-  if [ "${DO_BACKUP}" -eq 1 ] && [ -d "${REPO_DIR}/data" ]; then
+  DATA_PATH="${ONEHOME_DATA_DIR:-${REPO_DIR}/data}"
+  if [ "${DO_BACKUP}" -eq 1 ] && [ -d "${DATA_PATH}" ]; then
+    HAS_SERVICE=0
+    if systemctl list-unit-files 2>/dev/null | grep -q '^onehome\.service'; then
+      HAS_SERVICE=1
+      echo "==> [Backup] Stoppe den Dienst onehome für die Sicherung..."
+      sudo systemctl stop onehome
+    elif curl -kfsS "https://127.0.0.1:${PORT}/api/health" >/dev/null 2>&1 ||
+      curl -fsS "http://127.0.0.1:${PORT}/api/health" >/dev/null 2>&1; then
+      echo "❌ OneHome läuft noch (Port ${PORT}). Bitte zuerst stoppen, sonst ist die Sicherung unbrauchbar." >&2
+      exit 1
+    fi
     mkdir -p "${REPO_DIR}/backups"
     STAMP="$(date +%Y-%m-%d_%H-%M-%S)"
-    tar czf "${REPO_DIR}/backups/onehome-data-${STAMP}.tar.gz" -C "${REPO_DIR}/data" .
+    BACKUP_OK=1
+    (umask 077 && tar czf "${REPO_DIR}/backups/onehome-data-${STAMP}.tar.gz" -C "${DATA_PATH}" .) || BACKUP_OK=0
+    if [ "${HAS_SERVICE}" -eq 1 ]; then
+      sudo systemctl start onehome
+    fi
+    if [ "${BACKUP_OK}" -ne 1 ]; then
+      echo "❌ Backup fehlgeschlagen, kein Update." >&2
+      exit 1
+    fi
     echo "    Backup erstellt: backups/onehome-data-${STAMP}.tar.gz"
   fi
   npm ci

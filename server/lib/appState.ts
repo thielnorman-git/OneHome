@@ -27,9 +27,8 @@ export async function loadAppState(): Promise<AppState> {
   const productCatalog = await loadProductCatalogStore();
   const recipes = await loadRecipesStore(hub.savedRecipes);
   const rewards = await loadRewardsStore();
-  if (recipes.length > 0 && (hub.savedRecipes ?? []).length === 0) {
-    hub = { ...hub, savedRecipes: recipes };
-  }
+  // One list: `hub.savedRecipes` is the recipe book
+  hub = { ...hub, savedRecipes: recipes };
   // Seed everyday family tasks once (without removing existing user tasks) & reset recurring tasks for today
   {
     const seeded = seedDefaultFamilyTasksIfNeeded(hub.todoLists);

@@ -177,6 +177,8 @@ export function createHubRouter(ctx: AppContext, { broadcastHubChanged }: Deps) 
       ...(incomingIgnoredDeviceIds ? { ignoredDeviceIds: incomingIgnoredDeviceIds } : {}),
       ...(incomingInventory ? { inventory: incomingInventory } : {}),
     });
+    // The recipe book and `hub.savedRecipes` are one list: keep the copy of the recipe routes current
+    if (Array.isArray(body.savedRecipes)) state.recipes = state.hub.savedRecipes ?? [];
     if (JSON.stringify(state.hub.todoLists) !== storedTodos) broadcastHubChanged();
     res.json({
       ok: true,

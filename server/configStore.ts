@@ -1,11 +1,6 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import type { AutomationRule, ConfiguredSecretFlags, IntegrationSettings } from '../shared/types.js';
-import { getDataDir } from './dataDir.js';
-import { writeJsonAtomic } from './atomicFile.js';
-
-const DATA_DIR = getDataDir();
-const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
+import { openDatabase } from './db/connection.js';
+import { readSettings, writeSettings } from './db/repo.js';
 
 export const DEFAULT_SCAN_PORTS = [
   22, 53, 80, 443, 445, 554, 631,
@@ -253,102 +248,98 @@ export const DEFAULT_SETTINGS: IntegrationSettings = {
 };
 
 export async function loadSettings(): Promise<IntegrationSettings> {
-  try {
-    await fs.mkdir(DATA_DIR, { recursive: true });
-    const raw = await fs.readFile(SETTINGS_FILE, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<IntegrationSettings>;
-    return {
-      ...DEFAULT_SETTINGS,
-      ...parsed,
-      homeAssistant: { ...DEFAULT_SETTINGS.homeAssistant, ...parsed.homeAssistant },
-      hue: { ...DEFAULT_SETTINGS.hue, ...parsed.hue },
-      boschSmartHome: { ...DEFAULT_SETTINGS.boschSmartHome, ...parsed.boschSmartHome },
-      fritzBox: { ...DEFAULT_SETTINGS.fritzBox, ...parsed.fritzBox },
-      zigbee2mqtt: { ...DEFAULT_SETTINGS.zigbee2mqtt, ...parsed.zigbee2mqtt },
-      weather: { ...DEFAULT_SETTINGS.weather, ...parsed.weather },
-      dashboardPrefs: {
-        ...DEFAULT_SETTINGS.dashboardPrefs,
-        ...parsed.dashboardPrefs,
-        mediaAccounts: {
-          ...DEFAULT_SETTINGS.dashboardPrefs.mediaAccounts,
-          ...parsed.dashboardPrefs?.mediaAccounts,
-        },
+  // A database error must throw: defaults in its place would be saved over the stored secrets
+  const parsed = readSettings(openDatabase()) as Partial<IntegrationSettings> | null;
+  if (!parsed) return structuredClone(DEFAULT_SETTINGS);
+  return {
+    ...DEFAULT_SETTINGS,
+    ...parsed,
+    homeAssistant: { ...DEFAULT_SETTINGS.homeAssistant, ...parsed.homeAssistant },
+    hue: { ...DEFAULT_SETTINGS.hue, ...parsed.hue },
+    boschSmartHome: { ...DEFAULT_SETTINGS.boschSmartHome, ...parsed.boschSmartHome },
+    fritzBox: { ...DEFAULT_SETTINGS.fritzBox, ...parsed.fritzBox },
+    zigbee2mqtt: { ...DEFAULT_SETTINGS.zigbee2mqtt, ...parsed.zigbee2mqtt },
+    weather: { ...DEFAULT_SETTINGS.weather, ...parsed.weather },
+    dashboardPrefs: {
+      ...DEFAULT_SETTINGS.dashboardPrefs,
+      ...parsed.dashboardPrefs,
+      mediaAccounts: {
+        ...DEFAULT_SETTINGS.dashboardPrefs.mediaAccounts,
+        ...parsed.dashboardPrefs?.mediaAccounts,
       },
-      spotify: { ...DEFAULT_SETTINGS.spotify, ...parsed.spotify },
-      youtube: { ...DEFAULT_SETTINGS.youtube, ...parsed.youtube },
-      bring: { ...DEFAULT_SETTINGS.bring, ...parsed.bring },
-      transitSocial: (() => {
-        const mergedTs = {
-          ...DEFAULT_SETTINGS.transitSocial!,
-          ...parsed.transitSocial,
-          channels: Array.isArray(parsed.transitSocial?.channels)
-            ? parsed.transitSocial.channels
-            : DEFAULT_SETTINGS.transitSocial!.channels,
-          filter: {
-            ...DEFAULT_SETTINGS.transitSocial!.filter,
-            ...parsed.transitSocial?.filter,
-          },
-          bvgApi: {
-            ...DEFAULT_SETTINGS.transitSocial!.bvgApi!,
-            ...parsed.transitSocial?.bvgApi,
-            stops: Array.isArray(parsed.transitSocial?.bvgApi?.stops)
-              ? parsed.transitSocial.bvgApi.stops
-              : DEFAULT_SETTINGS.transitSocial!.bvgApi!.stops,
-          },
-        };
-        // Upgrade legacy configs that only had tokenless X/Instagram defaults by adding working open Bluesky/Mastodon feeds
-        const hasOpenSocial = mergedTs.channels.some(
+    },
+    spotify: { ...DEFAULT_SETTINGS.spotify, ...parsed.spotify },
+    youtube: { ...DEFAULT_SETTINGS.youtube, ...parsed.youtube },
+    bring: { ...DEFAULT_SETTINGS.bring, ...parsed.bring },
+    transitSocial: (() => {
+      const mergedTs = {
+        ...DEFAULT_SETTINGS.transitSocial!,
+        ...parsed.transitSocial,
+        channels: Array.isArray(parsed.transitSocial?.channels)
+          ? parsed.transitSocial.channels
+          : DEFAULT_SETTINGS.transitSocial!.channels,
+        filter: {
+          ...DEFAULT_SETTINGS.transitSocial!.filter,
+          ...parsed.transitSocial?.filter,
+        },
+        bvgApi: {
+          ...DEFAULT_SETTINGS.transitSocial!.bvgApi!,
+          ...parsed.transitSocial?.bvgApi,
+          stops: Array.isArray(parsed.transitSocial?.bvgApi?.stops)
+            ? parsed.transitSocial.bvgApi.stops
+            : DEFAULT_SETTINGS.transitSocial!.bvgApi!.stops,
+        },
+      };
+      // Upgrade legacy configs that only had tokenless X/Instagram defaults by adding working open Bluesky/Mastodon feeds
+      const hasOpenSocial = mergedTs.channels.some(
+        (c) => c.platform === 'bluesky' || c.platform === 'mastodon'
+      );
+      if (!hasOpenSocial) {
+        const openDefaults = DEFAULT_SETTINGS.transitSocial!.channels.filter(
           (c) => c.platform === 'bluesky' || c.platform === 'mastodon'
         );
-        if (!hasOpenSocial) {
-          const openDefaults = DEFAULT_SETTINGS.transitSocial!.channels.filter(
-            (c) => c.platform === 'bluesky' || c.platform === 'mastodon'
-          );
-          const hasXAuth = Boolean(mergedTs.xBearerToken?.trim() || mergedTs.nitterInstanceUrl?.trim());
-          const hasIgAuth = Boolean(mergedTs.instagramAccessToken?.trim());
-          const migratedExisting = mergedTs.channels.map((c) => {
-            if (c.platform === 'x' && !hasXAuth && !c.rssBridgeUrl?.trim()) {
-              return { ...c, enabled: false };
-            }
-            if (c.platform === 'instagram' && !hasIgAuth && !c.rssBridgeUrl?.trim()) {
-              return { ...c, enabled: false };
-            }
-            return c;
-          });
-          mergedTs.channels = [...openDefaults, ...migratedExisting];
-        }
-        return mergedTs;
-      })(),
-      cameras: parsed.cameras
-        ? {
-            ...DEFAULT_SETTINGS.cameras!,
-            ...parsed.cameras,
-            cameras: Array.isArray(parsed.cameras.cameras)
-              ? parsed.cameras.cameras
-              : DEFAULT_SETTINGS.cameras!.cameras,
+        const hasXAuth = Boolean(mergedTs.xBearerToken?.trim() || mergedTs.nitterInstanceUrl?.trim());
+        const hasIgAuth = Boolean(mergedTs.instagramAccessToken?.trim());
+        const migratedExisting = mergedTs.channels.map((c) => {
+          if (c.platform === 'x' && !hasXAuth && !c.rssBridgeUrl?.trim()) {
+            return { ...c, enabled: false };
           }
-        : DEFAULT_SETTINGS.cameras,
-      scanPorts: parsed.scanPorts?.length ? parsed.scanPorts : DEFAULT_SCAN_PORTS,
-      autoScanIntervalSec:
-        typeof parsed.autoScanIntervalSec === 'number'
-          ? parsed.autoScanIntervalSec
-          : DEFAULT_SETTINGS.autoScanIntervalSec,
-      automationCooldownMin:
-        typeof parsed.automationCooldownMin === 'number'
-          ? parsed.automationCooldownMin
-          : DEFAULT_SETTINGS.automationCooldownMin,
-      trustedMacs: parsed.trustedMacs ?? [],
-      deviceOverrides:
-        parsed.deviceOverrides && typeof parsed.deviceOverrides === 'object'
-          ? parsed.deviceOverrides
-          : {},
-      customServices: parsed.customServices ?? [],
-      calendars: parsed.calendars ?? [],
-      automations: parsed.automations?.length ? parsed.automations : DEFAULT_AUTOMATIONS,
-    };
-  } catch {
-    return structuredClone(DEFAULT_SETTINGS);
-  }
+          if (c.platform === 'instagram' && !hasIgAuth && !c.rssBridgeUrl?.trim()) {
+            return { ...c, enabled: false };
+          }
+          return c;
+        });
+        mergedTs.channels = [...openDefaults, ...migratedExisting];
+      }
+      return mergedTs;
+    })(),
+    cameras: parsed.cameras
+      ? {
+          ...DEFAULT_SETTINGS.cameras!,
+          ...parsed.cameras,
+          cameras: Array.isArray(parsed.cameras.cameras)
+            ? parsed.cameras.cameras
+            : DEFAULT_SETTINGS.cameras!.cameras,
+        }
+      : DEFAULT_SETTINGS.cameras,
+    scanPorts: parsed.scanPorts?.length ? parsed.scanPorts : DEFAULT_SCAN_PORTS,
+    autoScanIntervalSec:
+      typeof parsed.autoScanIntervalSec === 'number'
+        ? parsed.autoScanIntervalSec
+        : DEFAULT_SETTINGS.autoScanIntervalSec,
+    automationCooldownMin:
+      typeof parsed.automationCooldownMin === 'number'
+        ? parsed.automationCooldownMin
+        : DEFAULT_SETTINGS.automationCooldownMin,
+    trustedMacs: parsed.trustedMacs ?? [],
+    deviceOverrides:
+      parsed.deviceOverrides && typeof parsed.deviceOverrides === 'object'
+        ? parsed.deviceOverrides
+        : {},
+    customServices: parsed.customServices ?? [],
+    calendars: parsed.calendars ?? [],
+    automations: parsed.automations?.length ? parsed.automations : DEFAULT_AUTOMATIONS,
+  };
 }
 
 export function isRedactedOrEmptySecret(val: unknown): boolean {
@@ -625,6 +616,6 @@ export function preserveExistingSecrets(
 }
 
 export async function saveSettings(next: IntegrationSettings): Promise<IntegrationSettings> {
-  await writeJsonAtomic(SETTINGS_FILE, next, { mode: 0o600 });
+  writeSettings(openDatabase(), next);
   return next;
 }

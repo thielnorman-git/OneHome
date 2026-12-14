@@ -1,20 +1,8 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import type { MealRecipe, StructuredIngredient } from '../shared/types.js';
+import { openDatabase } from './db/connection.js';
+import { collectionUpdatedAt, readCollection, writeCollection } from './db/repo.js';
 import { parseRecipeIngredientLine } from './inventoryStore.js';
-import { getDataDir } from './dataDir.js';
-import { writeJsonAtomic } from './atomicFile.js';
-
-const DATA_DIR = getDataDir();
-export const RECIPES_FILE = path.join(DATA_DIR, 'recipes.json');
-
-interface RecipesDiskFile {
-  version: 1;
-  updatedAt: string;
-  recipes: MealRecipe[];
-}
-
 export function buildStructuredIngredients(ingredients: string[]): StructuredIngredient[] {
   return ingredients
     .map((s) => String(s ?? '').trim())
@@ -72,35 +60,19 @@ export function cleanRecipeRecord(raw: Partial<MealRecipe>): MealRecipe {
 }
 
 /**
- * Loads recipes from `data/recipes.json`.
- * If `data/recipes.json` does not exist yet, migrates existing `hub.savedRecipes` once without data loss.
+ * Loads the recipe book (table `recipes`). The first start imports `recipes.json` and
+ * `hub.savedRecipes` (see `db/autoImport.ts`); only a never written table takes the given ones.
  */
 export async function loadRecipesStore(legacyHubRecipes?: MealRecipe[]): Promise<MealRecipe[]> {
-  try {
-    const raw = await fs.readFile(RECIPES_FILE, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<RecipesDiskFile> | MealRecipe[];
-    const list = Array.isArray(parsed)
-      ? parsed
-      : Array.isArray(parsed.recipes)
-        ? parsed.recipes
-        : [];
-    return list.map(cleanRecipeRecord);
-  } catch {
-    const migrated = (legacyHubRecipes ?? []).map(cleanRecipeRecord);
-    if (migrated.length > 0) {
-      await saveRecipesStore(migrated);
-    }
-    return migrated;
+  const db = openDatabase();
+  if (collectionUpdatedAt(db, 'recipes') === undefined && legacyHubRecipes?.length) {
+    return saveRecipesStore(legacyHubRecipes);
   }
+  return readCollection<MealRecipe>(db, 'recipes').map(cleanRecipeRecord);
 }
 
 export async function saveRecipesStore(recipes: MealRecipe[]): Promise<MealRecipe[]> {
   const cleaned = recipes.map(cleanRecipeRecord);
-  const payload: RecipesDiskFile = {
-    version: 1,
-    updatedAt: new Date().toISOString(),
-    recipes: cleaned,
-  };
-  await writeJsonAtomic(RECIPES_FILE, payload);
+  writeCollection(openDatabase(), 'recipes', cleaned);
   return cleaned;
 }

@@ -1,8 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import { startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
 import { createTestProfilesFixture, createTestSettingsFixture } from '../helpers/fixtures.js';
+import { readStored } from '../helpers/storeReader.js';
 import {
   createMockBringSettings,
   createParentShoppingProfile,
@@ -180,7 +179,7 @@ test.describe.serial('Bring! sync & shopping permissions for non-admin profiles 
       route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, weather: null }) })
     );
     const storedBring = async () =>
-      JSON.parse(await fs.readFile(path.join(srv.dataDir, 'settings.json'), 'utf8')).bring as Record<string, string>;
+      readStored<{ bring: Record<string, string> }>(srv.dataDir, 'settings.json').bring;
 
     /** Signs in through the profile gate if it shows, then opens Admin > Settings > Media. */
     const openBringSettings = async () => {

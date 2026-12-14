@@ -94,7 +94,7 @@ docker compose -f docker-compose.yml -f docker-compose.linux-host.yml up -d --bu
 ```bash
 cd ~/OneHome
 ./scripts/update-rpi.sh --prune            # git pull + Rebuild + alte Images aufräumen
-./scripts/update-rpi.sh --backup --prune   # zusätzlich vorher Backup nach ./backups/
+./scripts/update-rpi.sh --backup --prune   # zusätzlich vorher Backup nach ./backups/ (OneHome steht dabei kurz)
 ```
 
 ### Windows (Docker Desktop / WSL2)
@@ -104,6 +104,22 @@ docker compose up -d --build
 ```
 
 > Alle produktiven Daten liegen dauerhaft im Verzeichnis `data/` bzw. im Docker-Volume `onehome_data` (`/app/data`) und sind über `.gitignore` vor einem GitHub-Push geschützt.
+
+### Datenbank & Sicherung
+
+Einstellungen, Profile, Aufgaben, Einkauf, Rezepte und Caches liegen in **`data/onehome.db`** (SQLite). Vorhandene JSON-Dateien älterer Versionen werden beim ersten Start einmalig importiert und vorher nach `data/json-backup-<timestamp>/` kopiert.
+
+- **Sichern:** `./scripts/update-rpi.sh --backup` erstellt `backups/onehome-data-<timestamp>.tar.gz` (nur für den eigenen Benutzer lesbar, enthält Passwörter und Tokens). Die Datei `onehome.db` nie bei laufendem OneHome von Hand kopieren.
+- **Wiederherstellen (Docker):** Das Volume vorher leeren, sonst passen alte `-wal`/`-shm`-Dateien nicht zur wiederhergestellten Datenbank.
+
+  ```bash
+  docker compose stop onehome
+  docker run --rm -v onehome_onehome_data:/data -v "$PWD/backups:/backup:ro" alpine \
+    sh -c 'find /data -mindepth 1 -delete && tar xzf /backup/onehome-data-<timestamp>.tar.gz -C /data'
+  docker compose start onehome
+  ```
+
+- **Zurück nach JSON** (für ältere Versionen): `docker compose exec onehome node dist-server/server/db/exportCli.js`, ohne Docker `npm run db:export`.
 
 ---
 

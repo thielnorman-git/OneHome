@@ -116,7 +116,7 @@ describe('Store persistence regressions (isolated ONEHOME_DATA_DIR)', () => {
     expect(files.filter((f) => f.endsWith('.tmp'))).toEqual([]);
   });
 
-  it('saveHubData leaves profiles and the collections of onehome.db out of hub.json', async () => {
+  it('saveHubData writes to onehome.db only, never to hub.json or the profiles', async () => {
     const { saveHubData } = await import('../../server/hubStore.js');
     await saveHubData({
       mealPlan: [],
@@ -128,9 +128,8 @@ describe('Store persistence regressions (isolated ONEHOME_DATA_DIR)', () => {
       familyProfiles: [{ id: 'p-1', name: 'Admin', role: 'admin' } as any],
     });
 
-    const rawHubDisk = JSON.parse(await fs.readFile(path.join(tmpDataDir, 'hub.json'), 'utf8'));
-    expect(rawHubDisk.familyProfiles).toBeUndefined();
-    expect(rawHubDisk.todoLists).toBeUndefined();
-    expect(rawHubDisk.shoppingList).toBeUndefined();
+    await expect(fs.access(path.join(tmpDataDir, 'hub.json'))).rejects.toThrow();
+    const { loadProfilesStore } = await import('../../server/profileStore.js');
+    expect(await loadProfilesStore()).toEqual([]);
   });
 });

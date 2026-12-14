@@ -9,7 +9,7 @@ import { extractRequestSession } from '../profileStore.js';
 import { importChefkochRecipe, searchChefkochRecipes } from '../recipesBring.js';
 import { cleanRecipeRecord, saveRecipesStore } from '../recipesStore.js';
 
-/** Chefkoch search and import, and the local recipe book (`data/recipes.json`). */
+/** Chefkoch search and import, and the local recipe book (table `recipes`). */
 export function createRecipesRouter(ctx: AppContext) {
   const { state, sessionAuth } = ctx;
   const router = express.Router();
@@ -52,7 +52,7 @@ export function createRecipesRouter(ctx: AppContext) {
       return;
     }
 
-    // Immediately persist imported Chefkoch recipe as a full standalone local record in `data/recipes.json`
+    // Immediately persist imported Chefkoch recipe as a full standalone local record in the recipe book
     if (saveToBook !== false) {
       const profiles = state.hub.familyProfiles ?? [];
       const session = extractRequestSession(req, profiles, sessionAuth);
@@ -111,7 +111,7 @@ export function createRecipesRouter(ctx: AppContext) {
     res.json(result);
   });
 
-  // Live recipe list from `data/recipes.json` with automatic Pantry stock evaluation (`complete` | `partial` | `missing`)
+  // Live recipe list from the recipe book with automatic Pantry stock evaluation (`complete` | `partial` | `missing`)
   router.get('/api/recipes', (req, res) => {
     const profiles = state.hub.familyProfiles ?? [];
     const session = extractRequestSession(req, profiles, sessionAuth);
@@ -133,7 +133,7 @@ export function createRecipesRouter(ctx: AppContext) {
     res.json({ ok: true, recipes });
   });
 
-  // Persistent Recipe Edit (`PUT /api/recipes/:id`) in `data/recipes.json` with normalizedKey recalculation & mealCalendar sync
+  // Persistent Recipe Edit (`PUT /api/recipes/:id`) in the recipe book with normalizedKey recalculation & mealCalendar sync
   router.put('/api/recipes/:id', async (req, res) => {
     const profiles = state.hub.familyProfiles ?? [];
     const session = extractRequestSession(req, profiles, sessionAuth);
@@ -214,7 +214,7 @@ export function createRecipesRouter(ctx: AppContext) {
     });
   });
 
-  // Persistent Recipe Delete (`DELETE /api/recipes/:id`) from `data/recipes.json`
+  // Persistent Recipe Delete (`DELETE /api/recipes/:id`) from the recipe book
   router.delete('/api/recipes/:id', async (req, res) => {
     const profiles = state.hub.familyProfiles ?? [];
     const session = extractRequestSession(req, profiles, sessionAuth);

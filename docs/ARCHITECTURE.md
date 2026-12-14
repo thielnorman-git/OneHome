@@ -5,7 +5,7 @@
 ```mermaid
 flowchart LR
   UI["React 19 + Vite + Tailwind v4 Frontend"] <-->|REST API + Live SSE /api/events| API["Express + TypeScript Backend (:3100)"]
-  API --> DATA["Persistenz (/app/data: settings, hub, profiles, rewards, recipes, profile-backgrounds)"]
+  API --> DATA["Persistenz (/app/data: onehome.db (SQLite), certs, Bilder, Aufnahmen)"]
   API --> LAN["LAN Discovery (CIDR-gefiltertes ARP, mDNS, SSDP, TCP Port-Probe)"]
   API --> SH["Smart Home (Philips Hue CLIP v2, Bosch SHC mTLS, Home Assistant wenn aktiv)"]
   API --> CAL["Kalender & WebUntis (Google OAuth2 Auto-Refresh + Public ICS Fallback, CalDAV, WebUntis)"]
@@ -22,9 +22,10 @@ flowchart LR
 | `server/context.ts` / `server/middleware/` | Gemeinsame Typen (`AppState`, `AppContext`), Session-Guards und Verlängerung der Profil-Sitzung |
 | `server/lib/` | Zustand laden (`appState.ts`), HTTP(S)-Server mit Zertifikat, WS-Upgrade und Shutdown (`httpServer.ts`), Dienste (`createX(ctx, deps)`: SSE, Scan, Automationen, Bring!-Sync, Hue-Live) und reine Helfer |
 | `server/routes/` | Alle Express-Router. System: `systemRouter`, `calendarRouter`, `devicesRouter`, `mediaRouter`, `camerasRouter`, `lanProxyRouter`, `settingsWeatherRouter`, `smartHomeRouter`, `transitRouter`, `authRouter`. Haushalt: `hubRouter`, `rewardsRouter`, `todosRouter`, `profilesRouter`, `recipesRouter`, `shoppingRouter`, `shoppingSuggestionsRouter` |
-| `server/atomicFile.ts` / `server/dataDir.ts` | Atomares JSON-Schreiben (Temp-Datei + Rename mit File-Queue) & zentraler Datenpfad (`ONEHOME_DATA_DIR`) |
-| `server/configStore.ts` | Laden & atomares Speichern von `data/settings.json` inkl. Redaktion sensibler Felder für Nicht-Admins |
-| `server/hubStore.ts` / `server/profileStore.ts` | Laden & atomares Speichern von `data/hub.json` & `data/profiles.json` (`profiles.json` als Single Source of Truth, `scrypt$v1$`-PIN-Hashing) |
+| `server/db/` | SQLite-Persistenz: Verbindung (`connection.ts`), Schema-Migrationen (`schema.ts`), Lese-/Schreibfunktionen (`repo.ts`), einmaliger JSON-Import (`autoImport.ts`), Export zurück nach JSON (`exporter.ts`, `npm run db:export`) |
+| `server/atomicFile.ts` / `server/dataDir.ts` | Atomares Schreiben von Dateien (Temp-Datei + Rename mit File-Queue) & zentraler Datenpfad (`ONEHOME_DATA_DIR`) |
+| `server/configStore.ts` | Laden & Speichern der Einstellungen (Tabelle `settings`), Schutz bestehender Secrets beim Speichern |
+| `server/hubStore.ts` / `server/profileStore.ts` | Haushaltsdokument & Familienprofile aus `onehome.db` (Profil-Tabelle als Single Source of Truth, `scrypt$v1$`-PIN-Hashing) |
 | `server/discovery.ts` | Physische LAN-Subnetz-Erkennung (`detectLocalNetwork`, `parseCidr`, `isIpInCidr`) & strikt CIDR-gefilterter LAN-Scan |
 | `server/integrations.ts` / `server/boschSmartHome.ts` | Philips Hue (CLIP v2 SSE + Szenen), Bosch SHC mTLS, strikt aktiv-geprüftes Home Assistant (`isHomeAssistantConfigured`) |
 | `server/calendars.ts` / `server/googleCalendar.ts` | Deduplizierter Google OAuth2 Token-Refresh + Persistenz, öffentlicher ICS-Fallback, CalDAV, RRULE (Mo–So) & WebUntis |
@@ -40,12 +41,23 @@ flowchart LR
 
 ## 3. Persistenz & Datensicherheit (`data/` bzw. `/app/data`)
 
-- `data/settings.json`: Integrationen, Admin-Passwort-Hash (`scrypt$v1$` mit Salt, abwärtskompatibles Upgrade für SHA-256), Bosch mTLS Zertifikate, Kalender-Quellen & erneuerte OAuth-Tokens, Design-Preset (`designPreset`), Farbmodus (`colorMode`), Kiosk-/Dashboard-Layouts, Sprache (`de`/`en`).
-- `data/hub.json`: Essenskalender (`mealCalendar`), Einkaufsliste, Vorrat (`pantry`), To-Do-Listen (`todoLists`), Geräte-/Inventarlisten & Medien-Favoriten (`mediaPresets`).
-- `data/profiles.json`: Single Source of Truth für Familienprofile, Rollen (`admin` / `parent` / `member`), `scrypt$v1$`-PIN-Hashes, Berechtigungen sowie Avatar-/Hintergrundfoto-URLs.
-- `data/profile-avatars/` & `data/profile-backgrounds/`: Hochgeladene Profilbilder und Hintergrundfotos.
-- `data/rewards.json`: Punktekonten, 5-Tage-Streaks, Schatztruhen & Gutscheine (defekte Dateien werden als `.corrupt.<ts>` gesichert statt still überschrieben).
-- `data/recipes.json`, `data/history.json`, `data/transit-cache.json`, `data/webuntis-cache.json`, `data/certs/`, `data/motion/`, `data/recordings/`: Weitere Laufzeit- und Cache-Daten (Kamera-Aufnahmen mit automatischer Retention-Bereinigung über `ONEHOME_RECORDING_MAX_AGE_DAYS`, `ONEHOME_RECORDING_MAX_FILES`, `ONEHOME_RECORDING_MAX_TOTAL_MB`).
+Alle Anwendungsdaten liegen in einer SQLite-Datenbank, `data/onehome.db` (WAL-Modus, Rechte `0600`). Sie enthält auch Passwörter, Tokens und PIN-Hashes.
+
+| Bereich | Tabellen |
+|---|---|
+| Profile & Sitzungen | `profiles`, `profile_sessions` (nur Token-Hashes) |
+| Aufgaben & Belohnungen | `todo_*`, `reward_*` |
+| Einkauf & Vorrat | `shopping_items`, `purchase_log`, `shopping_suggestions`, `shopping_decisions`, `pantry_items`, `catalog_products` |
+| Essen | `recipes`, `recipe_ingredients`, `meal_plan`, `meal_calendar` |
+| Einstellungen | `settings` (eine Zeile je Bereich) |
+| Geräte & Medien | `known_devices`, `manual_devices`, `ignored_devices`, `media_presets`, `kv` |
+| Caches & Verlauf | `cache_webuntis_events`, `cache_webuntis_extras` (Historie), `cache_transit` (flüchtig), `telemetry_history` |
+
+Weiterhin als Dateien: `certs/`, `motion/`, `recordings/` (Retention über `ONEHOME_RECORDING_MAX_AGE_DAYS`, `ONEHOME_RECORDING_MAX_FILES`, `ONEHOME_RECORDING_MAX_TOTAL_MB`), `profile-avatars/`, `profile-backgrounds/`.
+
+- **Umstieg von JSON:** Beim ersten Start werden die vorhandenen `*.json` einmalig importiert, vorher nach `json-backup-<timestamp>/` kopiert. Eine defekte Datei bricht den Start mit Dateinamen ab (Ausnahme: Transit-Cache). Die Originale bleiben liegen und werden nicht mehr gelesen.
+- **Rückweg:** `npm run db:export` bzw. `docker compose exec onehome node dist-server/server/db/exportCli.js` schreibt die Daten als JSON nach `json-export-<timestamp>/`.
+- **Sicherung:** Die laufende Datenbank nicht einfach kopieren. `./scripts/update-rpi.sh --backup` stoppt OneHome für die Dauer der Kopie (siehe README).
 
 ## 4. Wichtige API-Endpunkte
 

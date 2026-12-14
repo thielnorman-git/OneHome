@@ -14,7 +14,7 @@ import { exportToJson } from './exporter.js';
 try {
   const result = exportToJson(getDataDir(), process.argv[2]);
   console.log(`Exported ${result.files.join(', ')} to ${result.outDir}`);
-  console.log('The files contain PIN hashes and other private data. Rollback steps: server/db/exportCli.ts');
+  console.log('The files contain PIN hashes, passwords, tokens and other private data. Rollback steps: server/db/exportCli.ts');
 } catch (err) {
   console.error(`Export failed: ${(err as Error).message}`);
   process.exitCode = 1;

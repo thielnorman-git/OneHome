@@ -148,5 +148,73 @@ CREATE TABLE telemetry_history (seq INTEGER PRIMARY KEY, data TEXT NOT NULL CHEC
   ${column('ts', 'ts')}) STRICT;
 `;
 
+// ── Version 2: recipes, pantry, settings, rest of the hub, caches ───────────
+
+const fillIngredients = `
+  INSERT INTO recipe_ingredients (recipe_id, position, raw, name, normalized_key, amount, unit)
+    SELECT NEW.id, key, value ->> '$.raw', value ->> '$.name', value ->> '$.normalizedKey',
+      value ->> '$.amount', value ->> '$.unit'
+    FROM ${each('$.structuredIngredients', 'array')} WHERE type = 'object';`;
+
+const V2 = `
+${table('recipes', id, [
+  column('title', 'title'),
+  column('source_type', 'sourceType'),
+  column('source_url', 'sourceUrl'),
+  column('created_at', 'createdAt'),
+  column('updated_at', 'updatedAt'),
+])}
+CREATE TABLE recipe_ingredients (
+  recipe_id TEXT NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  raw ANY, name ANY, normalized_key ANY, amount ANY, unit ANY,
+  PRIMARY KEY (recipe_id, position)) STRICT;
+CREATE INDEX ix_ingredients_key ON recipe_ingredients(normalized_key);
+CREATE TRIGGER recipes_insert AFTER INSERT ON recipes BEGIN ${fillIngredients} END;
+CREATE TRIGGER recipes_update AFTER UPDATE OF data ON recipes BEGIN
+  DELETE FROM recipe_ingredients WHERE recipe_id = OLD.id; ${fillIngredients} END;
+
+${table('pantry_items', id, [
+  column('name', 'name'),
+  column('normalized_key', 'normalizedKey'),
+  column('quantity', 'quantity'),
+  column('unit', 'unit'),
+  column('location', 'location'),
+  column('in_stock', 'inStock'),
+  column('updated_at', 'updatedAt'),
+])}
+CREATE INDEX ix_pantry_key ON pantry_items(normalized_key);
+${table('catalog_products', id, [
+  column('name', 'name'),
+  column('normalized_key', 'normalizedKey'),
+  column('category', 'category'),
+  column('updated_at', 'updatedAt'),
+])}
+CREATE INDEX ix_catalog_key ON catalog_products(normalized_key);
+
+-- One row per top-level field of the settings, secrets included (the file is owner-only)
+${table('settings', 'key TEXT PRIMARY KEY', [])}
+
+${table('meal_plan', id, [column('day', 'day')])}
+${table('meal_calendar', 'date_key TEXT PRIMARY KEY', [
+  column('breakfast', 'breakfast'),
+  column('lunch', 'lunch'),
+  column('dinner', 'dinner'),
+])}
+${table('media_presets', id, [column('kind', 'kind'), column('title', 'title'), column('profile_id', 'profileId')])}
+${table('manual_devices', id, [column('ip', 'ip'), column('mac', 'mac')])}
+${table('known_devices', 'device_key TEXT PRIMARY KEY', [column('ip', 'ip'), column('mac', 'mac')])}
+${table('ignored_devices', id, [])}
+
+${table('cache_webuntis_extras', 'source_id TEXT PRIMARY KEY', [column('synced_at', 'syncedAt')])}
+${table('cache_webuntis_events', id, [
+  'source_id TEXT NOT NULL REFERENCES cache_webuntis_extras(source_id) ON DELETE CASCADE',
+  column('start', 'start'),
+  column('title', 'title'),
+])}
+CREATE INDEX ix_webuntis_events ON cache_webuntis_events(source_id, position);
+${table('cache_transit', id, [column('updated_at', 'updatedAt')])}
+`;
+
 /** One entry per schema version; `PRAGMA user_version` counts how many have been applied. */
-export const MIGRATIONS: string[] = [V1];
+export const MIGRATIONS: string[] = [V1, V2];

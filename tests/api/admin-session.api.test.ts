@@ -1,6 +1,4 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import request from 'supertest';
 import { loginAsAdmin, loginAsProfile, startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
 import {
@@ -93,8 +91,10 @@ describe('Admin rights require this device\'s own admin session cookie', () => {
     return (await req).body as { authenticated: boolean };
   };
   const readDisk = async () => {
-    const read = (file: string) => fs.readFile(path.join(srv.dataDir, file), 'utf8').catch(() => '');
-    return { settings: await read('settings.json'), profiles: JSON.stringify(readStored(srv.dataDir, 'profiles.json').profiles) };
+    return {
+      settings: JSON.stringify(readStored(srv.dataDir, 'settings.json')),
+      profiles: JSON.stringify(readStored(srv.dataDir, 'profiles.json').profiles),
+    };
   };
 
   describe.each(IMPERSONATIONS)('admin profile claimed via %s, no session', (_label, how) => {
