@@ -39,6 +39,7 @@ import {
   syncBringItemsApi,
 } from '../api';
 import { useBringViewList } from '../useBringViewList';
+import { ShoppingSuggestions } from './ShoppingSuggestions';
 import { atLocalNoon, getWeekDays, startOfIsoWeek, toLocalDateKey } from './calendar/calendarUtils';
 import { useI18n } from '../i18n';
 import { canEditDomain, canViewOtherBringLists } from '@shared/profilePermissions';
@@ -804,6 +805,12 @@ export function ShoppingListView({
             )}
           </div>
         </div>
+
+        <ShoppingSuggestions
+          activeProfile={activeProfile}
+          isAdmin={isAdmin}
+          onShoppingSynced={(shoppingList) => onShoppingSynced({ shoppingList })}
+        />
 
         {/* Bring! 2-Way Sync Bar */}
         <div

@@ -148,6 +148,7 @@ import { attemptHuePairing, discoverHueBridges } from './hueDiscovery.js';
 import { applyCleanupPurge, buildCleanupAudit } from './cleanup.js';
 import { isHttpsEnabled, loadOrCreateHttpsCert } from './httpsCert.js';
 import { createAuthRouter } from './routes/authRouter.js';
+import { createShoppingSuggestionsRouter, type HouseholdListResult } from './routes/shoppingSuggestionsRouter.js';
 import { createAdminSessionStore } from './adminSessions.js';
 import { createProfileSessionStore } from './profileSessions.js';
 import { createPinGuard } from './pinGuard.js';
@@ -4453,6 +4454,40 @@ app.delete('/api/bring/lists/:listUuid/items', async (req, res) => {
   );
   res.json({ ok: result.ok, error: result.error });
 });
+
+// ── Children's shopping suggestions ──────────────────────────────────────────
+
+/** Puts an approved suggestion on the household list and syncs it to Bring!. */
+async function addApprovedItemToHouseholdList(
+  item: (typeof currentHubData.shoppingList)[number]
+): Promise<HouseholdListResult> {
+  // A running reconcile read the list before this item and would overwrite it when it finishes
+  while (bringReconcileInFlight) await bringReconcileInFlight.catch(() => undefined);
+  const list = currentHubData.shoppingList ?? [];
+  if (!list.some((i) => !i.checked && i.name.trim().toLowerCase() === item.name.toLowerCase())) {
+    // Assigned before the await, so a reconcile starting meanwhile already sees the item
+    currentHubData = { ...currentHubData, shoppingList: [...list, item] };
+    await saveHubData(currentHubData);
+  }
+  if (!isBringConfiguredForAutoSync()) return { shoppingList: currentHubData.shoppingList };
+  try {
+    const synced = await runBringAutoReconcile();
+    return { shoppingList: currentHubData.shoppingList, bring: { ok: synced.ok, error: synced.error } };
+  } catch (err) {
+    // The item is saved; the 60s server sync retries
+    const error = err instanceof Error ? err.message : 'Bring! sync failed';
+    reportBringSyncOutcome('suggestion approval', false, error);
+    return { shoppingList: currentHubData.shoppingList, bring: { ok: false, error } };
+  }
+}
+
+app.use(
+  createShoppingSuggestionsRouter({
+    getProfiles: () => currentHubData.familyProfiles ?? [],
+    sessionAuth,
+    addToHouseholdList: addApprovedItemToHouseholdList,
+  })
+);
 
 // ── Household Pantry / Inventory API (`data/inventory.json`, 3-role protected, Guest denied) ──
 

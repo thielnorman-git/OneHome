@@ -397,7 +397,10 @@ export function FamilyProfilesView({
     {
       key: 'canEditShopping',
       label: lang === 'de' ? 'Einkaufsliste bearbeiten' : 'Edit Shopping List',
-      desc: lang === 'de' ? 'Artikel hinzufügen, abhaken & an Bring! senden' : 'Add, check items & sync to Bring!',
+      desc:
+        lang === 'de'
+          ? 'Artikel hinzufügen, abhaken & an Bring! senden (Benutzer/Kinder: nur Vorschläge)'
+          : 'Add, check items & sync to Bring! (members/children: suggestions only)',
     },
     {
       key: 'canEditInventory',

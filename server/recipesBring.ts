@@ -840,7 +840,7 @@ export async function removeItemsFromBring(
   }
 }
 
-function inferBringItemCategory(name: string): ShoppingCategory {
+export function inferBringItemCategory(name: string): ShoppingCategory {
   const n = name.toLowerCase();
   if (/(apfel|banane|tomate|gurke|salat|zwiebel|kartoffel|möhre|karotte|obst|gemüse|paprika|beere|zitrone|avocado|brokkoli)/.test(n)) {
     return 'Produce';
