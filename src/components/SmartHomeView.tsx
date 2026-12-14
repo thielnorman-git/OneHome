@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -39,12 +39,23 @@ import type {
 import { Sparkline } from './Sparkline';
 import { HuePairingWidget } from './HuePairingWidget';
 import { ThermostatDial } from './ThermostatDial';
+import { HeatingControl } from './HeatingControl';
+import { CommitSlider } from './CommitSlider';
+import {
+  CONTINUOUS_ACTIONS,
+  createControlStore,
+  groupBrightness,
+  patchFor,
+  sceneLights,
+} from '../smartHomeControls';
+import { climateState } from '../climate';
 import { CamerasView } from './CamerasView';
 import { useI18n } from '../i18n';
 
 export type SmartHomeDrillView =
   | { kind: 'overview' }
-  | { kind: 'scenes' }
+  | { kind: 'hue' }
+  | { kind: 'heating' }
   | { kind: 'cameras' }
   | { kind: 'system'; source: string }
   | { kind: 'room'; room: string }
@@ -60,9 +71,11 @@ interface SmartHomeViewProps {
   activeProfile?: FamilyProfile | null;
   accessibleCamerasCount?: number;
   onOpenCameraAdminSettings?: () => void;
-  onAction: (id: string, action: SmartHomeActionRequest) => void;
-  onRoomLights: (room: string, state: 'on' | 'off', brightness?: number) => void;
+  /** The senders resolve to false if nothing was changed; the control then shows the server value again. */
+  onAction: (id: string, action: SmartHomeActionRequest) => void | Promise<boolean | void>;
+  onRoomLights: (room: string, state: 'on' | 'off', brightness?: number) => void | Promise<boolean | void>;
   onActivateScene?: (sceneId: string, groupId?: string) => void;
+  onSceneBrightness?: (sceneId: string, brightness: number) => void | Promise<boolean | void>;
 }
 
 const COLOR_SWATCHES = ['#ff7b3b', '#ffd4a3', '#22d3ee', '#818cf8', '#f472b6', '#34d399'];
@@ -123,7 +136,7 @@ function DomainIcon({ domain, className = 'h-4 w-4' }: { domain: SmartHomeDomain
 }
 
 export function SmartHomeView({
-  entities,
+  entities: serverEntities,
   hueScenes = [],
   history,
   initialDrill,
@@ -134,8 +147,14 @@ export function SmartHomeView({
   onAction,
   onRoomLights,
   onActivateScene,
+  onSceneBrightness,
 }: SmartHomeViewProps) {
   const { lang } = useI18n();
+  // What is shown: the server snapshot with the changes that are still on their way
+  const [controls] = useState(() => createControlStore());
+  const controlVersion = useSyncExternalStore(controls.subscribe, controls.getVersion);
+  const entities = useMemo(() => controls.apply(serverEntities), [controls, serverEntities, controlVersion]);
+  useEffect(() => () => controls.commitAll(), [controls]);
   const [drill, setDrill] = useState<SmartHomeDrillView>(() => initialDrill ?? { kind: 'overview' });
   const [search, setSearch] = useState('');
   const [selectedDomain, setSelectedDomain] = useState<string>('ALL');
@@ -144,7 +163,7 @@ export function SmartHomeView({
   const [expandedLightIds, setExpandedLightIds] = useState<Record<string, boolean>>({});
   const [sceneRoomFilter, setSceneRoomFilter] = useState<string>('ALL');
   const [activatedSceneId, setActivatedSceneId] = useState<string | null>(null);
-  const [roomDimDraft, setRoomDimDraft] = useState<Record<string, number>>({});
+  const [roomSceneId, setRoomSceneId] = useState<Record<string, string>>({});
   const [showHuePair, setShowHuePair] = useState(false);
   const [maintSection, setMaintSection] = useState<'all' | 'energy' | 'battery' | 'offline'>('all');
   const [showAllBatteries, setShowAllBatteries] = useState(false);
@@ -169,7 +188,72 @@ export function SmartHomeView({
     setExpandedLightIds((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
+  // ── Optimistic controls ──────────────────────────────────────────────────
+  const act = (entity: SmartHomeEntity, request: SmartHomeActionRequest) => {
+    let req = request;
+    // An explicit on/off can be replaced by a newer tap; "toggle" cannot
+    if (req.action === 'toggle' && (entity.domain === 'light' || entity.domain === 'switch')) {
+      if (entity.state === 'on' || entity.state === 'off') {
+        req = { action: entity.state === 'on' ? 'turn_off' : 'turn_on' };
+      }
+    }
+    const kind =
+      req.action === 'turn_on' || req.action === 'turn_off'
+        ? 'power'
+        : req.action === 'toggle'
+          ? `toggle:${controls.getVersion()}`
+          : req.action;
+    controls.change({
+      slot: `${entity.id}:${kind}`,
+      lane: entity.id,
+      patches: [patchFor(entity, req)],
+      immediate: !CONTINUOUS_ACTIONS.has(req.action),
+      send: async () => (await onAction(entity.id, req)) !== false,
+    });
+  };
+  const actById = (id: string, request: SmartHomeActionRequest) => {
+    const entity = entities.find((e) => e.id === id);
+    if (entity) act(entity, request);
+  };
+  const commit = (id: string, action: SmartHomeActionRequest['action']) => controls.commit(`${id}:${action}`);
+
+  const lightsOfRoom = (room: string) =>
+    entities.filter((e) => e.controllable && e.domain === 'light' && (room === 'ALL' || e.room === room));
+
+  const setRoomPower = (room: string, state: 'on' | 'off') => {
+    controls.change({
+      slot: `room:${room}:power`,
+      lane: `room:${room}`,
+      patches: lightsOfRoom(room).map((l) => ({ id: l.id, state })),
+      immediate: true,
+      send: async () => (await onRoomLights(room, state)) !== false,
+    });
+  };
+
+  const dimRoom = (room: string, brightness: number) => {
+    controls.change({
+      slot: `room:${room}:brightness`,
+      lane: `room:${room}`,
+      patches: lightsOfRoom(room).map((l) => ({ id: l.id, state: 'on', numericValue: brightness })),
+      send: async () => (await onRoomLights(room, 'on', brightness)) !== false,
+    });
+  };
+
+  const lightsOfScene = (scene: HueScene) => sceneLights(entities, scene.lights).filter((l) => l.controllable);
+
+  const dimScene = (scene: HueScene, brightness: number) => {
+    controls.change({
+      slot: `scene:${scene.id}:brightness`,
+      lane: `scene:${scene.id}`,
+      patches: lightsOfScene(scene).map((l) => ({ id: l.id, state: 'on', numericValue: brightness })),
+      send: async () => (await onSceneBrightness?.(scene.id, brightness)) !== false,
+    });
+  };
+
   const triggerScene = (sceneId: string, groupId?: string) => {
+    const scene = hueScenes.find((s) => s.id === sceneId);
+    // The scene sets these lamps anew, so nothing held for them may cover it
+    if (scene) controls.release(lightsOfScene(scene).map((l) => l.id));
     onActivateScene?.(sceneId, groupId);
     setActivatedSceneId(sceneId);
     setTimeout(() => setActivatedSceneId((cur) => (cur === sceneId ? null : cur)), 1600);
@@ -385,12 +469,9 @@ export function SmartHomeView({
                   lightsOn.length
               )
             : 0;
-        const climate = list.find((e) => e.domain === 'climate');
-        const temp =
-          list.find((e) => e.unit === '°C' && typeof e.numericValue === 'number') ??
-          (climate && typeof climate.attributes.currentTemp === 'number'
-            ? { numericValue: climate.attributes.currentTemp as number }
-            : undefined);
+        const climates = list.filter((e) => e.domain === 'climate' && e.controllable);
+        const measured = climates.map((c) => climateState(c).currentTemp).find((t) => t !== undefined);
+        const sensor = list.find((e) => e.domain !== 'climate' && e.unit === '°C' && typeof e.numericValue === 'number');
         const controllableCount = list.filter((e) => e.controllable).length;
         const activeCount = list.filter(
           (e) => e.controllable && (e.state === 'on' || e.state === 'open' || e.state === 'heat')
@@ -402,8 +483,8 @@ export function SmartHomeView({
           lightsCount: lights.length,
           lightsOnCount: lightsOn.length,
           avgBrightness,
-          climate,
-          tempValue: temp?.numericValue,
+          climates,
+          tempValue: measured ?? sensor?.numericValue,
           activeCount,
         };
       })
@@ -421,18 +502,15 @@ export function SmartHomeView({
     [entities]
   );
 
-  const sceneRooms = useMemo(() => {
-    const set = new Set<string>();
-    for (const sc of hueScenes) {
-      if (sc.room) set.add(sc.room);
-    }
-    return ['ALL', ...Array.from(set).sort((a, b) => a.localeCompare(b))];
-  }, [hueScenes]);
-
-  const filteredScenes = useMemo(() => {
-    if (sceneRoomFilter === 'ALL') return hueScenes;
-    return hueScenes.filter((sc) => sc.room === sceneRoomFilter);
-  }, [hueScenes, sceneRoomFilter]);
+  const controllableLights = entities.filter((e) => e.controllable && e.domain === 'light');
+  const thermostats = entities
+    .filter((e) => e.controllable && e.domain === 'climate')
+    .sort((a, b) => a.room.localeCompare(b.room));
+  // Scenes without a room are listed last under "All Rooms"
+  const hueRooms = Array.from(
+    new Set([...controllableLights.map((l) => l.room), ...hueScenes.map((s) => s.room ?? '')])
+  ).sort((a, b) => (a === '' ? 1 : b === '' ? -1 : a.localeCompare(b)));
+  const shownHueRooms = hueRooms.filter((room) => sceneRoomFilter === 'ALL' || room === sceneRoomFilter);
 
   const powerSeries = history.map((h) => h.powerDrawW);
   const tempSeries = history.map((h) => h.indoorTempC).filter((v): v is number => typeof v === 'number');
@@ -499,7 +577,7 @@ export function SmartHomeView({
             )}
             <button
               type="button"
-              onClick={() => onAction(entity.id, { action: 'toggle' })}
+              onClick={() => act(entity, { action: 'toggle' })}
               className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
                 isOn
                   ? 'border-amber-400/50 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
@@ -515,15 +593,14 @@ export function SmartHomeView({
         {/* Always-handy slim brightness slider */}
         <div className="mt-3 flex items-center gap-2.5">
           <Sun className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-          <input
-            type="range"
+          <CommitSlider
+            label={`${lang === 'de' ? 'Helligkeit' : 'Brightness'} ${entity.name}`}
             min={0}
             max={100}
             value={brightness}
-            onChange={(e) =>
-              onAction(entity.id, { action: 'set_brightness', value: Number(e.target.value) })
-            }
-            className="w-full accent-amber-400"
+            onChange={(value) => act(entity, { action: 'set_brightness', value })}
+            onCommit={() => commit(entity.id, 'set_brightness')}
+            className="accent-amber-400"
           />
           <span className="w-9 text-right font-mono text-[11px] text-slate-300 tabular-nums">
             {brightness}%
@@ -543,23 +620,15 @@ export function SmartHomeView({
                       : String(entity.attributes.colorTemp ?? '3000K')}
                   </span>
                 </div>
-                <input
-                  type="range"
+                <CommitSlider
+                  label={`${lang === 'de' ? 'Farbtemperatur' : 'Color temperature'} ${entity.name}`}
                   min={2000}
                   max={6500}
                   step={100}
-                  value={
-                    typeof entity.attributes.colorTempK === 'number'
-                      ? entity.attributes.colorTempK
-                      : 3000
-                  }
-                  onChange={(e) =>
-                    onAction(entity.id, {
-                      action: 'set_color_temp',
-                      colorTempK: Number(e.target.value),
-                    })
-                  }
-                  className="w-full accent-amber-300"
+                  value={typeof entity.attributes.colorTempK === 'number' ? entity.attributes.colorTempK : 3000}
+                  onChange={(colorTempK) => act(entity, { action: 'set_color_temp', colorTempK })}
+                  onCommit={() => commit(entity.id, 'set_color_temp')}
+                  className="accent-amber-300"
                 />
               </div>
             )}
@@ -572,7 +641,7 @@ export function SmartHomeView({
                     <button
                       key={hex}
                       type="button"
-                      onClick={() => onAction(entity.id, { action: 'set_color', hexColor: hex })}
+                      onClick={() => act(entity, { action: 'set_color', hexColor: hex })}
                       className={`h-5 w-5 rounded-full border transition hover:scale-110 ${
                         entity.attributes.hexColor === hex
                           ? 'border-white ring-1 ring-white/60'
@@ -588,9 +657,8 @@ export function SmartHomeView({
                         ? entity.attributes.hexColor
                         : '#22d3ee'
                     }
-                    onChange={(e) =>
-                      onAction(entity.id, { action: 'set_color', hexColor: e.target.value })
-                    }
+                    onChange={(e) => act(entity, { action: 'set_color', hexColor: e.target.value })}
+                    onBlur={() => commit(entity.id, 'set_color')}
                     className="h-5 w-6 cursor-pointer rounded border border-slate-700 bg-slate-900 p-0"
                   />
                 </div>
@@ -624,7 +692,7 @@ export function SmartHomeView({
 
           <button
             type="button"
-            onClick={() => onAction(entity.id, { action: 'toggle' })}
+            onClick={() => act(entity, { action: 'toggle' })}
             className={`inline-flex shrink-0 items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
               isActive
                 ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
@@ -639,15 +707,14 @@ export function SmartHomeView({
         {entity.domain === 'cover' && (
           <div className="mt-3 flex items-center gap-2.5">
             <Blinds className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
-            <input
-              type="range"
+            <CommitSlider
+              label={`${lang === 'de' ? 'Position' : 'Position'} ${entity.name}`}
               min={0}
               max={100}
               value={entity.numericValue ?? 0}
-              onChange={(e) =>
-                onAction(entity.id, { action: 'set_position', value: Number(e.target.value) })
-              }
-              className="w-full accent-indigo-400"
+              onChange={(value) => act(entity, { action: 'set_position', value })}
+              onCommit={() => commit(entity.id, 'set_position')}
+              className="accent-indigo-400"
             />
             <span className="w-9 text-right font-mono text-[11px] text-slate-300 tabular-nums">
               {entity.numericValue ?? 0}%
@@ -728,6 +795,113 @@ export function SmartHomeView({
     );
   };
 
+  const renderClimateCard = (entity: SmartHomeEntity) => (
+    <div key={entity.id} className="np-card rounded-2xl p-4">
+      <div className="mb-1 flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <div className="truncate text-sm font-semibold text-white">{entity.name}</div>
+          <div className="text-[11px] text-slate-400">
+            {entity.room} · {SYSTEM_LABELS[entity.source] ?? entity.source}
+          </div>
+        </div>
+      </div>
+      <ThermostatDial entity={entity} onAction={actById} onCommit={(action) => commit(entity.id, action)} />
+    </div>
+  );
+
+  // ── Room and scene light controls (overview and Hue tab) ────────────────
+  const renderRoomLightControl = (room: string) => {
+    const lights = lightsOfRoom(room);
+    const anyOn = lights.some((l) => l.state === 'on');
+    const brightness = groupBrightness(lights);
+    return (
+      <div className="space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-medium text-slate-400">{lang === 'de' ? 'Raumlicht' : 'Room Lights'}</span>
+          <button
+            type="button"
+            onClick={() => setRoomPower(room, anyOn ? 'off' : 'on')}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-semibold transition ${
+              anyOn
+                ? 'border-amber-400/50 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+                : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+            }`}
+          >
+            <Power className="h-3 w-3" />
+            <span>
+              {anyOn ? (lang === 'de' ? 'Ausschalten' : 'Turn Off') : lang === 'de' ? 'Einschalten' : 'Turn On'}
+            </span>
+          </button>
+        </div>
+
+        {anyOn && (
+          <div className="flex min-h-[32px] items-center gap-2">
+            <Sun className="h-3.5 w-3.5 shrink-0 text-amber-400/80" />
+            <CommitSlider
+              label={`${lang === 'de' ? 'Helligkeit Raum' : 'Room brightness'} ${room}`}
+              min={5}
+              max={100}
+              value={brightness}
+              onChange={(value) => dimRoom(room, value)}
+              onCommit={() => controls.commit(`room:${room}:brightness`)}
+              className="accent-amber-400"
+            />
+            <span className="w-9 text-right font-mono text-[11px] text-amber-200 tabular-nums">{brightness}%</span>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderSceneBrightness = (scene: HueScene) => {
+    const lights = lightsOfScene(scene);
+    if (lights.length === 0 || !onSceneBrightness) return null;
+    const brightness = groupBrightness(lights);
+    return (
+      <div className="flex min-h-[32px] w-full items-center gap-2">
+        <Sun className="h-3.5 w-3.5 shrink-0 text-amber-400/80" />
+        <CommitSlider
+          label={`${lang === 'de' ? 'Helligkeit Szene' : 'Scene brightness'} ${scene.name}`}
+          min={1}
+          max={100}
+          value={brightness}
+          onChange={(value) => dimScene(scene, value)}
+          onCommit={() => controls.commit(`scene:${scene.id}:brightness`)}
+          className="accent-amber-400"
+        />
+        <span className="w-9 text-right font-mono text-[11px] text-amber-200 tabular-nums">
+          {brightness > 0 ? `${brightness}%` : lang === 'de' ? 'Aus' : 'Off'}
+        </span>
+      </div>
+    );
+  };
+
+  const renderSceneCard = (scene: HueScene) => {
+    const active = activatedSceneId === scene.id;
+    return (
+      <div
+        key={scene.id}
+        className={`np-card flex min-w-0 flex-col gap-2 rounded-2xl p-3 transition ${
+          active ? 'border-emerald-500/50 bg-emerald-500/15' : ''
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => triggerScene(scene.id, scene.groupId)}
+          className="flex min-h-[44px] w-full items-center gap-2 text-left hover:text-amber-200"
+        >
+          {active ? (
+            <Check className="h-4 w-4 shrink-0 text-emerald-400" />
+          ) : (
+            <Sparkles className="h-4 w-4 shrink-0 text-amber-400" />
+          )}
+          <span className="min-w-0 truncate text-sm font-semibold text-white">{scene.name}</span>
+        </button>
+        {renderSceneBrightness(scene)}
+      </div>
+    );
+  };
+
   // Helper to render any list of entities cleanly grouped by Lights / Climate / Other Controls / Hubs / Compact Sensors
   const renderGroupedEntities = (list: SmartHomeEntity[]) => {
     const lights = list.filter((e) => e.controllable && e.domain === 'light');
@@ -788,19 +962,7 @@ export function SmartHomeView({
               </span>
             </h3>
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-              {climates.map((entity) => (
-                <div key={entity.id} className="np-card rounded-2xl p-4">
-                  <div className="mb-1 flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="truncate text-sm font-semibold text-white">{entity.name}</div>
-                      <div className="text-[11px] text-slate-400">
-                        {entity.room} · {SYSTEM_LABELS[entity.source] ?? entity.source}
-                      </div>
-                    </div>
-                  </div>
-                  <ThermostatDial entity={entity} onAction={onAction} />
-                </div>
-              ))}
+              {climates.map(renderClimateCard)}
             </div>
           </section>
         )}
@@ -856,9 +1018,9 @@ export function SmartHomeView({
     });
   }, [entities, drill, onlyControllable, selectedSource, selectedDomain, search]);
 
-  const activeTopTab: 'rooms' | 'scenes' | 'cameras' | 'devices' | 'maintenance' =
-    drill.kind === 'scenes'
-      ? 'scenes'
+  const activeTopTab: 'rooms' | 'hue' | 'heating' | 'cameras' | 'devices' | 'maintenance' =
+    drill.kind === 'hue' || drill.kind === 'heating'
+      ? drill.kind
       : drill.kind === 'cameras'
         ? 'cameras'
         : drill.kind === 'maintenance'
@@ -872,7 +1034,7 @@ export function SmartHomeView({
       {/* ── UNIFIED PERSISTENT HEADER: 4 Clean Sub-Tabs + Compact Live Status Strip ── */}
       <div className="np-card space-y-3 rounded-3xl p-3.5 sm:p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          {/* 4 Clear Smart Home Tabs (always visible, never disappears on drill-down) */}
+          {/* Smart Home tabs (always visible, never disappear on drill-down) */}
           <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Smart Home Views">
             <button
               type="button"
@@ -886,31 +1048,47 @@ export function SmartHomeView({
               }`}
             >
               <Home className="h-3.5 w-3.5" />
-              <span>{lang === 'de' ? 'Räume' : 'Rooms'}</span>
+              <span>{lang === 'de' ? 'Übersicht' : 'Overview'}</span>
               <span className="rounded bg-slate-900/80 px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
                 {roomTiles.length}
               </span>
             </button>
 
-            {hueScenes.length > 0 && (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTopTab === 'scenes'}
-                onClick={() => setDrill({ kind: 'scenes' })}
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
-                  activeTopTab === 'scenes'
-                    ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
-                    : 'border-transparent text-slate-400 hover:bg-slate-900/70 hover:text-white'
-                }`}
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                <span>{lang === 'de' ? 'Szenen' : 'Scenes'}</span>
-                <span className="rounded bg-slate-900/80 px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
-                  {hueScenes.length}
-                </span>
-              </button>
-            )}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTopTab === 'hue'}
+              onClick={() => setDrill({ kind: 'hue' })}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+                activeTopTab === 'hue'
+                  ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                  : 'border-transparent text-slate-400 hover:bg-slate-900/70 hover:text-white'
+              }`}
+            >
+              <Lightbulb className="h-3.5 w-3.5" />
+              <span>Hue</span>
+              <span className="rounded bg-slate-900/80 px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
+                {controllableLights.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTopTab === 'heating'}
+              onClick={() => setDrill({ kind: 'heating' })}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+                activeTopTab === 'heating'
+                  ? 'border-orange-500/50 bg-orange-500/15 text-orange-200'
+                  : 'border-transparent text-slate-400 hover:bg-slate-900/70 hover:text-white'
+              }`}
+            >
+              <Flame className="h-3.5 w-3.5" />
+              <span>{lang === 'de' ? 'Heizung' : 'Heating'}</span>
+              <span className="rounded bg-slate-900/80 px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
+                {thermostats.length}
+              </span>
+            </button>
 
             {accessibleCamerasCount > 0 && (
               <button
@@ -988,7 +1166,7 @@ export function SmartHomeView({
                 </div>
                 <button
                   type="button"
-                  onClick={() => onRoomLights('ALL', 'off')}
+                  onClick={() => setRoomPower('ALL', 'off')}
                   className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition active:scale-95 ${
                     summaryStats.lightsOn > 0
                       ? 'border-rose-500/45 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25'
@@ -1001,7 +1179,7 @@ export function SmartHomeView({
                 {summaryStats.lightsOn === 0 && (
                   <button
                     type="button"
-                    onClick={() => onRoomLights('ALL', 'on')}
+                    onClick={() => setRoomPower('ALL', 'on')}
                     className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/20"
                   >
                     <Lightbulb className="h-3.5 w-3.5" />
@@ -1091,7 +1269,8 @@ export function SmartHomeView({
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
               {roomTiles.map((rt) => {
                 const anyLightOn = rt.lightsOnCount > 0;
-                const currentDim = roomDimDraft[rt.room] ?? (anyLightOn ? rt.avgBrightness || 80 : 0);
+                const scenes = hueScenes.filter((sc) => sc.room === rt.room);
+                const selectedScene = scenes.find((sc) => sc.id === roomSceneId[rt.room]);
                 return (
                   <div
                     key={rt.room}
@@ -1148,57 +1327,42 @@ export function SmartHomeView({
                           className="mt-4 space-y-2.5 border-t border-slate-800/70 pt-3"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-medium text-slate-400">
-                              {lang === 'de' ? 'Raumlicht' : 'Room Lights'}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => onRoomLights(rt.room, anyLightOn ? 'off' : 'on')}
-                              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-semibold transition ${
-                                anyLightOn
-                                  ? 'border-amber-400/50 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
-                                  : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                              }`}
-                            >
-                              <Power className="h-3 w-3" />
-                              <span>
-                                {anyLightOn
-                                  ? lang === 'de'
-                                    ? 'Ausschalten'
-                                    : 'Turn Off'
-                                  : lang === 'de'
-                                    ? 'Einschalten'
-                                    : 'Turn On'}
-                              </span>
-                            </button>
-                          </div>
+                          {renderRoomLightControl(rt.room)}
 
-                          {anyLightOn && (
-                            <div className="flex items-center gap-2">
-                              <Sun className="h-3.5 w-3.5 shrink-0 text-amber-400/80" />
-                              <input
-                                type="range"
-                                min={5}
-                                max={100}
-                                value={currentDim}
-                                onChange={(e) => {
-                                  const val = Number(e.target.value);
-                                  setRoomDimDraft((prev) => ({ ...prev, [rt.room]: val }));
-                                }}
-                                onMouseUp={(e) =>
-                                  onRoomLights(rt.room, 'on', Number((e.target as HTMLInputElement).value))
-                                }
-                                onTouchEnd={(e) =>
-                                  onRoomLights(rt.room, 'on', Number((e.target as HTMLInputElement).value))
-                                }
-                                className="w-full accent-amber-400"
-                              />
-                              <span className="w-8 text-right font-mono text-[11px] text-amber-200 tabular-nums">
-                                {currentDim}%
-                              </span>
+                          {scenes.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {scenes.map((sc) => (
+                                <button
+                                  key={sc.id}
+                                  type="button"
+                                  aria-pressed={selectedScene?.id === sc.id}
+                                  onClick={() => {
+                                    setRoomSceneId((prev) => ({ ...prev, [rt.room]: sc.id }));
+                                    triggerScene(sc.id, sc.groupId);
+                                  }}
+                                  className={`rounded-xl border px-2.5 py-1 text-xs font-medium transition ${
+                                    selectedScene?.id === sc.id
+                                      ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                                      : 'border-slate-800 bg-slate-950 text-slate-300 hover:border-amber-500/40'
+                                  }`}
+                                >
+                                  {sc.name}
+                                </button>
+                              ))}
                             </div>
                           )}
+                          {selectedScene && renderSceneBrightness(selectedScene)}
+                        </div>
+                      )}
+
+                      {rt.climates.length > 0 && (
+                        <div
+                          className="mt-4 space-y-3 border-t border-slate-800/70 pt-3"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {rt.climates.map((climate) => (
+                            <HeatingControl key={climate.id} entity={climate} onAction={actById} />
+                          ))}
                         </div>
                       )}
                     </div>
@@ -1284,14 +1448,14 @@ export function SmartHomeView({
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => onRoomLights(drill.room, 'on')}
+                      onClick={() => setRoomPower(drill.room, 'on')}
                       className="rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25"
                     >
                       {lang === 'de' ? 'Alle Lichter an' : 'All Lights On'}
                     </button>
                     <button
                       type="button"
-                      onClick={() => onRoomLights(drill.room, 'off')}
+                      onClick={() => setRoomPower(drill.room, 'off')}
                       disabled={roomLightsOn === 0}
                       className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800 disabled:opacity-50"
                     >
@@ -1332,66 +1496,72 @@ export function SmartHomeView({
         );
       })()}
 
-      {/* ── VIEW 3: DEDICATED SCENES VIEW ─────────────────────────────────────── */}
-      {drill.kind === 'scenes' && (
-        <div className="space-y-4">
-          {sceneRooms.length > 2 && (
+      {/* ── VIEW 3: HUE (lamps, groups and scenes) ────────────────────────────── */}
+      {drill.kind === 'hue' && (
+        <div className="space-y-5">
+          {hueRooms.length > 1 && (
             <div className="flex flex-wrap gap-1.5">
-              {sceneRooms.map((rm) => (
+              {['ALL', ...hueRooms.filter(Boolean)].map((room) => (
                 <button
-                  key={rm}
+                  key={room}
                   type="button"
-                  onClick={() => setSceneRoomFilter(rm)}
+                  aria-pressed={sceneRoomFilter === room}
+                  onClick={() => setSceneRoomFilter(room)}
                   className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
-                    sceneRoomFilter === rm
+                    sceneRoomFilter === room
                       ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
                       : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
                   }`}
                 >
-                  {rm === 'ALL' ? (lang === 'de' ? 'Alle Räume' : 'All Rooms') : rm}
+                  {room === 'ALL' ? (lang === 'de' ? 'Alle Räume' : 'All Rooms') : room}
                 </button>
               ))}
             </div>
           )}
 
-          {filteredScenes.length === 0 ? (
+          {shownHueRooms.length === 0 ? (
             <div className="np-card rounded-2xl border border-dashed border-slate-800 p-10 text-center text-sm text-slate-400">
-              {lang === 'de' ? 'Keine Szenen gefunden.' : 'No scenes found.'}
+              {lang === 'de' ? 'Keine Lampen oder Szenen gefunden.' : 'No lamps or scenes found.'}
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-              {filteredScenes.map((sc) => {
-                const active = activatedSceneId === sc.id;
-                return (
-                  <button
-                    key={sc.id}
-                    type="button"
-                    onClick={() => triggerScene(sc.id, sc.groupId)}
-                    className={`np-card flex flex-col items-start rounded-2xl p-4 text-left transition ${
-                      active
-                        ? 'border-emerald-500/50 bg-emerald-500/15'
-                        : 'hover:border-amber-500/50 hover:bg-amber-500/10'
-                    }`}
-                  >
-                    <div className="mb-2 flex w-full items-center justify-between">
-                      <Sparkles className={`h-4 w-4 ${active ? 'text-emerald-400' : 'text-amber-400'}`} />
-                      {active && (
-                        <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-300">
-                          <Check className="h-3 w-3" /> {lang === 'de' ? 'Aktiv' : 'Active'}
-                        </span>
-                      )}
+            shownHueRooms.map((room) => {
+              const lights = controllableLights.filter((l) => l.room === room);
+              const scenes = hueScenes.filter((sc) => (sc.room ?? '') === room);
+              const title = room || (lang === 'de' ? 'Alle Räume' : 'All Rooms');
+              return (
+                <section key={room} aria-label={title} className="space-y-3">
+                  <div className="np-card space-y-2.5 rounded-2xl p-4">
+                    <h3 className="text-sm font-bold text-white">{title}</h3>
+                    {lights.length > 0 && renderRoomLightControl(room)}
+                  </div>
+                  {scenes.length > 0 && (
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                      {scenes.map(renderSceneCard)}
                     </div>
-                    <span className="w-full truncate text-sm font-semibold text-white">{sc.name}</span>
-                    <span className="mt-0.5 text-[11px] text-slate-400">
-                      {sc.room || (lang === 'de' ? 'Alle Räume' : 'All Rooms')}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+                  )}
+                  {lights.length > 0 && (
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+                      {lights.map(renderLightCard)}
+                    </div>
+                  )}
+                </section>
+              );
+            })
           )}
         </div>
       )}
+
+      {/* ── VIEW 3a: HEATING (all thermostats) ─────────────────────────────────── */}
+      {drill.kind === 'heating' &&
+        (thermostats.length === 0 ? (
+          <div className="np-card rounded-2xl border border-dashed border-slate-800 p-10 text-center text-sm text-slate-400">
+            {lang === 'de' ? 'Keine Thermostate verbunden.' : 'No thermostats connected.'}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {thermostats.map(renderClimateCard)}
+          </div>
+        ))}
 
       {/* ── VIEW 3b: CAMERAS (Only shown when cameras are authorized for active user/admin) */}
       {drill.kind === 'cameras' && (
@@ -1467,7 +1637,7 @@ export function SmartHomeView({
                 {summaryStats.totalLights > 0 && (
                   <button
                     type="button"
-                    onClick={() => onRoomLights('ALL', 'off')}
+                    onClick={() => setRoomPower('ALL', 'off')}
                     className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-rose-500/45 bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/25 active:scale-95"
                   >
                     <Power className="h-3.5 w-3.5" />

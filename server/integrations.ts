@@ -639,6 +639,67 @@ export async function probeConfiguredServices(settings: IntegrationSettings): Pr
   return out;
 }
 
+/** How many single lamp commands go to the bridge at once. */
+const HUE_PARALLEL_LIGHT_COMMANDS = 4;
+
+/**
+ * Dim all lamps of a scene. A GroupScene covers exactly its room or zone, so one group command does it;
+ * other scenes name their lamps one by one.
+ */
+export async function setHueSceneBrightness(
+  scene: HueScene,
+  lightIds: string[],
+  percent: number,
+  settings: IntegrationSettings
+): Promise<{ ok: boolean; lightIds: string[]; error?: string }> {
+  const bridgeIp = settings.hue.bridgeIp?.trim();
+  const apiKey = settings.hue.apiKey?.trim();
+  if (!settings.hue.enabled || !bridgeIp || !apiKey) {
+    return { ok: false, lightIds: [], error: 'Philips Hue is not configured' };
+  }
+
+  const base = `http://${bridgeIp}/api/${apiKey}`;
+  const body = JSON.stringify({ on: true, bri: Math.max(1, Math.min(254, Math.round((percent / 100) * 254))) });
+  const put = async (path: string): Promise<string | null> => {
+    try {
+      const res = await fetch(`${base}${path}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+        signal: AbortSignal.timeout(3000),
+      });
+      if (!res.ok) return `Hue bridge returned HTTP ${res.status}`;
+      const json = (await res.json().catch(() => null)) as Array<{ error?: { description?: string } }> | null;
+      if (Array.isArray(json) && json.length > 0 && json.every((entry) => Boolean(entry.error))) {
+        return json[0].error?.description || 'Hue command rejected';
+      }
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err.message : 'Request failed';
+    }
+  };
+
+  if (scene.type === 'GroupScene' && scene.groupId) {
+    const error = await put(`/groups/${encodeURIComponent(scene.groupId)}/action`);
+    return error ? { ok: false, lightIds: [], error } : { ok: true, lightIds };
+  }
+
+  const reached: string[] = [];
+  let firstError = '';
+  for (let i = 0; i < lightIds.length; i += HUE_PARALLEL_LIGHT_COMMANDS) {
+    await Promise.all(
+      lightIds.slice(i, i + HUE_PARALLEL_LIGHT_COMMANDS).map(async (lightId) => {
+        const error = await put(`/lights/${encodeURIComponent(lightId)}/state`);
+        if (error) firstError ||= error;
+        else reached.push(lightId);
+      })
+    );
+  }
+  return reached.length > 0
+    ? { ok: true, lightIds: reached }
+    : { ok: false, lightIds: [], error: firstError || 'No lamp reached' };
+}
+
 export async function executeSmartHomeAction(
   entity: SmartHomeEntity,
   req: SmartHomeActionRequest,
