@@ -120,6 +120,8 @@
       - **Admin-Rechte am Profil (nach `main` gemergt, `a1664b2`):** `requireAdminProfile`, `GET /api/settings` und alle Admin-Pfade verlangen die eigene Admin-Session, siehe §3.4.
       - **Offen:** Profile ohne PIN kann jeder im LAN wählen (Mitgliederrechte).
       - **Versuchslimit Admin-Passwort (nach Abnahme auf 3101 nach `main` gemergt, `1bca6f7`; Pi-Rollout offen):** siehe §3.4. Bewusster Kompromiss: Jeder im LAN kann die Admin-Anmeldung durch Fehlversuche zeitweise blockieren.
+     - **Bring!-Listenauswahl für Admins (nach Abnahme auf 3101 mit Bring!-Mock nach `main` gemergt, `990bbcd`; Pi-Rollout und Live-Check mit echtem Bring!-Konto offen):** siehe §4.
+     - **Bring!-Tokens bei `PUT /api/settings` geschützt (nach `main` gemergt, `a2de4d4`; Abnahme per `npm run test:ci`; Pi-Rollout offen):** siehe §4.
   2. **Security — `GET /api/settings` liefert Admins Klartext-Secrets (eigener Branch):** `sanitizeSettingsForClient(…, isAdmin=true)` leert nur `adminPasswordHash`; Hue-Key, Bosch-PEM, Bring!-Passwort/Tokens, Kalender-Credentials usw. gehen im Klartext an Admin-Clients (Widerspruch zu §3.3). `POST /api/bring/connect` gibt außerdem `bring` inkl. Secrets zurück. Fix erfordert Anpassung der Einstellungs-UI (Platzhalter + `configuredSecrets`), daher separat.
   3. **Bekanntes Rennen beim Bring!-Reconcile (vorbestehend):** `runBringAutoReconcileOnce` liest `currentHubData.shoppingList` vor den Netzwerkaufrufen und speichert danach `nextList`. Ein `PUT /api/hub` in diesem Fenster (z. B. neu hinzugefügter Artikel) kann überschrieben werden. Lösung: Merge gegen den aktuellen Stand oder eine Sperre für Einkaufslisten-Schreibzugriffe.
   4. **Test- & CI-Härtung:**
