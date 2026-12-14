@@ -1038,7 +1038,7 @@ export function SmartHomeView({
       {/* ── VIEW 1: ROOMS OVERVIEW (Clean, calm, room-first layout) ───────────── */}
       {drill.kind === 'overview' && (
         <div className="space-y-6">
-          {!hasHueLights && (
+          {!hasHueLights && isAdmin && (
             <div className="np-card rounded-2xl p-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5 text-xs">

@@ -1,3 +1,5 @@
+import { isIPv4 } from 'node:net';
+import { isPrivateIpv4 } from '../discovery.js';
 import express from 'express';
 import type {
   FamilyProfile,
@@ -32,6 +34,12 @@ export interface SmartHomeRouterDeps {
 export function createSmartHomeRouter(deps: SmartHomeRouterDeps): express.Router {
   const router = express.Router();
 
+  /** The snapshot as this client may see it; never send the unfiltered one to a profile. */
+  const sessionSnapshot = (req: express.Request) => {
+    const session = extractRequestSession(req, deps.getProfiles(), deps.sessionAuth);
+    return filterSnapshotForProfile(deps.getSnapshot(), session.profile, session.isAdmin);
+  };
+
   router.post('/api/smarthome/:id/toggle', async (req, res) => {
     if (!deps.requireSmartHomeAccess(req, res)) return;
     const result = await deps.performEntityActionOnSnapshot(req.params.id, { action: 'toggle' });
@@ -39,11 +47,10 @@ export function createSmartHomeRouter(deps: SmartHomeRouterDeps): express.Router
       res.status(result.error === 'Entity not found' ? 404 : 400).json(result);
       return;
     }
-    const session = extractRequestSession(req, deps.getProfiles(), deps.sessionAuth);
     res.json({
       ok: true,
       newState: result.newState,
-      snapshot: filterSnapshotForProfile(deps.getSnapshot(), session.profile, session.isAdmin),
+      snapshot: sessionSnapshot(req),
     });
   });
 
@@ -55,11 +62,10 @@ export function createSmartHomeRouter(deps: SmartHomeRouterDeps): express.Router
       res.status(result.error === 'Entity not found' ? 404 : 400).json(result);
       return;
     }
-    const session = extractRequestSession(req, deps.getProfiles(), deps.sessionAuth);
     res.json({
       ok: true,
       newState: result.newState,
-      snapshot: filterSnapshotForProfile(deps.getSnapshot(), session.profile, session.isAdmin),
+      snapshot: sessionSnapshot(req),
     });
   });
 
@@ -87,11 +93,10 @@ export function createSmartHomeRouter(deps: SmartHomeRouterDeps): express.Router
     if (targets.some((t) => t.source === 'hue')) {
       deps.scheduleHueLiveRefresh(250);
     }
-    const session = extractRequestSession(req, deps.getProfiles(), deps.sessionAuth);
     res.json({
       ok: true,
       count: targets.length,
-      snapshot: filterSnapshotForProfile(deps.getSnapshot(), session.profile, session.isAdmin),
+      snapshot: sessionSnapshot(req),
     });
   });
 
@@ -101,7 +106,9 @@ export function createSmartHomeRouter(deps: SmartHomeRouterDeps): express.Router
     res.json({ ok: true, snapshot: deps.getSnapshot() });
   });
 
-  router.get('/api/hue/discover', async (_req, res) => {
+  // Discovery names addresses in the home network and probes them, like pairing: admin only
+  router.get('/api/hue/discover', async (req, res) => {
+    if (!deps.requireAdminProfile(req, res)) return;
     const bridges = await discoverHueBridges(
       deps.getSnapshot().devices,
       deps.getSettings().hue.bridgeIp
@@ -152,17 +159,24 @@ export function createSmartHomeRouter(deps: SmartHomeRouterDeps): express.Router
       return;
     }
     deps.scheduleHueLiveRefresh(250);
-    res.json({ ok: true, snapshot: deps.getSnapshot() });
+    res.json({ ok: true, snapshot: sessionSnapshot(req) });
   });
 
   router.post('/api/hue/refresh', async (req, res) => {
     if (!deps.requireSmartHomeAccess(req, res)) return;
     const updated = await deps.refreshHueLightsLive();
-    res.json({ ok: true, updated, snapshot: deps.getSnapshot() });
+    res.json({ ok: true, updated, snapshot: sessionSnapshot(req) });
   });
 
   router.get('/api/bosch/discover', async (req, res) => {
-    const queryIp = typeof req.query.ip === 'string' ? req.query.ip.trim() : '';
+    if (!deps.requireAdminProfile(req, res)) return;
+    const raw = req.query.ip ?? '';
+    const queryIp = typeof raw === 'string' ? raw.trim() : null;
+    // The address is contacted by the server, so only hosts of a private network are accepted
+    if (queryIp === null || (queryIp && !(isIPv4(queryIp) && isPrivateIpv4(queryIp)))) {
+      res.status(400).json({ ok: false, error: 'ip must be a private IPv4 address (10.x, 172.16-31.x or 192.168.x).' });
+      return;
+    }
     const controllers = await discoverBoschControllers(
       deps.getSnapshot().devices,
       queryIp || deps.getSettings().boschSmartHome.controllerIp
