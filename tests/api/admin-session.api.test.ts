@@ -8,6 +8,7 @@ import {
   createTestProfilesFixture,
   createTestSettingsFixture,
 } from '../helpers/fixtures.js';
+import { readStored } from '../helpers/storeReader.js';
 
 const PASSWORD = 'AdminSession!2026';
 const ADMIN = 'profile-admin';
@@ -93,7 +94,7 @@ describe('Admin rights require this device\'s own admin session cookie', () => {
   };
   const readDisk = async () => {
     const read = (file: string) => fs.readFile(path.join(srv.dataDir, file), 'utf8').catch(() => '');
-    return { settings: await read('settings.json'), profiles: await read('profiles.json') };
+    return { settings: await read('settings.json'), profiles: JSON.stringify(readStored(srv.dataDir, 'profiles.json').profiles) };
   };
 
   describe.each(IMPERSONATIONS)('admin profile claimed via %s, no session', (_label, how) => {

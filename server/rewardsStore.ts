@@ -1,5 +1,3 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import type {
   MemberBonusChest,
   MemberRewardAccount,
@@ -13,11 +11,8 @@ import type {
   TodoTaskTemplate,
   TreasureChestConfig,
 } from '../shared/types.js';
-import { getDataDir } from './dataDir.js';
-import { writeJsonAtomic } from './atomicFile.js';
-
-const DATA_DIR = getDataDir();
-export const REWARDS_FILE = path.join(DATA_DIR, 'rewards.json');
+import { openDatabase } from './db/connection.js';
+import { readRewards, writeRewards } from './db/repo.js';
 
 export const DEFAULT_FAMILY_TASK_TEMPLATES: TodoTaskTemplate[] = [
   {
@@ -321,48 +316,32 @@ export function getOrCreateAccount(store: RewardsStoreData, profileId: string): 
   return created;
 }
 
+/** Fills in what stored rewards data may lack. */
+export function normalizeRewardsData(parsed: Partial<RewardsStoreData>): RewardsStoreData {
+  const defaults = createDefaultRewardsStore();
+  return {
+    version: 1,
+    updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : defaults.updatedAt,
+    chests: Array.isArray(parsed.chests) && parsed.chests.length > 0 ? parsed.chests : defaults.chests,
+    rewards: Array.isArray(parsed.rewards) ? parsed.rewards : defaults.rewards,
+    streakRule: parsed.streakRule
+      ? {
+          enabled: Boolean(parsed.streakRule.enabled),
+          requiredDays: Math.max(1, Math.min(30, Number(parsed.streakRule.requiredDays) || 5)),
+          bonusChestId: String(parsed.streakRule.bonusChestId || 'chest-streak'),
+          onlyDailyTasks: parsed.streakRule.onlyDailyTasks !== false,
+        }
+      : defaults.streakRule,
+    accounts: parsed.accounts && typeof parsed.accounts === 'object' ? parsed.accounts : {},
+    vouchers: Array.isArray(parsed.vouchers) ? parsed.vouchers : [],
+    bonusChests: Array.isArray(parsed.bonusChests) ? parsed.bonusChests : [],
+    ledger: Array.isArray(parsed.ledger) ? parsed.ledger : [],
+  };
+}
+
 export async function loadRewardsStore(): Promise<RewardsStoreData> {
-  try {
-    const raw = await fs.readFile(REWARDS_FILE, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<RewardsStoreData>;
-    const defaults = createDefaultRewardsStore();
-    return {
-      version: 1,
-      updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : defaults.updatedAt,
-      chests: Array.isArray(parsed.chests) && parsed.chests.length > 0 ? parsed.chests : defaults.chests,
-      rewards: Array.isArray(parsed.rewards) ? parsed.rewards : defaults.rewards,
-      streakRule: parsed.streakRule
-        ? {
-            enabled: Boolean(parsed.streakRule.enabled),
-            requiredDays: Math.max(1, Math.min(30, Number(parsed.streakRule.requiredDays) || 5)),
-            bonusChestId: String(parsed.streakRule.bonusChestId || 'chest-streak'),
-            onlyDailyTasks: parsed.streakRule.onlyDailyTasks !== false,
-          }
-        : defaults.streakRule,
-      accounts: parsed.accounts && typeof parsed.accounts === 'object' ? parsed.accounts : {},
-      vouchers: Array.isArray(parsed.vouchers) ? parsed.vouchers : [],
-      bonusChests: Array.isArray(parsed.bonusChests) ? parsed.bonusChests : [],
-      ledger: Array.isArray(parsed.ledger) ? parsed.ledger : [],
-    };
-  } catch (err: unknown) {
-    const code = (err as NodeJS.ErrnoException)?.code;
-    if (code === 'ENOENT') {
-      const initial = createDefaultRewardsStore();
-      await saveRewardsStore(initial);
-      return initial;
-    }
-    // Never silently overwrite a corrupt rewards.json — preserve a timestamped backup for recovery
-    try {
-      const backupPath = `${REWARDS_FILE}.corrupt.${Date.now()}`;
-      await fs.copyFile(REWARDS_FILE, backupPath);
-      console.error(
-        `[rewardsStore] Failed to parse ${REWARDS_FILE}; backed up corrupt file to ${backupPath} and fell back to in-memory defaults.`
-      );
-    } catch {
-      // ignore backup error if file cannot be read
-    }
-    return createDefaultRewardsStore();
-  }
+  const stored = readRewards(openDatabase());
+  return stored ? normalizeRewardsData(stored) : saveRewardsStore(createDefaultRewardsStore());
 }
 
 export async function saveRewardsStore(store: RewardsStoreData): Promise<RewardsStoreData> {
@@ -372,7 +351,7 @@ export async function saveRewardsStore(store: RewardsStoreData): Promise<Rewards
     updatedAt: new Date().toISOString(),
     ledger: (store.ledger ?? []).slice(0, 300),
   };
-  await writeJsonAtomic(REWARDS_FILE, payload);
+  writeRewards(openDatabase(), payload);
   return payload;
 }
 

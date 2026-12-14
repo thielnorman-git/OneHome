@@ -5,6 +5,8 @@ import type { FamilyPermissions, FamilyProfile, FamilyRole, HubData } from '../s
 
 import { getDataDir } from './dataDir.js';
 import { writeJsonAtomic } from './atomicFile.js';
+import { openDatabase } from './db/connection.js';
+import { readShopping, readTodoLists, writeShopping, writeTodoLists } from './db/repo.js';
 
 const DATA_DIR = getDataDir();
 const HUB_FILE = path.join(DATA_DIR, 'hub.json');
@@ -414,49 +416,73 @@ export const DEFAULT_HUB_DATA: HubData = {
   ],
 };
 
+/** Profiles that `hub.json` of old installations carried, or the defaults, with at least one admin. */
+export function normalizeHubProfiles(stored: unknown): FamilyProfile[] {
+  const profiles =
+    Array.isArray(stored) && stored.length
+      ? stored.map((p) => normalizeProfile(p))
+      : (DEFAULT_HUB_DATA.familyProfiles ?? []).map((p) => normalizeProfile(p));
+  // Guarantee at least one admin profile exists even after migrating legacy data
+  if (profiles.length > 0 && !profiles.some((p) => p.role === 'admin')) {
+    profiles[0] = {
+      ...profiles[0],
+      role: 'admin',
+      permissions: { ...profiles[0].permissions, ...defaultPermissionsForRole('admin') },
+    };
+  }
+  return profiles;
+}
+
+/**
+ * The household document. Task lists, shopping list and purchase log come from `onehome.db`, the
+ * rest still from `hub.json`.
+ */
 export async function loadHubData(): Promise<HubData> {
+  // Outside the try: a database error must never be answered with defaults that the next save writes
+  const db = openDatabase();
+  const todoLists = readTodoLists(db);
+  const { shoppingList, inventory } = readShopping(db);
   try {
     await fs.mkdir(DATA_DIR, { recursive: true });
     const raw = await fs.readFile(HUB_FILE, 'utf8');
     const parsed = JSON.parse(raw) as Partial<HubData>;
-    const normalizedProfiles =
-      Array.isArray(parsed.familyProfiles) && parsed.familyProfiles.length
-        ? parsed.familyProfiles.map((p) => normalizeProfile(p))
-        : (DEFAULT_HUB_DATA.familyProfiles ?? []).map((p) => normalizeProfile(p));
-    // Guarantee at least one admin profile exists even after migrating legacy data
-    if (normalizedProfiles.length > 0 && !normalizedProfiles.some((p) => p.role === 'admin')) {
-      normalizedProfiles[0] = {
-        ...normalizedProfiles[0],
-        role: 'admin',
-        permissions: { ...normalizedProfiles[0].permissions, ...defaultPermissionsForRole('admin') },
-      };
-    }
     return {
       mealPlan: Array.isArray(parsed.mealPlan) ? parsed.mealPlan : [],
       mealCalendar:
         parsed.mealCalendar && typeof parsed.mealCalendar === 'object' ? parsed.mealCalendar : {},
       savedRecipes: Array.isArray(parsed.savedRecipes) ? parsed.savedRecipes : DEFAULT_HUB_DATA.savedRecipes,
-      shoppingList: Array.isArray(parsed.shoppingList) ? parsed.shoppingList : DEFAULT_HUB_DATA.shoppingList,
+      shoppingList,
       mediaPresets: Array.isArray(parsed.mediaPresets) && parsed.mediaPresets.length ? parsed.mediaPresets : DEFAULT_HUB_DATA.mediaPresets,
-      todoLists: Array.isArray(parsed.todoLists) ? parsed.todoLists : DEFAULT_HUB_DATA.todoLists,
-      familyProfiles: normalizedProfiles,
+      todoLists,
+      familyProfiles: normalizeHubProfiles(parsed.familyProfiles),
       ...(parsed.knownDevices && typeof parsed.knownDevices === 'object' && !Array.isArray(parsed.knownDevices)
         ? { knownDevices: parsed.knownDevices }
         : {}),
       ...(Array.isArray(parsed.manualDevices) ? { manualDevices: parsed.manualDevices } : {}),
       ...(Array.isArray(parsed.deletedDeviceIds) ? { deletedDeviceIds: parsed.deletedDeviceIds } : {}),
       ...(Array.isArray(parsed.ignoredDeviceIds) ? { ignoredDeviceIds: parsed.ignoredDeviceIds } : {}),
-      ...(Array.isArray(parsed.inventory) ? { inventory: parsed.inventory } : {}),
+      ...(inventory ? { inventory } : {}),
     };
   } catch {
-    return { ...structuredClone(DEFAULT_HUB_DATA), mealCalendar: {} };
+    return {
+      ...structuredClone(DEFAULT_HUB_DATA),
+      mealCalendar: {},
+      shoppingList,
+      todoLists,
+      ...(inventory ? { inventory } : {}),
+    };
   }
 }
 
 export async function saveHubData(next: HubData): Promise<HubData> {
-  // Single Source of Truth: familyProfiles live exclusively in `data/profiles.json`.
-  // Strip `familyProfiles` when writing `data/hub.json` while returning the full in-memory object.
-  const { familyProfiles: _omittedProfiles, ...diskPayload } = next;
+  // Single Source of Truth: familyProfiles live in the profile store, tasks, shopping list and purchase
+  // log in `onehome.db`. None of them is written to `data/hub.json`; the full object is returned.
+  const { familyProfiles: _omittedProfiles, todoLists, shoppingList, inventory, ...diskPayload } = next;
+  const db = openDatabase();
+  db.transaction(() => {
+    writeTodoLists(db, todoLists ?? []);
+    writeShopping(db, shoppingList ?? [], inventory);
+  })();
   await writeJsonAtomic(HUB_FILE, diskPayload);
   return next;
 }

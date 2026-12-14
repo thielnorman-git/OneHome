@@ -24,6 +24,7 @@ describe('Store persistence regressions (isolated ONEHOME_DATA_DIR)', () => {
     } else {
       process.env.ONEHOME_DATA_DIR = prevDataDirEnv;
     }
+    (await import('../../server/db/connection.js')).closeDatabases();
     await fs.rm(tmpDataDir, { recursive: true, force: true });
   });
 
@@ -76,22 +77,6 @@ describe('Store persistence regressions (isolated ONEHOME_DATA_DIR)', () => {
     expect(reloaded.ignoredDeviceIds).toEqual(['192.168.1.200']);
   });
 
-  it('loadRewardsStore backs up corrupt rewards.json instead of silently overwriting it', async () => {
-    const corruptContent = '{ this is not valid json !!!';
-    const rewardsPath = path.join(tmpDataDir, 'rewards.json');
-    await fs.writeFile(rewardsPath, corruptContent, 'utf8');
-
-    const { loadRewardsStore } = await import('../../server/rewardsStore.js');
-    const loaded = await loadRewardsStore();
-    expect(loaded.version).toBe(1);
-
-    // Original corrupt file must NOT be silently overwritten, and a .corrupt.* backup must exist
-    const afterRaw = await fs.readFile(rewardsPath, 'utf8');
-    expect(afterRaw).toBe(corruptContent);
-    const files = await fs.readdir(tmpDataDir);
-    expect(files.some((f) => f.startsWith('rewards.json.corrupt.'))).toBe(true);
-  });
-
   it('hashProfilePin uses salted scrypt and verifyProfilePin stays backward-compatible with legacy SHA-256', async () => {
     const crypto = await import('node:crypto');
     const { hashProfilePin, verifyProfilePin, isLegacyProfilePinHash } = await import(
@@ -131,7 +116,7 @@ describe('Store persistence regressions (isolated ONEHOME_DATA_DIR)', () => {
     expect(files.filter((f) => f.endsWith('.tmp'))).toEqual([]);
   });
 
-  it('saveHubData keeps profiles.json as Single Source of Truth (omits familyProfiles from hub.json on disk)', async () => {
+  it('saveHubData leaves profiles and the collections of onehome.db out of hub.json', async () => {
     const { saveHubData } = await import('../../server/hubStore.js');
     await saveHubData({
       mealPlan: [],
@@ -145,5 +130,7 @@ describe('Store persistence regressions (isolated ONEHOME_DATA_DIR)', () => {
 
     const rawHubDisk = JSON.parse(await fs.readFile(path.join(tmpDataDir, 'hub.json'), 'utf8'));
     expect(rawHubDisk.familyProfiles).toBeUndefined();
+    expect(rawHubDisk.todoLists).toBeUndefined();
+    expect(rawHubDisk.shoppingList).toBeUndefined();
   });
 });

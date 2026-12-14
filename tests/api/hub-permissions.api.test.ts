@@ -8,6 +8,7 @@ import {
   createTestProfilesFixture,
   createTestSettingsFixture,
 } from '../helpers/fixtures.js';
+import { readStored } from '../helpers/storeReader.js';
 
 const ADMIN_PASSWORD = 'StrongPassword!2026';
 const KID = 'profile-kid';
@@ -22,7 +23,7 @@ describe('Hub / inventory / catalog write permissions (isolated server)', () => 
   let adminCookie: string;
 
   const readDiskHub = async () =>
-    JSON.parse(await fs.readFile(path.join(srv.dataDir, 'hub.json'), 'utf8')) as {
+    readStored(srv.dataDir, 'hub.json') as {
       shoppingList?: Array<{ id: string; name: string; checked?: boolean }>;
     };
 

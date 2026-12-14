@@ -1,41 +1,24 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import type { ShoppingSuggestion, ShoppingSuggestionDecision } from '../shared/types.js';
-import { getDataDir } from './dataDir.js';
-import { writeJsonAtomic } from './atomicFile.js';
-
-const SUGGESTIONS_FILE = path.join(getDataDir(), 'shopping-suggestions.json');
+import { openDatabase } from './db/connection.js';
+import { readSuggestions, writeSuggestions } from './db/repo.js';
 
 const DECISION_DAYS = 14;
 const DECISIONS_PER_PROFILE = 20;
 
 interface SuggestionsData {
   suggestions: ShoppingSuggestion[];
-  /** Missing in files written before children got feedback. */
   decisions: ShoppingSuggestionDecision[];
 }
 
 let cache: Promise<SuggestionsData> | null = null;
 
-async function readFromDisk(): Promise<SuggestionsData> {
-  try {
-    const parsed = JSON.parse(await fs.readFile(SUGGESTIONS_FILE, 'utf8')) as Partial<SuggestionsData>;
-    return {
-      suggestions: Array.isArray(parsed.suggestions) ? parsed.suggestions : [],
-      decisions: Array.isArray(parsed.decisions) ? parsed.decisions : [],
-    };
-  } catch (err) {
-    // A broken file must not be overwritten with an empty list: only "not there yet" starts empty
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { suggestions: [], decisions: [] };
-    throw err;
-  }
-}
-
 function load(): Promise<SuggestionsData> {
-  cache ??= readFromDisk().catch((err) => {
-    cache = null;
-    throw err;
-  });
+  cache ??= Promise.resolve()
+    .then(() => readSuggestions(openDatabase()))
+    .catch((err) => {
+      cache = null;
+      throw err;
+    });
   return cache;
 }
 
@@ -65,5 +48,6 @@ export async function addShoppingDecision(decision: ShoppingSuggestionDecision):
 
 /** Persists the live data after a synchronous change to it. */
 export async function saveShoppingSuggestions(): Promise<void> {
-  await writeJsonAtomic(SUGGESTIONS_FILE, await load());
+  const data = await load();
+  writeSuggestions(openDatabase(), data);
 }
