@@ -1,7 +1,10 @@
 import express from 'express';
-import type { FamilyProfile, IntegrationSettings, ProfileOverviewLayout, WidgetSize } from '../../shared/types.js';
-import { isRedactedOrEmptySecret } from '../configStore.js';
-import { extractRequestSession, type SessionAuth } from '../profileStore.js';
+import type { IntegrationSettings, ProfileOverviewLayout, WidgetSize } from '../../shared/types.js';
+import { syncMotionDetectors } from '../cameras.js';
+import { isRedactedOrEmptySecret, preserveExistingSecrets, saveSettings } from '../configStore.js';
+import type { AppContext } from '../context.js';
+import { computeStats } from '../lib/snapshotStats.js';
+import { extractRequestSession } from '../profileStore.js';
 import { fetchWeatherForecast, searchWeatherLocations } from '../weather.js';
 import { testBoschConnection } from '../boschSmartHome.js';
 import { syncAllCalendars } from '../calendars.js';
@@ -28,24 +31,161 @@ function sanitizeOverviewLayout(raw: unknown): ProfileOverviewLayout {
 }
 
 export interface SettingsWeatherRouterDeps {
-  getSettings: () => IntegrationSettings;
-  getProfiles: () => FamilyProfile[];
-  sessionAuth: SessionAuth;
   sanitizeSettingsForClient: (settings: IntegrationSettings, isAdmin: boolean) => IntegrationSettings;
   requireAdminProfile: (req: express.Request, res: express.Response) => boolean;
-  saveOverviewLayout: (profileKey: string, layout: ProfileOverviewLayout) => Promise<ProfileOverviewLayout>;
+  broadcastSnapshot: () => void;
+  rescheduleAutoScan: () => void;
+  syncHueLiveMonitor: () => void;
+  performFullRefresh: (force?: boolean) => Promise<void>;
 }
 
-export function createSettingsWeatherRouter(deps: SettingsWeatherRouterDeps): express.Router {
+export function createSettingsWeatherRouter(ctx: AppContext, deps: SettingsWeatherRouterDeps): express.Router {
+  const { state, sessionAuth } = ctx;
+  const {
+    sanitizeSettingsForClient,
+    requireAdminProfile,
+    broadcastSnapshot,
+    rescheduleAutoScan,
+    syncHueLiveMonitor,
+    performFullRefresh,
+  } = deps;
   const router = express.Router();
 
+  async function saveOverviewLayout(
+    profileKey: string,
+    layout: ProfileOverviewLayout
+  ): Promise<ProfileOverviewLayout> {
+    state.settings = await saveSettings({
+      ...state.settings,
+      dashboardPrefs: {
+        ...state.settings.dashboardPrefs,
+        overviewOrder:
+          profileKey === '__family__' && layout.order.length > 0
+            ? layout.order
+            : state.settings.dashboardPrefs.overviewOrder,
+        profileOverviewLayouts: {
+          ...(state.settings.dashboardPrefs.profileOverviewLayouts ?? {}),
+          [profileKey]: layout,
+        },
+      },
+    });
+    return state.settings.dashboardPrefs.profileOverviewLayouts?.[profileKey] ?? layout;
+  }
+
   router.get('/api/settings', (req, res) => {
-    const session = extractRequestSession(req, deps.getProfiles(), deps.sessionAuth);
-    res.json(deps.sanitizeSettingsForClient(deps.getSettings(), session.isAdmin));
+    const session = extractRequestSession(req, state.hub.familyProfiles ?? [], sessionAuth);
+    res.json(sanitizeSettingsForClient(state.settings, session.isAdmin));
+  });
+
+  router.put('/api/settings', async (req, res) => {
+    if (!requireAdminProfile(req, res)) return;
+    const rawBody = (req.body ?? {}) as IntegrationSettings & {
+      clearSecrets?: string[];
+      configuredSecrets?: unknown;
+    };
+    const clearSecrets = Array.isArray(rawBody.clearSecrets) ? rawBody.clearSecrets : undefined;
+    const { clearSecrets: _cs, configuredSecrets: _cf, ...body } = rawBody;
+    const merged: IntegrationSettings = {
+      ...state.settings,
+      ...body,
+      homeAssistant: { ...state.settings.homeAssistant, ...body.homeAssistant },
+      hue: { ...state.settings.hue, ...body.hue },
+      boschSmartHome: { ...state.settings.boschSmartHome, ...body.boschSmartHome },
+      fritzBox: { ...state.settings.fritzBox, ...body.fritzBox },
+      zigbee2mqtt: { ...state.settings.zigbee2mqtt, ...body.zigbee2mqtt },
+      weather: { ...state.settings.weather, ...body.weather },
+      dashboardPrefs: {
+        ...state.settings.dashboardPrefs,
+        ...body.dashboardPrefs,
+        activeProfileId:
+          body.dashboardPrefs && 'activeProfileId' in body.dashboardPrefs
+            ? body.dashboardPrefs.activeProfileId ?? ''
+            : state.settings.dashboardPrefs.activeProfileId,
+        profileOverviewLayouts: {
+          ...(state.settings.dashboardPrefs.profileOverviewLayouts ?? {}),
+          ...(body.dashboardPrefs?.profileOverviewLayouts ?? {}),
+        },
+        adminPasswordHash: state.settings.dashboardPrefs.adminPasswordHash,
+        mediaAccounts: {
+          ...state.settings.dashboardPrefs.mediaAccounts,
+          ...body.dashboardPrefs?.mediaAccounts,
+        },
+      },
+      spotify: { ...state.settings.spotify, ...body.spotify },
+      youtube: { ...state.settings.youtube, ...body.youtube },
+      bring: { ...state.settings.bring, ...body.bring },
+      transitSocial: body.transitSocial
+        ? {
+            ...(state.settings.transitSocial ?? {
+              enabled: true,
+              channels: [],
+              filter: { minRelevanceScore: 25, includeKeywords: [], excludeKeywords: [], maxAgeHours: 72 },
+            }),
+            ...body.transitSocial,
+            filter: {
+              ...(state.settings.transitSocial?.filter ?? {
+                minRelevanceScore: 25,
+                includeKeywords: [],
+                excludeKeywords: [],
+                maxAgeHours: 72,
+              }),
+              ...body.transitSocial.filter,
+            },
+            bvgApi: body.transitSocial.bvgApi
+              ? {
+                  ...(state.settings.transitSocial?.bvgApi ?? {
+                    enabled: true,
+                    baseUrl: 'https://v6.bvg.transport.rest',
+                    stops: [],
+                    durationMinutes: 60,
+                  }),
+                  ...body.transitSocial.bvgApi,
+                }
+              : state.settings.transitSocial?.bvgApi,
+          }
+        : state.settings.transitSocial,
+      cameras: body.cameras
+        ? {
+            ...(state.settings.cameras ?? { enabled: true, ffmpegPath: '', cameras: [] }),
+            ...body.cameras,
+            cameras: Array.isArray(body.cameras.cameras)
+              ? body.cameras.cameras
+              : state.settings.cameras?.cameras ?? [],
+          }
+        : state.settings.cameras,
+      automations: body.automations ?? state.settings.automations,
+      trustedMacs: body.trustedMacs ?? state.settings.trustedMacs,
+      deviceOverrides: body.deviceOverrides ?? state.settings.deviceOverrides ?? {},
+    };
+    state.settings = await saveSettings(
+      preserveExistingSecrets(state.settings, merged, clearSecrets)
+    );
+    // Immediately reflect enabled/disabled calendar & WebUntis sources in live snapshot
+    const prevByCalId = new Map(state.snapshot.calendarSources.map((s) => [s.id, s]));
+    const enabledCalIds = new Set(state.settings.calendars.filter((c) => c.enabled).map((c) => c.id));
+    const nextCalSources = state.settings.calendars.map((c) => {
+      const prev = prevByCalId.get(c.id);
+      if (!c.enabled) return { ...c, eventCount: 0 };
+      return prev ? { ...prev, ...c } : c;
+    });
+    const nextBase = {
+      ...state.snapshot,
+      calendarSources: nextCalSources,
+      calendarEvents: state.snapshot.calendarEvents.filter((ev) => enabledCalIds.has(ev.sourceId)),
+      webUntisData: (state.snapshot.webUntisData ?? []).filter((d) => enabledCalIds.has(d.sourceId)),
+    };
+    state.snapshot = { ...nextBase, stats: computeStats(nextBase) };
+    broadcastSnapshot();
+
+    rescheduleAutoScan();
+    syncHueLiveMonitor();
+    syncMotionDetectors(state.settings.cameras);
+    void performFullRefresh(true);
+    res.json({ ok: true, settings: sanitizeSettingsForClient(state.settings, true) });
   });
 
   router.put('/api/overview-layout', async (req, res) => {
-    const session = extractRequestSession(req, deps.getProfiles(), deps.sessionAuth);
+    const session = extractRequestSession(req, state.hub.familyProfiles ?? [], sessionAuth);
     if (!session.isAdmin && !session.profile) {
       res.status(403).json({ ok: false, error: 'Forbidden: profile or admin session required.' });
       return;
@@ -56,13 +196,13 @@ export function createSettingsWeatherRouter(deps: SettingsWeatherRouterDeps): ex
       ? requestedKey || session.profile?.id || '__family__'
       : session.profile!.id;
     const sanitized = sanitizeOverviewLayout(body?.layout ?? body);
-    const saved = await deps.saveOverviewLayout(targetKey, sanitized);
+    const saved = await saveOverviewLayout(targetKey, sanitized);
     res.json({ ok: true, profileKey: targetKey, layout: saved });
   });
 
   router.get('/api/weather', async (req, res) => {
     const force = req.query.force === '1';
-    const forecast = await fetchWeatherForecast(deps.getSettings().weather, force);
+    const forecast = await fetchWeatherForecast(state.settings.weather, force);
     res.json({ ok: true, weather: forecast });
   });
 
@@ -73,7 +213,7 @@ export function createSettingsWeatherRouter(deps: SettingsWeatherRouterDeps): ex
   });
 
   router.post('/api/settings/test', async (req, res) => {
-    if (!deps.requireAdminProfile(req, res)) return;
+    if (!requireAdminProfile(req, res)) return;
     const { target, payload } = req.body as {
       target: 'homeAssistant' | 'hue' | 'boschSmartHome' | 'calendar';
       payload: Record<string, unknown>;
@@ -81,7 +221,7 @@ export function createSettingsWeatherRouter(deps: SettingsWeatherRouterDeps): ex
 
     try {
       if (target === 'homeAssistant') {
-        const stored = deps.getSettings().homeAssistant;
+        const stored = state.settings.homeAssistant;
         const haUrl = String(payload.url ?? stored?.url ?? '').replace(/\/+$/, '');
         const rawToken = typeof payload.token === 'string' ? payload.token : '';
         const token = isRedactedOrEmptySecret(rawToken) ? (stored?.token ?? '') : rawToken;
@@ -100,7 +240,7 @@ export function createSettingsWeatherRouter(deps: SettingsWeatherRouterDeps): ex
       }
 
       if (target === 'hue') {
-        const stored = deps.getSettings().hue;
+        const stored = state.settings.hue;
         const ip = String(payload.bridgeIp ?? stored?.bridgeIp ?? '').trim();
         const rawKey = typeof payload.apiKey === 'string' ? payload.apiKey.trim() : '';
         const key = isRedactedOrEmptySecret(rawKey) ? (stored?.apiKey ?? '').trim() : rawKey;
@@ -130,7 +270,7 @@ export function createSettingsWeatherRouter(deps: SettingsWeatherRouterDeps): ex
       }
 
       if (target === 'boschSmartHome') {
-        const stored = deps.getSettings().boschSmartHome;
+        const stored = state.settings.boschSmartHome;
         const rawCert = typeof payload.clientCertPem === 'string' ? payload.clientCertPem : undefined;
         const rawKey = typeof payload.clientKeyPem === 'string' ? payload.clientKeyPem : undefined;
         const result = await testBoschConnection({
