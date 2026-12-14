@@ -177,7 +177,7 @@
      - **`fix/profile-media-lan-camera-access` (nach `main` gemergt, `0a1861d`; Pi-Rollout und Live-Check offen):** Profilbild & Banner in „Mein Profil“, Upload-Limit, Live-Stream nach Login/Profilwechsel (Ursache für „Geräte fehlen“), Subnetz-Prüfung, Kamera-Freigabe über die Auswahl an der Kamera. Kamerabild nur auf dem Pi prüfbar.
      - **`fix/child-feedback-todos-shopping` (nach Abnahme auf 3101 nach `main` gemergt; Pi-Rollout und Live-Check offen):** Kinder sehen, ob Aufgaben und Einkaufsvorschläge genehmigt oder abgelehnt wurden (`TaskFeedback.tsx` in „Aufgaben“ und „Mein Profil“, „Entschieden“ im Vorschlagsbereich); Geräte laden ohne Neuladen nach.
      - **Offen, nicht geplant:** `filterSnapshotForProfile` lässt `stats` und `scan.localIp` auch für Gäste stehen.
-  4c. **Bugfix defekte `profiles.json` (`fix/profile-store-corrupt-file`; `npm run test:ci` grün, noch nicht gemergt und nicht gepusht; Abnahme auf der Testinstanz und Pi-Rollout offen):**
+  4c. **Bugfix defekte `profiles.json` (`fix/profile-store-corrupt-file`, `a67e0f8`; nach Abnahme auf 3101 lokal nach `main` gemergt; Push und Pi-Rollout offen):**
      - Ursache: Ein `catch` um Lesen und Speichern ersetzte die Profile samt Rollen und PIN-Hashes durch Standardprofile.
      - Fix: siehe §4 „Defekte `profiles.json`“.
   4d. **SQLite-Migration (Konzept, noch kein Code; Entscheidungen vom Nutzer freigegeben am 2026-12-14):**
