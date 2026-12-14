@@ -8,8 +8,11 @@ import {
 } from '../profileStore.js';
 import type { AdminSessionStore } from '../adminSessions.js';
 import type { ProfileSessionStore } from '../profileSessions.js';
-import type { PinGuard } from '../pinGuard.js';
+import { createPinGuard, type PinGuard } from '../pinGuard.js';
 import { clearLogs, getLogs, logEvent } from '../logger.js';
+
+/** There is only one admin password, so all wrong attempts count against this one key. */
+const ADMIN_GUARD_KEY = 'admin';
 
 export interface AuthRouterDeps {
   getSettings: () => IntegrationSettings;
@@ -35,6 +38,29 @@ export function createAuthRouter(deps: AuthRouterDeps): express.Router {
   // Every route here only ever reads or ends the session belonging to the request's own cookie.
   const { adminSessions, profileSessions, pinGuard } = deps;
   const isValidAdminToken = (token: string) => adminSessions.isValid(token);
+  // Shared by every route that checks the admin password. Locks new attempts only, never sessions.
+  const adminGuard = createPinGuard();
+
+  /**
+   * Checks the admin password under the attempt limit. Answers the request itself (429 or 401)
+   * and returns false if the caller must stop. Synchronous, so parallel requests cannot slip past.
+   */
+  const checkAdminPassword = (res: express.Response, password: string, wrongMessage: string) => {
+    const locked = adminGuard.retryAfterSeconds(ADMIN_GUARD_KEY);
+    if (locked > 0) {
+      res.setHeader('Retry-After', String(locked));
+      res.status(429).json({ ok: false, code: 'admin_locked', error: 'Too many wrong passwords. Try again later.' });
+      return false;
+    }
+    if (!deps.verifyAdminPassword(password)) {
+      adminGuard.recordFailure(ADMIN_GUARD_KEY);
+      logEvent('warn', 'admin', 'Failed admin password attempt');
+      res.status(401).json({ ok: false, error: wrongMessage });
+      return false;
+    }
+    adminGuard.reset(ADMIN_GUARD_KEY);
+    return true;
+  };
 
   /** Issues a session for this device, replacing the one it already held. */
   const unlockSession = async (req: express.Request, res: express.Response) => {
@@ -148,11 +174,7 @@ export function createAuthRouter(deps: AuthRouterDeps): express.Router {
       return;
     }
 
-    if (!deps.verifyAdminPassword(pwd)) {
-      logEvent('warn', 'admin', 'Failed admin unlock attempt');
-      res.status(401).json({ ok: false, error: 'Invalid admin password.' });
-      return;
-    }
+    if (!checkAdminPassword(res, pwd, 'Invalid admin password.')) return;
 
     // Migrate legacy PIN or unsalted SHA-256 hash to salted scrypt automatically
     if (
@@ -185,9 +207,12 @@ export function createAuthRouter(deps: AuthRouterDeps): express.Router {
     }
     if (
       deps.hasAdminPassword() &&
-      !deps.verifyAdminPassword(typeof currentPassword === 'string' ? currentPassword : '')
+      !checkAdminPassword(
+        res,
+        typeof currentPassword === 'string' ? currentPassword : '',
+        'Current password is incorrect.'
+      )
     ) {
-      res.status(401).json({ ok: false, error: 'Current password is incorrect.' });
       return;
     }
     const currentSettings = deps.getSettings();
