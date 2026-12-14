@@ -16,7 +16,7 @@
     - Veränderlicher Zustand liegt nur in `state` (`state.settings`, `state.hub`, `state.snapshot`, …) und wird immer über das Objekt gelesen und zugewiesen (`state.hub = await saveHubData(…)`). Lokale Variablen nicht `state` nennen (OAuth: `oauthState`).
     - Module importieren nie `server/index.ts`; Abhängigkeiten zwischen Diensten werden als `deps` übergeben (Reihenfolge in `index.ts`).
     - Guards sind `(req, res) => boolean` (bzw. Session oder `null`), keine Express-Middleware: Mehrere Routen antworten erst `404`, dann `403`.
-  - **Persistenz (Übergang, Teil 1 auf `feat/sqlite-core`):** `DATA_DIR` (`/app/data`, umleitbar über `ONEHOME_DATA_DIR` in `server/dataDir.ts`).
+  - **Persistenz (Übergang, Teil 1 der SQLite-Migration):** `DATA_DIR` (`/app/data`, umleitbar über `ONEHOME_DATA_DIR` in `server/dataDir.ts`).
     - **SQLite (`onehome.db`, `server/db/`):** Profile, Profil-Sitzungen (nur Token-Hashes), Aufgaben, Belohnungen, Einkaufsliste, Kauf-Log (`hub.inventory`), Einkaufsvorschläge, History.
     - **JSON (`writeJsonAtomic`, `server/configStore.ts`), bis Teil 2:** `settings.json`, `hub.json` (Rest: Essensplan, Rezeptkalender, Media-Presets, Geräte), `recipes.json`, `inventory.json`, `productCatalog.json`, `transit-cache.json`, `webuntis-cache.json`. Ordner: `certs/`, `motion/`, `recordings/`, `profile-avatars/`, `profile-backgrounds/`.
 - **Design-System (verbindlich):** 5 Presets inkl. **Tageslicht Pastell** (`daylight_pastel`), entkoppelt von Hell/Dunkel/Auto (`data-theme`, `data-color-mode`, `.dark`) mit eigener Dark-Pastel-Palette, schiefergrauem aktivem Nav-Pill, kreisrundem Profilfoto + SVG-Fortschrittsring und Touch-Fokus (`>= 44x44px`). Kein Legacy-`.classic.tsx`-Code.
@@ -191,7 +191,7 @@
      - Ursache: Ein `catch` um Lesen und Speichern ersetzte die Profile samt Rollen und PIN-Hashes durch Standardprofile.
      - Fix: siehe §4 „Defekte `profiles.json`“.
   4d. **SQLite-Migration** (Entscheidungen vom Nutzer freigegeben am 2026-12-14):
-     - **Teil 1 `feat/sqlite-core` (umgesetzt, `npm run test:ci` grün; Abnahme auf 3101, Merge und Push offen):** siehe §1 und §4. ARM64-Vorabtest auf dem Pi 5 unter `node:22-alpine` bestanden (`wal arm64`, vom Nutzer). Der Docker-Build selbst ist noch ungetestet (lokal kein Docker). Beim Durchklick war „Aufgaben“ leer: ungültiges `recurrence: none` in den Abnahme-Testdaten, kein SQLite-Fehler; die Ansicht fängt unbekannte Werte jetzt ab. Abweichung vom Konzept: relationale Spalten sind aus `data` generiert statt einzeln geschrieben.
+     - **Teil 1 `feat/sqlite-core` (nach Abnahme auf 3101 am 2026-12-14 lokal nach `main` gemergt; Push offen, Pi-Rollout erst nach Teil 2):** siehe §1 und §4. ARM64-Vorabtest auf dem Pi 5 unter `node:22-alpine` bestanden (`wal arm64`, vom Nutzer). Der Docker-Build selbst ist noch ungetestet (lokal kein Docker). Beim Durchklick war „Aufgaben“ leer: ungültiges `recurrence: none` in den Abnahme-Testdaten, kein SQLite-Fehler; die Ansicht fängt unbekannte Werte jetzt ab. Abweichung vom Konzept: relationale Spalten sind aus `data` generiert statt einzeln geschrieben.
      - **Teil 2 `feat/sqlite-remaining` (offen):** Rezepte, Vorrat, Katalog, Einstellungen, restlicher Hub, Caches, WAL-sicheres Backup in `scripts/update-rpi.sh`, Lesepfad in `server/webuntis.ts` (liest `cwd/data`, schreibt nach `DATA_DIR`).
      - `webuntis-cache.json` ist eine Historie und muss migriert und gesichert werden; `transit-cache.json` ist flüchtig.
      - **Ein** Pi-Rollout erst nach Teil 2.
