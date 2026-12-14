@@ -35,8 +35,20 @@ export function createSseHub(ctx: AppContext) {
     }
   }
 
+  /** Tells every client to reload tasks and lists. Carries no data, so it needs no filtering. */
+  function broadcastHubChanged(): void {
+    for (const client of sseClients) {
+      try {
+        client.res.write('event: hub-changed\ndata: {}\n\n');
+      } catch {
+        sseClients.delete(client);
+      }
+    }
+  }
+
   return {
     sseClients,
     broadcastSnapshot,
+    broadcastHubChanged,
   };
 }

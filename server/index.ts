@@ -169,7 +169,14 @@ import { createRewardsAward } from './lib/rewardsAward.js';
 import { sanitizeSettingsForClient } from './lib/settingsSanitize.js';
 import { applyTrustedFlags, computeStats, getDeviceOverrideKey } from './lib/snapshotStats.js';
 import { createSseHub, type SseClientEntry } from './lib/sse.js';
-import { applyProfileTaskAssignments, sameStringList, syncAggregateIndividualStatus, validateTodoListsWrite } from './lib/todoRules.js';
+import {
+  applyProfileTaskAssignments,
+  reviewerName,
+  sameStringList,
+  setTaskReview,
+  syncAggregateIndividualStatus,
+  validateTodoListsWrite,
+} from './lib/todoRules.js';
 import { createProfileSessionRenewal } from './middleware/profileSessionRenewal.js';
 import { createSessionGuards, isRewardsManager, isStrictAdminSession } from './middleware/sessionGuards.js';
 
@@ -207,7 +214,7 @@ const ctx: AppContext = {
 };
 
 // Services in dependency order: each one only needs the ones above it
-const { sseClients, broadcastSnapshot } = createSseHub(ctx);
+const { sseClients, broadcastSnapshot, broadcastHubChanged } = createSseHub(ctx);
 const { refreshHueLightsLive, scheduleHueLiveRefresh, stopHueLiveMonitor, syncHueLiveMonitor } =
   createHueLiveMonitor(ctx, { sseClients, broadcastSnapshot });
 const { performEntityActionOnSnapshot } = createEntityActions(ctx, { broadcastSnapshot, scheduleHueLiveRefresh });
@@ -1117,6 +1124,7 @@ app.put('/api/hub', async (req, res) => {
   }
 
   let nextTodoLists = state.hub.todoLists;
+  const storedTodos = JSON.stringify(state.hub.todoLists);
   if (Array.isArray(body.todoLists)) {
     const validated = validateTodoListsWrite(state.hub.todoLists, body.todoLists, session);
     if (!validated.ok) {
@@ -1195,6 +1203,7 @@ app.put('/api/hub', async (req, res) => {
     ...(incomingIgnoredDeviceIds ? { ignoredDeviceIds: incomingIgnoredDeviceIds } : {}),
     ...(incomingInventory ? { inventory: incomingInventory } : {}),
   });
+  if (JSON.stringify(state.hub.todoLists) !== storedTodos) broadcastHubChanged();
   res.json({
     ok: true,
     hub: sanitizeHubForClient(filterHubForProfile(state.hub, session.profile, session.isAdmin)),
@@ -1552,8 +1561,10 @@ app.post('/api/todos/:listId/items/:itemId/complete', async (req, res) => {
         completedAt: nowIso,
         completedByName: targetName,
       };
+      setTaskReview(item, targetId, { status: 'submitted', at: nowIso, byName: targetName });
       syncAggregateIndividualStatus(item);
       state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
+      broadcastHubChanged();
       res.json({
         ok: true,
         pendingApproval: true,
@@ -1571,8 +1582,14 @@ app.post('/api/todos/:listId/items/:itemId/complete', async (req, res) => {
       ...(manager ? { approvedByProfileId: session.profile?.id, approvedAt: nowIso } : {}),
     };
     item.lastResetDate = today;
+    setTaskReview(
+      item,
+      targetId,
+      item.requiresApproval ? { status: 'approved', at: nowIso, byName: reviewerName(session.profile) } : null
+    );
     syncAggregateIndividualStatus(item);
     state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
+    broadcastHubChanged();
 
     const award = targetId
       ? await awardCompletedTask({ item, memberProfileId: targetId, actorProfile: session.profile })
@@ -1601,7 +1618,9 @@ app.post('/api/todos/:listId/items/:itemId/complete', async (req, res) => {
     item.completedByProfileId = completerId || undefined;
     item.completedByName = completerName;
     item.completedAt = nowIso;
+    setTaskReview(item, completerId, { status: 'submitted', at: nowIso, byName: completerName });
     state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
+    broadcastHubChanged();
     res.json({
       ok: true,
       pendingApproval: true,
@@ -1622,7 +1641,13 @@ app.post('/api/todos/:listId/items/:itemId/complete', async (req, res) => {
     item.approvedByProfileId = session.profile?.id;
     item.approvedAt = nowIso;
   }
+  setTaskReview(
+    item,
+    completerId,
+    item.requiresApproval ? { status: 'approved', at: nowIso, byName: reviewerName(session.profile) } : null
+  );
   state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
+  broadcastHubChanged();
 
   const award = completerId
     ? await awardCompletedTask({ item, memberProfileId: completerId, actorProfile: session.profile })
@@ -1678,8 +1703,10 @@ app.post('/api/todos/:listId/items/:itemId/approve', async (req, res) => {
       approvedAt: nowIso,
     };
     item.lastResetDate = todayDateIso();
+    setTaskReview(item, targetId, { status: 'approved', at: nowIso, byName: reviewerName(session.profile) });
     syncAggregateIndividualStatus(item);
     state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
+    broadcastHubChanged();
 
     const award = await awardCompletedTask({ item, memberProfileId: targetId, actorProfile: session.profile });
     res.json({ ok: true, todoLists: state.hub.todoLists, rewards: state.rewards, ...award });
@@ -1696,7 +1723,9 @@ app.post('/api/todos/:listId/items/:itemId/approve', async (req, res) => {
   item.approvedByProfileId = session.profile?.id;
   item.approvedAt = nowIso;
   item.lastResetDate = todayDateIso();
+  setTaskReview(item, memberId, { status: 'approved', at: nowIso, byName: reviewerName(session.profile) });
   state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
+  broadcastHubChanged();
 
   const award = memberId
     ? await awardCompletedTask({ item, memberProfileId: memberId, actorProfile: session.profile })
@@ -1734,11 +1763,30 @@ app.post('/api/todos/:listId/items/:itemId/reject', async (req, res) => {
       const nextMap = { ...item.completionsByUser };
       delete nextMap[targetId];
       item.completionsByUser = Object.keys(nextMap).length > 0 ? nextMap : undefined;
+      setTaskReview(item, targetId, {
+        status: 'rejected',
+        at: new Date().toISOString(),
+        byName: reviewerName(session.profile),
+      });
       syncAggregateIndividualStatus(item);
     }
     state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
+    broadcastHubChanged();
     res.json({ ok: true, todoLists: state.hub.todoLists, rewards: state.rewards });
     return;
+  }
+  const completerId = item.completedByProfileId;
+  if (completerId) {
+    setTaskReview(item, completerId, {
+      status: 'rejected',
+      at: new Date().toISOString(),
+      byName: reviewerName(session.profile),
+    });
+    // An open-to-all task stays with whoever has to redo it, so the feedback reaches that child
+    if (getTaskAssignedUserIds(item).length === 0) {
+      item.assignedUserIds = [completerId];
+      item.assignedToProfileId = completerId;
+    }
   }
   item.done = false;
   item.status = 'open';
@@ -1746,6 +1794,7 @@ app.post('/api/todos/:listId/items/:itemId/reject', async (req, res) => {
   item.completedByProfileId = undefined;
   item.completedByName = undefined;
   state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
+  broadcastHubChanged();
   res.json({ ok: true, todoLists: state.hub.todoLists, rewards: state.rewards });
 });
 
@@ -1775,8 +1824,10 @@ app.post('/api/todos/:listId/items/:itemId/reopen', async (req, res) => {
       }
       // Manager reopening entire task when no specific profileId given
       item.completionsByUser = undefined;
+      item.reviews = undefined;
       syncAggregateIndividualStatus(item);
       state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
+      broadcastHubChanged();
       res.json({ ok: true, todoLists: state.hub.todoLists, rewards: state.rewards });
       return;
     }
@@ -1792,9 +1843,11 @@ app.post('/api/todos/:listId/items/:itemId/reopen', async (req, res) => {
       const nextMap = { ...item.completionsByUser };
       delete nextMap[targetId];
       item.completionsByUser = Object.keys(nextMap).length > 0 ? nextMap : undefined;
+      setTaskReview(item, targetId, null);
       syncAggregateIndividualStatus(item);
     }
     state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
+    broadcastHubChanged();
     res.json({ ok: true, todoLists: state.hub.todoLists, rewards: state.rewards });
     return;
   }
@@ -1820,6 +1873,7 @@ app.post('/api/todos/:listId/items/:itemId/reopen', async (req, res) => {
     });
     return;
   }
+  setTaskReview(item, item.completedByProfileId ?? '', null);
   item.done = false;
   item.status = 'open';
   item.completedAt = undefined;
@@ -1828,6 +1882,7 @@ app.post('/api/todos/:listId/items/:itemId/reopen', async (req, res) => {
   item.approvedAt = undefined;
   item.approvedByProfileId = undefined;
   state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
+  broadcastHubChanged();
   res.json({ ok: true, todoLists: state.hub.todoLists, rewards: state.rewards });
 });
 
@@ -1882,6 +1937,7 @@ app.post('/api/todos/seed-defaults', async (req, res) => {
   }));
   targetList.items = [...targetList.items, ...added];
   state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
+  broadcastHubChanged();
   res.json({ ok: true, addedCount: added.length, todoLists: state.hub.todoLists });
 });
 
@@ -2922,6 +2978,7 @@ app.use(
     getProfiles: () => state.hub.familyProfiles ?? [],
     sessionAuth,
     addToHouseholdList: addApprovedItemToHouseholdList,
+    notifyChanged: broadcastHubChanged,
   })
 );
 

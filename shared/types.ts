@@ -888,6 +888,20 @@ export interface ShoppingSuggestion {
   createdAt: string;
 }
 
+/** What a parent or admin decided about a child's suggestion; kept for a while as feedback. */
+export interface ShoppingSuggestionDecision {
+  /** Id of the decided suggestion. */
+  id: string;
+  /** The name the child suggested. */
+  name: string;
+  /** Set when it was approved under another name. */
+  listedAs?: string;
+  profileId: string;
+  status: 'approved' | 'rejected';
+  at: string;
+  byName: string;
+}
+
 export interface ShoppingItem {
   id: string;
   name: string;
@@ -1009,8 +1023,16 @@ export interface TodoUserCompletion {
   approvedAt?: string;
 }
 
+/** Server-written state of one member's latest hand-in; clients cannot set it. */
+export interface TodoReview {
+  status: 'submitted' | 'approved' | 'rejected';
+  at: string;
+  byName: string;
+}
+
 export interface TodoItem {
   id: string;
+  reviews?: Record<string, TodoReview>;
   title: string;
   done: boolean;
   status?: TodoTaskStatus;

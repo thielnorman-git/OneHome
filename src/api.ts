@@ -83,6 +83,9 @@ async function announceAdminRequired(res: Response): Promise<void> {
  */
 export const SESSION_CHANGED_EVENT = 'oh:session-changed';
 
+/** Fired when the server signals that tasks or lists changed, or the live stream reconnected. */
+export const HUB_CHANGED_EVENT = 'oh:hub-changed';
+
 function announceSessionChanged(): void {
   window.dispatchEvent(new Event(SESSION_CHANGED_EVENT));
 }
@@ -659,6 +662,8 @@ export const deleteBringViewItemApi = (listUuid: string, name: string) =>
 export interface ShoppingSuggestionsResponse {
   ok: boolean;
   suggestions?: import('@shared/types').ShoppingSuggestion[];
+  /** For a child: what was decided about the own suggestions, newest first. */
+  decisions?: import('@shared/types').ShoppingSuggestionDecision[];
   /** After an approval: the household list and, with Bring! connected, the sync result. */
   shoppingList?: HubData['shoppingList'];
   bring?: { ok: boolean; error?: string };
