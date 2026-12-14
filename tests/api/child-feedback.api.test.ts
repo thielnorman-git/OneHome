@@ -4,6 +4,8 @@ import path from 'node:path';
 import { loginAsAdmin, loginAsProfile, startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
 import { createTestSettingsFixture } from '../helpers/fixtures.js';
 import { createFeedbackProfiles, feedbackTask } from '../helpers/feedbackFixtures.js';
+import { resetRecurringTasksForToday } from '../../server/rewardsStore.js';
+import type { TodoItem, TodoList } from '../../shared/types.js';
 
 const PASSWORD = 'ChildFeedback!2026';
 const SUGGESTIONS = '/api/shopping-suggestions';
@@ -12,6 +14,7 @@ interface Item {
   id: string;
   status?: string;
   assignedUserIds?: string[];
+  temporaryAssignee?: { profileId: string; since: string };
   reviews?: Record<string, { status: string; at: string; byName: string }>;
 }
 
@@ -51,6 +54,14 @@ describe('task reviews for children', () => {
       feedbackTask('each', ['profile-kid', 'profile-sibling'], { assignmentMode: 'individual' }),
       feedbackTask('first', ['profile-kid', 'profile-sibling'], { assignmentMode: 'first_wins' }),
       feedbackTask('plain', ['profile-kid'], { requiresApproval: false }),
+      feedbackTask('daily', [], { recurrence: 'daily' }),
+      feedbackTask('weekly', [], { recurrence: 'weekly', recurrenceDays: [6] }),
+      feedbackTask('mine', ['profile-kid'], { recurrence: 'daily' }),
+      // Rejected on an earlier day and never redone
+      feedbackTask('overdue', ['profile-kid'], {
+        recurrence: 'daily',
+        temporaryAssignee: { profileId: 'profile-kid', since: '2020-01-01' },
+      }),
     ]);
   });
 
@@ -98,6 +109,48 @@ describe('task reviews for children', () => {
     expect(item.reviews).toMatchObject({ 'profile-kid': { status: 'rejected' } });
     expect(item.reviews?.['profile-sibling']).toBeUndefined();
     expect((await act('sibling', 'open', 'complete')).status).toBe(403);
+  });
+
+  /** What the scheduled reset makes of the stored task `days` from now. */
+  const afterDays = (item: Item, days: number): Item => {
+    const list = { id: 'list', name: 'Familie', color: '#0ea5e9', items: [item as unknown as TodoItem] };
+    const now = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+    return resetRecurringTasksForToday([list as TodoList], now).lists[0].items[0] as unknown as Item;
+  };
+
+  it('returns a rejected recurring open-to-all task to everyone at the next reset', async () => {
+    for (const id of ['daily', 'weekly']) {
+      await act('kid', id, 'complete');
+      await act('parent', id, 'reject');
+      const rejected = await task(id);
+      expect(rejected.assignedUserIds).toEqual(['profile-kid']);
+      expect(rejected.temporaryAssignee?.profileId).toBe('profile-kid');
+      expect((await act('sibling', id, 'complete')).status).toBe(403);
+
+      // Not redone at all, and redone plus approved: both open up again
+      expect(afterDays(rejected, 0).assignedUserIds).toEqual(['profile-kid']);
+      expect(afterDays(rejected, 7).assignedUserIds).toBeUndefined();
+      await act('kid', id, 'complete');
+      expect(afterDays(await task(id), 7).assignedUserIds).toEqual(['profile-kid']); // still waiting for review
+      await act('parent', id, 'approve');
+      const reset = afterDays(await task(id), 7);
+      expect(reset).toMatchObject({ status: 'open' });
+      expect(reset.assignedUserIds).toBeUndefined();
+      expect(reset.temporaryAssignee).toBeUndefined();
+    }
+  });
+
+  it('keeps an original assignee of a recurring task and releases an overdue temporary one', async () => {
+    await act('kid', 'mine', 'complete');
+    await act('parent', 'mine', 'reject');
+    const mine = await task('mine');
+    expect(mine.temporaryAssignee).toBeUndefined();
+    expect(afterDays(mine, 7).assignedUserIds).toEqual(['profile-kid']);
+    expect((await task('open')).temporaryAssignee).toBeUndefined(); // one-off tasks stay with the child
+
+    const overdue = await task('overdue');
+    expect(overdue.assignedUserIds).toBeUndefined();
+    expect(overdue.temporaryAssignee).toBeUndefined();
   });
 
   it('reviews each member of a shared task separately', async () => {

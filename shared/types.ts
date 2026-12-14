@@ -1047,6 +1047,11 @@ export interface TodoItem {
   /** Multi-assignee profile IDs (empty/undefined = All / open to everyone) */
   assignedUserIds?: string[];
   /**
+   * Server-written: a rejected daily/weekly open-to-all task stays with this member only until the
+   * next scheduled reset. `since` is the YYYY-MM-DD of the latest rejection.
+   */
+  temporaryAssignee?: { profileId: string; since: string };
+  /**
    * 'individual' (default for multiple assignees): each assigned member completes independently via completionsByUser.
    * 'first_wins': first assigned member to complete finishes the task for everyone and receives the coins.
    */

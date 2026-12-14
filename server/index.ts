@@ -1783,9 +1783,15 @@ app.post('/api/todos/:listId/items/:itemId/reject', async (req, res) => {
       byName: reviewerName(session.profile),
     });
     // An open-to-all task stays with whoever has to redo it, so the feedback reaches that child
-    if (getTaskAssignedUserIds(item).length === 0) {
+    const openToAll = getTaskAssignedUserIds(item).length === 0;
+    if (openToAll) {
       item.assignedUserIds = [completerId];
       item.assignedToProfileId = completerId;
+    }
+    // Recurring duties go back to everyone at the next reset, another rejection restarts that period
+    const recurring = item.recurrence === 'daily' || item.recurrence === 'weekly';
+    if (recurring && (openToAll || item.temporaryAssignee?.profileId === completerId)) {
+      item.temporaryAssignee = { profileId: completerId, since: todayDateIso() };
     }
   }
   item.done = false;

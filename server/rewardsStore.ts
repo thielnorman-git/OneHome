@@ -450,6 +450,15 @@ export function isIndividualMultiTask(item: {
   return getTaskAssignedUserIds(item).length > 1 && getTaskAssignmentMode(item) === 'individual';
 }
 
+/** Opens a task to everyone again, unless someone has changed the assignment in the meantime. */
+function releaseTemporaryAssignee(item: TodoList['items'][number]): TodoList['items'][number] {
+  const { temporaryAssignee, ...rest } = item;
+  if (!temporaryAssignee) return item;
+  const ids = getTaskAssignedUserIds(item);
+  if (ids.length !== 1 || ids[0] !== temporaryAssignee.profileId) return rest;
+  return { ...rest, assignedUserIds: undefined, assignedToProfileId: undefined };
+}
+
 /**
  * Auto-resets completed recurring tasks ('daily' / 'weekly') on a new day without wiping points or history.
  */
@@ -466,22 +475,24 @@ export function resetRecurringTasksForToday(
     const items = list.items.map((it) => {
       const hasPerUserCompletions =
         Boolean(it.completionsByUser) && Object.keys(it.completionsByUser ?? {}).length > 0;
-      if (!it.done && it.status !== 'done' && !hasPerUserCompletions) return it;
+      // A rejected task nobody redid is still open, but has to lose its temporary assignee too
+      const isDone = it.done || it.status === 'done' || hasPerUserCompletions;
+      const awaitsRedo = Boolean(it.temporaryAssignee) && it.status !== 'pending_approval';
+      if (!isDone && !awaitsRedo) return it;
       const completionDates = Object.values(it.completionsByUser ?? {})
         .map((c) => (c.completedAt ? c.completedAt.slice(0, 10) : ''))
         .filter(Boolean)
         .sort();
       const latestUserDate = completionDates[completionDates.length - 1] ?? '';
-      const last =
-        it.lastResetDate ||
-        (it.completedAt ? it.completedAt.slice(0, 10) : '') ||
-        latestUserDate;
+      const last = isDone
+        ? it.lastResetDate || (it.completedAt ? it.completedAt.slice(0, 10) : '') || latestUserDate
+        : it.temporaryAssignee?.since ?? '';
 
       if (it.recurrence === 'daily') {
         if (last && last < today) {
           changed = true;
           return {
-            ...it,
+            ...releaseTemporaryAssignee(it),
             done: false,
             status: 'open' as const,
             completedAt: undefined,
@@ -502,7 +513,7 @@ export function resetRecurringTasksForToday(
         if (enteredNewIsoWeek || matchedScheduledDay) {
           changed = true;
           return {
-            ...it,
+            ...releaseTemporaryAssignee(it),
             done: false,
             status: 'open' as const,
             completedAt: undefined,
