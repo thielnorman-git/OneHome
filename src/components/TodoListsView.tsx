@@ -17,12 +17,10 @@ import {
   Sparkles,
   Trash2,
   X,
+  Settings2,
 } from 'lucide-react';
 import type {
   FamilyProfile,
-  MemberVoucher,
-  RewardRarity,
-  RewardsStoreData,
   TodoAssignmentMode,
   TodoCategory,
   TodoItem,
@@ -32,6 +30,7 @@ import type {
   TodoTaskTemplate,
   TreasureChestConfig,
 } from '@shared/types';
+import type { RewardsView } from '@shared/rewardsVisibility';
 import {
   approveTodoItemApi,
   completeTodoItemApi,
@@ -43,8 +42,14 @@ import {
   rejectTodoItemApi,
   reopenTodoItemApi,
 } from '../api';
+import { getFullTodoListIds } from '@shared/profilePermissions';
+import { needsApproval } from '@shared/taskRules';
 import { useI18n } from '../i18n';
 import { recentReview, TaskFeedback } from './TaskFeedback';
+import { Confetti } from './Confetti';
+import { ChestOpeningDialog, type ChestReveal } from './ChestOpeningDialog';
+import { TaskRecipientDialog, type RecipientRequest } from './TaskRecipientDialog';
+import { RewardsAdminView } from './RewardsAdminView';
 import {
   MONDAY_FIRST_WEEKDAYS,
   startOfIsoWeek,
@@ -58,7 +63,17 @@ interface TodoListsViewProps {
   /** Unlocked admin session on this device; an admin profile alone grants no admin rights. */
   isAdmin?: boolean;
   onSaveTodoLists: (next: TodoList[]) => Promise<void>;
+  /** Lists the server has already saved (answer of a task action): show them, do not write them back. */
+  onTodoListsChanged: (next: TodoList[]) => void;
 }
+
+/** Time to read what was won before the chest dialog closes. */
+const CHEST_REVEAL_MS = 8000;
+
+const ALREADY_AWARDED = {
+  de: 'Erledigt. Die Punkte dafür wurden schon gutgeschrieben.',
+  en: 'Done. The points for this have been awarded already.',
+};
 
 const LIST_COLORS = ['#06b6d4', '#10b981', '#f59e0b', '#a855f7', '#ec4899', '#3b82f6'];
 
@@ -76,16 +91,6 @@ const RECURRENCE_META: Record<TodoRecurrence, { de: string; en: string }> = {
   weekly: { de: 'Wöchentlich', en: 'Weekly' },
   bonus: { de: 'Bei Bedarf / Bonus', en: 'On demand / Bonus' },
 };
-
-const RARITY_STYLES: Record<RewardRarity, { de: string; en: string; cls: string }> = {
-  common: { de: 'Gewöhnlich', en: 'Common', cls: 'border-slate-600 bg-slate-800 text-slate-200' },
-  rare: { de: 'Selten', en: 'Rare', cls: 'border-cyan-500/40 bg-cyan-500/15 text-cyan-200' },
-  epic: { de: 'Episch', en: 'Epic', cls: 'border-purple-500/40 bg-purple-500/15 text-purple-200' },
-  legendary: { de: 'Legendär', en: 'Legendary', cls: 'border-amber-400/50 bg-amber-500/15 text-amber-200' },
-};
-
-/** Stored data may carry a value this release does not know; it must not blank the whole view. */
-const rarityStyle = (rarity: RewardRarity) => RARITY_STYLES[rarity] ?? RARITY_STYLES.common;
 
 function getTaskAssigneeIds(item: TodoItem): string[] {
   if (Array.isArray(item.assignedUserIds) && item.assignedUserIds.length > 0) {
@@ -132,7 +137,9 @@ interface TaskFormState {
   recurrenceDays: number[];
   assignedUserIds: string[];
   assignmentMode: TodoAssignmentMode;
-  requiresApproval: boolean;
+  /** 
+ull follows the default, which depends on the points. */
+  requiresApproval: boolean | null;
   priority: 'low' | 'normal' | 'high';
   dueDate: string;
   linkedChestId: string;
@@ -145,6 +152,7 @@ export function TodoListsView({
   activeProfile,
   isAdmin = false,
   onSaveTodoLists,
+  onTodoListsChanged,
 }: TodoListsViewProps) {
   const { lang } = useI18n();
   const isAdminUser = isAdmin || (!activeProfile && profiles.length === 0);
@@ -158,9 +166,14 @@ export function TodoListsView({
     isAdminUser || (activeProfile && activeProfile.permissions.canEditTodos)
   );
 
+  // Lists not assigned to the profile only show its own tasks; the server refuses writes to them
+  const fullListIds = !isAdminUser && activeProfile ? getFullTodoListIds(activeProfile) : null;
+  const isWritableList = (listId: string) => fullListIds === null || fullListIds.has(listId);
+
   const canModifyTask = (item: TodoItem): boolean => {
     if (isAdminUser) return true;
     if (!activeProfile || !activeProfile.permissions.canEditTodos) return false;
+    if (!todoLists.some((l) => isWritableList(l.id) && l.items.some((i) => i.id === item.id))) return false;
     if ((item.points ?? 0) > 0) return false;
     if (item.requiresApproval || item.linkedChestId || item.unlocksBonusChestId) return false;
     if (item.recurrence && item.recurrence !== 'once') return false;
@@ -172,7 +185,10 @@ export function TodoListsView({
     return true;
   };
 
-  const [viewMode, setViewMode] = useState<'tasks' | 'rewards'>('tasks');
+  const [selectedView, setViewMode] = useState<'tasks' | 'rewards' | 'manage'>('tasks');
+  // Parents manage rewards right here; the server enforces the same rule (`isRewardsManager`)
+  const canManageRewards = Boolean(isAdmin || activeProfile?.role === 'admin' || activeProfile?.role === 'parent');
+  const viewMode = selectedView === 'manage' && !canManageRewards ? 'tasks' : selectedView;
   const [activeListId, setActiveListId] = useState<string>(() => todoLists[0]?.id ?? '');
   const [statusFilter, setStatusFilter] = useState<'all' | 'mine' | 'open' | 'approval' | 'done'>('open');
   const [categoryFilter, setCategoryFilter] = useState<TodoCategory | 'all'>('all');
@@ -186,13 +202,14 @@ export function TodoListsView({
   const [quickPoints, setQuickPoints] = useState<number>(10);
   const [quickCategory, setQuickCategory] = useState<TodoCategory>('household');
   const [quickRecurrence, setQuickRecurrence] = useState<TodoRecurrence>('once');
+  const [quickApproval, setQuickApproval] = useState(true);
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
 
   // Full Task Modal (no backdrop close!)
   const [taskModal, setTaskModal] = useState<TaskFormState | null>(null);
 
   // Rewards & Chests state
-  const [rewardsData, setRewardsData] = useState<RewardsStoreData | null>(null);
+  const [rewardsData, setRewardsData] = useState<RewardsView | null>(null);
   const [templates, setTemplates] = useState<TodoTaskTemplate[]>([]);
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -205,12 +222,22 @@ export function TodoListsView({
   const [inspectProfileId, setInspectProfileId] = useState<string>(() => activeProfile?.id ?? '');
 
   // Chest Opening Reveal Modal (no backdrop close!)
-  const [chestReveal, setChestReveal] = useState<{
-    opening: boolean;
-    chestName: string;
-    chestIcon: string;
-    voucher?: MemberVoucher;
-  } | null>(null);
+  const [chestReveal, setChestReveal] = useState<ChestReveal | null>(null);
+
+  // "Who did it?" before points are paid by a parent or admin
+  const [recipientRequest, setRecipientRequest] = useState<RecipientRequest | null>(null);
+
+  // Confetti rain: every number is a new one, 0 means none
+  const [confettiRun, setConfettiRun] = useState(0);
+  const celebrate = () => setConfettiRun((n) => n + 1);
+
+  // The won voucher is stored, so the dialog can close by itself
+  const revealedVoucherId = chestReveal?.voucher?.id;
+  useEffect(() => {
+    if (!revealedVoucherId) return;
+    const timer = window.setTimeout(() => setChestReveal(null), CHEST_REVEAL_MS);
+    return () => window.clearTimeout(timer);
+  }, [revealedVoucherId]);
 
   useEffect(() => {
     if (activeProfile?.id) {
@@ -228,7 +255,8 @@ export function TodoListsView({
 
   useEffect(() => {
     void loadRewards();
-  }, [loadRewards, activeProfile?.id]);
+    // viewMode: the management view changes points and chests on its own
+  }, [loadRewards, activeProfile?.id, isAdmin, viewMode]);
 
   // An approval on another device also changes points and chests
   useEffect(() => {
@@ -400,7 +428,7 @@ export function TodoListsView({
           category: quickCategory,
           points: Math.max(0, Math.round(quickPoints)),
           recurrence: quickRecurrence,
-          requiresApproval: false,
+          requiresApproval: quickApproval && quickPoints > 0,
           createdAt: new Date().toISOString(),
           createdByProfileId: activeProfile?.id,
           createdByName: activeProfile?.displayName || activeProfile?.name,
@@ -426,6 +454,7 @@ export function TodoListsView({
     await onSaveTodoLists(next);
     setQuickTitle('');
     setSelectedTemplateId('');
+    setQuickApproval(true);
   };
 
   const handleSelectTemplate = (tplId: string) => {
@@ -450,7 +479,7 @@ export function TodoListsView({
       recurrenceDays: [1, 2, 3, 4, 5],
       assignedUserIds: [],
       assignmentMode: 'individual',
-      requiresApproval: false,
+      requiresApproval: quickApproval ? null : false,
       priority: 'normal',
       dueDate: '',
       linkedChestId: '',
@@ -471,7 +500,11 @@ export function TodoListsView({
       recurrenceDays: item.recurrenceDays ?? [6],
       assignedUserIds: isAdminUser ? existingIds : activeProfile ? [activeProfile.id] : [],
       assignmentMode: isAdminUser ? getTaskMode(item) : 'first_wins',
-      requiresApproval: isAdminUser ? Boolean(item.requiresApproval) : false,
+      requiresApproval: !isAdminUser
+        ? false
+        : (item.points ?? 0) > 0
+          ? needsApproval(item)
+          : item.requiresApproval || null,
       priority: item.priority ?? 'normal',
       dueDate: item.dueDate ?? '',
       linkedChestId: isAdminUser ? item.linkedChestId ?? '' : '',
@@ -524,7 +557,7 @@ export function TodoListsView({
               assignedUserIds: normalizedAssigneeIds.length > 0 ? normalizedAssigneeIds : undefined,
               assignedToProfileId: normalizedAssigneeIds.length === 1 ? normalizedAssigneeIds[0] : undefined,
               assignmentMode: effectiveMode,
-              requiresApproval: taskModal.requiresApproval,
+              requiresApproval: taskModal.requiresApproval ?? taskModal.points > 0,
               priority: taskModal.priority,
               dueDate: taskModal.dueDate || undefined,
               linkedChestId: taskModal.linkedChestId || undefined,
@@ -546,7 +579,7 @@ export function TodoListsView({
         assignedUserIds: normalizedAssigneeIds.length > 0 ? normalizedAssigneeIds : undefined,
         assignedToProfileId: normalizedAssigneeIds.length === 1 ? normalizedAssigneeIds[0] : undefined,
         assignmentMode: effectiveMode,
-        requiresApproval: taskModal.requiresApproval,
+        requiresApproval: taskModal.requiresApproval ?? taskModal.points > 0,
         priority: taskModal.priority,
         dueDate: taskModal.dueDate || undefined,
         linkedChestId: taskModal.linkedChestId || undefined,
@@ -577,6 +610,11 @@ export function TodoListsView({
         : getEffectiveTaskStatus(item, activeProfile?.id, isManager);
 
     if (st === 'done' && !isManager) return;
+    const open = st !== 'done' && st !== 'pending_approval';
+    if (open && isManager && profiles.length > 0 && (item.points ?? 0) > 0) {
+      setRecipientRequest({ kind: 'complete', listId, item, shareId: explicitProfileId });
+      return;
+    }
     setBusyId(item.id);
     try {
       if (st === 'done' || st === 'pending_approval') {
@@ -586,25 +624,73 @@ export function TodoListsView({
           return;
         }
         if (res.todoLists) {
-          await onSaveTodoLists(res.todoLists);
+          onTodoListsChanged(res.todoLists);
           if (res.rewards) setRewardsData(res.rewards);
         }
         return;
       }
-      const res = await completeTodoItemApi(listId, item.id, targetUid ?? activeProfile?.id);
+      await completeTask(listId, item, targetUid ?? activeProfile?.id);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  /** Toast after a parent or admin has said who did it (`chosen`, `null` for without points). */
+  const showAwarded = (
+    res: {
+      alreadyAwarded?: boolean;
+      pointsAwarded?: number;
+      awardedToProfileId?: string;
+      bonusChestsGranted?: Array<{ chestName: string }>;
+    },
+    chosen: string | null
+  ) => {
+    const de = lang === 'de';
+    if (res.alreadyAwarded) {
+      showToast('ok', ALREADY_AWARDED[de ? 'de' : 'en']);
+      return;
+    }
+    if (!res.awardedToProfileId) {
+      // The server names nobody for a task that was done in the meantime, too
+      if (chosen) showToast('ok', de ? 'War schon erledigt.' : 'Was done already.');
+      else showToast('ok', de ? 'Erledigt — ohne Punkte.' : 'Done — without points.');
+      return;
+    }
+    const name = profileNameMap.get(res.awardedToProfileId) || res.awardedToProfileId;
+    const chest = res.bonusChestsGranted?.[0]?.chestName;
+    const bonus = chest ? (de ? ` · Bonus-Truhe „${chest}“` : ` · Bonus chest "${chest}"`) : '';
+    showToast('ok', `+${res.pointsAwarded ?? 0} ${de ? 'Pkt. an' : 'pts to'} ${name}${bonus}`);
+  };
+
+  /** `awardTo` is set when a parent or admin has named who did it. */
+  const completeTask = async (
+    listId: string,
+    item: TodoItem,
+    shareId: string | undefined,
+    awardTo?: string | null
+  ) => {
+    const individual = isTaskIndividualMulti(item);
+    setBusyId(item.id);
+    try {
+      const res = await completeTodoItemApi(listId, item.id, shareId, awardTo);
       if (!res.ok) {
         showToast('err', res.error || (lang === 'de' ? 'Fehler beim Abhaken.' : 'Could not complete task.'));
         return;
       }
-      if (res.todoLists) await onSaveTodoLists(res.todoLists);
+      celebrate();
+      if (res.todoLists) onTodoListsChanged(res.todoLists);
       if (res.rewards) setRewardsData(res.rewards);
-      if (res.pendingApproval) {
+      if (awardTo !== undefined) {
+        showAwarded(res, awardTo);
+      } else if (res.pendingApproval) {
         showToast(
           'ok',
           lang === 'de'
             ? 'Abgehakt — wartet auf Freigabe durch Eltern.'
             : 'Checked off — waiting for parent approval.'
         );
+      } else if (res.alreadyAwarded) {
+        showToast('ok', ALREADY_AWARDED[lang === 'de' ? 'de' : 'en']);
       } else if ((res.bonusChestsGranted ?? []).length > 0) {
         const b = res.bonusChestsGranted![0];
         showToast(
@@ -612,6 +698,19 @@ export function TodoListsView({
           lang === 'de'
             ? `+${res.pointsAwarded ?? 0} Pkt. · Bonus-Truhe „${b.chestName}“ freigeschaltet!`
             : `+${res.pointsAwarded ?? 0} pts · Bonus chest "${b.chestName}" unlocked!`
+        );
+      } else if (
+        (res.pointsAwarded ?? 0) === 0 &&
+        (item.points ?? 0) > 0 &&
+        !individual &&
+        getTaskAssigneeIds(item).length > 1 &&
+        !(activeProfile && getTaskAssigneeIds(item).includes(activeProfile.id))
+      ) {
+        showToast(
+          'ok',
+          lang === 'de'
+            ? 'Erledigt — ohne Punkte, weil offen ist, wer es gemacht hat.'
+            : 'Done — no points, since it is unclear who did it.'
         );
       } else if ((res.pointsAwarded ?? 0) > 0) {
         showToast(
@@ -627,29 +726,45 @@ export function TodoListsView({
   };
 
   const handleApproveTask = async (listId: string, item: TodoItem, profileId?: string) => {
+    if (profiles.length > 0 && (item.points ?? 0) > 0) {
+      const assignees = getTaskAssigneeIds(item);
+      // Same order as the server: the share of a multi-member task, else who handed it in
+      const submittedBy = isTaskIndividualMulti(item)
+        ? profileId ?? assignees.find((uid) => item.completionsByUser?.[uid]?.status === 'pending_approval')
+        : item.completedByProfileId ?? (assignees.length === 1 ? assignees[0] : undefined);
+      setRecipientRequest({ kind: 'approve', listId, item, shareId: profileId, submittedBy });
+      return;
+    }
+    await approveTask(listId, item, profileId);
+  };
+
+  const approveTask = async (listId: string, item: TodoItem, shareId?: string, awardTo?: string | null) => {
     setBusyId(item.id);
     try {
-      const res = await approveTodoItemApi(listId, item.id, profileId);
+      const res = await approveTodoItemApi(listId, item.id, shareId, awardTo);
       if (!res.ok) {
         showToast('err', res.error || 'Error');
         return;
       }
-      if (res.todoLists) await onSaveTodoLists(res.todoLists);
+      if (awardTo !== null) celebrate();
+      if (res.todoLists) onTodoListsChanged(res.todoLists);
       if (res.rewards) setRewardsData(res.rewards);
-      const bonusMsg =
-        (res.bonusChestsGranted ?? []).length > 0
-          ? ` · Bonus-Truhe „${res.bonusChestsGranted![0].chestName}“`
-          : '';
-      const whoLabel = profileId && profileNameMap.get(profileId) ? ` (${profileNameMap.get(profileId)})` : '';
-      showToast(
-        'ok',
-        lang === 'de'
-          ? `Bestätigt${whoLabel} (+${res.pointsAwarded ?? 0} Pkt. gutgeschrieben${bonusMsg})`
-          : `Approved${whoLabel} (+${res.pointsAwarded ?? 0} pts awarded${bonusMsg})`
-      );
+      if (awardTo === undefined) showToast('ok', lang === 'de' ? 'Bestätigt.' : 'Approved.');
+      else showAwarded(res, awardTo);
     } finally {
       setBusyId(null);
     }
+  };
+
+  const handleRecipient = (awardTo: string | null) => {
+    if (!recipientRequest) return;
+    const { kind, listId, item, shareId } = recipientRequest;
+    setRecipientRequest(null);
+    if (kind === 'approve') {
+      void approveTask(listId, item, shareId, awardTo);
+      return;
+    }
+    void completeTask(listId, item, shareId, awardTo);
   };
 
   const handleRejectTask = async (listId: string, item: TodoItem, profileId?: string) => {
@@ -657,7 +772,7 @@ export function TodoListsView({
     try {
       const res = await rejectTodoItemApi(listId, item.id, profileId);
       if (res.ok && res.todoLists) {
-        await onSaveTodoLists(res.todoLists);
+        onTodoListsChanged(res.todoLists);
         if (res.rewards) setRewardsData(res.rewards);
       }
     } finally {
@@ -678,15 +793,16 @@ export function TodoListsView({
     setChestReveal({
       opening: true,
       chestName: chest.name,
-      chestIcon: chest.icon || '🎁',
+      accentColor: chest.accentColor,
     });
     const [res] = await Promise.all([
+      // A lost connection must not leave the dialog shaking without a way out
       openTreasureChestApi({
         chestId: chest.id,
         bonusChestId,
         profileId: currentAccountProfileId,
-      }),
-      new Promise((resolve) => window.setTimeout(resolve, 700)),
+      }).catch(() => ({ ok: false, error: undefined, voucher: undefined, rewards: undefined })),
+      new Promise((resolve) => window.setTimeout(resolve, 900)),
     ]);
     if (!res.ok || !res.voucher) {
       setChestReveal(null);
@@ -697,9 +813,10 @@ export function TodoListsView({
     setChestReveal({
       opening: false,
       chestName: chest.name,
-      chestIcon: chest.icon || '🎁',
+      accentColor: chest.accentColor,
       voucher: res.voucher,
     });
+    celebrate();
   };
 
   const handleRedeemDirect = async (rewardId: string) => {
@@ -789,7 +906,7 @@ export function TodoListsView({
   return (
     <div className="space-y-5">
       {/* ── Calm Top Summary Strip: Points, 5-Day Streak, Chest Progress & Mode Switch ── */}
-      <div className="np-card oh-profile-bg-wrap flex flex-col gap-3 rounded-3xl p-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="np-card oh-profile-bg-wrap flex flex-col gap-2 rounded-3xl p-3 lg:flex-row lg:items-center lg:justify-between">
         {currentAccountProfile?.backgroundImageUrl && (
           <>
             <img
@@ -801,38 +918,36 @@ export function TodoListsView({
             <div className="oh-profile-bg-scrim" aria-hidden="true" />
           </>
         )}
-        <div className="flex flex-wrap items-center gap-3">
-          {/* Points Pill */}
-          <div className="flex items-center gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-3 py-2">
-            <Coins className="h-4 w-4 text-amber-400" />
-            <div>
-              <div className="text-[10px] font-medium tracking-wider text-amber-300/80 uppercase">
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-stretch">
+          {/* Points */}
+          <div className="flex min-h-[52px] items-center gap-2.5 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-3 py-1.5">
+            <Coins className="h-5 w-5 shrink-0 text-amber-400" />
+            <div className="min-w-0">
+              <div className="truncate text-[10px] font-medium tracking-wider text-amber-200 uppercase">
                 {profileNameMap.get(currentAccountProfileId) || (lang === 'de' ? 'Punkte' : 'Points')}
               </div>
-              <div className="font-mono text-sm font-bold text-amber-200 tabular-nums">
+              <div className="font-mono text-lg leading-6 font-bold text-white tabular-nums">
                 {currentAccount.points} {lang === 'de' ? 'Pkt.' : 'pts'}
               </div>
             </div>
           </div>
 
-          {/* 5-Day Weekly Streak Pill */}
+          {/* 5-Day Weekly Streak */}
           {rewardsData?.streakRule.enabled !== false && (
-            <div className="flex items-center gap-2.5 rounded-2xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-2">
-              <Flame className="h-4 w-4 text-emerald-400" />
+            <div className="flex min-h-[52px] items-center gap-2.5 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5">
+              <Flame className="h-5 w-5 shrink-0 text-emerald-400" />
               <div>
-                <div className="flex items-center gap-1.5 text-[10px] font-medium tracking-wider text-emerald-300/80 uppercase">
+                <div className="flex items-center gap-1.5 text-[10px] font-medium tracking-wider text-emerald-200 uppercase">
                   <span>{lang === 'de' ? 'Wochen-Streak' : 'Weekly Streak'}</span>
-                  <span className="font-mono font-bold text-emerald-200">
+                  <span className="font-mono font-bold text-white">
                     {streakProgressInCycle}/{reqStreakDays}
                   </span>
                 </div>
-                <div className="mt-1 flex items-center gap-1">
+                <div className="mt-1.5 flex items-center gap-1">
                   {Array.from({ length: reqStreakDays }).map((_, i) => (
                     <span
                       key={i}
-                      className={`h-1.5 w-4 rounded-full ${
-                        i < streakProgressInCycle ? 'bg-emerald-400' : 'bg-slate-800'
-                      }`}
+                      className={`h-2 w-4 rounded-full ${i < streakProgressInCycle ? 'bg-emerald-400' : 'bg-slate-800'}`}
                     />
                   ))}
                 </div>
@@ -842,16 +957,16 @@ export function TodoListsView({
 
           {/* Progress to Next Chest */}
           {nextChest && (
-            <div className="hidden min-w-[170px] flex-col gap-1 rounded-2xl border border-slate-800 bg-slate-950/70 px-3 py-2 md:flex">
-              <div className="flex items-center justify-between text-[10px] text-slate-400">
-                <span className="truncate font-medium text-slate-200">
+            <div className="hidden min-w-[180px] flex-col justify-center gap-1.5 rounded-2xl border border-slate-800 bg-slate-950/70 px-3 py-1.5 md:flex">
+              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300">
+                <span className="truncate font-medium text-slate-100">
                   {nextChest.icon} {nextChest.name}
                 </span>
                 <span className="font-mono tabular-nums">
                   {Math.min(currentAccount.points, nextChest.cost)}/{nextChest.cost}
                 </span>
               </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
                 <div
                   className="h-full rounded-full bg-cyan-400 transition-all"
                   style={{ width: `${Math.min(100, Math.round((currentAccount.points / Math.max(1, nextChest.cost)) * 100))}%` }}
@@ -864,9 +979,9 @@ export function TodoListsView({
             <button
               type="button"
               onClick={() => setViewMode('rewards')}
-              className="inline-flex items-center gap-1.5 rounded-2xl border border-emerald-400/50 bg-emerald-500/20 px-3 py-2 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/30"
+              className="col-span-2 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border border-emerald-400/50 bg-emerald-500/20 px-3 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/30"
             >
-              <Sparkles className="h-3.5 w-3.5" />
+              <Sparkles className="h-4 w-4" />
               <span>
                 {unopenedBonusChests.length}{' '}
                 {lang === 'de' ? 'Bonus-Truhe bereit!' : 'Bonus chest ready!'}
@@ -875,14 +990,14 @@ export function TodoListsView({
           )}
         </div>
 
-        {/* Mode Switch: Aufgaben | Schatztruhen & Inventar */}
+        {/* Mode Switch: Aufgaben | Schatztruhen | Verwalten */}
         <div className="flex flex-wrap items-center gap-2">
           {isManager && profiles.length > 1 && (
             <select
               value={currentAccountProfileId}
               onChange={(e) => setInspectProfileId(e.target.value)}
               aria-label={lang === 'de' ? 'Mitglied wählen' : 'Select member'}
-              className="rounded-xl border border-slate-800 bg-slate-950 px-2.5 py-2 text-xs text-slate-200"
+              className="min-h-[44px] w-full rounded-xl border border-slate-800 bg-slate-950 px-2.5 text-xs text-slate-200 sm:w-auto"
             >
               {profiles.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -891,36 +1006,35 @@ export function TodoListsView({
               ))}
             </select>
           )}
-          <div className="flex rounded-2xl border border-slate-800 bg-slate-950 p-1">
-            <button
-              type="button"
-              onClick={() => setViewMode('tasks')}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
-                viewMode === 'tasks'
-                  ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-500/40'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <CheckSquare className="h-3.5 w-3.5" />
-              <span>{lang === 'de' ? 'Aufgaben' : 'Tasks'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('rewards')}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
-                viewMode === 'rewards'
-                  ? 'bg-amber-500/20 text-amber-200 ring-1 ring-amber-500/40'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <Gift className="h-3.5 w-3.5" />
-              <span>{lang === 'de' ? 'Schatztruhen' : 'Chests'}</span>
-              {unopenedBonusChests.length > 0 && (
-                <span className="rounded-full bg-emerald-500 px-1.5 text-[10px] font-bold text-slate-950">
-                  {unopenedBonusChests.length}
-                </span>
-              )}
-            </button>
+          <div className="flex w-full rounded-2xl border border-slate-800 bg-slate-950 p-1 sm:w-auto">
+            {(
+              [
+                { id: 'tasks', de: 'Aufgaben', en: 'Tasks', Icon: CheckSquare },
+                { id: 'rewards', de: 'Schatztruhen', en: 'Chests', Icon: Gift },
+                ...(canManageRewards ? [{ id: 'manage' as const, de: 'Verwalten', en: 'Manage', Icon: Settings2 }] : []),
+              ] as const
+            ).map(({ id, de, en, Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setViewMode(id)}
+                className={`inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-semibold transition sm:flex-none sm:px-3.5 ${
+                  viewMode !== id
+                    ? 'text-slate-400 hover:text-white'
+                    : id === 'tasks'
+                      ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-500/40'
+                      : 'bg-amber-500/20 text-amber-200 ring-1 ring-amber-500/40'
+                }`}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                <span>{lang === 'de' ? de : en}</span>
+                {id === 'rewards' && unopenedBonusChests.length > 0 && (
+                  <span className="rounded-full bg-emerald-500 px-1.5 text-[10px] font-bold text-slate-950">
+                    {unopenedBonusChests.length}
+                  </span>
+                )}
+              </button>
+            ))}
           </div>
         </div>
       </div>
@@ -942,11 +1056,18 @@ export function TodoListsView({
 
       {activeProfile?.role === 'member' && <TaskFeedback todoLists={todoLists} profileId={activeProfile.id} />}
 
-      {viewMode === 'tasks' ? (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+      {viewMode === 'manage' ? (
+        <RewardsAdminView
+          profiles={profiles}
+          todoLists={todoLists}
+          onTodoListsChanged={onTodoListsChanged}
+          canSeedTasks={isAdmin}
+        />
+      ) : viewMode === 'tasks' ? (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
           {/* Left: Lists & Family Points Overview */}
-          <aside className="space-y-4 lg:col-span-4">
-            <div className="np-card space-y-4 rounded-3xl p-5">
+          <aside className="contents lg:col-span-4 lg:block lg:space-y-4">
+            <div className="np-card order-1 space-y-3 rounded-3xl p-3.5 lg:order-none">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <CheckSquare className="h-4 w-4 text-cyan-400" />
@@ -1053,12 +1174,12 @@ export function TodoListsView({
 
             {/* Family Members Points & Streak Card */}
             {profiles.length > 0 && (
-              <div className="np-card space-y-2.5 rounded-3xl p-5">
+              <div className="np-card order-3 rounded-3xl p-3.5 lg:order-none">
                 <div className="flex items-center gap-2 text-xs font-semibold text-white">
                   <Award className="h-4 w-4 text-amber-400" />
-                  <span>{lang === 'de' ? 'Punkte & Streaks' : 'Points & Streaks'}</span>
+                  <span>{lang === 'de' ? 'Familien-Streaks & Punkte' : 'Family streaks & points'}</span>
                 </div>
-                <div className="space-y-1.5">
+                <div className="mt-1.5 divide-y divide-slate-800/70">
                   {profiles.map((p) => {
                     const acc = rewardsData?.accounts[p.id];
                     const pts = acc?.points ?? 0;
@@ -1066,29 +1187,35 @@ export function TodoListsView({
                     const bonusCnt = (rewardsData?.bonusChests ?? []).filter(
                       (b) => b.profileId === p.id && !b.opened
                     ).length;
+                    // Only the own row shows progress towards the goal. Others show a running streak,
+                    // never a missing one; their waiting chests are visible to managers only.
+                    const isOwnRow = p.id === activeProfile?.id;
+                    const showVault = isManager || isOwnRow;
+                    const openedCnt = acc?.chestsOpened ?? 0;
                     return (
-                      <div
-                        key={p.id}
-                        className="flex items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-950/60 px-3 py-2 text-xs"
-                      >
-                        <div className="flex min-w-0 items-center gap-2">
-                          <span
-                            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-slate-950"
-                            style={{ backgroundColor: p.color || '#06b6d4' }}
-                          >
-                            {p.avatar || (p.displayName || p.name).slice(0, 1).toUpperCase()}
-                          </span>
-                          <span className="truncate font-medium text-slate-200">{p.displayName || p.name}</span>
-                          {bonusCnt > 0 && (
-                            <span className="rounded-full bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300">
-                              🎁 {bonusCnt}
+                      <div key={p.id} data-member-progress={p.id} className="flex items-center gap-2 py-1.5 text-xs">
+                        <span
+                          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-slate-950"
+                          style={{ backgroundColor: p.color || '#06b6d4' }}
+                        >
+                          {p.avatar || (p.displayName || p.name).slice(0, 1).toUpperCase()}
+                        </span>
+                        <span className="min-w-0 truncate font-medium text-slate-200">{p.displayName || p.name}</span>
+                        {showVault && bonusCnt > 0 && (
+                          <span className="shrink-0 text-[10px] font-semibold text-emerald-300">🎁 {bonusCnt}</span>
+                        )}
+                        <span className="ml-auto flex shrink-0 items-center gap-2 font-mono text-[11px] tabular-nums">
+                          {(isOwnRow || streakCycle > 0) && (
+                            <span className="text-emerald-300" title={lang === 'de' ? 'Wochen-Streak' : 'Weekly streak'}>
+                              🔥 {isOwnRow ? `${streakCycle}/${reqStreakDays}` : streakCycle}
                             </span>
                           )}
-                        </div>
-                        <div className="flex shrink-0 items-center gap-2 font-mono text-[11px] tabular-nums">
-                          <span className="text-emerald-300">🔥 {streakCycle}/{reqStreakDays}</span>
-                          <span className="font-semibold text-amber-300">{pts} Pkt.</span>
-                        </div>
+                          <span className="text-slate-400">
+                            {openedCnt}{' '}
+                            {lang === 'de' ? (openedCnt === 1 ? 'Truhe' : 'Truhen') : openedCnt === 1 ? 'chest' : 'chests'}
+                          </span>
+                          <span className="min-w-[4.5rem] text-right font-semibold text-amber-300">{pts} Pkt.</span>
+                        </span>
                       </div>
                     );
                   })}
@@ -1098,7 +1225,7 @@ export function TodoListsView({
           </aside>
 
           {/* Right: Task Filters, Quick-Add & Task List */}
-          <section className="np-card space-y-4 rounded-3xl p-5 lg:col-span-8">
+          <section className="np-card order-2 space-y-3 rounded-3xl p-3.5 lg:order-none lg:col-span-8">
             {/* Compact Filter Tabs & Category Dropdown */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1 rounded-2xl border border-slate-800 bg-slate-950 p-1">
@@ -1117,7 +1244,7 @@ export function TodoListsView({
                     key={tab.id}
                     type="button"
                     onClick={() => setStatusFilter(tab.id)}
-                    className={`rounded-xl px-2.5 py-1.5 text-xs font-semibold transition ${
+                    className={`min-h-[36px] rounded-xl px-2.5 text-xs font-semibold transition ${
                       statusFilter === tab.id
                         ? 'bg-cyan-500/20 text-cyan-200'
                         : 'text-slate-400 hover:text-white'
@@ -1143,7 +1270,7 @@ export function TodoListsView({
             </div>
 
             {/* Quick-Add Bar (Admins: full task + coins; Non-Admins with canEditTodos: 0-pt personal note only) */}
-            {canCreatePersonalNote && activeList && statusFilter !== 'approval' && (
+            {canCreatePersonalNote && activeList && isWritableList(activeList.id) && statusFilter !== 'approval' && (
               <div className="space-y-2 rounded-2xl border border-slate-800/80 bg-slate-950/60 p-3">
                 <div className="flex flex-col gap-2 sm:flex-row">
                   <input
@@ -1175,6 +1302,17 @@ export function TodoListsView({
                           </option>
                         ))}
                       </select>
+                    )}
+                    {isAdminUser && (
+                      <label className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-2 text-xs text-slate-300">
+                        <input
+                          type="checkbox"
+                          checked={quickApproval}
+                          onChange={(e) => setQuickApproval(e.target.checked)}
+                          className="accent-cyan-400"
+                        />
+                        <span>{lang === 'de' ? 'Freigabe nötig' : 'Needs approval'}</span>
+                      </label>
                     )}
                     <button
                       type="button"
@@ -1251,19 +1389,21 @@ export function TodoListsView({
                     : [];
                   const review = activeProfile?.role === 'member' ? recentReview(item, activeProfile.id) : null;
 
+                  const assigneeNames = itemAssignees.map((uid) => profileNameMap.get(uid) || uid).join(', ');
+
                   return (
                     <div
                       key={`${listId}-${item.id}`}
                       data-task={item.title}
-                      className={`flex flex-col gap-2 rounded-2xl border p-3.5 transition sm:flex-row sm:items-center sm:justify-between ${
+                      className={`flex flex-col gap-1.5 rounded-2xl border py-1.5 pr-1.5 pl-1 transition sm:flex-row sm:items-center ${
                         isPending
-                          ? 'border-amber-500/40 bg-amber-500/5'
+                          ? 'border-amber-500/50 bg-amber-500/10'
                           : isDone
                             ? 'border-slate-800/70 bg-slate-950/40 opacity-75'
                             : 'border-slate-800 bg-slate-950/70 hover:border-slate-700'
                       }`}
                     >
-                      <div className="flex min-w-0 flex-1 items-start gap-3">
+                      <div className="flex min-w-0 flex-1 items-center gap-1">
                         <button
                           type="button"
                           disabled={
@@ -1272,13 +1412,7 @@ export function TodoListsView({
                             (!isManager && !isAssignedToMe)
                           }
                           onClick={() => void handleToggleTask(listId, item)}
-                          className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border transition ${
-                            isDone
-                              ? 'border-emerald-500 bg-emerald-500 text-slate-950 disabled:cursor-default'
-                              : isPending
-                                ? 'border-amber-400 bg-amber-500/20 text-amber-300'
-                                : 'border-slate-600 bg-slate-900 hover:border-cyan-400 disabled:opacity-40'
-                          }`}
+                          className="group flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-xl disabled:cursor-default"
                           title={
                             !isManager && !isAssignedToMe
                               ? lang === 'de'
@@ -1301,130 +1435,107 @@ export function TodoListsView({
                                     : 'Complete'
                           }
                         >
-                          {isDone ? <Check className="h-3.5 w-3.5" /> : isPending ? <Clock className="h-3.5 w-3.5" /> : null}
+                          <span
+                            className={`flex h-7 w-7 items-center justify-center rounded-lg border-2 transition ${
+                              isDone
+                                ? 'border-emerald-500 bg-emerald-500 text-slate-950'
+                                : isPending
+                                  ? 'border-amber-400 bg-amber-500/20 text-amber-300'
+                                  : 'border-slate-600 bg-slate-900 group-hover:border-cyan-400 group-disabled:opacity-40'
+                            }`}
+                          >
+                            {isDone ? <Check className="h-4 w-4" /> : isPending ? <Clock className="h-4 w-4" /> : null}
+                          </span>
                         </button>
 
-                        <div className="min-w-0 flex-1 space-y-1.5">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className={`text-sm font-medium ${isDone ? 'text-slate-400 line-through' : 'text-white'}`}>
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex items-center gap-2">
+                            <span className={`min-w-0 text-sm font-semibold ${isDone ? 'text-slate-400 line-through' : 'text-white'}`}>
                               {item.title}
                             </span>
                             {(item.points ?? 0) > 0 && (
-                              <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-300">
+                              <span className="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-300">
                                 +{item.points} Pkt.
-                              </span>
-                            )}
-                            {review?.status === 'rejected' && st === 'open' && (
-                              <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
-                                {lang === 'de' ? 'Bitte nochmal' : 'Please try again'} · {review.byName}
-                              </span>
-                            )}
-                            {review?.status === 'approved' && isDone && (
-                              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-200">
-                                {lang === 'de' ? 'Genehmigt' : 'Approved'} · {review.byName}
-                              </span>
-                            )}
-                            {isPending && !individualMulti && (
-                              <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
-                                <Clock className="h-3 w-3" />
-                                {lang === 'de' ? 'Wartet auf Freigabe' : 'Awaiting approval'}
-                                {item.completedByName ? ` · ${item.completedByName}` : ''}
                               </span>
                             )}
                           </div>
 
-                          <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
-                            <span className={`rounded-md border px-1.5 py-0.5 ${cat.cls}`}>
-                              {lang === 'de' ? cat.de : cat.en}
-                            </span>
-                            {item.recurrence && item.recurrence !== 'once' && (
-                              <span className="inline-flex items-center gap-1 rounded-md border border-slate-800 bg-slate-900 px-1.5 py-0.5">
-                                <Repeat className="h-2.5 w-2.5" />
-                                {lang === 'de' ? rec.de : rec.en}
-                              </span>
-                            )}
-
-                            {/* Calm Assignee Badges / Stacked Avatars */}
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-400">
                             {itemAssignees.length === 0 ? (
-                              <span className="rounded-md border border-slate-800 bg-slate-900 px-1.5 py-0.5">
-                                {lang === 'de' ? 'Alle / Wer zuerst schnappt' : 'All / First come'}
-                              </span>
+                              <span>{lang === 'de' ? 'Alle / Wer zuerst schnappt' : 'All / First come'}</span>
                             ) : itemAssignees.length === 1 ? (
-                              <span className="inline-flex items-center gap-1 rounded-md border border-slate-800 bg-slate-900 px-1.5 py-0.5 text-slate-300">
+                              <span className="inline-flex items-center gap-1 text-slate-300">
                                 <span
                                   className="inline-block h-2 w-2 rounded-full"
                                   style={{ backgroundColor: profileMap.get(itemAssignees[0])?.color || '#06b6d4' }}
                                 />
-                                {profileNameMap.get(itemAssignees[0]) || itemAssignees[0]}
+                                {assigneeNames}
                               </span>
                             ) : (
-                              <span className="inline-flex items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900 px-1.5 py-0.5 text-slate-300">
-                                <span className="flex -space-x-1">
-                                  {itemAssignees.slice(0, 4).map((uid) => {
-                                    const p = profileMap.get(uid);
-                                    const label = p?.displayName || p?.name || uid;
-                                    return (
-                                      <span
-                                        key={uid}
-                                        className="flex h-4 w-4 items-center justify-center rounded-full text-[8px] font-bold text-slate-950 ring-1 ring-slate-900"
-                                        style={{ backgroundColor: p?.color || '#06b6d4' }}
-                                        title={label}
-                                      >
-                                        {p?.avatar || label.slice(0, 1).toUpperCase()}
-                                      </span>
-                                    );
-                                  })}
-                                </span>
-                                <span>
-                                  {itemAssignees
-                                    .map((uid) => profileNameMap.get(uid) || uid)
-                                    .join(', ')}
-                                </span>
-                                <span className="text-slate-500">
-                                  · {taskMode === 'individual'
-                                    ? lang === 'de'
-                                      ? 'Jeder einzeln'
-                                      : 'Each'
-                                    : lang === 'de'
-                                      ? 'Wer zuerst schnappt'
-                                      : 'First come'}
-                                </span>
+                              <span className="text-slate-300">
+                                {individualMulti
+                                  ? lang === 'de'
+                                    ? 'Jeder einzeln'
+                                    : 'Each'
+                                  : taskMode === 'individual'
+                                    ? assigneeNames
+                                    : `${assigneeNames} · ${lang === 'de' ? 'Wer zuerst schnappt' : 'First come'}`}
                               </span>
                             )}
-
-                            {item.requiresApproval && !isDone && (
-                              <span className="inline-flex items-center gap-0.5 rounded-md border border-slate-800 bg-slate-900 px-1.5 py-0.5 text-slate-300">
-                                <ShieldCheck className="h-2.5 w-2.5 text-cyan-400" />
+                            {item.recurrence && item.recurrence !== 'once' && (
+                              <span className="inline-flex items-center gap-1">
+                                <Repeat className="h-3 w-3" />
+                                {lang === 'de' ? rec.de : rec.en}
+                              </span>
+                            )}
+                            {item.category && item.category !== 'household' && (
+                              <span>{lang === 'de' ? cat.de : cat.en}</span>
+                            )}
+                            {needsApproval(item) && !isDone && !isPending && (
+                              <span className="inline-flex items-center gap-1">
+                                <ShieldCheck className="h-3 w-3 text-cyan-400" />
                                 {lang === 'de' ? 'Freigabe' : 'Approval'}
                               </span>
                             )}
                             {targetChest && (
-                              <span className="rounded-md border border-slate-800 bg-slate-900 px-1.5 py-0.5 text-slate-300">
+                              <span>
                                 → {targetChest.icon} {targetChest.name}
                               </span>
                             )}
-                            {bonusChest && (
-                              <span className="rounded-md border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 font-semibold text-emerald-300">
-                                🎁 {bonusChest.name}
-                              </span>
-                            )}
-                            {statusFilter === 'approval' && (
-                              <span className="text-slate-500">· {listName}</span>
-                            )}
+                            {bonusChest && <span className="font-semibold text-emerald-300">🎁 {bonusChest.name}</span>}
+                            {statusFilter === 'approval' && <span>{listName}</span>}
                           </div>
 
-                          {/* Per-Member Progress Pills for Multi-Assigned 'individual' Tasks */}
+                          {review?.status === 'rejected' && st === 'open' && (
+                            <div className="text-[11px] font-semibold text-amber-200">
+                              {lang === 'de' ? 'Bitte nochmal' : 'Please try again'} · {review.byName}
+                            </div>
+                          )}
+                          {review?.status === 'approved' && isDone && (
+                            <div className="text-[11px] font-semibold text-emerald-300">
+                              {lang === 'de' ? 'Genehmigt' : 'Approved'} · {review.byName}
+                            </div>
+                          )}
+                          {isPending && !individualMulti && (
+                            <div className="text-[11px] font-semibold text-amber-200">
+                              {lang === 'de' ? 'Wartet auf Freigabe' : 'Awaiting approval'}
+                              {item.completedByName ? ` · ${item.completedByName}` : ''}
+                            </div>
+                          )}
+
+                          {/* Per-member progress of multi-assigned 'individual' tasks */}
                           {individualMulti && (
                             <div className="flex flex-wrap items-center gap-1 pt-0.5">
                               {itemAssignees.map((uid) => {
                                 const mStatus = item.completionsByUser?.[uid]?.status ?? 'open';
                                 const mName = profileNameMap.get(uid) || uid;
+                                const mark = mStatus === 'done' ? '✓' : mStatus === 'pending_approval' ? '⏳' : '○';
                                 const pillCls =
                                   mStatus === 'done'
                                     ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
                                     : mStatus === 'pending_approval'
                                       ? 'border-amber-400/40 bg-amber-500/15 text-amber-200'
-                                      : 'border-slate-800 bg-slate-900/80 text-slate-400';
+                                      : 'border-slate-800 bg-slate-900/80 text-slate-300';
                                 return isManager ? (
                                   <button
                                     key={uid}
@@ -1448,17 +1559,17 @@ export function TodoListsView({
                                             ? `${mName}: offen (klicken zum Abhaken)`
                                             : `${mName}: open (click to complete)`
                                     }
-                                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium transition hover:brightness-110 ${pillCls}`}
+                                    className={`inline-flex min-h-[36px] items-center gap-1 rounded-full border px-3 text-[11px] font-medium transition hover:brightness-110 ${pillCls}`}
                                   >
-                                    <span>{mStatus === 'done' ? '✓' : mStatus === 'pending_approval' ? '⏳' : '○'}</span>
+                                    <span>{mark}</span>
                                     <span>{mName}</span>
                                   </button>
                                 ) : (
                                   <span
                                     key={uid}
-                                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${pillCls}`}
+                                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${pillCls}`}
                                   >
-                                    <span>{mStatus === 'done' ? '✓' : mStatus === 'pending_approval' ? '⏳' : '○'}</span>
+                                    <span>{mark}</span>
                                     <span>{mName}</span>
                                   </span>
                                 );
@@ -1466,81 +1577,60 @@ export function TodoListsView({
                             </div>
                           )}
                         </div>
-                      </div>
 
-                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                        {isManager && individualMulti && pendingMemberIds.length > 0 && (
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {pendingMemberIds.map((uid) => {
-                              const mName = profileNameMap.get(uid) || uid;
-                              return (
-                                <div key={uid} className="inline-flex items-center gap-1">
-                                  <button
-                                    type="button"
-                                    disabled={busyId === item.id}
-                                    onClick={() => void handleApproveTask(listId, item, uid)}
-                                    className="inline-flex items-center gap-1 rounded-xl bg-emerald-500 px-2.5 py-1.5 text-[11px] font-semibold text-slate-950 hover:bg-emerald-400"
-                                  >
-                                    <CheckCircle2 className="h-3.5 w-3.5" />
-                                    <span>✓ {mName}</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={busyId === item.id}
-                                    onClick={() => void handleRejectTask(listId, item, uid)}
-                                    className="rounded-xl border border-slate-700 bg-slate-900 px-2 py-1.5 text-[11px] text-slate-300 hover:text-rose-300"
-                                  >
-                                    {lang === 'de' ? 'Zurück' : 'Reject'}
-                                  </button>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-                        {isPending && !individualMulti && isManager && (
-                          <>
-                            <button
-                              type="button"
-                              disabled={busyId === item.id}
-                              onClick={() => void handleApproveTask(listId, item)}
-                              className="inline-flex items-center gap-1 rounded-xl bg-emerald-500 px-3 py-1.5 text-[11px] font-semibold text-slate-950 hover:bg-emerald-400"
-                            >
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                              <span>
-                                {lang === 'de' ? '✓ Bestätigen & Punkte gutschreiben' : '✓ Approve & award points'}
-                              </span>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busyId === item.id}
-                              onClick={() => void handleRejectTask(listId, item)}
-                              className="rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-300 hover:text-rose-300"
-                            >
-                              {lang === 'de' ? 'Zurück' : 'Reject'}
-                            </button>
-                          </>
-                        )}
                         {canModifyTask(item) && (
-                          <>
+                          <div className="flex shrink-0 items-center">
                             <button
                               type="button"
                               onClick={() => openEditTaskModal(listId, item)}
-                              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+                              className="flex h-[44px] w-10 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-800 hover:text-white"
                               title={lang === 'de' ? 'Bearbeiten' : 'Edit'}
                             >
-                              <Edit3 className="h-3.5 w-3.5" />
+                              <Edit3 className="h-4 w-4" />
                             </button>
                             <button
                               type="button"
                               onClick={() => void handleDeleteTask(listId, item)}
-                              className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-800 hover:text-rose-400"
+                              className="flex h-[44px] w-10 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-800 hover:text-rose-400"
                               title={lang === 'de' ? 'Löschen' : 'Delete'}
                             >
-                              <Trash2 className="h-3.5 w-3.5" />
+                              <Trash2 className="h-4 w-4" />
                             </button>
-                          </>
+                          </div>
                         )}
                       </div>
+
+                      {isManager && (individualMulti ? pendingMemberIds.length > 0 : isPending) && (
+                        <div className="flex shrink-0 flex-wrap items-center gap-1.5 pl-12 sm:pl-0">
+                          {(individualMulti ? pendingMemberIds : [undefined]).map((uid) => (
+                            <div key={uid ?? item.id} className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={busyId === item.id}
+                                onClick={() => void handleApproveTask(listId, item, uid)}
+                                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+                              >
+                                <CheckCircle2 className="h-4 w-4" />
+                                <span>
+                                  {uid
+                                    ? `✓ ${profileNameMap.get(uid) || uid}`
+                                    : lang === 'de'
+                                      ? 'Bestätigen'
+                                      : 'Approve'}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyId === item.id}
+                                onClick={() => void handleRejectTask(listId, item, uid)}
+                                className="min-h-[44px] rounded-xl border border-slate-700 bg-slate-900 px-3 text-xs text-slate-300 hover:text-rose-300"
+                              >
+                                {lang === 'de' ? 'Zurück' : 'Reject'}
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   );
                 })
@@ -1550,7 +1640,7 @@ export function TodoListsView({
         </div>
       ) : (
         /* ── REWARDS, TREASURE CHESTS & INVENTORY VIEW ── */
-        <div className="space-y-5">
+        <div className="space-y-4">
           {/* Earned Bonus Chests (Streak / Special Tasks) */}
           {unopenedBonusChests.length > 0 && (
             <div className="np-card space-y-3 rounded-3xl border border-emerald-500/35 bg-emerald-500/5 p-5">
@@ -1584,7 +1674,7 @@ export function TodoListsView({
                       <button
                         type="button"
                         onClick={() => void handleOpenChest(cfg, b.id)}
-                        className="shrink-0 rounded-xl bg-emerald-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+                        className="min-h-[44px] shrink-0 rounded-xl bg-emerald-500 px-4 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
                       >
                         {lang === 'de' ? 'Öffnen' : 'Open'}
                       </button>
@@ -1596,7 +1686,7 @@ export function TodoListsView({
           )}
 
           {/* Treasure Chests Grid */}
-          <div className="np-card space-y-4 rounded-3xl p-5">
+          <div className="np-card space-y-3 rounded-3xl p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Gift className="h-4 w-4 text-amber-400" />
@@ -1604,14 +1694,12 @@ export function TodoListsView({
                   {lang === 'de' ? 'Schatztruhen' : 'Treasure Chests'}
                 </h2>
               </div>
-              <span className="text-xs text-slate-400">
-                {lang === 'de'
-                  ? 'Löse gesammelte Punkte für zufällige Prämien aus dem Truhen-Pool ein.'
-                  : 'Redeem earned points for rewards from the chest pool.'}
+              <span className="hidden text-xs text-slate-400 sm:inline">
+                {lang === 'de' ? 'Punkte gegen eine zufällige Prämie tauschen.' : 'Trade points for a random reward.'}
               </span>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
               {purchasableChests.map((chest) => {
                 const canAfford = currentAccount.points >= chest.cost;
                 const pct = Math.min(100, Math.round((currentAccount.points / Math.max(1, chest.cost)) * 100));
@@ -1621,53 +1709,52 @@ export function TodoListsView({
                 return (
                   <div
                     key={chest.id}
-                    className="flex flex-col justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-950/75 p-4"
+                    className={`flex flex-col gap-2 rounded-2xl border p-3 ${
+                      canAfford ? 'border-amber-500/50 bg-amber-500/5' : 'border-slate-800 bg-slate-950/75'
+                    }`}
                   >
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-base font-bold text-white">
-                          {chest.icon || '🎁'} {chest.name}
-                        </span>
-                        <span className="rounded-full border border-amber-500/35 bg-amber-500/10 px-2.5 py-0.5 font-mono text-xs font-semibold text-amber-300 tabular-nums">
-                          {chest.cost} Pkt.
-                        </span>
+                    <div className="flex items-center gap-2.5">
+                      <span className="text-3xl leading-none" aria-hidden="true">
+                        {chest.icon || '🎁'}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-base font-bold text-white">{chest.name}</div>
+                        {chest.description && (
+                          <p className="line-clamp-2 text-[11px] text-slate-400">
+                            {chest.description}
+                          </p>
+                        )}
                       </div>
-                      {chest.description && (
-                        <p className="text-xs text-slate-400">{chest.description}</p>
-                      )}
-                      <div className="space-y-1 pt-1">
-                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-                          <div
-                            className={`h-full rounded-full transition-all ${canAfford ? 'bg-emerald-400' : 'bg-cyan-400'}`}
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
-                        <div className="flex justify-between text-[10px] text-slate-500">
-                          <span>{pool.length} {lang === 'de' ? 'mögliche Belohnungen' : 'possible rewards'}</span>
-                          <span className="font-mono tabular-nums">{pct}%</span>
-                        </div>
-                      </div>
-                      {pool.length > 0 && (
-                        <div className="space-y-1 border-t border-slate-800/80 pt-2 text-[11px] text-slate-400">
-                          {pool.slice(0, 4).map((r) => (
-                            <div key={r.id} className="truncate">
-                              {r.icon || '•'} {r.title}
-                            </div>
-                          ))}
-                          {pool.length > 4 && (
-                            <div className="text-[10px] text-slate-500">
-                              +{pool.length - 4} {lang === 'de' ? 'weitere' : 'more'}
-                            </div>
-                          )}
-                        </div>
-                      )}
+                      <span className="shrink-0 rounded-full bg-amber-500/15 px-2.5 py-1 font-mono text-xs font-bold text-amber-300 tabular-nums">
+                        {chest.cost} Pkt.
+                      </span>
                     </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                      <div
+                        className={`h-full rounded-full transition-all ${canAfford ? 'bg-emerald-400' : 'bg-cyan-400'}`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                    {pool.length > 0 && (
+                      <details className="text-[11px] text-slate-400">
+                        <summary className="flex min-h-[32px] cursor-pointer items-center hover:text-slate-200">
+                          {pool.length} {lang === 'de' ? 'mögliche Belohnungen' : 'possible rewards'}
+                        </summary>
+                        <ul className="space-y-1 pb-1">
+                          {pool.map((r) => (
+                            <li key={r.id}>
+                              {r.icon || '•'} {r.title}
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
 
                     <button
                       type="button"
                       disabled={!canAfford || pool.length === 0}
                       onClick={() => void handleOpenChest(chest)}
-                      className="w-full rounded-xl bg-amber-500 px-3 py-2 text-xs font-semibold text-slate-950 transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
+                      className="mt-auto min-h-[44px] w-full rounded-xl bg-amber-500 px-3 text-sm font-semibold text-slate-950 transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-400"
                     >
                       {canAfford
                         ? lang === 'de'
@@ -1683,53 +1770,9 @@ export function TodoListsView({
             </div>
           </div>
 
-          {/* Direct Redeemable Wish Rewards */}
-          {directRewards.length > 0 && (
-            <div className="np-card space-y-3 rounded-3xl p-5">
-              <div className="flex items-center gap-2">
-                <Award className="h-4 w-4 text-cyan-400" />
-                <h2 className="text-sm font-semibold text-white">
-                  {lang === 'de' ? 'Direkt-Wunsch-Prämien (Gezielt sparen)' : 'Direct Wish Rewards (Save Up)'}
-                </h2>
-              </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {directRewards.map((r) => {
-                  const cost = r.directCost ?? 0;
-                  const canAfford = currentAccount.points >= cost && (r.stock === null || r.stock === undefined || r.stock > 0);
-                  return (
-                    <div
-                      key={r.id}
-                      className="flex flex-col justify-between gap-2.5 rounded-2xl border border-slate-800 bg-slate-950/70 p-3.5"
-                    >
-                      <div className="space-y-1">
-                        <div className="flex items-start justify-between gap-2">
-                          <span className="text-xs font-semibold text-white">
-                            {r.icon || '🎯'} {r.title}
-                          </span>
-                          <span className="shrink-0 rounded-md bg-slate-900 px-2 py-0.5 font-mono text-[11px] font-semibold text-cyan-300 tabular-nums">
-                            {cost} Pkt.
-                          </span>
-                        </div>
-                        {r.description && <p className="text-[11px] text-slate-400">{r.description}</p>}
-                      </div>
-                      <button
-                        type="button"
-                        disabled={!canAfford || busyId === r.id}
-                        onClick={() => void handleRedeemDirect(r.id)}
-                        className="w-full rounded-xl border border-cyan-500/40 bg-cyan-500/15 py-1.5 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-500/25 disabled:cursor-not-allowed disabled:border-slate-800 disabled:bg-slate-900 disabled:text-slate-500"
-                      >
-                        {lang === 'de' ? 'Direkt einlösen' : 'Redeem directly'}
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
           {/* Inventory (My Vouchers) + Points Ledger */}
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-            <div className="np-card space-y-3 rounded-3xl p-5">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start">
+            <div className="np-card space-y-3 rounded-3xl p-3.5">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <Package className="h-4 w-4 text-emerald-400" />
@@ -1777,7 +1820,7 @@ export function TodoListsView({
                           type="button"
                           disabled={busyId === v.id}
                           onClick={() => void handleFulfillVoucher(v.id)}
-                          className="shrink-0 rounded-xl bg-emerald-500 px-2.5 py-1.5 text-[11px] font-semibold text-slate-950 hover:bg-emerald-400"
+                          className="min-h-[44px] shrink-0 rounded-xl bg-emerald-500 px-3 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
                         >
                           {lang === 'de' ? '✓ Eingelöst' : '✓ Fulfilled'}
                         </button>
@@ -1825,7 +1868,7 @@ export function TodoListsView({
                         type="button"
                         disabled={busyId === v.id}
                         onClick={() => void handleFulfillVoucher(v.id)}
-                        className="shrink-0 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                        className="min-h-[44px] shrink-0 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25"
                       >
                         {lang === 'de' ? '✓ Eingelöst' : '✓ Redeemed'}
                       </button>
@@ -1836,7 +1879,7 @@ export function TodoListsView({
             </div>
 
             {/* Points Ledger */}
-            <div className="np-card space-y-3 rounded-3xl p-5">
+            <div className="np-card space-y-3 rounded-3xl p-3.5">
               <div className="flex items-center gap-2">
                 <History className="h-4 w-4 text-cyan-400" />
                 <h2 className="text-sm font-semibold text-white">
@@ -1885,6 +1928,45 @@ export function TodoListsView({
               )}
             </div>
           </div>
+          {/* Direct Redeemable Wish Rewards */}
+          {directRewards.length > 0 && (
+            <div className="np-card space-y-3 rounded-3xl p-3.5">
+              <div className="flex items-center gap-2">
+                <Award className="h-4 w-4 text-cyan-400" />
+                <h2 className="text-sm font-semibold text-white">
+                  {lang === 'de' ? 'Direkt-Wunsch-Prämien (Gezielt sparen)' : 'Direct Wish Rewards (Save Up)'}
+                </h2>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {directRewards.map((r) => {
+                  const cost = r.directCost ?? 0;
+                  const canAfford = currentAccount.points >= cost && (r.stock === null || r.stock === undefined || r.stock > 0);
+                  return (
+                    <div
+                      key={r.id}
+                      className="flex items-center gap-2.5 rounded-2xl border border-slate-800 bg-slate-950/70 py-2 pr-2 pl-3"
+                    >
+                      <span className="text-xl leading-none" aria-hidden="true">
+                        {r.icon || '🎯'}
+                      </span>
+                      <div className="min-w-0 flex-1" title={r.description}>
+                        <div className="line-clamp-2 text-xs font-semibold text-white">{r.title}</div>
+                        <div className="font-mono text-[11px] font-semibold text-cyan-300 tabular-nums">{cost} Pkt.</div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!canAfford || busyId === r.id}
+                        onClick={() => void handleRedeemDirect(r.id)}
+                        className="min-h-[44px] shrink-0 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-500/25 disabled:cursor-not-allowed disabled:border-slate-800 disabled:bg-slate-900 disabled:text-slate-500"
+                      >
+                        {lang === 'de' ? 'Einlösen' : 'Redeem'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -2162,14 +2244,22 @@ export function TodoListsView({
                   <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2.5">
                     <input
                       type="checkbox"
-                      checked={taskModal.requiresApproval}
+                      checked={needsApproval({
+                        points: taskModal.points,
+                        requiresApproval: taskModal.requiresApproval ?? undefined,
+                      })}
                       onChange={(e) => setTaskModal({ ...taskModal, requiresApproval: e.target.checked })}
                       className="accent-cyan-400"
                     />
                     <span>
-                      {lang === 'de'
-                        ? 'Vier-Augen-Freigabe (Punkte erst nach Eltern-Bestätigung)'
-                        : 'Four-eyes approval (points awarded after parent approval)'}
+                      <span className="block">
+                        {lang === 'de' ? 'Vor der Punktevergabe durch Eltern prüfen' : 'Parent checks before points are paid'}
+                      </span>
+                      <span className="block text-[10px] text-slate-400">
+                        {lang === 'de'
+                          ? 'Aus: Punkte gibt es sofort beim Abhaken.'
+                          : 'Off: points are paid as soon as it is ticked off.'}
+                      </span>
                     </span>
                   </label>
 
@@ -2234,57 +2324,19 @@ export function TodoListsView({
         </div>
       )}
 
-      {/* ── Chest Opening Reveal Modal (Backdrop Click-to-Close strictly disabled!) ── */}
-      {chestReveal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-sm space-y-4 rounded-3xl border border-amber-500/40 bg-slate-900 p-6 text-center shadow-2xl">
-            <div className={`mx-auto flex h-16 w-16 items-center justify-center rounded-2xl border border-amber-400/40 bg-amber-500/15 text-3xl ${chestReveal.opening ? 'animate-pulse' : ''}`}>
-              {chestReveal.opening ? chestReveal.chestIcon : chestReveal.voucher?.icon || '🎉'}
-            </div>
-
-            {chestReveal.opening ? (
-              <div className="space-y-1">
-                <h3 className="text-base font-bold text-white">{chestReveal.chestName}</h3>
-                <p className="text-xs text-slate-400">
-                  {lang === 'de' ? 'Truhe wird geöffnet…' : 'Opening chest…'}
-                </p>
-              </div>
-            ) : chestReveal.voucher ? (
-              <div className="space-y-2">
-                {chestReveal.voucher.rarity && (
-                  <span
-                    className={`inline-block rounded-full border px-2.5 py-0.5 text-[10px] font-semibold uppercase ${
-                      rarityStyle(chestReveal.voucher.rarity).cls
-                    }`}
-                  >
-                    {lang === 'de'
-                      ? rarityStyle(chestReveal.voucher.rarity).de
-                      : rarityStyle(chestReveal.voucher.rarity).en}
-                  </span>
-                )}
-                <h3 className="text-base font-bold text-white">{chestReveal.voucher.title}</h3>
-                {chestReveal.voucher.description && (
-                  <p className="text-xs text-slate-400">{chestReveal.voucher.description}</p>
-                )}
-                <p className="text-[11px] text-emerald-300">
-                  {lang === 'de'
-                    ? 'In deinem Inventar als Gutschein gespeichert.'
-                    : 'Saved as a voucher in your inventory.'}
-                </p>
-                <div className="pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setChestReveal(null)}
-                    className="w-full rounded-xl bg-amber-500 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400"
-                  >
-                    {lang === 'de' ? 'Schließen' : 'Close'}
-                  </button>
-                </div>
-              </div>
-            ) : null}
-          </div>
-        </div>
+      {recipientRequest && isManager && (
+        <TaskRecipientDialog
+          request={recipientRequest}
+          profiles={profiles}
+          assigneeIds={getTaskAssigneeIds(recipientRequest.item)}
+          onPick={handleRecipient}
+          onClose={() => setRecipientRequest(null)}
+        />
       )}
+
+      {chestReveal && <ChestOpeningDialog reveal={chestReveal} onClose={() => setChestReveal(null)} />}
+
+      {confettiRun > 0 && <Confetti key={confettiRun} onDone={() => setConfettiRun(0)} />}
     </div>
   );
 }

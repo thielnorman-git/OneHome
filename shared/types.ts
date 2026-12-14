@@ -1021,6 +1021,8 @@ export interface TodoUserCompletion {
   completedByName?: string;
   approvedByProfileId?: string;
   approvedAt?: string;
+  /** Finished "without points": nobody has been paid for this share, so it stays payable. */
+  unpaid?: boolean;
 }
 
 /** Server-written state of one member's latest hand-in; clients cannot set it. */
@@ -1051,6 +1053,11 @@ export interface TodoItem {
    * next scheduled reset. `since` is the YYYY-MM-DD of the latest rejection.
    */
   temporaryAssignee?: { profileId: string; since: string };
+  /**
+   * Server-written: the cycle already paid out, per profile ('individual' mode) or under '*'.
+   * Keeps a reopened and re-completed task from paying twice (see `rewardCycleKey`).
+   */
+  awards?: Record<string, string>;
   /**
    * 'individual' (default for multiple assignees): each assigned member completes independently via completionsByUser.
    * 'first_wins': first assigned member to complete finishes the task for everyone and receives the coins.

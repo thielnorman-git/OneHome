@@ -22,7 +22,7 @@ export const DEFAULT_FAMILY_TASK_TEMPLATES: TodoTaskTemplate[] = [
     category: 'kitchen',
     points: 10,
     recurrence: 'daily',
-    requiresApproval: false,
+    requiresApproval: true,
     linkedChestId: 'chest-bronze',
   },
   {
@@ -32,7 +32,7 @@ export const DEFAULT_FAMILY_TASK_TEMPLATES: TodoTaskTemplate[] = [
     category: 'kitchen',
     points: 10,
     recurrence: 'bonus',
-    requiresApproval: false,
+    requiresApproval: true,
     linkedChestId: 'chest-bronze',
   },
   {
@@ -54,7 +54,7 @@ export const DEFAULT_FAMILY_TASK_TEMPLATES: TodoTaskTemplate[] = [
     points: 15,
     recurrence: 'daily',
     recurrenceDays: [1, 2, 3, 4, 5],
-    requiresApproval: false,
+    requiresApproval: true,
     linkedChestId: 'chest-bronze',
   },
   {
@@ -65,7 +65,7 @@ export const DEFAULT_FAMILY_TASK_TEMPLATES: TodoTaskTemplate[] = [
     points: 15,
     recurrence: 'weekly',
     recurrenceDays: [3, 6],
-    requiresApproval: false,
+    requiresApproval: true,
     linkedChestId: 'chest-silver',
   },
   {
@@ -75,7 +75,7 @@ export const DEFAULT_FAMILY_TASK_TEMPLATES: TodoTaskTemplate[] = [
     category: 'kitchen',
     points: 10,
     recurrence: 'daily',
-    requiresApproval: false,
+    requiresApproval: true,
     linkedChestId: 'chest-bronze',
   },
   {
@@ -85,7 +85,7 @@ export const DEFAULT_FAMILY_TASK_TEMPLATES: TodoTaskTemplate[] = [
     category: 'kitchen',
     points: 5,
     recurrence: 'daily',
-    requiresApproval: false,
+    requiresApproval: true,
     linkedChestId: 'chest-bronze',
   },
   {
@@ -511,6 +511,46 @@ export function resetRecurringTasksForToday(
   });
 
   return { lists, changed };
+}
+
+/**
+ * The period a completion pays for. 'once' pays once ever; 'daily' and on-demand 'bonus' tasks once per
+ * day; 'weekly' once per period between two resets (Monday or a configured weekday).
+ */
+export function rewardCycleKey(item: TodoItem, completedAt: Date): string {
+  if (item.recurrence === 'daily' || item.recurrence === 'bonus') return todayDateIso(completedAt);
+  if (item.recurrence !== 'weekly') return 'once';
+  const days = Array.isArray(item.recurrenceDays) && item.recurrenceDays.length > 0 ? item.recurrenceDays : [6];
+  const weekStart = startOfIsoWeekIso(completedAt);
+  const cursor = new Date(completedAt);
+  while (todayDateIso(cursor) > weekStart && !days.includes(cursor.getDay())) cursor.setDate(cursor.getDate() - 1);
+  return todayDateIso(cursor);
+}
+
+/**
+ * Marks the cycle of this completion as paid. False if it already was. `slot` is the profile id for
+ * 'individual' tasks and '*' otherwise. Call before saving the task.
+ */
+export function claimTaskReward(item: TodoItem, slot: string, completedAt: string): boolean {
+  if (!(Number(item.points ?? 0) > 0) && !item.unlocksBonusChestId) return true;
+  const key = rewardCycleKey(item, new Date(completedAt));
+  if (item.awards?.[slot] === key) return false;
+  item.awards = { ...(item.awards ?? {}), [slot]: key };
+  return true;
+}
+
+/**
+ * Before a paid completion is taken back: records it for tasks finished before `awards` existed.
+ * Open and pending entries were never paid and stay unmarked.
+ */
+export function rememberPaidCompletions(item: TodoItem): void {
+  if (isIndividualMultiTask(item)) {
+    for (const [profileId, entry] of Object.entries(item.completionsByUser ?? {})) {
+      if (entry.status === 'done' && !entry.unpaid && entry.completedAt) claimTaskReward(item, profileId, entry.completedAt);
+    }
+  } else if ((item.done || item.status === 'done') && item.completedByProfileId && item.completedAt) {
+    claimTaskReward(item, '*', item.completedAt);
+  }
 }
 
 export function appendLedger(

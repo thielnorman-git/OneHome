@@ -1874,7 +1874,11 @@ export default function App() {
                       for (const list of hub.todoLists ?? []) {
                         const listAssigned = (prof.assignedTodoListIds ?? []).includes(list.id);
                         for (const it of list.items) {
-                          const ids = it.assignedUserIds ?? [];
+                          const ids = it.assignedUserIds?.length
+                            ? it.assignedUserIds
+                            : it.assignedToProfileId
+                              ? [it.assignedToProfileId]
+                              : [];
                           const belongs = ids.length > 0 ? ids.includes(prof.id) : listAssigned;
                           if (!belongs) continue;
                           assignedTotal += 1;
@@ -2649,6 +2653,7 @@ export default function App() {
                     profiles={familyProfiles}
                     activeProfile={activeProfile}
                     onSaveTodoLists={handleSaveTodoLists}
+                    onTodoListsChanged={(next) => setHub((prev) => ({ ...prev, todoLists: next }))}
                   />
                 )}
                 {tab === 'meals' && (

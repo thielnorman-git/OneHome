@@ -306,6 +306,16 @@ export function getEffectiveCalendarIds(profile: FamilyProfile): string[] {
 }
 
 /**
+ * To-do lists a profile sees and saves as a whole; `null` means all of them (admin role, or nothing
+ * assigned). Of any other list it only sees the tasks assigned to it, and cannot write to it.
+ */
+export function getFullTodoListIds(profile: FamilyProfile): Set<string> | null {
+  if (profile.role === 'admin') return null;
+  const ids = getEffectiveTodoListIds(profile);
+  return ids.length > 0 ? new Set(ids) : null;
+}
+
+/**
  * Returns the effective to-do list IDs for a profile, guaranteeing Admin & Parent-enforced IDs are always included.
  */
 export function getEffectiveTodoListIds(profile: FamilyProfile): string[] {

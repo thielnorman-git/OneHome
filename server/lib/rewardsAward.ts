@@ -10,14 +10,17 @@ export function createRewardsAward(ctx: AppContext) {
     item: HubData['todoLists'][number]['items'][number];
     memberProfileId: string;
     actorProfile?: FamilyProfile | null;
+    /** From `claimTaskReward`: false if this cycle has paid out already. */
+    payOut: boolean;
   }): Promise<{
+    alreadyAwarded: boolean;
     pointsAwarded: number;
     streakUpdated: boolean;
     bonusChestsGranted: Array<{ id: string; chestName: string; reason: string }>;
   }> {
-    const { item, memberProfileId, actorProfile } = params;
+    const { item, memberProfileId, actorProfile, payOut } = params;
     const account = getOrCreateAccount(state.rewards, memberProfileId);
-    const pts = Math.max(0, Math.round(Number(item.points ?? 0)));
+    const pts = payOut ? Math.max(0, Math.round(Number(item.points ?? 0))) : 0;
     const bonusChestsGranted: Array<{ id: string; chestName: string; reason: string }> = [];
 
     if (pts > 0) {
@@ -38,7 +41,7 @@ export function createRewardsAward(ctx: AppContext) {
     }
 
     // Optional direct bonus chest unlocked by a special task
-    if (item.unlocksBonusChestId) {
+    if (payOut && item.unlocksBonusChestId) {
       const chestCfg = state.rewards.chests.find((c) => c.id === item.unlocksBonusChestId && c.active);
       if (chestCfg) {
         const bonus = {
@@ -84,6 +87,7 @@ export function createRewardsAward(ctx: AppContext) {
 
     state.rewards = await saveRewardsStore(state.rewards);
     return {
+      alreadyAwarded: !payOut,
       pointsAwarded: pts,
       streakUpdated: streakRes.streakUpdated,
       bonusChestsGranted,

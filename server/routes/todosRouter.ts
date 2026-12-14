@@ -1,12 +1,16 @@
 import express from 'express';
+import { needsApproval } from '../../shared/taskRules.js';
 import type { AppContext } from '../context.js';
-import { saveHubData } from '../hubStore.js';
+import { sanitizeHubForClient, saveHubData } from '../hubStore.js';
 import type { createRewardsAward } from '../lib/rewardsAward.js';
+import { rewardsForSession } from '../lib/rewardsView.js';
 import { reviewerName, setTaskReview, syncAggregateIndividualStatus } from '../lib/todoRules.js';
 import { isRewardsManager, isStrictAdminSession } from '../middleware/sessionGuards.js';
-import { extractRequestSession } from '../profileStore.js';
+import { extractRequestSession, filterHubForProfile } from '../profileStore.js';
 import {
   DEFAULT_FAMILY_TASK_TEMPLATES,
+  claimTaskReward,
+  rememberPaidCompletions,
   getTaskAssignedUserIds,
   isIndividualMultiTask,
   resetRecurringTasksForToday,
@@ -22,6 +26,25 @@ export function createTodosRouter(ctx: AppContext, { broadcastHubChanged, awardC
   const { state, sessionAuth } = ctx;
   const router = express.Router();
 
+  // Action responses carry the lists as the caller may read them, never the stored whole
+  const listsFor = (session: ReturnType<typeof extractRequestSession>) =>
+    sanitizeHubForClient(filterHubForProfile(state.hub, session.profile, session.isAdmin)).todoLists;
+
+  const nameOf = (profileId: string) => {
+    const profile = (state.hub.familyProfiles ?? []).find((p) => p.id === profileId);
+    return profile?.displayName || profile?.name;
+  };
+
+  /**
+   * Who a parent or admin names as the one who did it: a family member, `null` for nobody, or
+   * `undefined` to follow the assignment. `false` means an unknown profile. Members cannot name anybody.
+   */
+  const readAwardTo = (manager: boolean, value: unknown): string | null | undefined | false => {
+    if (!manager || value === undefined) return undefined;
+    if (value === null) return null;
+    return typeof value === 'string' && (state.hub.familyProfiles ?? []).some((p) => p.id === value) ? value : false;
+  };
+
   router.post('/api/todos/:listId/items/:itemId/complete', async (req, res) => {
     const session = extractRequestSession(req, state.hub.familyProfiles ?? [], sessionAuth);
     if (!session.profile && !session.isAdmin) {
@@ -29,7 +52,7 @@ export function createTodosRouter(ctx: AppContext, { broadcastHubChanged, awardC
       return;
     }
     const { listId, itemId } = req.params;
-    const body = (req.body ?? {}) as { profileId?: string };
+    const body = (req.body ?? {}) as { profileId?: string; awardTo?: string | null };
     const list = state.hub.todoLists.find((l) => l.id === listId);
     const item = list?.items.find((it) => it.id === itemId);
     if (!list || !item) {
@@ -38,40 +61,57 @@ export function createTodosRouter(ctx: AppContext, { broadcastHubChanged, awardC
     }
 
     const manager = isRewardsManager(session);
+    const awardTo = readAwardTo(manager, body.awardTo);
+    if (awardTo === false) {
+      res.status(400).json({ ok: false, error: 'Unbekanntes Familienmitglied.' });
+      return;
+    }
     const assignedIds = getTaskAssignedUserIds(item);
-    const completerId =
-      (manager && body.profileId ? String(body.profileId).trim() : session.profile?.id) ||
-      assignedIds[0] ||
-      '';
-
-    if (assignedIds.length > 0 && completerId && !assignedIds.includes(completerId) && !manager) {
+    const ownId = session.profile?.id ?? '';
+    if (!manager && assignedIds.length > 0 && !assignedIds.includes(ownId)) {
       res.status(403).json({ ok: false, error: 'Diese Aufgabe ist anderen Familienmitgliedern zugewiesen.' });
       return;
     }
 
+    // Points go to whoever did it: the person a parent names, else the assignment decides, never just
+    // whoever ticks the box. With several assignees and none of them acting, nobody is credited.
+    const claimedId = manager && body.profileId ? String(body.profileId).trim() : '';
+    const assignedCompleter =
+      assignedIds.length === 0
+        ? claimedId || ownId
+        : [claimedId, ownId].find((id) => assignedIds.includes(id)) ??
+          (assignedIds.length === 1 ? assignedIds[0] : '');
+    const completerId = awardTo === undefined ? assignedCompleter : awardTo ?? '';
+
     const completerProfile = (state.hub.familyProfiles ?? []).find((p) => p.id === completerId);
-    const completerName = completerProfile?.displayName || completerProfile?.name || 'Familie';
+    const completerName =
+      completerProfile?.displayName ||
+      completerProfile?.name ||
+      session.profile?.displayName ||
+      session.profile?.name ||
+      'Familie';
     const nowIso = new Date().toISOString();
     const today = todayDateIso();
 
     // Multi-assignee 'individual' mode: per-member completion & approval state
     if (isIndividualMultiTask(item)) {
+      // `targetId` is whose share gets done, `recipientId` who is paid for it
       const targetId =
-        completerId && assignedIds.includes(completerId)
-          ? completerId
-          : assignedIds.find((uid) => item.completionsByUser?.[uid]?.status !== 'done') || assignedIds[0];
-      const targetProfile = (state.hub.familyProfiles ?? []).find((p) => p.id === targetId);
-      const targetName = targetProfile?.displayName || targetProfile?.name || completerName;
+        [claimedId, completerId].find((id) => assignedIds.includes(id)) ||
+        assignedIds.find((uid) => item.completionsByUser?.[uid]?.status !== 'done') ||
+        assignedIds[0];
+      const recipientId = awardTo === undefined ? targetId : completerId;
+      const targetName = nameOf(targetId) || completerName;
 
       const prevEntry = item.completionsByUser?.[targetId];
       if (prevEntry?.status === 'done') {
-        res.json({ ok: true, todoLists: state.hub.todoLists, rewards: state.rewards, pointsAwarded: 0 });
+        res.json({ ok: true, todoLists: listsFor(session), rewards: rewardsForSession(state.rewards, session), pointsAwarded: 0 });
         return;
       }
 
       item.completionsByUser = { ...(item.completionsByUser ?? {}) };
 
-      if (item.requiresApproval && !manager) {
+      if (needsApproval(item) && !manager) {
         item.completionsByUser[targetId] = {
           status: 'pending_approval',
           completedAt: nowIso,
@@ -84,8 +124,8 @@ export function createTodosRouter(ctx: AppContext, { broadcastHubChanged, awardC
         res.json({
           ok: true,
           pendingApproval: true,
-          todoLists: state.hub.todoLists,
-          rewards: state.rewards,
+          todoLists: listsFor(session),
+          rewards: rewardsForSession(state.rewards, session),
           pointsAwarded: 0,
         });
         return;
@@ -94,28 +134,32 @@ export function createTodosRouter(ctx: AppContext, { broadcastHubChanged, awardC
       item.completionsByUser[targetId] = {
         status: 'done',
         completedAt: nowIso,
-        completedByName: targetName,
+        completedByName: nameOf(recipientId) || targetName,
         ...(manager ? { approvedByProfileId: session.profile?.id, approvedAt: nowIso } : {}),
+        ...(recipientId ? {} : { unpaid: true }),
       };
       item.lastResetDate = today;
+      const payOut = recipientId ? claimTaskReward(item, targetId, nowIso) : false;
+      if (recipientId !== targetId) setTaskReview(item, targetId, null);
       setTaskReview(
         item,
-        targetId,
-        item.requiresApproval ? { status: 'approved', at: nowIso, byName: reviewerName(session.profile) } : null
+        recipientId,
+        needsApproval(item) ? { status: 'approved', at: nowIso, byName: reviewerName(session.profile) } : null
       );
       syncAggregateIndividualStatus(item);
       state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
       broadcastHubChanged();
 
-      const award = targetId
-        ? await awardCompletedTask({ item, memberProfileId: targetId, actorProfile: session.profile })
+      const award = recipientId
+        ? await awardCompletedTask({ item, memberProfileId: recipientId, actorProfile: session.profile, payOut })
         : { pointsAwarded: 0, streakUpdated: false, bonusChestsGranted: [] };
 
       res.json({
         ok: true,
         pendingApproval: false,
-        todoLists: state.hub.todoLists,
-        rewards: state.rewards,
+        awardedToProfileId: recipientId || undefined,
+        todoLists: listsFor(session),
+        rewards: rewardsForSession(state.rewards, session),
         ...award,
       });
       return;
@@ -123,12 +167,12 @@ export function createTodosRouter(ctx: AppContext, { broadcastHubChanged, awardC
 
     // Standard single-assignee OR 'first_wins' mode: first completion finishes for all
     if (item.done || item.status === 'done') {
-      res.json({ ok: true, todoLists: state.hub.todoLists, rewards: state.rewards, pointsAwarded: 0 });
+      res.json({ ok: true, todoLists: listsFor(session), rewards: rewardsForSession(state.rewards, session), pointsAwarded: 0 });
       return;
     }
 
     // Four-eyes approval: if active and completed by a non-manager (`member`), hold for parent/admin confirmation
-    if (item.requiresApproval && !manager) {
+    if (needsApproval(item) && !manager) {
       item.done = false;
       item.status = 'pending_approval';
       item.completedByProfileId = completerId || undefined;
@@ -140,8 +184,8 @@ export function createTodosRouter(ctx: AppContext, { broadcastHubChanged, awardC
       res.json({
         ok: true,
         pendingApproval: true,
-        todoLists: state.hub.todoLists,
-        rewards: state.rewards,
+        todoLists: listsFor(session),
+        rewards: rewardsForSession(state.rewards, session),
         pointsAwarded: 0,
       });
       return;
@@ -157,23 +201,29 @@ export function createTodosRouter(ctx: AppContext, { broadcastHubChanged, awardC
       item.approvedByProfileId = session.profile?.id;
       item.approvedAt = nowIso;
     }
+    const payOut = completerId ? claimTaskReward(item, '*', nowIso) : false;
+    // Somebody who had handed it in but did not get the credit keeps no open review
+    for (const [profileId, review] of Object.entries(item.reviews ?? {})) {
+      if (review.status === 'submitted' && profileId !== completerId) setTaskReview(item, profileId, null);
+    }
     setTaskReview(
       item,
       completerId,
-      item.requiresApproval ? { status: 'approved', at: nowIso, byName: reviewerName(session.profile) } : null
+      needsApproval(item) ? { status: 'approved', at: nowIso, byName: reviewerName(session.profile) } : null
     );
     state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
     broadcastHubChanged();
 
     const award = completerId
-      ? await awardCompletedTask({ item, memberProfileId: completerId, actorProfile: session.profile })
+      ? await awardCompletedTask({ item, memberProfileId: completerId, actorProfile: session.profile, payOut })
       : { pointsAwarded: 0, streakUpdated: false, bonusChestsGranted: [] };
 
     res.json({
       ok: true,
       pendingApproval: false,
-      todoLists: state.hub.todoLists,
-      rewards: state.rewards,
+      awardedToProfileId: completerId || undefined,
+      todoLists: listsFor(session),
+      rewards: rewardsForSession(state.rewards, session),
       ...award,
     });
   });
@@ -185,11 +235,16 @@ export function createTodosRouter(ctx: AppContext, { broadcastHubChanged, awardC
       return;
     }
     const { listId, itemId } = req.params;
-    const body = (req.body ?? {}) as { profileId?: string };
+    const body = (req.body ?? {}) as { profileId?: string; awardTo?: string | null };
     const list = state.hub.todoLists.find((l) => l.id === listId);
     const item = list?.items.find((it) => it.id === itemId);
     if (!list || !item) {
       res.status(404).json({ ok: false, error: 'Aufgabe nicht gefunden.' });
+      return;
+    }
+    const awardTo = readAwardTo(true, body.awardTo);
+    if (awardTo === false) {
+      res.status(400).json({ ok: false, error: 'Unbekanntes Familienmitglied.' });
       return;
     }
     const nowIso = new Date().toISOString();
@@ -201,56 +256,78 @@ export function createTodosRouter(ctx: AppContext, { broadcastHubChanged, awardC
         assignedIds.find((uid) => item.completionsByUser?.[uid]?.status === 'pending_approval') ||
         '';
       if (!targetId) {
-        res.json({ ok: true, todoLists: state.hub.todoLists, rewards: state.rewards, pointsAwarded: 0 });
+        res.json({ ok: true, todoLists: listsFor(session), rewards: rewardsForSession(state.rewards, session), pointsAwarded: 0 });
         return;
       }
       const prev = item.completionsByUser?.[targetId];
       if (prev?.status === 'done') {
-        res.json({ ok: true, todoLists: state.hub.todoLists, rewards: state.rewards, pointsAwarded: 0 });
+        res.json({ ok: true, todoLists: listsFor(session), rewards: rewardsForSession(state.rewards, session), pointsAwarded: 0 });
         return;
       }
-      const memberProfile = (state.hub.familyProfiles ?? []).find((p) => p.id === targetId);
+      const recipientId = awardTo === undefined ? targetId : awardTo ?? '';
       item.completionsByUser = { ...(item.completionsByUser ?? {}) };
       item.completionsByUser[targetId] = {
         status: 'done',
         completedAt: prev?.completedAt || nowIso,
-        completedByName: prev?.completedByName || memberProfile?.displayName || memberProfile?.name,
+        completedByName:
+          recipientId === targetId ? prev?.completedByName || nameOf(targetId) : nameOf(recipientId) || nameOf(targetId),
         approvedByProfileId: session.profile?.id,
         approvedAt: nowIso,
+        ...(recipientId ? {} : { unpaid: true }),
       };
       item.lastResetDate = todayDateIso();
-      setTaskReview(item, targetId, { status: 'approved', at: nowIso, byName: reviewerName(session.profile) });
+      const payOut = recipientId ? claimTaskReward(item, targetId, prev?.completedAt || nowIso) : false;
+      if (recipientId !== targetId) setTaskReview(item, targetId, null);
+      setTaskReview(item, recipientId, { status: 'approved', at: nowIso, byName: reviewerName(session.profile) });
       syncAggregateIndividualStatus(item);
       state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
       broadcastHubChanged();
 
-      const award = await awardCompletedTask({ item, memberProfileId: targetId, actorProfile: session.profile });
-      res.json({ ok: true, todoLists: state.hub.todoLists, rewards: state.rewards, ...award });
+      const award = recipientId
+        ? await awardCompletedTask({ item, memberProfileId: recipientId, actorProfile: session.profile, payOut })
+        : { pointsAwarded: 0, streakUpdated: false, bonusChestsGranted: [] };
+      res.json({
+        ok: true,
+        awardedToProfileId: recipientId || undefined,
+        todoLists: listsFor(session),
+        rewards: rewardsForSession(state.rewards, session),
+        ...award,
+      });
       return;
     }
 
     if (item.done && item.status === 'done') {
-      res.json({ ok: true, todoLists: state.hub.todoLists, rewards: state.rewards, pointsAwarded: 0 });
+      res.json({ ok: true, todoLists: listsFor(session), rewards: rewardsForSession(state.rewards, session), pointsAwarded: 0 });
       return;
     }
-    const memberId = item.completedByProfileId || getTaskAssignedUserIds(item)[0] || '';
+    const assignees = getTaskAssignedUserIds(item);
+    const submittedBy = item.completedByProfileId || (assignees.length === 1 ? assignees[0] : '');
+    const memberId = awardTo === undefined ? submittedBy : awardTo ?? '';
+    if (awardTo !== undefined) {
+      item.completedByProfileId = memberId || undefined;
+      item.completedByName = nameOf(memberId) || item.completedByName;
+    }
+    item.completedAt = item.completedAt || nowIso;
+    if (memberId !== submittedBy) setTaskReview(item, submittedBy, null);
     item.done = true;
     item.status = 'done';
     item.approvedByProfileId = session.profile?.id;
     item.approvedAt = nowIso;
     item.lastResetDate = todayDateIso();
+    const payOut = memberId ? claimTaskReward(item, '*', item.completedAt) : false;
     setTaskReview(item, memberId, { status: 'approved', at: nowIso, byName: reviewerName(session.profile) });
     state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
     broadcastHubChanged();
 
     const award = memberId
-      ? await awardCompletedTask({ item, memberProfileId: memberId, actorProfile: session.profile })
+      ? await awardCompletedTask({ item, memberProfileId: memberId, actorProfile: session.profile, payOut })
       : { pointsAwarded: 0, streakUpdated: false, bonusChestsGranted: [] };
 
     res.json({
       ok: true,
-      todoLists: state.hub.todoLists,
-      rewards: state.rewards,
+      awardedToProfileId: memberId || undefined,
+      todoLists: listsFor(session),
+      rewards: rewardsForSession(state.rewards, session),
       ...award,
     });
   });
@@ -269,6 +346,7 @@ export function createTodosRouter(ctx: AppContext, { broadcastHubChanged, awardC
       res.status(404).json({ ok: false, error: 'Aufgabe nicht gefunden.' });
       return;
     }
+    rememberPaidCompletions(item);
     if (isIndividualMultiTask(item)) {
       const assignedIds = getTaskAssignedUserIds(item);
       const targetId =
@@ -288,7 +366,7 @@ export function createTodosRouter(ctx: AppContext, { broadcastHubChanged, awardC
       }
       state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
       broadcastHubChanged();
-      res.json({ ok: true, todoLists: state.hub.todoLists, rewards: state.rewards });
+      res.json({ ok: true, todoLists: listsFor(session), rewards: rewardsForSession(state.rewards, session) });
       return;
     }
     const completerId = item.completedByProfileId;
@@ -317,7 +395,7 @@ export function createTodosRouter(ctx: AppContext, { broadcastHubChanged, awardC
     item.completedByName = undefined;
     state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
     broadcastHubChanged();
-    res.json({ ok: true, todoLists: state.hub.todoLists, rewards: state.rewards });
+    res.json({ ok: true, todoLists: listsFor(session), rewards: rewardsForSession(state.rewards, session) });
   });
 
   router.post('/api/todos/:listId/items/:itemId/reopen', async (req, res) => {
@@ -335,6 +413,8 @@ export function createTodosRouter(ctx: AppContext, { broadcastHubChanged, awardC
       return;
     }
 
+    // Records what was paid; that stays true even if the reopening is refused below
+    rememberPaidCompletions(item);
     if (isIndividualMultiTask(item)) {
       const manager = isRewardsManager(session);
       const targetId =
@@ -350,7 +430,7 @@ export function createTodosRouter(ctx: AppContext, { broadcastHubChanged, awardC
         syncAggregateIndividualStatus(item);
         state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
         broadcastHubChanged();
-        res.json({ ok: true, todoLists: state.hub.todoLists, rewards: state.rewards });
+        res.json({ ok: true, todoLists: listsFor(session), rewards: rewardsForSession(state.rewards, session) });
         return;
       }
       const entry = item.completionsByUser?.[targetId];
@@ -370,7 +450,7 @@ export function createTodosRouter(ctx: AppContext, { broadcastHubChanged, awardC
       }
       state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
       broadcastHubChanged();
-      res.json({ ok: true, todoLists: state.hub.todoLists, rewards: state.rewards });
+      res.json({ ok: true, todoLists: listsFor(session), rewards: rewardsForSession(state.rewards, session) });
       return;
     }
 
@@ -405,7 +485,7 @@ export function createTodosRouter(ctx: AppContext, { broadcastHubChanged, awardC
     item.approvedByProfileId = undefined;
     state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
     broadcastHubChanged();
-    res.json({ ok: true, todoLists: state.hub.todoLists, rewards: state.rewards });
+    res.json({ ok: true, todoLists: listsFor(session), rewards: rewardsForSession(state.rewards, session) });
   });
 
   // Admin-only unfiltered list of ALL current To-Do lists & tasks (used by Admin Family Profile Editor)

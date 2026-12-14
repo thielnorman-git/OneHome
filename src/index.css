@@ -902,3 +902,99 @@ body {
   );
   backdrop-filter: blur(2px);
 }
+
+/* -- Celebration: confetti rain and opening treasure chest --------------------------------------- */
+.oh-confetti {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  overflow: hidden;
+  pointer-events: none;
+}
+.oh-confetti span {
+  position: absolute;
+  top: -20px;
+  animation-name: oh-confetti-fall;
+  animation-timing-function: cubic-bezier(0.3, 0.4, 0.7, 1);
+  animation-fill-mode: both;
+}
+@keyframes oh-confetti-fall {
+  85% { opacity: 1; }
+  100% {
+    transform: translate3d(var(--drift), 105vh, 0) rotate(var(--spin));
+    opacity: 0;
+  }
+}
+
+.oh-chest {
+  position: relative;
+  width: 11rem;
+  height: 10rem;
+  margin: 0 auto;
+}
+.oh-chest-base,
+.oh-chest-lid {
+  position: absolute;
+  left: 0.5rem;
+  right: 0.5rem;
+  border: 3px solid rgb(0 0 0 / 0.35);
+  background-color: var(--chest);
+  background-image: repeating-linear-gradient(90deg, transparent 0 1.6rem, rgb(0 0 0 / 0.22) 1.6rem 2rem);
+}
+.oh-chest-base {
+  z-index: 2;
+  bottom: 0;
+  height: 4.5rem;
+  border-radius: 0 0 0.75rem 0.75rem;
+}
+.oh-chest-lid {
+  bottom: 4.5rem;
+  height: 2.75rem;
+  border-radius: 2.5rem 2.5rem 0 0;
+  transition: transform 0.6s cubic-bezier(0.3, 1.5, 0.5, 1), filter 0.4s ease;
+}
+.oh-chest-lock {
+  position: absolute;
+  top: -0.6rem;
+  left: 50%;
+  width: 1.5rem;
+  height: 1.75rem;
+  margin-left: -0.75rem;
+  border: 3px solid rgb(0 0 0 / 0.35);
+  border-radius: 0.3rem;
+  background: #fde68a;
+}
+.oh-chest-glow {
+  position: absolute;
+  inset: 0 0 3rem;
+  background: radial-gradient(closest-side, rgb(253 230 138 / 0.85), transparent);
+  opacity: 0;
+  transition: opacity 0.5s ease 0.15s;
+}
+.oh-chest-prize {
+  position: absolute;
+  z-index: 1;
+  bottom: 3rem;
+  left: 0;
+  right: 0;
+  font-size: 3rem;
+  line-height: 1;
+  text-align: center;
+  opacity: 0;
+  transition: transform 0.6s cubic-bezier(0.3, 1.4, 0.5, 1) 0.2s, opacity 0.3s ease 0.2s;
+}
+.oh-chest[data-state='closed'] { animation: oh-chest-shake 0.5s ease-in-out infinite; }
+.oh-chest[data-state='open'] .oh-chest-lid { transform: translateY(-2.75rem) rotate(-9deg); filter: brightness(0.75); }
+.oh-chest[data-state='open'] .oh-chest-glow { opacity: 1; }
+.oh-chest[data-state='open'] .oh-chest-prize { opacity: 1; transform: translateY(-2.75rem); }
+@keyframes oh-chest-shake {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(-4deg); }
+  75% { transform: rotate(4deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .oh-chest[data-state='closed'] { animation: none; }
+  .oh-chest-lid,
+  .oh-chest-glow,
+  .oh-chest-prize { transition: none; }
+}
