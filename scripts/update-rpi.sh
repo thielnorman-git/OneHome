@@ -105,14 +105,23 @@ else
   CURL_FLAGS="-fsS"
 fi
 
-echo "==> [4/4] Prüfe Erreichbarkeit (${HEALTH_URL})..."
-for i in $(seq 1 25); do
-  if curl ${CURL_FLAGS} "${HEALTH_URL}" >/dev/null 2>&1; then
-    echo "✅ OneHome läuft & ist erreichbar! (${HEALTH_URL} · Commit ${BUILD_COMMIT})"
+# An answering server is not enough: the old container may still be running. Require the new commit.
+EXPECTED_COMMIT="${BUILD_COMMIT:0:7}"
+RESPONSE=""
+echo "==> [4/4] Prüfe, ob der laufende Server Commit ${EXPECTED_COMMIT} meldet (${HEALTH_URL})..."
+for i in $(seq 1 60); do
+  RESPONSE="$(curl ${CURL_FLAGS} "${HEALTH_URL}" 2>/dev/null || true)"
+  if [[ "${RESPONSE}" == *"\"commit\":\"${EXPECTED_COMMIT}\""* ]]; then
+    echo "✅ OneHome läuft mit Commit ${EXPECTED_COMMIT}! (${HEALTH_URL})"
     exit 0
   fi
   sleep 1
 done
 
-echo "⚠️  OneHome antwortet noch nicht auf ${HEALTH_URL}. Prüfe Logs mit: docker compose logs -f onehome"
+if [ -n "${RESPONSE}" ]; then
+  echo "⚠️  OneHome antwortet, läuft aber nicht mit Commit ${EXPECTED_COMMIT}. Antwort: ${RESPONSE}"
+else
+  echo "⚠️  OneHome antwortet nicht auf ${HEALTH_URL}."
+fi
+echo "    Prüfe Logs mit: docker compose logs -f onehome"
 exit 1

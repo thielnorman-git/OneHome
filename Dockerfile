@@ -17,11 +17,9 @@ RUN npm run build
 FROM node:22-alpine AS runner
 WORKDIR /app
 
-ARG BUILD_COMMIT=unknown
 ENV NODE_ENV=production
 ENV PORT=3100
 ENV TZ=Europe/Berlin
-ENV BUILD_COMMIT=${BUILD_COMMIT}
 
 # Network utilities for LAN discovery + ffmpeg for RTSP camera streams, snapshots & recordings
 RUN apk add --no-cache ffmpeg iputils tzdata
@@ -39,5 +37,9 @@ EXPOSE 3100
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD sh -c 'if [ "$HTTPS" = "true" ]; then wget -qO- --no-check-certificate "https://127.0.0.1:${PORT:-3100}/api/admin/auth/status"; else wget -qO- "http://127.0.0.1:${PORT:-3100}/api/admin/auth/status"; fi' || exit 1
+
+# Last on purpose: a new commit must not invalidate the cache of the apk/npm layers above
+ARG BUILD_COMMIT=unknown
+ENV BUILD_COMMIT=${BUILD_COMMIT}
 
 CMD ["node", "dist-server/server/index.js"]

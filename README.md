@@ -37,7 +37,7 @@
   - Single-Connection fMP4-Stream-Hub mit Motion Detection (`data/motion`, `data/recordings`).
   - Live-Abfahrten & Störungsmeldungen über BVG/VBB REST-API + offene ÖPNV-Feeds.
 - **OneHome-Logo GitHub-Update & Kiosk-Modus**:
-  - Klick auf das **OneHome-Logo** prüft über `GET /api/system/update-status` gegen `origin/main` auf GitHub; entsperrte Admins können über `POST /api/system/update` (`403` für Nicht-Admins/gesperrten Kiosk) direkt `./scripts/update-rpi.sh --prune` auslösen (inkl. automatischem Reload nach Neustart).
+  - Klick auf das **OneHome-Logo** prüft über `GET /api/system/update-status` gegen `origin/main` auf GitHub; entsperrte Admins können über `POST /api/system/update` (`403` für Nicht-Admins/gesperrten Kiosk) direkt `./scripts/update-rpi.sh --prune` auslösen (die Seite lädt neu, sobald der neue Stand läuft; Fehler werden im Dialog angezeigt).
   - Alle Dialoge/Modals deaktivieren konsequent das Schließen per Klick auf das Backdrop-Overlay.
 
 ---

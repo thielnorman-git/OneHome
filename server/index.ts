@@ -46,6 +46,13 @@ import {
 } from './configStore.js';
 import { getDataDir } from './dataDir.js';
 import {
+  SERVER_STARTED_AT,
+  getRunningCommit,
+  readHostWatcherStatus,
+  runGitCmd,
+  toShortCommit,
+} from './systemUpdate.js';
+import {
   deriveInitials,
   hashProfilePin,
   isLegacyProfilePinHash,
@@ -970,76 +977,34 @@ async function performFullRefresh(force = false): Promise<void> {
   }
 }
 
-app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, mode: snapshot.mode, scanning: scanProgress.running });
+// Resolve once at startup, before a later `git pull` can move HEAD under the running process
+void getRunningCommit();
+
+app.get('/api/health', async (_req, res) => {
+  res.json({
+    ok: true,
+    mode: snapshot.mode,
+    scanning: scanProgress.running,
+    commit: await getRunningCommit(),
+  });
 });
 
-function runGitCmd(args: string[], timeoutMs = 8000): Promise<string | null> {
-  return new Promise((resolve) => {
-    execFile('git', args, { cwd: process.cwd(), timeout: timeoutMs }, (err, stdout) => {
-      if (err) {
-        resolve(null);
-        return;
-      }
-      resolve(String(stdout ?? '').trim());
-    });
+// Polled while an update runs. Unlike update-status it never contacts GitHub, and it works without
+// a session because admin sessions do not survive the restart.
+app.get('/api/system/update-progress', async (req, res) => {
+  const session = extractRequestSession(
+    req,
+    currentHubData.familyProfiles ?? [],
+    sessionAuth
+  );
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    ok: true,
+    commit: await getRunningCommit(),
+    startedAt: SERVER_STARTED_AT,
+    ...readHostWatcherStatus(isStrictAdminSession(session)),
   });
-}
-
-function readHostWatcherStatus(): {
-  hostWatcherReady: boolean;
-  updatePending: boolean;
-  lastUpdateResult?: {
-    ok: boolean;
-    finishedAt?: string;
-    commit?: string;
-    exitCode?: number;
-    message?: string;
-  };
-} {
-  const dataDir = getDataDir();
-  const readyPath = path.join(dataDir, '.update-worker-ready');
-  const triggerPath = path.join(dataDir, '.update-requested');
-  const resultPath = path.join(dataDir, '.update-last-result.json');
-
-  let hostWatcherReady = false;
-  try {
-    const stat = fs.statSync(readyPath);
-    // Heartbeat written every ~5s; consider active if updated within last 90s
-    hostWatcherReady = Date.now() - stat.mtimeMs < 90_000;
-  } catch {
-    hostWatcherReady = false;
-  }
-
-  const updatePending = fs.existsSync(triggerPath);
-
-  let lastUpdateResult:
-    | { ok: boolean; finishedAt?: string; commit?: string; exitCode?: number; message?: string }
-    | undefined;
-  try {
-    const raw = fs.readFileSync(resultPath, 'utf8');
-    const parsed = JSON.parse(raw) as {
-      ok?: boolean;
-      finishedAt?: string;
-      commit?: string;
-      exitCode?: number;
-      message?: string;
-    };
-    if (typeof parsed.ok === 'boolean') {
-      lastUpdateResult = {
-        ok: parsed.ok,
-        finishedAt: parsed.finishedAt,
-        commit: parsed.commit,
-        exitCode: parsed.exitCode,
-        message: parsed.message,
-      };
-    }
-  } catch {
-    // ignore missing/invalid result file
-  }
-
-  return { hostWatcherReady, updatePending, lastUpdateResult };
-}
+});
 
 app.get('/api/system/update-status', async (req, res) => {
   const session = extractRequestSession(
@@ -1053,24 +1018,23 @@ app.get('/api/system/update-status', async (req, res) => {
   const scriptExists = fs.existsSync(path.resolve(process.cwd(), 'scripts', 'update-rpi.sh'));
   const executionMode: 'script' | 'host_trigger' =
     !isInsideDocker && scriptExists ? 'script' : 'host_trigger';
-  const watcher = readHostWatcherStatus();
+  const watcher = readHostWatcherStatus(canUpdate);
 
-  const envBuildCommit =
-    process.env.BUILD_COMMIT && process.env.BUILD_COMMIT !== 'unknown'
-      ? process.env.BUILD_COMMIT.trim().slice(0, 7)
-      : undefined;
-  let currentCommit =
-    (await runGitCmd(['rev-parse', '--short', 'HEAD'], 4000)) ?? envBuildCommit;
-  let currentFull = (await runGitCmd(['rev-parse', 'HEAD'], 4000)) ?? undefined;
-  let branch = (await runGitCmd(['rev-parse', '--abbrev-ref', 'HEAD'], 4000)) ?? 'main';
+  const currentCommit = await getRunningCommit();
+  const branch = (await runGitCmd(['rev-parse', '--abbrev-ref', 'HEAD'], 4000)) ?? 'main';
+  // Tests and test instances point this at a local mock and then never contact GitHub
+  const githubApiOverride = process.env.ONEHOME_GITHUB_API_BASE;
   let remoteCommit: string | undefined;
   let behindCount = 0;
   let latestMessage: string | undefined;
   let error: string | undefined;
 
-  const fetched = !isInsideDocker ? await runGitCmd(['fetch', 'origin', 'main', '--quiet'], 8000) : null;
+  const fetched =
+    !isInsideDocker && !githubApiOverride
+      ? await runGitCmd(['fetch', 'origin', 'main', '--quiet'], 8000)
+      : null;
   if (fetched !== null) {
-    remoteCommit = (await runGitCmd(['rev-parse', '--short', 'origin/main'], 4000)) ?? undefined;
+    remoteCommit = toShortCommit(await runGitCmd(['rev-parse', 'origin/main'], 4000));
     const countRaw = await runGitCmd(['rev-list', '--count', 'HEAD..origin/main'], 4000);
     behindCount = countRaw ? Math.max(0, Number(countRaw) || 0) : 0;
     latestMessage = (await runGitCmd(['log', '-1', '--pretty=%s', 'origin/main'], 4000)) ?? undefined;
@@ -1079,7 +1043,8 @@ app.get('/api/system/update-status', async (req, res) => {
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 7000);
-      const ghRes = await fetch('https://api.github.com/repos/thielnorman-git/OneHome/commits/main', {
+      const githubApi = githubApiOverride || 'https://api.github.com';
+      const ghRes = await fetch(`${githubApi}/repos/thielnorman-git/OneHome/commits/main`, {
         headers: { 'User-Agent': 'OneHome/2.0', Accept: 'application/vnd.github+json' },
         signal: controller.signal,
       });
@@ -1089,9 +1054,7 @@ app.get('/api/system/update-status', async (req, res) => {
         if (ghJson.sha) {
           remoteCommit = ghJson.sha.slice(0, 7);
           latestMessage = ghJson.commit?.message?.split('\n')[0];
-          if (currentFull && !ghJson.sha.startsWith(currentFull) && currentCommit !== remoteCommit) {
-            behindCount = 1;
-          } else if (currentCommit && remoteCommit && currentCommit !== remoteCommit) {
+          if (currentCommit && currentCommit !== remoteCommit) {
             behindCount = 1;
           }
         }
@@ -1120,6 +1083,7 @@ app.get('/api/system/update-status', async (req, res) => {
     executionMode,
     hostWatcherReady: watcher.hostWatcherReady,
     updatePending: watcher.updatePending,
+    updateRunning: watcher.updateRunning,
     lastUpdateResult: watcher.lastUpdateResult,
     updateCommand: 'cd ~/OneHome && ./scripts/update-rpi.sh --prune',
     installWatcherCommand: 'cd ~/OneHome && ./scripts/install-host-updater.sh',

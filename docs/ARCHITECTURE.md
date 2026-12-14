@@ -47,7 +47,7 @@ flowchart LR
 
 ## 4. Wichtige API-Endpunkte
 
-- **System & Updates**: `GET /api/health`, `GET /api/snapshot`, `GET /api/events` (SSE), `GET /api/system/update-status`, `POST /api/system/update` *(nur Admin, `403` sonst)*
+- **System & Updates**: `GET /api/health`, `GET /api/snapshot`, `GET /api/events` (SSE), `GET /api/system/update-status`, `GET /api/system/update-progress`, `POST /api/system/update` *(nur Admin, `403` sonst)*
 - **Admin & Einstellungen**: `GET /api/admin/auth/status`, `POST /api/admin/auth/unlock`, `GET/PUT /api/settings`, `GET/PUT /api/hub`, `GET /api/admin/todo-lists`
 - **Familienprofile & Hintergrundfotos**: `GET/POST /api/profiles`, `PUT/DELETE /api/profiles/:id`, `PATCH /api/profiles/:id/personal`, `POST /api/profiles/:id/verify-pin`, `POST/DELETE /api/profiles/:id/background`, `GET /api/profile-backgrounds/:filename`
 - **Aufgaben & Belohnungen**: `POST /api/todos/:listId/items/:itemId/complete|approve|reject|reopen`, `GET/PUT /api/rewards/*`
