@@ -128,7 +128,7 @@
       - **Versuchslimit Admin-Passwort (nach Abnahme auf 3101 nach `main` gemergt, `1bca6f7`; Pi-Rollout offen):** siehe §3.4. Bewusster Kompromiss: Jeder im LAN kann die Admin-Anmeldung durch Fehlversuche zeitweise blockieren.
      - **Bring!-Listenauswahl für Admins (nach Abnahme auf 3101 mit Bring!-Mock nach `main` gemergt, `990bbcd`; Pi-Rollout und Live-Check mit echtem Bring!-Konto offen):** siehe §4.
      - **Bring!-Tokens bei `PUT /api/settings` geschützt (nach `main` gemergt, `a2de4d4`; Abnahme per `npm run test:ci`; Pi-Rollout offen):** siehe §4.
-  1g. **Bring!-Schnellauswahl für Admins (Branch `feat/bring-quick-list-switcher`, noch nicht gemergt; Abnahme auf Testinstanz offen):** siehe §4 „Admin-Ansicht einer anderen Liste“.
+  1g. **Bring!-Schnellauswahl für Admins (nach Abnahme auf 3101 mit Bring!-Mock nach `main` gemergt; Pi-Rollout und Live-Check mit echtem Bring!-Konto offen):** siehe §4 „Admin-Ansicht einer anderen Liste“.
   1f. **Bugfix In-App-Update (nach Abnahme auf 3101 mit simuliertem Watcher nach `main` gemergt, `f2aba4c`; Docker-Build, Pi-Rollout und Live-Check offen):**
      - Ursache: Der Dialog lud nach 24 s neu, sobald `/api/health` antwortete, also noch während der alte Container lief; der Watcher prüfte nur alle 30 s. Fehler und laufende Builds waren nicht sichtbar.
      - Fix: siehe §4 „Docker In-App-Update“.
