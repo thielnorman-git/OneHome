@@ -90,7 +90,11 @@ export function exportToJson(dataDir: string, outDir?: string): { outDir: string
     );
     fs.mkdirSync(target, { recursive: true, mode: 0o700 });
     for (const [name, content] of Object.entries(files)) {
-      fs.writeFileSync(path.join(target, name), JSON.stringify(content, null, 2), { flag: 'wx', mode: 0o600 });
+      fs.writeFileSync(path.join(target, name), JSON.stringify(content, null, 2), {
+        encoding: 'utf8',
+        flag: 'wx',
+        mode: 0o600,
+      });
     }
     return { outDir: target, files: Object.keys(files) };
   } finally {

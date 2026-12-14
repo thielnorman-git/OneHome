@@ -314,6 +314,28 @@ describe('SQLite persistence (isolated ONEHOME_DATA_DIR)', () => {
     }
   });
 
+  it('keeps umlauts and emoji byte for byte through import, database and export', async () => {
+    const text = 'Heißes Öl, edelsüßes Paprikapulver – 180 °C „al dente“ 🧒';
+    await writeFixtures({
+      'hub.json': { shoppingList: [{ id: 'shop-ü', name: text }], mealCalendar: { '2026-12-14': { dinner: text } } },
+      'recipes.json': { recipes: [{ id: 'rec-ü', title: text, ingredients: [text], instructions: text }] },
+      'settings.json': { weather: { locationName: text } },
+    });
+    await importAll();
+
+    const db = await open();
+    expect(db.prepare('SELECT title FROM recipes').pluck().get()).toBe(text);
+    expect(db.prepare('SELECT raw FROM recipe_ingredients').pluck().get()).toBe(text);
+
+    const { exportToJson } = await import('../../server/db/exporter.js');
+    const { outDir } = exportToJson(dir);
+    for (const name of ['hub.json', 'recipes.json', 'settings.json']) {
+      const bytes = await fs.readFile(path.join(outDir, name));
+      // The UTF-8 bytes of the source, not a re-encoded or escaped form
+      expect(bytes.includes(Buffer.from(text, 'utf8')), name).toBe(true);
+    }
+  });
+
   it('merges both recipe lists into one book, the file winning for the same recipe', async () => {
     await writeFixtures();
     await importAll();
