@@ -9,6 +9,7 @@ import {
   createTestSettingsFixture,
   hashTestPin,
 } from '../helpers/fixtures.js';
+import { readStored } from '../helpers/storeReader.js';
 import { createMockBringSettings, startMockBringServer, type MockBringServer } from '../helpers/mockBringServer.js';
 
 const PASSWORD = 'Suggestions!2026';
@@ -31,7 +32,7 @@ describe('Children suggest, parents and admins approve (isolated server + Bring!
   const bringNames = () => bring.state.purchase.map((i) => i.name);
   const householdList = async () =>
     (
-      JSON.parse(await fs.readFile(path.join(srv.dataDir, 'hub.json'), 'utf8')) as {
+      readStored(srv.dataDir, 'hub.json') as {
         shoppingList: Array<{ name: string; quantity?: string; createdByName?: string; syncedWithBring?: boolean }>;
       }
     ).shoppingList;

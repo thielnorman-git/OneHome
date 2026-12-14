@@ -1,11 +1,12 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import { writeJsonAtomic } from './atomicFile.js';
+import path from 'node:path';
+import { openDatabase } from './db/connection.js';
 
 /**
  * Server-verified profile sessions, one per device/browser. A session is the only proof of "who is
  * using this device"; profile ids sent by the client grant nothing. Persisted so the wall display
  * stays signed in across restarts and updates — only SHA-256 hashes of the tokens reach the disk.
+ * Deleting a profile removes its sessions (foreign key in `onehome.db`).
  */
 export interface ProfileSessionStore {
   /** Creates a session for the profile and returns its token (never stored in clear text). */
@@ -30,65 +31,37 @@ interface SessionRecord {
   lastSeenAt: number;
 }
 
-interface SessionsDiskFile {
-  version: 1;
-  sessions: Array<SessionRecord & { hash: string }>;
-}
-
 const hashToken = (token: string): string => crypto.createHash('sha256').update(token).digest('hex');
 
-function readSessions(filePath: string): Map<string, SessionRecord> {
-  const sessions = new Map<string, SessionRecord>();
-  try {
-    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Partial<SessionsDiskFile>;
-    for (const entry of parsed.sessions ?? []) {
-      if (typeof entry?.hash !== 'string' || typeof entry.profileId !== 'string') continue;
-      sessions.set(entry.hash, { profileId: entry.profileId, lastSeenAt: Number(entry.lastSeenAt) || 0 });
-    }
-  } catch {
-    // Missing or unreadable file: everybody signs in again
-  }
-  return sessions;
-}
-
+/** `filePath` names the former `profile-sessions.json`; its directory is the data dir. */
 export function createProfileSessionStore(filePath: string): ProfileSessionStore {
-  const sessions = readSessions(filePath);
-  let writeQueue: Promise<void> = Promise.resolve();
-
-  const persist = (): Promise<void> => {
-    writeQueue = writeQueue
-      .then(() =>
-        writeJsonAtomic(filePath, {
-          version: 1,
-          sessions: Array.from(sessions, ([hash, record]) => ({ hash, ...record })),
-        } satisfies SessionsDiskFile)
-      )
-      .catch((err) => {
-        console.error('[session] could not persist profile sessions:', err);
-      });
-    return writeQueue;
-  };
-
-  const isLive = (record: SessionRecord): boolean => Date.now() - record.lastSeenAt <= PROFILE_SESSION_IDLE_MS;
+  const db = () => openDatabase(path.dirname(filePath));
 
   const find = (token: string): SessionRecord | undefined => {
     if (!token) return undefined;
-    const record = sessions.get(hashToken(token));
-    return record && isLive(record) ? record : undefined;
+    const record = db()
+      .prepare('SELECT profile_id AS profileId, last_seen_at AS lastSeenAt FROM profile_sessions WHERE token_hash = ?')
+      .get(hashToken(token)) as SessionRecord | undefined;
+    return record && Date.now() - record.lastSeenAt <= PROFILE_SESSION_IDLE_MS ? record : undefined;
   };
 
   return {
     async issue(profileId) {
-      for (const [hash, record] of sessions) {
-        if (!isLive(record)) sessions.delete(hash);
-      }
-      // Map order is insertion order, so the first entry is the oldest session
-      while (sessions.size >= MAX_SESSIONS) {
-        sessions.delete(sessions.keys().next().value as string);
-      }
       const token = crypto.randomBytes(32).toString('hex');
-      sessions.set(hashToken(token), { profileId, lastSeenAt: Date.now() });
-      await persist();
+      const database = db();
+      database.transaction(() => {
+        database.prepare('DELETE FROM profile_sessions WHERE last_seen_at < ?').run(Date.now() - PROFILE_SESSION_IDLE_MS);
+        // Rows keep their insertion order, so the lowest rowid is the oldest session
+        database
+          .prepare(
+            `DELETE FROM profile_sessions WHERE rowid IN (
+               SELECT rowid FROM profile_sessions ORDER BY rowid DESC LIMIT -1 OFFSET ?)`
+          )
+          .run(MAX_SESSIONS - 1);
+        database
+          .prepare('INSERT INTO profile_sessions (token_hash, profile_id, last_seen_at) VALUES (?, ?, ?)')
+          .run(hashToken(token), profileId, Date.now());
+      })();
       return token;
     },
     resolve(token) {
@@ -97,22 +70,20 @@ export function createProfileSessionStore(filePath: string): ProfileSessionStore
     renew(token) {
       const record = find(token);
       if (!record || Date.now() - record.lastSeenAt < RENEW_INTERVAL_MS) return false;
-      record.lastSeenAt = Date.now();
-      void persist();
+      try {
+        db().prepare('UPDATE profile_sessions SET last_seen_at = ? WHERE token_hash = ?').run(Date.now(), hashToken(token));
+      } catch (err) {
+        console.error('[session] could not renew profile session:', err);
+      }
       return true;
     },
     async revoke(token) {
-      if (token && sessions.delete(hashToken(token))) await persist();
+      if (token) db().prepare('DELETE FROM profile_sessions WHERE token_hash = ?').run(hashToken(token));
     },
     async revokeProfile(profileId, keepToken) {
-      const keepHash = keepToken ? hashToken(keepToken) : '';
-      let changed = false;
-      for (const [hash, record] of sessions) {
-        if (record.profileId !== profileId || hash === keepHash) continue;
-        sessions.delete(hash);
-        changed = true;
-      }
-      if (changed) await persist();
+      db()
+        .prepare('DELETE FROM profile_sessions WHERE profile_id = ? AND token_hash <> ?')
+        .run(profileId, keepToken ? hashToken(keepToken) : '');
     },
   };
 }

@@ -20,6 +20,7 @@ describe('mergeAndTrackDevices keeps user overrides (isolated ONEHOME_DATA_DIR)'
   afterEach(async () => {
     if (prevDataDirEnv === undefined) delete process.env.ONEHOME_DATA_DIR;
     else process.env.ONEHOME_DATA_DIR = prevDataDirEnv;
+    (await import('../../server/db/connection.js')).closeDatabases();
     await fs.rm(tmpDataDir, { recursive: true, force: true });
   });
 

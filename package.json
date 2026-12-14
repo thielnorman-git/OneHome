@@ -9,12 +9,16 @@
   },
   "homepage": "https://github.com/thielnorman-git/OneHome",
   "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "concurrently -n API,WEB -c cyan,green \"tsx watch server/index.ts\" \"vite\"",
     "dev:server": "tsx watch server/index.ts",
     "dev:client": "vite",
     "build": "tsc -p tsconfig.server.json && vite build",
     "start": "node dist-server/server/index.js",
+    "db:export": "node dist-server/server/db/exportCli.js",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
     "test": "vitest run",
     "test:unit": "vitest run tests/unit",
@@ -25,6 +29,7 @@
     "test:ci": "npm run typecheck && npm run test && npm run build && npm run test:e2e"
   },
   "dependencies": {
+    "better-sqlite3": "13.2.0",
     "express": "^4.21.2",
     "lucide-react": "^0.469.0",
     "react": "^19.0.0",
@@ -33,6 +38,7 @@
   "devDependencies": {
     "@playwright/test": "^1.65.2",
     "@tailwindcss/vite": "^4.0.0",
+    "@types/better-sqlite3": "^9.6.0",
     "@types/express": "^5.0.0",
     "@types/node": "^22.10.2",
     "@types/react": "^19.0.2",

@@ -84,6 +84,9 @@ const RARITY_STYLES: Record<RewardRarity, { de: string; en: string; cls: string 
   legendary: { de: 'Legendär', en: 'Legendary', cls: 'border-amber-400/50 bg-amber-500/15 text-amber-200' },
 };
 
+/** Stored data may carry a value this release does not know; it must not blank the whole view. */
+const rarityStyle = (rarity: RewardRarity) => RARITY_STYLES[rarity] ?? RARITY_STYLES.common;
+
 function getTaskAssigneeIds(item: TodoItem): string[] {
   if (Array.isArray(item.assignedUserIds) && item.assignedUserIds.length > 0) {
     return Array.from(new Set(item.assignedUserIds.filter(Boolean)));
@@ -1239,8 +1242,8 @@ export function TodoListsView({
                     itemAssignees.length === 0 ||
                     !activeProfile ||
                     itemAssignees.includes(activeProfile.id);
-                  const cat = CATEGORY_META[item.category ?? 'household'];
-                  const rec = RECURRENCE_META[item.recurrence ?? 'once'];
+                  const cat = CATEGORY_META[item.category ?? 'household'] ?? CATEGORY_META.household;
+                  const rec = RECURRENCE_META[item.recurrence ?? 'once'] ?? RECURRENCE_META.once;
                   const targetChest = item.linkedChestId ? chestMap.get(item.linkedChestId) : undefined;
                   const bonusChest = item.unlocksBonusChestId ? chestMap.get(item.unlocksBonusChestId) : undefined;
                   const pendingMemberIds = individualMulti
@@ -2251,12 +2254,12 @@ export function TodoListsView({
                 {chestReveal.voucher.rarity && (
                   <span
                     className={`inline-block rounded-full border px-2.5 py-0.5 text-[10px] font-semibold uppercase ${
-                      RARITY_STYLES[chestReveal.voucher.rarity].cls
+                      rarityStyle(chestReveal.voucher.rarity).cls
                     }`}
                   >
                     {lang === 'de'
-                      ? RARITY_STYLES[chestReveal.voucher.rarity].de
-                      : RARITY_STYLES[chestReveal.voucher.rarity].en}
+                      ? rarityStyle(chestReveal.voucher.rarity).de
+                      : rarityStyle(chestReveal.voucher.rarity).en}
                   </span>
                 )}
                 <h3 className="text-base font-bold text-white">{chestReveal.voucher.title}</h3>

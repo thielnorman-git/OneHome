@@ -5,6 +5,7 @@ import type { Duplex } from 'node:stream';
 import type express from 'express';
 import { shutdownAllCameraStreams, syncMotionDetectors } from '../cameras.js';
 import type { AppContext } from '../context.js';
+import { closeDatabases } from '../db/connection.js';
 import { loadOrCreateHttpsCert } from '../httpsCert.js';
 import { logEvent } from '../logger.js';
 
@@ -70,6 +71,7 @@ export function startHttpServer(app: express.Express, ctx: AppContext, deps: Dep
   const handleServerShutdown = () => {
     stopHueLiveMonitor();
     shutdownAllCameraStreams();
+    closeDatabases();
     process.exit(0);
   };
   process.once('SIGINT', handleServerShutdown);

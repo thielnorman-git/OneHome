@@ -7,6 +7,7 @@ import {
   createTestProfilesFixture,
   createTestSettingsFixture,
 } from '../helpers/fixtures.js';
+import { readStored } from '../helpers/storeReader.js';
 
 // Minimal valid 1x1 PNG (67 bytes) for upload magic-byte validation
 const TINY_PNG_DATA_URL =
@@ -230,9 +231,7 @@ describe('Security & Persistence Regressions (Isolated Subprocess)', () => {
         .send({ pin: '1234' });
       expect(pinRes.status).toBe(200);
 
-      const profilesDisk = JSON.parse(
-        await fs.readFile(path.join(srv.dataDir, 'profiles.json'), 'utf8')
-      );
+      const profilesDisk = readStored(srv.dataDir, 'profiles.json');
       const kid = profilesDisk.profiles.find((p: any) => p.id === 'profile-kid');
       expect(kid.pinHash).toMatch(/^scrypt\$v1\$/);
     }
@@ -447,9 +446,7 @@ describe('Security & Persistence Regressions (Isolated Subprocess)', () => {
         'profile-kid',
         'profile-admin',
       ]);
-      const profilesDisk = JSON.parse(
-        await fs.readFile(path.join(srv.dataDir, 'profiles.json'), 'utf8')
-      );
+      const profilesDisk = readStored(srv.dataDir, 'profiles.json');
       expect(profilesDisk.profiles.map((p: any) => p.id)).toEqual([
         'profile-kid',
         'profile-admin',

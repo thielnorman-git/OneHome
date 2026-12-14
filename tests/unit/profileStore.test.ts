@@ -7,7 +7,7 @@ import path from 'node:path';
  * A defective `profiles.json` must never be replaced by other profiles: it is the only copy of the
  * family's roles, permissions and PIN hashes. Production `data/` is NEVER touched.
  */
-describe('profiles.json loading (isolated ONEHOME_DATA_DIR)', () => {
+describe('profiles.json import (isolated ONEHOME_DATA_DIR)', () => {
   let prevDataDirEnv: string | undefined;
   let tmpDataDir: string;
 
@@ -21,11 +21,19 @@ describe('profiles.json loading (isolated ONEHOME_DATA_DIR)', () => {
   afterEach(async () => {
     if (prevDataDirEnv === undefined) delete process.env.ONEHOME_DATA_DIR;
     else process.env.ONEHOME_DATA_DIR = prevDataDirEnv;
+    (await import('../../server/db/connection.js')).closeDatabases();
     await fs.rm(tmpDataDir, { recursive: true, force: true });
   });
 
   const profilesPath = () => path.join(tmpDataDir, 'profiles.json');
-  const legacyProfile = { id: 'p-legacy', name: 'Legacy', role: 'admin' } as any;
+  const legacyProfile = { id: 'p-legacy', name: 'Legacy', role: 'admin' };
+
+  const importAndLoad = async () => {
+    const { runAutoImport } = await import('../../server/db/autoImport.js');
+    runAutoImport();
+    const { loadProfilesStore } = await import('../../server/profileStore.js');
+    return loadProfilesStore();
+  };
 
   it.each([
     ['truncated JSON', '{ "version": 2, "profiles": [ { "id": "p-pap'],
@@ -36,32 +44,26 @@ describe('profiles.json loading (isolated ONEHOME_DATA_DIR)', () => {
     ['a broken entry', '{ "version": 2, "profiles": [ null ] }'],
   ])('refuses %s and leaves the file untouched', async (_label, content) => {
     await fs.writeFile(profilesPath(), content, 'utf8');
-    const { loadProfilesStore } = await import('../../server/profileStore.js');
 
-    await expect(loadProfilesStore([legacyProfile])).rejects.toThrow(/profiles\.json/);
+    await expect(importAndLoad()).rejects.toThrow(/profiles\.json/);
     expect(await fs.readFile(profilesPath(), 'utf8')).toBe(content);
   });
 
   it('refuses a file that exists but cannot be read', async () => {
     await fs.mkdir(profilesPath()); // reading a directory fails with something other than ENOENT
-    const { loadProfilesStore } = await import('../../server/profileStore.js');
 
-    await expect(loadProfilesStore([legacyProfile])).rejects.toThrow(/profiles\.json/);
+    await expect(importAndLoad()).rejects.toThrow(/profiles\.json/);
   });
 
-  it('still migrates the profiles from hub.json when profiles.json does not exist yet', async () => {
-    const { loadProfilesStore } = await import('../../server/profileStore.js');
+  it('still migrates the profiles from hub.json when profiles.json does not exist', async () => {
+    await fs.writeFile(path.join(tmpDataDir, 'hub.json'), JSON.stringify({ familyProfiles: [legacyProfile] }), 'utf8');
 
-    const loaded = await loadProfilesStore([legacyProfile]);
-
-    expect(loaded.map((p) => p.id)).toEqual(['p-legacy']);
-    const disk = JSON.parse(await fs.readFile(profilesPath(), 'utf8'));
-    expect(disk.profiles.map((p: { id: string }) => p.id)).toEqual(['p-legacy']);
+    expect((await importAndLoad()).map((p) => p.id)).toEqual(['p-legacy']);
   });
 
-  it('aborts the start-up before anything else in the data dir is rewritten', async () => {
+  it('aborts the start-up before anything in the data dir is rewritten', async () => {
     const corrupt = '{ "version": 2, "profiles": [';
-    // A recurring task that is due for its reset makes the start-up save hub.json
+    // A recurring task that is due for its reset makes a successful start-up save the hub
     const hub = JSON.stringify({
       familyProfiles: [legacyProfile],
       todoLists: [
@@ -89,6 +91,10 @@ describe('profiles.json loading (isolated ONEHOME_DATA_DIR)', () => {
     await expect(loadAppState()).rejects.toThrow(/profiles\.json/);
     expect(await fs.readFile(profilesPath(), 'utf8')).toBe(corrupt);
     expect(await fs.readFile(path.join(tmpDataDir, 'hub.json'), 'utf8')).toBe(hub);
-    expect((await fs.readdir(tmpDataDir)).sort()).toEqual(['hub.json', 'profiles.json']);
+    // Only the (empty) database has been created; no backup, nothing else
+    expect((await fs.readdir(tmpDataDir)).filter((name) => !name.startsWith('onehome.db')).sort()).toEqual([
+      'hub.json',
+      'profiles.json',
+    ]);
   });
 });

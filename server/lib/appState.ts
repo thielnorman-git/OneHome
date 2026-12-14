@@ -2,6 +2,7 @@
 import type { NetworkSnapshot, ScanProgress } from '../../shared/types.js';
 import type { AppState } from '../context.js';
 import { loadSettings, saveSettings } from '../configStore.js';
+import { runAutoImport } from '../db/autoImport.js';
 import { loadHistory } from '../historyStore.js';
 import { loadHubData, saveHubData } from '../hubStore.js';
 import { loadInventoryStore, loadProductCatalogStore } from '../inventoryStore.js';
@@ -12,10 +13,12 @@ import { loadRewardsStore, resetRecurringTasksForToday, seedDefaultFamilyTasksIf
 import { loadCachedWebUntisData } from '../webuntis.js';
 
 export async function loadAppState(): Promise<AppState> {
+  // First of all: import JSON files into onehome.db once. A defective file aborts the start here,
+  // before any start-up write.
+  runAutoImport();
   let settings = await loadSettings();
   let hub = await loadHubData();
-  // Single Source of Truth: load/migrate profiles from data/profiles.json. This comes before every
-  // start-up write, so a defective profiles.json aborts the start with the data dir untouched.
+  // Single Source of Truth for profiles: the profile store
   hub = {
     ...hub,
     familyProfiles: await loadProfilesStore(hub.familyProfiles),

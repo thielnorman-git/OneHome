@@ -1,9 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import { loginAsAdmin, loginAsProfile, startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
 import { createTestSettingsFixture } from '../helpers/fixtures.js';
 import { createFeedbackProfiles, feedbackTask } from '../helpers/feedbackFixtures.js';
+import { readStored } from '../helpers/storeReader.js';
 import { resetRecurringTasksForToday } from '../../server/rewardsStore.js';
 import type { TodoItem, TodoList } from '../../shared/types.js';
 
@@ -18,11 +17,12 @@ interface Item {
   reviews?: Record<string, { status: string; at: string; byName: string }>;
 }
 
-async function setup(extraTasks: object[] = []) {
+async function setup(extraTasks: object[] = [], files: Record<string, unknown> = {}) {
   const srv = await startIsolatedServer({
     fixtures: {
       settings: createTestSettingsFixture({ adminPassword: PASSWORD }),
       profiles: createFeedbackProfiles(),
+      files,
       hub: { shoppingList: [], todoLists: [{ id: 'list', name: 'Familie', color: '#0ea5e9', items: extraTasks }] },
     },
   });
@@ -220,14 +220,11 @@ describe('task reviews for children', () => {
 describe('suggestion decisions for children', () => {
   let ctx: Awaited<ReturnType<typeof setup>>;
   const day = 24 * 60 * 60 * 1000;
-  const file = () => path.join(ctx.srv.dataDir, 'shopping-suggestions.json');
 
   beforeAll(async () => {
-    ctx = await setup();
     // A file of the previous version: open suggestions only, no `decisions`
-    await fs.writeFile(
-      file(),
-      JSON.stringify({
+    ctx = await setup([], {
+      'shopping-suggestions.json': {
         suggestions: [
           {
             id: 'old-1',
@@ -237,8 +234,8 @@ describe('suggestion decisions for children', () => {
             createdAt: new Date(Date.now() - 3 * day).toISOString(),
           },
         ],
-      })
-    );
+      },
+    });
   });
 
   afterAll(async () => {
@@ -289,7 +286,7 @@ describe('suggestion decisions for children', () => {
     const kept = await decisionsOf('kid');
     expect(kept).toHaveLength(20);
     expect(kept[0]).toMatchObject({ name: 'Artikel 20', byName: 'Admin' });
-    const stored = JSON.parse(await fs.readFile(file(), 'utf8')) as { decisions: unknown[] };
+    const stored = readStored<{ decisions: unknown[] }>(ctx.srv.dataDir, 'shopping-suggestions.json');
     expect(stored.decisions).toHaveLength(20);
   });
 });

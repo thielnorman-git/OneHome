@@ -5,7 +5,9 @@ FROM node:22-alpine AS builder
 WORKDIR /app
 
 COPY package*.json ./
-RUN npm ci
+# No install scripts: better-sqlite3 ships prebuilt binaries, but `npm ci` would still start
+# `node-gyp rebuild` for it, which needs Python and a compiler that this image does not have
+RUN npm ci --ignore-scripts
 
 COPY tsconfig*.json vite.config.ts index.html ./
 COPY shared ./shared
@@ -25,7 +27,9 @@ ENV TZ=Europe/Berlin
 RUN apk add --no-cache ffmpeg iputils tzdata
 
 COPY package*.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
+# Fail the build, not the container start, if the SQLite binary does not load on this platform
+RUN node -e "new (require('better-sqlite3'))(':memory:').close()"
 
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/dist-server ./dist-server

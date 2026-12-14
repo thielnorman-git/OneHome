@@ -1,6 +1,4 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import type express from 'express';
 import type { FamilyProfile, HubData, NetworkSnapshot, ProfileModuleKey } from '../shared/types.js';
 import {
@@ -12,25 +10,17 @@ import {
   restrictPinlessProfile,
 } from '../shared/profilePermissions.js';
 import { normalizeProfile } from './hubStore.js';
-import { getDataDir } from './dataDir.js';
-import { writeJsonAtomic } from './atomicFile.js';
+import { openDatabase } from './db/connection.js';
+import { readProfiles, writeProfiles } from './db/repo.js';
 import { PROFILE_SESSION_IDLE_MS } from './profileSessions.js';
 
-const DATA_DIR = getDataDir();
-export const PROFILES_FILE = path.join(DATA_DIR, 'profiles.json');
 /** Holds the token of a server-verified profile session (see `profileSessions.ts`). */
 export const PROFILE_SESSION_COOKIE_NAME = 'oh_profile_session';
 /** Former plain-text profile id cookie. Never read any more, only cleared. */
 const LEGACY_PROFILE_COOKIE_NAME = 'oh_active_profile';
 export const ADMIN_COOKIE_NAME = 'oh_admin_session';
 
-interface ProfilesDiskFile {
-  version: 2;
-  updatedAt: string;
-  profiles: FamilyProfile[];
-}
-
-function cleanProfileRecord(raw: Partial<FamilyProfile>): FamilyProfile {
+export function cleanProfileRecord(raw: Partial<FamilyProfile>): FamilyProfile {
   const norm = normalizeProfile(raw);
   // Strip any legacy/unknown keys and keep only the clean unified schema
   return {
@@ -143,64 +133,19 @@ function cleanProfileRecord(raw: Partial<FamilyProfile>): FamilyProfile {
   };
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
 /**
- * Content of `profiles.json`, or null if the file does not exist yet. A file that is there but cannot
- * be read or has no profile list throws: it must never be mistaken for "no profiles" and replaced.
- */
-async function readProfilesFile(): Promise<{ list: FamilyProfile[]; isCurrentFormat: boolean } | null> {
-  try {
-    const parsed: unknown = JSON.parse(await fs.readFile(PROFILES_FILE, 'utf8'));
-    const list = Array.isArray(parsed) ? parsed : isRecord(parsed) ? parsed.profiles : undefined;
-    if (!Array.isArray(list) || !list.every(isRecord)) throw new Error('it contains no valid profile list');
-    return {
-      list: list as unknown as FamilyProfile[],
-      isCurrentFormat: isRecord(parsed) && parsed.version === 2,
-    };
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw new Error(
-      `Cannot load ${PROFILES_FILE}: ${(err as Error).message}. The file was left unchanged; repair it or restore it from a backup.`,
-      { cause: err }
-    );
-  }
-}
-
-/**
- * Loads profiles from `data/profiles.json`.
- * If `data/profiles.json` does not exist yet, migrates existing profiles from `hub.familyProfiles` once.
- * A defective file throws and is not overwritten.
+ * Loads the profiles from `onehome.db`. The first start imports them from `profiles.json` (see
+ * `db/autoImport.ts`); only an empty table falls back to the profiles given by the caller.
  */
 export async function loadProfilesStore(legacyHubProfiles?: FamilyProfile[]): Promise<FamilyProfile[]> {
-  const stored = await readProfilesFile();
-  if (!stored || (stored.list.length === 0 && (legacyHubProfiles?.length ?? 0) > 0)) {
-    const migrated = (legacyHubProfiles ?? []).map(cleanProfileRecord);
-    await saveProfilesStore(migrated);
-    return migrated;
-  }
-  const hadLegacyRole = stored.list.some(
-    (p) =>
-      typeof (p as { role?: unknown }).role === 'string' &&
-      !['admin', 'parent', 'member'].includes(String((p as { role?: unknown }).role))
-  );
-  const cleaned = stored.list.map(cleanProfileRecord);
-  if (stored.isCurrentFormat && !hadLegacyRole) {
-    return cleaned;
-  }
-  await saveProfilesStore(cleaned);
-  return cleaned;
+  const stored = readProfiles(openDatabase()).map(cleanProfileRecord);
+  if (stored.length > 0 || !legacyHubProfiles?.length) return stored;
+  return saveProfilesStore(legacyHubProfiles);
 }
 
 export async function saveProfilesStore(profiles: FamilyProfile[]): Promise<FamilyProfile[]> {
   const cleaned = profiles.map(cleanProfileRecord);
-  const payload: ProfilesDiskFile = {
-    version: 2,
-    updatedAt: new Date().toISOString(),
-    profiles: cleaned,
-  };
-  await writeJsonAtomic(PROFILES_FILE, payload);
+  writeProfiles(openDatabase(), cleaned);
   return cleaned;
 }
 

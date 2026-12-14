@@ -4,14 +4,26 @@ import os from 'node:os';
 import path from 'node:path';
 import { createProfileSessionStore, PROFILE_SESSION_IDLE_MS } from '../../server/profileSessions.js';
 import { createPinGuard, PIN_ATTEMPTS_PER_LOCK } from '../../server/pinGuard.js';
+import { closeDatabases, openDatabase } from '../../server/db/connection.js';
+import { writeProfiles } from '../../server/db/repo.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 
-const tempFile = async () =>
-  path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'onehome-test-sessions-')), 'profile-sessions.json');
+/** Sessions belong to profiles (foreign key), so every temp data dir gets two of them. */
+const PROFILES = [
+  { id: 'p1', name: 'Eins', role: 'member' },
+  { id: 'p2', name: 'Zwei', role: 'member' },
+] as any[];
+
+const tempFile = async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'onehome-test-sessions-'));
+  writeProfiles(openDatabase(dir), PROFILES);
+  return path.join(dir, 'profile-sessions.json');
+};
 
 afterEach(() => {
   vi.useRealTimers();
+  closeDatabases();
 });
 
 describe('profile session store', () => {
@@ -21,10 +33,16 @@ describe('profile session store', () => {
     expect(createProfileSessionStore(file).resolve(token)).toBe('p1');
   });
 
-  it('starts empty on an unreadable file instead of failing', async () => {
+  it('ends the sessions of a deleted profile', async () => {
     const file = await tempFile();
-    await fs.writeFile(file, '{ broken', 'utf8');
-    expect(createProfileSessionStore(file).resolve('anything')).toBeUndefined();
+    const store = createProfileSessionStore(file);
+    const gone = await store.issue('p1');
+    const stays = await store.issue('p2');
+
+    writeProfiles(openDatabase(path.dirname(file)), [PROFILES[1]]);
+
+    expect(store.resolve(gone)).toBeUndefined();
+    expect(store.resolve(stays)).toBe('p2');
   });
 
   it('ends an unused session after the idle time and extends a used one', async () => {

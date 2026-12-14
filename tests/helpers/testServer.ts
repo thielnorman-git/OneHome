@@ -20,6 +20,8 @@ export interface IsolatedServerOptions {
     profiles?: Record<string, unknown>;
     hub?: Record<string, unknown>;
     webuntisCache?: Record<string, unknown>;
+    /** Further files of the data dir by name, written before the start. */
+    files?: Record<string, unknown>;
   };
 }
 
@@ -101,6 +103,10 @@ export async function startIsolatedServer(options: IsolatedServerOptions = {}): 
       JSON.stringify(options.fixtures.webuntisCache, null, 2),
       'utf8'
     );
+  }
+
+  for (const [name, content] of Object.entries(options.fixtures?.files ?? {})) {
+    await fs.writeFile(path.join(dataDir, name), JSON.stringify(content, null, 2), 'utf8');
   }
 
   if (options.serveDist) {

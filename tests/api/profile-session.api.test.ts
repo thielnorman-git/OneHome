@@ -9,6 +9,7 @@ import {
   createTestSettingsFixture,
   hashTestPin,
 } from '../helpers/fixtures.js';
+import { readStored } from '../helpers/storeReader.js';
 
 const PASSWORD = 'StrongPassword!2026';
 const KID = 'profile-kid'; // PIN 1234
@@ -196,7 +197,7 @@ describe('Profile rights require a server-verified profile session', () => {
   it('stores only token hashes on disk', async () => {
     const cookie = await loginAsProfile(srv, KID, '1234');
     const token = cookie.split('=')[1];
-    const stored = await fs.readFile(path.join(srv.dataDir, 'profile-sessions.json'), 'utf8');
+    const stored = JSON.stringify(readStored(srv.dataDir, 'profile-sessions.json'));
     expect(stored).toContain(KID);
     expect(stored).not.toContain(token);
   });
