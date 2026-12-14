@@ -2,6 +2,7 @@
 import { type NetworkDevice } from '../../shared/types.js';
 import { isIpInCidr, parseCidr } from '../discovery.js';
 import { saveHubData } from '../hubStore.js';
+import { applyTrustedFlags } from './snapshotStats.js';
 import { type AppContext } from '../context.js';
 
 export function createDeviceTracking(ctx: AppContext) {
@@ -121,10 +122,12 @@ export function createDeviceTracking(ctx: AppContext) {
       });
     }
 
-    return Array.from(byIp.values()).sort((a, b) => {
+    const sorted = Array.from(byIp.values()).sort((a, b) => {
       if (a.status !== b.status) return a.status === 'online' ? -1 : 1;
       return a.ip.localeCompare(b.ip, undefined, { numeric: true });
     });
+    // User overrides and trust come last: they win over scanned, manual and remembered raw values
+    return applyTrustedFlags(sorted, state.settings);
   }
 
   return {

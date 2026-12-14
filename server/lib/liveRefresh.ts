@@ -6,7 +6,7 @@ import { fetchHomeAssistantEntities, fetchHueEntities, isHomeAssistantConfigured
 import { fetchBoschEntities } from '../boschSmartHome.js';
 import { syncAllCalendars } from '../calendars.js';
 import { logEvent } from '../logger.js';
-import { applyTrustedFlags, computeStats, mergeServices } from './snapshotStats.js';
+import { computeStats, mergeServices } from './snapshotStats.js';
 import { appendHistoryPoint } from '../historyStore.js';
 import { type AppContext } from '../context.js';
 
@@ -233,7 +233,7 @@ export function createLiveRefresh(
       }
 
       const services = mergeServices(lan.services, cfgServices, state.settings);
-      const devices = await mergeAndTrackDevices(applyTrustedFlags(lan.devices, state.settings), lan.subnet);
+      const devices = await mergeAndTrackDevices(lan.devices, lan.subnet);
       await persistRefreshedCalendarTokens(cal.updatedSources);
 
       state.scanProgress = {
