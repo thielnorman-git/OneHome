@@ -105,14 +105,33 @@ if (typeof window !== 'undefined' && !(window as unknown as { __ohFetchWrapped?:
   };
 }
 
-export async function setSessionProfileApi(profileId: string): Promise<{ ok: boolean; profileId: string; isAdmin: boolean }> {
+export interface SessionProfileResult {
+  ok: boolean;
+  profileId: string;
+  isAdmin: boolean;
+  /** `pin_required`, `pin_invalid` or `pin_locked` when the server refused the profile. */
+  code?: string;
+}
+
+/** Signs this device in to a profile ('' signs out). PIN-protected profiles need their PIN. */
+export async function setSessionProfileApi(profileId: string, pin?: string): Promise<SessionProfileResult> {
   const res = await fetch('/api/session/profile', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ profileId }),
+    headers: { 'Content-Type': 'application/json', 'X-Active-Profile-Id': profileId },
+    body: JSON.stringify({ profileId, pin }),
   });
-  if (!res.ok) return { ok: false, profileId: '', isAdmin: false };
-  return (await res.json()) as { ok: boolean; profileId: string; isAdmin: boolean };
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as { code?: string } | null;
+    return { ok: false, profileId: '', isAdmin: false, code: body?.code };
+  }
+  return (await res.json()) as SessionProfileResult;
+}
+
+/** Profile the server has this device signed in to, '' if none. */
+export async function fetchSessionProfileApi(): Promise<string> {
+  const res = await fetch('/api/session/profile', { cache: 'no-store' });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return ((await res.json()) as { profileId: string }).profileId;
 }
 
 export async function fetchSnapshot(signal?: AbortSignal): Promise<NetworkSnapshot> {
@@ -1090,13 +1109,13 @@ export async function triggerSystemUpdateApi(targetCommit?: string): Promise<{
 export async function verifyFamilyProfilePinApi(
   id: string,
   pin: string
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; error?: string; code?: string }> {
   const res = await fetch(`/api/profiles/${encodeURIComponent(id)}/verify-pin`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ pin }),
   });
-  return (await res.json()) as { ok: boolean; error?: string };
+  return (await res.json()) as { ok: boolean; error?: string; code?: string };
 }
 
 // ── Public Transit Social Alerts (X/Twitter & Instagram) ─────────────────────

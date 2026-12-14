@@ -189,6 +189,35 @@ export function resolveEffectiveProfileModules(
  * - Parent: may edit `member` profiles if `canManageMembers !== false`
  * - Member: cannot edit other profiles
  */
+export function needsPinForElevatedRights(role: FamilyProfile['role'], hasPin: boolean): boolean {
+  return !hasPin && role !== 'member';
+}
+
+/**
+ * Anyone may pick a profile without a PIN, so an `admin` or `parent` profile without one only gets
+ * member rights. Applied by the server to the session profile and by the UI to the active profile.
+ */
+export function restrictPinlessProfile<T extends FamilyProfile>(profile: T, hasPin: boolean): T {
+  if (!needsPinForElevatedRights(profile.role, hasPin)) return profile;
+  return {
+    ...profile,
+    role: 'member',
+    permissions: {
+      ...profile.permissions,
+      canAccessAdmin: false,
+      canExitKiosk: false,
+      canManageProfiles: false,
+      canManageMembers: false,
+      canChangeOwnPin: false,
+      canManageSmartHome: false,
+      canEditMeals: false,
+      canViewCameras: false,
+      canManageSettings: false,
+      canViewServices: false,
+    },
+  };
+}
+
 export function canManageTargetProfile(
   actor: FamilyProfile | null,
   actorIsAdmin: boolean,

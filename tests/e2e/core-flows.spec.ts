@@ -144,7 +144,7 @@ test.describe.serial('OneHome 7 Core Flows (E2E)', () => {
       const sess = await fetch('/api/session/profile', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ profileId: 'profile-kid', isAdmin: false }),
+        body: JSON.stringify({ profileId: 'profile-kid', pin: '1234' }),
       });
       return { badPin: badPin.status, okPin: okPin.status, sess: sess.status };
     });
@@ -339,8 +339,14 @@ test.describe.serial('OneHome 7 Core Flows (E2E)', () => {
       })
     );
 
+    // Editing the meal plan needs real rights: a PIN-less admin profile only has member rights,
+    // so sign in with the admin password
     await page.goto(srv.baseUrl, { waitUntil: 'domcontentloaded' });
-    await selectAdminFromGateIfVisible(page);
+    const gate = page.getByRole('dialog').first();
+    await gate.getByRole('button', { name: /Verwaltung|Administration/ }).first().click();
+    await page.getByLabel(/Administrator-Passwort|Administrator password/).fill(ADMIN_PW);
+    await page.getByRole('button', { name: /Entsperren|Unlock/ }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
 
     // Navigate to Meals tab
     const mealsTab = page.getByRole('tab', { name: /Essen|Meals|Rezepte/i }).first();

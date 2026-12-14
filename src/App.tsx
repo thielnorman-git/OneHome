@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { resolveEffectiveProfileModules } from '@shared/profilePermissions';
+import { resolveEffectiveProfileModules, restrictPinlessProfile } from '@shared/profilePermissions';
 import {
   Activity,
   AlertTriangle,
@@ -76,6 +76,7 @@ import {
   setApiSessionContext,
   setRoomLights,
   setSessionProfileApi,
+  fetchSessionProfileApi,
   syncCalendars,
   toggleDeviceTrust,
   toggleSmartHomeEntity,
@@ -285,7 +286,7 @@ export default function App() {
   const [pendingPinPrompt, setPendingPinPrompt] = useState<{
     profile: FamilyProfile;
     reason?: string;
-    onVerified: () => void;
+    onVerified: (pin: string) => void;
   } | null>(null);
 
   const t = useCallback((key: TranslationKey, fallback?: string) => translate(lang, key, fallback), [lang]);
@@ -951,8 +952,30 @@ export default function App() {
     }
   }, []);
 
-  const handleSelectActiveProfile = async (profileId: string | '') => {
+  /** Counts profile switches, so a session check started before one cannot undo it. */
+  const profileSwitchSeqRef = useRef(0);
+
+  const handleSelectActiveProfile = async (profileId: string | '', pin?: string) => {
     const targetProf = familyProfiles.find((p) => p.id === profileId);
+    // The server decides first: without its session the profile has no rights
+    profileSwitchSeqRef.current += 1;
+    const session = await setSessionProfileApi(profileId, pin).catch(() => null);
+    if (profileId && !session?.ok) {
+      if (session?.code === 'pin_required' && targetProf) {
+        promptProfilePin(targetProf);
+        return;
+      }
+      showToast(
+        session?.code === 'pin_locked'
+          ? lang === 'de'
+            ? 'Zu viele Fehlversuche. Bitte später erneut.'
+            : 'Too many attempts. Try again later.'
+          : lang === 'de'
+            ? 'Anmeldung am Profil fehlgeschlagen.'
+            : 'Could not sign in to the profile.'
+      );
+      return;
+    }
     const keepAdmin = Boolean(isAdmin && (!targetProf || targetProf.permissions.canAccessAdmin));
 
     setCachedProfileId(profileId);
@@ -1009,13 +1032,25 @@ export default function App() {
           }
         : prev
     );
-    await setSessionProfileApi(profileId);
     void reloadProfileScopedData();
   };
 
   const familyProfiles = hub.familyProfiles ?? [];
   const activeProfileId = cachedProfileId;
-  const activeProfile = familyProfiles.find((p) => p.id === activeProfileId) ?? null;
+  const storedActiveProfile = familyProfiles.find((p) => p.id === activeProfileId) ?? null;
+  // Same rule as on the server: without a PIN, admin/parent profiles only get member rights
+  let activeProfile = storedActiveProfile;
+  if (storedActiveProfile && !isAdmin) {
+    const restricted = restrictPinlessProfile(storedActiveProfile, Boolean(storedActiveProfile.hasPin));
+    // The way into the admin area stays visible: it is protected by the admin password anyway
+    activeProfile = {
+      ...restricted,
+      permissions: {
+        ...restricted.permissions,
+        canAccessAdmin: storedActiveProfile.permissions.canAccessAdmin,
+      },
+    };
+  }
 
   useEffect(() => {
     document.documentElement.dataset.uiStyle = 'swiss';
@@ -1057,6 +1092,46 @@ export default function App() {
     setProfileGateOpen(true);
     void setSessionProfileApi('');
   };
+
+  // The server session can end behind the UI's back (PIN changed, profile deleted, long unused).
+  // A locked Kiosk keeps showing the profile: falling back to guest would unlock it.
+  const syncProfileSession = async () => {
+    if (!cachedProfileId || isAdmin || kioskMode) return;
+    const seq = profileSwitchSeqRef.current;
+    const sessionProfileId = await fetchSessionProfileApi().catch(() => null);
+    if (sessionProfileId === null || sessionProfileId === cachedProfileId) return;
+    // PIN-less profiles are signed in again silently
+    const renewed = await setSessionProfileApi(cachedProfileId).catch(() => null);
+    if (seq !== profileSwitchSeqRef.current || !renewed) return;
+    if (renewed.ok) {
+      void reloadProfileScopedData();
+      return;
+    }
+    setCachedProfileId('');
+    setApiSessionContext({ profileId: '', isAdmin: false, chosen: false });
+    setTab('overview');
+    setProfileGateAdminOnly(false);
+    setProfileGateNotice(lang === 'de' ? 'Bitte melde dich erneut an.' : 'Please sign in again.');
+    setProfileGateOpen(true);
+    void reloadProfileScopedData();
+  };
+  const syncProfileSessionRef = useRef(syncProfileSession);
+  syncProfileSessionRef.current = syncProfileSession;
+
+  useEffect(() => {
+    const check = () => {
+      if (document.visibilityState === 'visible') void syncProfileSessionRef.current();
+    };
+    check();
+    const interval = window.setInterval(check, 60_000);
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener(ADMIN_REQUIRED_EVENT, check);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', check);
+      window.removeEventListener(ADMIN_REQUIRED_EVENT, check);
+    };
+  }, [cachedProfileId, isAdmin, kioskMode]);
 
   const handleOpenAdminProfilePrompt = () => {
     if (isAdmin) {
@@ -1120,6 +1195,17 @@ export default function App() {
   const isKioskLockedForActiveProfile = () =>
     !isAdmin && Boolean(activeProfile && !activeProfile.permissions.canExitKiosk);
 
+  const promptProfilePin = (target: FamilyProfile) => {
+    setPendingPinPrompt({
+      profile: target,
+      reason: lang === 'de' ? '4-stelligen Profil-PIN eingeben' : 'Enter 4-digit profile PIN',
+      onVerified: (pin) => {
+        setPendingPinPrompt(null);
+        void handleSelectActiveProfile(target.id, pin);
+      },
+    });
+  };
+
   const requestSelectProfile = (profileId: string | '') => {
     if (!profileId) {
       // In Kiosk mode under a child profile that cannot exit Kiosk, require an admin PIN — or, if no
@@ -1151,14 +1237,7 @@ export default function App() {
     if (!target) return;
 
     if (target.hasPin && target.id !== activeProfile?.id) {
-      setPendingPinPrompt({
-        profile: target,
-        reason: lang === 'de' ? '4-stelligen Profil-PIN eingeben' : 'Enter 4-digit profile PIN',
-        onVerified: () => {
-          setPendingPinPrompt(null);
-          void handleSelectActiveProfile(target.id);
-        },
-      });
+      promptProfilePin(target);
       return;
     }
     void handleSelectActiveProfile(target.id);
@@ -1180,10 +1259,10 @@ export default function App() {
             lang === 'de'
               ? 'Admin-PIN zum Verlassen des Kiosk-Modus'
               : 'Admin PIN required to exit Kiosk mode',
-          onVerified: () => {
+          onVerified: (pin) => {
             setPendingPinPrompt(null);
-            leaveKioskMode();
-            void handleSelectActiveProfile(pinAdmin.id);
+            // Switch first, so the restricted profile is never shown outside Kiosk mode
+            void handleSelectActiveProfile(pinAdmin.id, pin).finally(leaveKioskMode);
           },
         });
         return;
@@ -2927,6 +3006,7 @@ export default function App() {
               ? () => {
                   setApiSessionContext({ profileId: '', isAdmin: false, chosen: true });
                   setCachedProfileId('');
+                  void setSessionProfileApi('');
                   setProfileGateOpen(false);
                   setProfileGateAdminOnly(false);
                   setProfileGateNotice(null);

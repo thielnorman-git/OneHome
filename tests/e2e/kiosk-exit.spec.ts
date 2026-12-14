@@ -140,7 +140,7 @@ test.describe.serial('Kiosk exit — admin password fallback (no admin PIN)', ()
   test('K1. profile with canExitKiosk leaves Kiosk with a single tap on the faded control bar', async ({ page }) => {
     const pageErrors: string[] = [];
     await preparePage(page, pageErrors);
-    await chooseViaGate(page, srv.baseUrl, { name: /Peter Eltern/ });
+    await chooseViaGate(page, srv.baseUrl, { name: /Peter Eltern/, pin: '4321' });
     await enterKiosk(page, 'profile-parent-exit');
 
     await pressExitOnce(page, 'touch');
@@ -200,7 +200,7 @@ test.describe.serial('Kiosk exit — admin password fallback (no admin PIN)', ()
   test('K5. mouse: a single click on the faded control bar exits directly', async ({ page }) => {
     const pageErrors: string[] = [];
     await preparePage(page, pageErrors);
-    await chooseViaGate(page, srv.baseUrl, { name: /Peter Eltern/ });
+    await chooseViaGate(page, srv.baseUrl, { name: /Peter Eltern/, pin: '4321' });
     await enterKiosk(page, 'profile-parent-exit');
 
     await pressExitOnce(page, 'mouse');

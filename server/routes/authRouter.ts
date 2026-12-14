@@ -1,7 +1,14 @@
 import express from 'express';
 import type { FamilyProfile, IntegrationSettings } from '../../shared/types.js';
-import { getAdminCookieToken, hasValidAdminCookie, setSessionCookies } from '../profileStore.js';
+import {
+  getAdminCookieToken,
+  getProfileSessionToken,
+  hasValidAdminCookie,
+  setSessionCookies,
+} from '../profileStore.js';
 import type { AdminSessionStore } from '../adminSessions.js';
+import type { ProfileSessionStore } from '../profileSessions.js';
+import type { PinGuard } from '../pinGuard.js';
 import { clearLogs, getLogs, logEvent } from '../logger.js';
 
 export interface AuthRouterDeps {
@@ -15,6 +22,10 @@ export interface AuthRouterDeps {
   isLegacyAdminPasswordHash: (storedHash?: string) => boolean;
   getAdminAutoLogoutMinutes: () => number;
   adminSessions: AdminSessionStore;
+  profileSessions: ProfileSessionStore;
+  pinGuard: PinGuard;
+  /** Verifies a profile PIN (upgrading legacy hashes); false if it is wrong. */
+  checkProfilePin: (profileId: string, pin: string) => Promise<boolean>;
   requireAdminProfile: (req: express.Request, res: express.Response) => boolean;
 }
 
@@ -22,13 +33,22 @@ export function createAuthRouter(deps: AuthRouterDeps): express.Router {
   const router = express.Router();
 
   // Every route here only ever reads or ends the session belonging to the request's own cookie.
-  const { adminSessions } = deps;
+  const { adminSessions, profileSessions, pinGuard } = deps;
   const isValidAdminToken = (token: string) => adminSessions.isValid(token);
 
   /** Issues a session for this device, replacing the one it already held. */
-  const unlockSession = (req: express.Request, res: express.Response) => {
+  const unlockSession = async (req: express.Request, res: express.Response) => {
     adminSessions.revoke(getAdminCookieToken(req));
-    setSessionCookies(res, '', adminSessions.issue(), deps.isHttps(req));
+    // The device keeps its profile only if the UI still shows it and it may administrate;
+    // otherwise the admin session replaces it.
+    const profileToken = getProfileSessionToken(req);
+    const profileId = profileSessions.resolve(profileToken);
+    const keepProfile =
+      Boolean(profileId) &&
+      req.headers['x-active-profile-id'] === profileId &&
+      Boolean(deps.getProfiles().find((p) => p.id === profileId)?.permissions.canAccessAdmin);
+    if (!keepProfile) await profileSessions.revoke(profileToken);
+    setSessionCookies(res, keepProfile ? profileToken : '', adminSessions.issue(), deps.isHttps(req));
   };
 
   router.get('/api/admin/auth/status', (req, res) => {
@@ -48,8 +68,15 @@ export function createAuthRouter(deps: AuthRouterDeps): express.Router {
     res.json({ ok: alive, expired: !alive, timeoutMinutes: deps.getAdminAutoLogoutMinutes() });
   });
 
-  router.post('/api/session/profile', (req, res) => {
-    const { profileId } = (req.body ?? {}) as { profileId?: string };
+  /** The profile this device is signed in to, so the UI can notice an ended session. */
+  router.get('/api/session/profile', (req, res) => {
+    const profileId = profileSessions.resolve(getProfileSessionToken(req)) ?? '';
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ profileId });
+  });
+
+  router.post('/api/session/profile', async (req, res) => {
+    const { profileId, pin } = (req.body ?? {}) as { profileId?: string; pin?: string };
     const cleanId = typeof profileId === 'string' ? profileId.trim() : '';
     const profile = cleanId
       ? deps.getProfiles().find((p) => p.id === cleanId) ?? null
@@ -58,18 +85,41 @@ export function createAuthRouter(deps: AuthRouterDeps): express.Router {
       res.status(404).json({ ok: false, error: 'Profile not found.' });
       return;
     }
+    // Signing in to a PIN-protected profile needs the PIN, unless this device already is that profile
+    const previousProfileToken = getProfileSessionToken(req);
+    if (profile?.pinHash && profileSessions.resolve(previousProfileToken) !== profile.id) {
+      const locked = pinGuard.retryAfterSeconds(profile.id);
+      if (locked > 0) {
+        res.setHeader('Retry-After', String(locked));
+        res.status(429).json({ ok: false, code: 'pin_locked', error: 'Too many wrong PINs. Try again later.' });
+        return;
+      }
+      const cleanPin = String(pin ?? '').trim();
+      if (!cleanPin) {
+        res.status(401).json({ ok: false, code: 'pin_required', error: 'PIN required.' });
+        return;
+      }
+      if (!(await deps.checkProfilePin(profile.id, cleanPin))) {
+        res.status(401).json({ ok: false, code: 'pin_invalid', error: 'Invalid 4-digit PIN.' });
+        return;
+      }
+    }
+
     // Only the client that owns an admin session (matching cookie) may keep or end it.
     // Sessions on other devices are never handed out and never touched.
     const token = getAdminCookieToken(req);
     const ownsAdminSession = hasValidAdminCookie(req, isValidAdminToken);
     const keepAdmin = ownsAdminSession && (!profile || profile.permissions.canAccessAdmin);
     if (ownsAdminSession && !keepAdmin) adminSessions.revoke(token);
-    setSessionCookies(res, cleanId, keepAdmin ? token : '', deps.isHttps(req));
+    await profileSessions.revoke(previousProfileToken);
+    const profileToken = profile ? await profileSessions.issue(profile.id) : '';
+    setSessionCookies(res, profileToken, keepAdmin ? token : '', deps.isHttps(req));
     res.json({ ok: true, profileId: cleanId, isAdmin: keepAdmin });
   });
 
-  router.post('/api/admin/auth/logout', (req, res) => {
+  router.post('/api/admin/auth/logout', async (req, res) => {
     adminSessions.revoke(getAdminCookieToken(req));
+    await profileSessions.revoke(getProfileSessionToken(req));
     setSessionCookies(res, '', '', deps.isHttps(req));
     res.json({ ok: true });
   });
@@ -92,7 +142,7 @@ export function createAuthRouter(deps: AuthRouterDeps): express.Router {
           adminPin: '',
         },
       });
-      unlockSession(req, res);
+      await unlockSession(req, res);
       logEvent('info', 'admin', 'Initial admin password configured');
       res.json({ ok: true, configured: true });
       return;
@@ -119,7 +169,7 @@ export function createAuthRouter(deps: AuthRouterDeps): express.Router {
       });
     }
 
-    unlockSession(req, res);
+    await unlockSession(req, res);
     res.json({ ok: true, configured: true });
   });
 

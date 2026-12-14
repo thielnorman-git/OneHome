@@ -120,7 +120,7 @@ function ProfileAvatarSwiss({
 interface PinPadModalProps {
   profile: FamilyProfile;
   reason?: string;
-  onSuccess: () => void;
+  onSuccess: (pin: string) => void;
   onCancel: () => void;
 }
 
@@ -136,9 +136,17 @@ function PinPadModalSwiss({ profile, reason, onSuccess, onCancel }: PinPadModalP
     try {
       const res = await verifyFamilyProfilePinApi(profile.id, candidate);
       if (res.ok) {
-        onSuccess();
+        onSuccess(candidate);
       } else {
-        setError(lang === 'de' ? 'Falscher 4-stelliger PIN.' : 'Incorrect 4-digit PIN.');
+        setError(
+          res.code === 'pin_locked'
+            ? lang === 'de'
+              ? 'Zu viele Fehlversuche. Bitte später erneut.'
+              : 'Too many attempts. Try again later.'
+            : lang === 'de'
+              ? 'Falscher 4-stelliger PIN.'
+              : 'Incorrect 4-digit PIN.'
+        );
         setPin('');
       }
     } catch {

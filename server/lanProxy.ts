@@ -381,6 +381,7 @@ export async function handleLanProxyRequest(
             part &&
             !part.startsWith(`${LAN_PROXY_COOKIE_NAME}=`) &&
             !part.startsWith('oh_active_profile=') &&
+            !part.startsWith('oh_profile_session=') &&
             !part.startsWith('oh_admin_session=')
         )
         .join('; ');

@@ -59,14 +59,14 @@ test.describe.serial('Bring! sync & shopping permissions for non-admin profiles 
     );
 
     await page.goto(srv.baseUrl, { waitUntil: 'domcontentloaded' });
-    const sess = await page.evaluate(async (id) => {
+    const sess = await page.evaluate(async ({ id, profilePin }) => {
       const res = await fetch('/api/session/profile', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ profileId: id, isAdmin: false }),
+        body: JSON.stringify({ profileId: id, pin: profilePin }),
       });
       return res.status;
-    }, profileId);
+    }, { id: profileId, profilePin: pin });
     expect(sess).toBe(200);
     await page.reload({ waitUntil: 'domcontentloaded' });
 
@@ -97,7 +97,7 @@ test.describe.serial('Bring! sync & shopping permissions for non-admin profiles 
     const pageErrors: string[] = [];
     page.on('pageerror', (err) => pageErrors.push(err.message));
 
-    await openShoppingAs(page, 'profile-parent', /Paula Eltern/i);
+    await openShoppingAs(page, 'profile-parent', /Paula Eltern/i, '4321');
 
     // Sync controls are visible, sign-in prompt is not (this was the P1 bug)
     await expect(page.getByRole('button', { name: /^Laden$|^Pull$/ })).toBeVisible();

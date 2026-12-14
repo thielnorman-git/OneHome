@@ -5,7 +5,7 @@ import type {
   NetworkSnapshot,
   SmartHomeActionRequest,
 } from '../../shared/types.js';
-import { extractRequestSession, filterSnapshotForProfile } from '../profileStore.js';
+import { extractRequestSession, filterSnapshotForProfile, type SessionAuth } from '../profileStore.js';
 import { activateHueScene } from '../integrations.js';
 import { attemptHuePairing, discoverHueBridges } from '../hueDiscovery.js';
 import { attemptBoschPairing, discoverBoschControllers } from '../boschSmartHome.js';
@@ -15,7 +15,7 @@ export interface SmartHomeRouterDeps {
   saveSettings: (next: IntegrationSettings) => Promise<IntegrationSettings>;
   getSnapshot: () => NetworkSnapshot;
   getProfiles: () => FamilyProfile[];
-  isValidAdminToken: (token: string) => boolean;
+  sessionAuth: SessionAuth;
   requireAdminProfile: (req: express.Request, res: express.Response) => boolean;
   requireSmartHomeAccess: (req: express.Request, res: express.Response) => boolean;
   performEntityActionOnSnapshot: (
@@ -39,7 +39,7 @@ export function createSmartHomeRouter(deps: SmartHomeRouterDeps): express.Router
       res.status(result.error === 'Entity not found' ? 404 : 400).json(result);
       return;
     }
-    const session = extractRequestSession(req, deps.getProfiles(), deps.isValidAdminToken);
+    const session = extractRequestSession(req, deps.getProfiles(), deps.sessionAuth);
     res.json({
       ok: true,
       newState: result.newState,
@@ -55,7 +55,7 @@ export function createSmartHomeRouter(deps: SmartHomeRouterDeps): express.Router
       res.status(result.error === 'Entity not found' ? 404 : 400).json(result);
       return;
     }
-    const session = extractRequestSession(req, deps.getProfiles(), deps.isValidAdminToken);
+    const session = extractRequestSession(req, deps.getProfiles(), deps.sessionAuth);
     res.json({
       ok: true,
       newState: result.newState,
@@ -87,7 +87,7 @@ export function createSmartHomeRouter(deps: SmartHomeRouterDeps): express.Router
     if (targets.some((t) => t.source === 'hue')) {
       deps.scheduleHueLiveRefresh(250);
     }
-    const session = extractRequestSession(req, deps.getProfiles(), deps.isValidAdminToken);
+    const session = extractRequestSession(req, deps.getProfiles(), deps.sessionAuth);
     res.json({
       ok: true,
       count: targets.length,

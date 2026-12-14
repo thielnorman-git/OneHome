@@ -204,3 +204,18 @@ export async function loginAsAdmin(srv: IsolatedServer, password: string): Promi
   if (!res.ok || !cookie) throw new Error(`Admin unlock failed: HTTP ${res.status}`);
   return cookie.split(';')[0];
 }
+
+/**
+ * Signs a fresh device in to a profile and returns its `Cookie` header value. A profile only has
+ * rights with this cookie; naming it in a header or query grants nothing. PIN profiles need `pin`.
+ */
+export async function loginAsProfile(srv: IsolatedServer, profileId: string, pin?: string): Promise<string> {
+  const res = await fetch(`${srv.baseUrl}/api/session/profile`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ profileId, pin }),
+  });
+  const cookie = res.headers.getSetCookie().find((c) => /^oh_profile_session=[^;]/.test(c));
+  if (!res.ok || !cookie) throw new Error(`Profile login failed: HTTP ${res.status}`);
+  return cookie.split(';')[0];
+}
