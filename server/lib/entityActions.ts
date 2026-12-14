@@ -1,6 +1,6 @@
 /** Smart Home actions applied to the live snapshot. */
 import { type SmartHomeActionRequest } from '../../shared/types.js';
-import { executeSmartHomeAction } from '../integrations.js';
+import { executeSmartHomeAction, setHueSceneBrightness } from '../integrations.js';
 import { computeStats } from './snapshotStats.js';
 import { type AppContext } from '../context.js';
 
@@ -59,7 +59,39 @@ export function createEntityActions(
     return { ok: true, newState: res.newState };
   }
 
+  /** Brightness for all lamps of a Hue scene, with one snapshot update for the whole group. */
+  async function dimHueScene(
+    sceneId: string,
+    percent: number
+  ): Promise<{ ok: boolean; count?: number; status?: number; error?: string }> {
+    const scene = state.snapshot.hueScenes?.find((s) => s.id === sceneId);
+    if (!scene) return { ok: false, status: 404, error: 'Scene not found' };
+    const lightIds = state.snapshot.smartHome
+      .filter((e) => e.source === 'hue' && e.domain === 'light' && e.controllable && e.entityId)
+      .map((e) => e.entityId as string)
+      .filter((id) => scene.lights?.includes(id));
+    if (lightIds.length === 0) return { ok: false, status: 400, error: 'Scene has no controllable lamps' };
+
+    const res = await setHueSceneBrightness(scene, lightIds, percent, state.settings);
+    if (!res.ok) return { ok: false, status: 400, error: res.error };
+
+    const now = new Date().toISOString();
+    state.snapshot = {
+      ...state.snapshot,
+      smartHome: state.snapshot.smartHome.map((e) =>
+        e.source === 'hue' && e.domain === 'light' && e.entityId && res.lightIds.includes(e.entityId)
+          ? { ...e, state: 'on', numericValue: percent, lastUpdated: now }
+          : e
+      ),
+    };
+    state.snapshot.stats = computeStats(state.snapshot);
+    broadcastSnapshot();
+    scheduleHueLiveRefresh(250);
+    return { ok: true, count: res.lightIds.length };
+  }
+
   return {
     performEntityActionOnSnapshot,
+    dimHueScene,
   };
 }

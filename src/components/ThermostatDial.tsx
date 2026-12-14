@@ -1,15 +1,17 @@
 import { useRef, useState } from 'react';
-import { Flame, Minus, Plus, Power, SlidersHorizontal, Sparkles } from 'lucide-react';
-import type { SmartHomeActionRequest, SmartHomeEntity } from '@shared/types';
+import { Flame, Minus, Plus, Power, Rocket, SlidersHorizontal, Sparkles } from 'lucide-react';
+import type { SmartHomeEntity } from '@shared/types';
+import { MAX_TEMP, MIN_TEMP, clampTemp, climateState, setClimateMode, toggleBoost, type ClimateAction } from '../climate';
 import { useI18n } from '../i18n';
+import { CommitSlider } from './CommitSlider';
 
 interface ThermostatDialProps {
   entity: SmartHomeEntity;
-  onAction: (id: string, action: SmartHomeActionRequest) => void;
+  onAction: ClimateAction;
+  /** The dial or a slider was released. */
+  onCommit: (action: 'set_temperature' | 'set_calibration') => void;
 }
 
-const MIN_TEMP = 5;
-const MAX_TEMP = 30;
 const START_ANGLE = 135; // bottom-left
 const SWEEP_ANGLE = 270; // 270° arc to bottom-right
 
@@ -28,31 +30,17 @@ function describeArc(cx: number, cy: number, r: number, startAngle: number, endA
   return `M ${start.x.toFixed(2)} ${start.y.toFixed(2)} A ${r} ${r} 0 ${largeArc} 0 ${end.x.toFixed(2)} ${end.y.toFixed(2)}`;
 }
 
-export function ThermostatDial({ entity, onAction }: ThermostatDialProps) {
+export function ThermostatDial({ entity, onAction, onCommit }: ThermostatDialProps) {
   const { lang } = useI18n();
   const svgRef = useRef<SVGSVGElement>(null);
   const [dragging, setDragging] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
 
-  const targetTemp =
-    typeof entity.numericValue === 'number'
-      ? Math.min(MAX_TEMP, Math.max(MIN_TEMP, entity.numericValue))
-      : 21;
-  const currentTemp =
-    typeof entity.attributes.currentTemperature === 'number'
-      ? entity.attributes.currentTemperature
-      : typeof entity.attributes.currentTemp === 'number'
-        ? entity.attributes.currentTemp
-        : undefined;
-
-  const opMode = String(entity.attributes.operationMode ?? (entity.state === 'off' ? 'OFF' : 'AUTOMATIC')).toUpperCase();
-  const isOff = entity.state === 'off' || targetTemp <= MIN_TEMP;
-  const isAuto = !isOff && opMode === 'AUTOMATIC';
-  const isManualHeat = !isOff && !isAuto;
+  const { targetTemp, currentTemp, isOff, isAuto, isManualHeat, isBoost } = climateState(entity);
   const isHeating =
     !isOff &&
     (entity.state === 'heat' ||
-      entity.attributes.boostMode === true ||
+      isBoost ||
       (currentTemp !== undefined && targetTemp > currentTemp + 0.2));
 
   const statusLabel = isOff
@@ -103,7 +91,7 @@ export function ThermostatDial({ entity, onAction }: ThermostatDialProps) {
   };
 
   const stepTemp = (delta: number) => {
-    const next = Math.min(MAX_TEMP, Math.max(MIN_TEMP, Math.round((targetTemp + delta) * 2) / 2));
+    const next = clampTemp(targetTemp + delta);
     onAction(entity.id, { action: 'set_temperature', value: next });
   };
 
@@ -145,7 +133,10 @@ export function ThermostatDial({ entity, onAction }: ThermostatDialProps) {
           onPointerMove={(e) => {
             if (dragging) updateTempFromPointer(e.clientX, e.clientY);
           }}
-          onPointerUp={() => setDragging(false)}
+          onPointerUp={() => {
+            setDragging(false);
+            onCommit('set_temperature');
+          }}
           onPointerCancel={() => setDragging(false)}
         >
           <defs>
@@ -252,10 +243,7 @@ export function ThermostatDial({ entity, onAction }: ThermostatDialProps) {
         <button
           type="button"
           aria-pressed={isAuto}
-          onClick={() => {
-            onAction(entity.id, { action: 'set_mode', mode: 'AUTOMATIC' });
-            if (isOff) onAction(entity.id, { action: 'set_temperature', value: 21 });
-          }}
+          onClick={() => setClimateMode(entity, 'auto', onAction)}
           className={`flex flex-col items-center gap-1 rounded-xl py-2 text-[11px] font-semibold transition ${
             isAuto
               ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-500/40'
@@ -269,10 +257,7 @@ export function ThermostatDial({ entity, onAction }: ThermostatDialProps) {
         <button
           type="button"
           aria-pressed={isManualHeat}
-          onClick={() => {
-            onAction(entity.id, { action: 'set_mode', mode: 'MANUAL' });
-            if (isOff) onAction(entity.id, { action: 'set_temperature', value: 21.5 });
-          }}
+          onClick={() => setClimateMode(entity, 'heat', onAction)}
           className={`flex flex-col items-center gap-1 rounded-xl py-2 text-[11px] font-semibold transition ${
             isManualHeat
               ? 'bg-orange-500/20 text-orange-300 ring-1 ring-orange-500/40'
@@ -286,10 +271,7 @@ export function ThermostatDial({ entity, onAction }: ThermostatDialProps) {
         <button
           type="button"
           aria-pressed={isOff}
-          onClick={() => {
-            onAction(entity.id, { action: 'set_mode', mode: 'MANUAL' });
-            onAction(entity.id, { action: 'set_temperature', value: MIN_TEMP });
-          }}
+          onClick={() => setClimateMode(entity, 'off', onAction)}
           className={`flex flex-col items-center gap-1 rounded-xl py-2 text-[11px] font-semibold transition ${
             isOff
               ? 'bg-slate-700/80 text-white ring-1 ring-slate-600'
@@ -300,6 +282,22 @@ export function ThermostatDial({ entity, onAction }: ThermostatDialProps) {
           <span>{lang === 'de' ? 'Aus' : 'Off'}</span>
         </button>
       </div>
+
+      {entity.source === 'bosch' && (
+        <button
+          type="button"
+          aria-pressed={isBoost}
+          onClick={() => toggleBoost(entity, onAction)}
+          className={`mt-2 flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border text-[11px] font-semibold transition ${
+            isBoost
+              ? 'border-orange-500/50 bg-orange-500/20 text-orange-200'
+              : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <Rocket className="h-4 w-4" aria-hidden="true" />
+          <span>Boost</span>
+        </button>
+      )}
 
       {/* Collapsible Bosch Schedule / Calibration Controls */}
       {entity.source === 'bosch' && (
@@ -317,8 +315,8 @@ export function ThermostatDial({ entity, onAction }: ThermostatDialProps) {
                   ? 'Zeitplan & Kalibrierung ausblenden'
                   : 'Hide Schedule & Calibration'
                 : lang === 'de'
-                  ? 'Zeitplan, Boost & Kalibrierung'
-                  : 'Schedule, Boost & Calibration'}
+                  ? 'Zeitplan & Kalibrierung'
+                  : 'Schedule & Calibration'}
             </span>
           </button>
 
@@ -354,9 +352,8 @@ export function ThermostatDial({ entity, onAction }: ThermostatDialProps) {
                       : '0.0°C'}
                   </span>
                 </div>
-                <input
-                  type="range"
-                  aria-label={lang === 'de' ? 'Kalibrierung (Offset)' : 'Calibration Offset'}
+                <CommitSlider
+                  label={lang === 'de' ? 'Kalibrierung (Offset)' : 'Calibration Offset'}
                   min={-5}
                   max={5}
                   step={0.5}
@@ -365,10 +362,8 @@ export function ThermostatDial({ entity, onAction }: ThermostatDialProps) {
                       ? entity.attributes.temperatureOffset
                       : 0
                   }
-                  onChange={(e) =>
-                    onAction(entity.id, { action: 'set_calibration', offset: Number(e.target.value) })
-                  }
-                  className="w-full"
+                  onChange={(offset) => onAction(entity.id, { action: 'set_calibration', offset })}
+                  onCommit={() => onCommit('set_calibration')}
                 />
               </div>
             </div>

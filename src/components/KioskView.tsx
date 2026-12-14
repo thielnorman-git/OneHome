@@ -230,9 +230,9 @@ interface KioskViewProps {
   onUpdateKioskHiddenRooms?: (next: string[]) => Promise<void>;
   onToggleCalendarVisibility: (id: string) => void;
   onExitKiosk: () => void;
-  onRoomLights: (room: string, state: 'on' | 'off', brightness?: number) => Promise<void>;
+  onRoomLights: (room: string, state: 'on' | 'off', brightness?: number) => Promise<unknown>;
   onActivateScene: (sceneId: string, groupId?: string) => Promise<void>;
-  onSmartAction: (id: string, action: SmartHomeActionRequest) => Promise<void>;
+  onSmartAction: (id: string, action: SmartHomeActionRequest) => Promise<unknown>;
 }
 
 export function KioskView({

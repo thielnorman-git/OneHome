@@ -24,6 +24,10 @@ export interface SmartHomeRouterDeps {
     entityId: string,
     req: SmartHomeActionRequest
   ) => Promise<{ ok: boolean; newState?: string; error?: string }>;
+  dimHueScene: (
+    sceneId: string,
+    percent: number
+  ) => Promise<{ ok: boolean; count?: number; status?: number; error?: string }>;
   scheduleHueLiveRefresh: (delayMs?: number) => void;
   refreshHueLightsLive: () => Promise<boolean>;
   syncHueLiveMonitor: () => void;
@@ -160,6 +164,21 @@ export function createSmartHomeRouter(deps: SmartHomeRouterDeps): express.Router
     }
     deps.scheduleHueLiveRefresh(250);
     res.json({ ok: true, snapshot: sessionSnapshot(req) });
+  });
+
+  router.post('/api/hue/scenes/:id/brightness', async (req, res) => {
+    if (!deps.requireSmartHomeAccess(req, res)) return;
+    const { brightness } = (req.body ?? {}) as { brightness?: unknown };
+    if (typeof brightness !== 'number' || !Number.isFinite(brightness) || brightness < 1 || brightness > 100) {
+      res.status(400).json({ ok: false, error: 'brightness must be a number from 1 to 100' });
+      return;
+    }
+    const result = await deps.dimHueScene(req.params.id, Math.round(brightness));
+    if (!result.ok) {
+      res.status(result.status ?? 400).json({ ok: false, error: result.error });
+      return;
+    }
+    res.json({ ok: true, count: result.count, snapshot: sessionSnapshot(req) });
   });
 
   router.post('/api/hue/refresh', async (req, res) => {

@@ -196,6 +196,18 @@ export async function setRoomLights(
   return (await res.json()) as { ok: boolean; count?: number; snapshot?: NetworkSnapshot };
 }
 
+export async function setHueSceneBrightnessApi(
+  sceneId: string,
+  brightness: number
+): Promise<{ ok: boolean; count?: number; error?: string; snapshot?: NetworkSnapshot }> {
+  const res = await fetch(`/api/hue/scenes/${encodeURIComponent(sceneId)}/brightness`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ brightness }),
+  });
+  return (await res.json()) as { ok: boolean; count?: number; error?: string; snapshot?: NetworkSnapshot };
+}
+
 export async function sendDeviceWol(id: string): Promise<{ ok: boolean; mac?: string; error?: string }> {
   const res = await fetch(`/api/devices/${encodeURIComponent(id)}/wol`, { method: 'POST' });
   return (await res.json()) as { ok: boolean; mac?: string; error?: string };

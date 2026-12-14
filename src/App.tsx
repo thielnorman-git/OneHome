@@ -83,6 +83,7 @@ import {
   sendDeviceWol,
   sendSmartHomeAction,
   setApiSessionContext,
+  setHueSceneBrightnessApi,
   setRoomLights,
   setSessionProfileApi,
   fetchSessionProfileApi,
@@ -666,14 +667,15 @@ export default function App() {
           ? `Profil "${activeProfile.name}" darf Smart Home nicht steuern`
           : `Profile "${activeProfile.name}" cannot control Smart Home`
       );
-      return;
+      return false;
     }
     const res = await sendSmartHomeAction(id, action);
     if (!res.ok) {
       showToast(res.error || 'Action failed');
-      return;
+      return false;
     }
     if (res.snapshot) setSnapshot(res.snapshot);
+    return true;
   };
 
   const handleRoomLights = async (room: string, state: 'on' | 'off', brightness?: number) => {
@@ -683,7 +685,7 @@ export default function App() {
           ? `Profil "${activeProfile.name}" darf Smart Home nicht steuern`
           : `Profile "${activeProfile.name}" cannot control Smart Home`
       );
-      return;
+      return false;
     }
     const res = await setRoomLights(room, state, brightness);
     if (res.snapshot) setSnapshot(res.snapshot);
@@ -692,6 +694,25 @@ export default function App() {
     } else {
       showToast(`Turned ${state.toUpperCase()} ${res.count ?? 0} lights in ${room === 'ALL' ? 'all rooms' : room}`);
     }
+    return res.ok;
+  };
+
+  const handleSceneBrightness = async (sceneId: string, brightness: number) => {
+    if (activeProfile && !activeProfile.permissions.canManageSmartHome) {
+      showToast(
+        lang === 'de'
+          ? `Profil "${activeProfile.name}" darf Smart Home nicht steuern`
+          : `Profile "${activeProfile.name}" cannot control Smart Home`
+      );
+      return false;
+    }
+    const res = await setHueSceneBrightnessApi(sceneId, brightness);
+    if (!res.ok) {
+      showToast(res.error || (lang === 'de' ? 'Szene konnte nicht gedimmt werden' : 'Could not dim the scene'));
+      return false;
+    }
+    if (res.snapshot) setSnapshot(res.snapshot);
+    return true;
   };
 
   const handleActivateScene = async (sceneId: string, groupId?: string) => {
@@ -2528,6 +2549,7 @@ export default function App() {
                     onAction={handleSmartAction}
                     onRoomLights={handleRoomLights}
                     onActivateScene={handleActivateScene}
+                    onSceneBrightness={handleSceneBrightness}
                   />
                 )}
                 {tab === 'services' && (

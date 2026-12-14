@@ -81,7 +81,10 @@ const ctx: AppContext = {
 const { sseClients, broadcastSnapshot, broadcastHubChanged } = createSseHub(ctx);
 const { refreshHueLightsLive, scheduleHueLiveRefresh, stopHueLiveMonitor, syncHueLiveMonitor } =
   createHueLiveMonitor(ctx, { sseClients, broadcastSnapshot });
-const { performEntityActionOnSnapshot } = createEntityActions(ctx, { broadcastSnapshot, scheduleHueLiveRefresh });
+const { performEntityActionOnSnapshot, dimHueScene } = createEntityActions(ctx, {
+  broadcastSnapshot,
+  scheduleHueLiveRefresh,
+});
 const { runAutomationPass } = createAutomationRunner(ctx, { broadcastSnapshot, performEntityActionOnSnapshot });
 const { mergeAndTrackDevices } = createDeviceTracking(ctx);
 const { rescheduleAutoScan, persistRefreshedCalendarTokens, performFullRefresh } = createLiveRefresh(ctx, {
@@ -143,6 +146,7 @@ app.use(
     requireAdminProfile,
     requireSmartHomeAccess,
     performEntityActionOnSnapshot,
+    dimHueScene,
     scheduleHueLiveRefresh,
     refreshHueLightsLive,
     syncHueLiveMonitor,
