@@ -18,7 +18,7 @@ import {
  * controls and the synced list — not the Bring! sign-in prompt — when Bring! is configured
  * by an admin. Uses an isolated server + local Bring! mock; never the real Bring! API.
  *
- * #11: a member that can see shopping & pantry but lacks edit rights gets a strictly read-only UI.
+ * #11: a member that can see shopping & pantry gets no direct write access; catalog tiles only suggest.
  */
 test.describe.serial('Bring! sync & shopping permissions for non-admin profiles (E2E)', () => {
   let srv: IsolatedServer;
@@ -121,7 +121,7 @@ test.describe.serial('Bring! sync & shopping permissions for non-admin profiles 
     expect(pageErrors).toEqual([]);
   });
 
-  test('11. Permissions — member without edit rights gets a read-only shopping list & pantry', async ({ page }) => {
+  test('11. Permissions — a child gets a read-only shopping list & pantry, catalog tiles only suggest', async ({ page }) => {
     const pageErrors: string[] = [];
     page.on('pageerror', (err) => pageErrors.push(err.message));
     const hubWrites: string[] = [];
@@ -144,11 +144,10 @@ test.describe.serial('Bring! sync & shopping permissions for non-admin profiles 
     await expect(page.getByRole('button', { name: /Konto & Liste|^Account$/ })).toHaveCount(0);
     await expect(page.getByRole('button', { name: /Mit Bring! anmelden|Sign in to Bring!/ })).toHaveCount(0);
 
-    // Catalog tiles are rendered as non-interactive
+    // Catalog tiles are suggestion buttons, not direct adds (tapping is covered by #24)
     const tiles = page.locator('[data-catalog-tile]');
     await expect(tiles.first()).toBeVisible({ timeout: 5_000 });
-    await expect(tiles.first()).toHaveAttribute('aria-disabled', 'true');
-    await expect(tiles.first().locator('button').first()).toBeDisabled();
+    await expect(tiles.first().locator('button').first()).toHaveAccessibleName(/vorschlagen$/);
 
     // Clicking a list entry does not toggle it (button disabled, no write request)
     const rowButton = page.locator('[data-shopping-item]').first();

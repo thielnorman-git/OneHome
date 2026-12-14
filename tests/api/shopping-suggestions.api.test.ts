@@ -44,6 +44,13 @@ describe('Children suggest, parents and admins approve (isolated server + Bring!
     child.permissions.canEditShopping = true;
     profiles.profiles.push(
       { ...child, id: 'profile-sibling', name: 'Ben Kind', pinHash: hashTestPin('2222') },
+      {
+        ...child,
+        id: 'profile-noshop',
+        name: 'Mia Kind',
+        pinHash: hashTestPin('3333'),
+        permissions: { ...child.permissions, canViewShopping: false },
+      },
       createParentShoppingProfile() as (typeof profiles.profiles)[number]
     );
     srv = await startIsolatedServer({
@@ -145,5 +152,30 @@ describe('Children suggest, parents and admins approve (isolated server + Bring!
     expect(res.body.bring.ok).toBe(false);
     expect((await householdList()).map((i) => i.name)).toEqual(['Fruchtgummi', 'Kakao']);
     expect((await api(admin).get(BASE)).body.suggestions).toEqual([]);
+  });
+
+  it('keeps the catalog category unless the item is renamed, and drops unknown values', async () => {
+    const suggest = async (name: string, category: unknown) => {
+      const res = await api(kid).post(BASE, { name, category });
+      return (res.body.suggestions as Array<{ id: string; name: string; category?: string }>).find((s) => s.name === name)!;
+    };
+    const kept = await suggest('Studentenfutter', 'Pantry');
+    const renamed = await suggest('Eis am Stiel', 'Frozen');
+    const bogus = await suggest('Zahnpasta', '__proto__');
+    expect(kept.category).toBe('Pantry');
+    expect(bogus.category).toBeUndefined();
+
+    await api(parent).post(`${BASE}/${kept.id}/approve`, { name: kept.name });
+    await api(parent).post(`${BASE}/${renamed.id}/approve`, { name: 'Vollmilch' });
+    await api(parent).del(`${BASE}/${bogus.id}`);
+    const list = (await householdList()) as unknown as Array<{ name: string; category: string }>;
+    expect(list.find((i) => i.name === 'Studentenfutter')?.category).toBe('Pantry');
+    expect(list.find((i) => i.name === 'Vollmilch')?.category).toBe('Dairy');
+  });
+
+  it('refuses suggestions of a child without access to the shopping module', async () => {
+    const noShop = await loginAsProfile(srv, 'profile-noshop', '3333');
+    expect((await api(noShop).post(BASE, { name: 'Cola' })).status).toBe(403);
+    expect((await api(parent).get(BASE)).body.suggestions).toEqual([]);
   });
 });

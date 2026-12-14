@@ -10,6 +10,7 @@ import { createMockBringSettings, startMockBringServer, type MockBringServer } f
 /**
  * #21/#22: a child suggests items and can withdraw them; a parent edits, approves and rejects.
  * #21-#23 also cover the reviewer's counter on the navigation and the overview.
+ * #24/#25: a tap on a catalog tile is a suggestion for a child and reaches Bring! only after approval.
  */
 test.describe.serial('Children shopping suggestions (E2E)', () => {
   let srv: IsolatedServer;
@@ -140,5 +141,42 @@ test.describe.serial('Children shopping suggestions (E2E)', () => {
     await page.getByRole('button', { name: 'Menü öffnen' }).click();
     const drawerEntry = page.getByRole('button', { name: /Vorräte & Einkauf/ });
     await expect(drawerEntry.locator('[data-suggestion-badge]')).toBeVisible();
+  });
+
+  test('24. child taps a catalog tile: a suggestion, nothing on the list or in Bring!', async ({ page }) => {
+    const directWrites: string[] = [];
+    page.on('request', (req) => {
+      if (req.method() !== 'GET' && /\/api\/(hub|inventory|catalog|bring|shopping-list)/.test(req.url())) {
+        directWrites.push(`${req.method()} ${req.url()}`);
+      }
+    });
+    await openShoppingAs(page, 'Lina Kind', '1234');
+    const box = page.locator('[data-shopping-suggestions]');
+    await page.getByRole('button', { name: '„Bananen“ vorschlagen' }).click();
+
+    await expect(page.getByRole('status').filter({ hasText: 'als Vorschlag eingereicht' })).toBeVisible();
+    await expect(box.locator('[data-suggestion="Bananen"]')).toContainText('1 Bund');
+    await expect(page.locator('[data-shopping-item]').filter({ hasText: 'Bananen' })).toHaveCount(0);
+    expect(bring.state.purchase.map((i) => i.name)).not.toContain('Bananen');
+    expect(directWrites).toEqual([]);
+  });
+
+  test('25. parent approves the catalog suggestion; a second tap by the child adds nothing', async ({ page, browser }) => {
+    await openShoppingAs(page, 'Paula Eltern', '4321');
+    const box = page.locator('[data-shopping-suggestions]');
+    await box.locator('[data-suggestion="Bananen"]').getByRole('button', { name: 'Freigeben' }).click();
+    await expect(page.locator('[data-shopping-item]').filter({ hasText: 'Bananen' })).toContainText('Lina Kind');
+    expect(bring.state.purchase).toContainEqual({ name: 'Bananen', specification: '1 Bund' });
+    // The parent's tiles still add directly
+    await expect(page.getByRole('button', { name: /vorschlagen$/ })).toHaveCount(0);
+
+    const kidContext = await browser.newContext({ locale: 'de-DE' });
+    const kidPage = await kidContext.newPage();
+    await openShoppingAs(kidPage, 'Lina Kind', '1234');
+    await expect(kidPage.locator('[data-shopping-item]').filter({ hasText: 'Bananen' })).toHaveCount(1);
+    await kidPage.getByRole('button', { name: '„Bananen“ vorschlagen' }).click();
+    await expect(kidPage.getByRole('status').filter({ hasText: 'steht schon auf der Liste' })).toBeVisible();
+    await expect(kidPage.locator('[data-suggestion="Bananen"]')).toHaveCount(0);
+    await kidContext.close();
   });
 });
