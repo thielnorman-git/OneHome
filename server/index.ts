@@ -116,6 +116,7 @@ import {
   clampUserPreferences,
   needsPinForElevatedRights,
   resolveEffectiveProfileModules,
+  hasSelectedCamera,
   type EditDomain,
 } from '../shared/profilePermissions.js';
 import { mergeDuplicateIngredients } from '../shared/ingredientMatching.js';
@@ -145,6 +146,7 @@ import {
 import type { AppContext } from './context.js';
 import { loadAppState } from './lib/appState.js';
 import { getAdminAutoLogoutMinutes, hasAdminPassword, hashAdminPassword, isLegacyAdminPasswordHash, verifyAdminPassword } from './lib/adminPassword.js';
+import { isIpInCidr, parseCidr } from './discovery.js';
 import { createAutomationRunner } from './lib/automationRunner.js';
 import { createBringSync } from './lib/bringSync.js';
 import { createDeviceTracking } from './lib/deviceTracking.js';
@@ -174,7 +176,13 @@ import { createSessionGuards, isRewardsManager, isStrictAdminSession } from './m
 const PORT = Number(process.env.PORT) || 3100;
 const HTTPS_ENABLED = isHttpsEnabled();
 const app = express();
-app.use(express.json({ limit: '1mb' }));
+// Profile photos bring their own larger parser; the global 1 MB limit would reject them first
+const PROFILE_MEDIA_UPLOAD = /^\/api\/profiles\/[^/]+\/(avatar|background)\/?$/i;
+const defaultJsonParser = express.json({ limit: '1mb' });
+app.use((req, res, next) => {
+  if (req.method === 'POST' && PROFILE_MEDIA_UPLOAD.test(req.path)) next();
+  else defaultJsonParser(req, res, next);
+});
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
 const state = await loadAppState();
@@ -3892,7 +3900,9 @@ app.get('/api/cameras', async (req, res) => {
   const ctx = extractCameraAuthCtx(req);
   const profiles = state.hub.familyProfiles ?? [];
   const session = extractRequestSession(req, profiles, sessionAuth);
-  const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin);
+  const eff = resolveEffectiveProfileModules(session.profile, session.isAdmin, {
+    cameraSelected: hasSelectedCamera(state.settings.cameras, session.profile),
+  });
   if (!eff.visible.cameras) {
     res.status(403).json({ ok: false, error: 'Forbidden: no camera access.' });
     return;
@@ -4225,6 +4235,15 @@ app.post('/api/devices/manual', async (req, res) => {
   const ip = body.ip?.trim();
   if (!name || !ip || !/^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip)) {
     res.status(400).json({ ok: false, error: 'Name und gültige IPv4-Adresse erforderlich.' });
+    return;
+  }
+  // Devices outside the scanned subnet are filtered out of the list, so they are refused up front
+  const subnet = parseCidr(state.snapshot.scan.subnet) ?? parseCidr(state.settings.customSubnet);
+  if (subnet && !isIpInCidr(ip, subnet)) {
+    res.status(400).json({
+      ok: false,
+      error: `Die IP ${ip} liegt außerhalb des gescannten Subnetzes ${subnet.cidr}.`,
+    });
     return;
   }
   const id = `manual-${ip}`;

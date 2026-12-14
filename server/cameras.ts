@@ -13,6 +13,7 @@ import type {
   CameraStreamQuality,
   FamilyProfile,
 } from '../shared/types.js';
+import { canProfileViewCamera } from '../shared/profilePermissions.js';
 
 import { getDataDir } from './dataDir.js';
 
@@ -1185,34 +1186,9 @@ export function canAccessCamera(
   if (!camera.enabled) return false;
   if (ctx.isAdmin) return true;
 
-  // Strict Default-Deny: without an authenticated profile with explicit camera permission, deny all cameras
+  // Strict Default-Deny: without an authenticated profile, deny all cameras
   if (!ctx.profileId || !ctx.profile) return false;
-  const hasProfileCameraPerm =
-    Boolean(ctx.profile.permissions.canAccessAdmin) ||
-    ctx.profile.permissions.canViewCameras === true;
-  if (!hasProfileCameraPerm) return false;
-
-  // Per-profile allowedCameraIds allowlist (if configured on profile)
-  const profileCamAllowlist = ctx.profile.permissions.allowedCameraIds;
-  if (
-    !ctx.profile.permissions.canAccessAdmin &&
-    Array.isArray(profileCamAllowlist) &&
-    profileCamAllowlist.length > 0 &&
-    !profileCamAllowlist.includes(camera.id)
-  ) {
-    return false;
-  }
-
-  if (camera.accessMode === 'admin_only') {
-    return Boolean(ctx.profile.permissions.canAccessAdmin);
-  }
-  if (camera.accessMode === 'selected_profiles') {
-    return camera.allowedProfileIds.includes(ctx.profile.id);
-  }
-  if (camera.accessMode === 'all_family') {
-    return true;
-  }
-  return false;
+  return canProfileViewCamera(camera, ctx.profile);
 }
 
 export function pickStreamUrl(camera: CameraConfig, quality: CameraStreamQuality): string {

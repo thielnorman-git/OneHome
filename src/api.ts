@@ -77,6 +77,16 @@ async function announceAdminRequired(res: Response): Promise<void> {
   if (body?.code === 'admin_required') window.dispatchEvent(new Event(ADMIN_REQUIRED_EVENT));
 }
 
+/**
+ * Fired after this device's session cookies changed (admin unlock/logout, profile sign-in/out).
+ * The server binds an open `/api/events` stream to the cookies it was opened with.
+ */
+export const SESSION_CHANGED_EVENT = 'oh:session-changed';
+
+function announceSessionChanged(): void {
+  window.dispatchEvent(new Event(SESSION_CHANGED_EVENT));
+}
+
 // Automatically attach X-Active-Profile-Id + same-origin cookies on every /api/* request
 if (typeof window !== 'undefined' && !(window as unknown as { __ohFetchWrapped?: boolean }).__ohFetchWrapped) {
   (window as unknown as { __ohFetchWrapped?: boolean }).__ohFetchWrapped = true;
@@ -125,7 +135,9 @@ export async function setSessionProfileApi(profileId: string, pin?: string): Pro
     const body = (await res.json().catch(() => null)) as { code?: string } | null;
     return { ok: false, profileId: '', isAdmin: false, code: body?.code };
   }
-  return (await res.json()) as SessionProfileResult;
+  const result = (await res.json()) as SessionProfileResult;
+  announceSessionChanged();
+  return result;
 }
 
 /** Profile the server has this device signed in to, '' if none. */
@@ -509,7 +521,9 @@ export async function unlockAdminApi(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ password }),
   });
-  return (await res.json()) as { ok: boolean; configured?: boolean; error?: string };
+  const result = (await res.json()) as { ok: boolean; configured?: boolean; error?: string };
+  if (result.ok) announceSessionChanged();
+  return result;
 }
 
 export async function updateAdminPasswordApi(payload: {
@@ -521,7 +535,9 @@ export async function updateAdminPasswordApi(payload: {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  return (await res.json()) as { ok: boolean; error?: string };
+  const result = (await res.json()) as { ok: boolean; error?: string };
+  if (result.ok) announceSessionChanged();
+  return result;
 }
 
 export async function searchChefkochApi(
@@ -1943,6 +1959,7 @@ export async function unignoreDevicesApi(id?: string): Promise<{ ok: boolean; ig
 
 export async function logoutAdminSessionApi(): Promise<void> {
   await fetch('/api/admin/auth/logout', { method: 'POST' }).catch(() => undefined);
+  announceSessionChanged();
 }
 
 export async function heartbeatAdminSessionApi(): Promise<{

@@ -1,4 +1,6 @@
 import type {
+  CameraConfig,
+  CameraSettings,
   FamilyProfile,
   ProfileAdminOverrides,
   ProfileModuleKey,
@@ -96,7 +98,9 @@ export interface EffectiveProfileModules {
  */
 export function resolveEffectiveProfileModules(
   profile: FamilyProfile | null,
-  isAdmin: boolean
+  isAdmin: boolean,
+  /** `cameraSelected`: at least one camera names this profile (see `hasSelectedCamera`). */
+  options: { cameraSelected?: boolean } = {}
 ): EffectiveProfileModules {
   const allowed = {} as Record<ProfileModuleKey, boolean>;
   const visible = {} as Record<ProfileModuleKey, boolean>;
@@ -168,7 +172,8 @@ export function resolveEffectiveProfileModules(
     meals: p.canViewMeals !== false,
     media: p.canUseMedia !== false,
     smarthome: Boolean(p.canManageSmartHome),
-    cameras: Boolean(p.canAccessAdmin || p.canViewCameras === true) && !adminOv.lockCameraAccess,
+    cameras:
+      Boolean(p.canAccessAdmin || p.canViewCameras === true || options.cameraSelected) && !adminOv.lockCameraAccess,
     transit: p.canViewTransit !== false,
     services:
       p.canViewServices !== false && (profile.role !== 'member' || p.canViewServices === true),
@@ -309,4 +314,39 @@ export function getEffectiveTodoListIds(profile: FamilyProfile): string[] {
   const enforcedParent = profile.role === 'member' ? (profile.parentOverrides?.enforcedTodoListIds ?? []) : [];
   if (base.length === 0 && enforcedAdmin.length === 0 && enforcedParent.length === 0) return [];
   return Array.from(new Set([...base, ...enforcedAdmin, ...enforcedParent].filter(Boolean)));
+}
+
+// ── Cameras ───────────────────────────────────────────────────────────────────
+
+/** Admin or parent lock on the cameras module. It beats a camera's profile selection. */
+export function isCameraAccessLocked(profile: FamilyProfile): boolean {
+  const adminOv: ProfileAdminOverrides = profile.adminOverrides ?? {};
+  if (adminOv.lockCameraAccess || adminOv.lockedModules?.includes('cameras')) return true;
+  if (adminOv.enforcedModules?.includes('cameras')) return false;
+  return profile.role === 'member' && Boolean(profile.parentOverrides?.lockedModules?.includes('cameras'));
+}
+
+/**
+ * Whether a signed-in profile (without admin session) may watch one camera. Naming the profile under
+ * "selected profiles" grants exactly that camera; everything else needs the camera permission.
+ */
+export function canProfileViewCamera(camera: CameraConfig, profile: FamilyProfile): boolean {
+  if (!camera.enabled || isCameraAccessLocked(profile)) return false;
+  const p = profile.permissions;
+  const allowlist = p.allowedCameraIds;
+  if (!p.canAccessAdmin && Array.isArray(allowlist) && allowlist.length > 0 && !allowlist.includes(camera.id)) {
+    return false;
+  }
+  if (camera.accessMode === 'selected_profiles') return camera.allowedProfileIds.includes(profile.id);
+  if (!p.canAccessAdmin && p.canViewCameras !== true) return false;
+  if (camera.accessMode === 'admin_only') return Boolean(p.canAccessAdmin);
+  return camera.accessMode === 'all_family';
+}
+
+/** True if a camera's profile selection gives this profile access to the cameras module. */
+export function hasSelectedCamera(settings: CameraSettings | undefined, profile: FamilyProfile | null): boolean {
+  if (!profile || !settings?.enabled) return false;
+  return (settings.cameras ?? []).some(
+    (camera) => camera.accessMode === 'selected_profiles' && canProfileViewCamera(camera, profile)
+  );
 }

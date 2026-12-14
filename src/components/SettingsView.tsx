@@ -3004,10 +3004,18 @@ export function SettingsView({
                                 }`}
                               >
                                 {p.displayName || p.name} {allowed ? '✓' : ''}
+                                {!p.hasPin && (lang === 'de' ? ' (ohne PIN)' : ' (no PIN)')}
                               </button>
                             );
                           })}
                         </div>
+                        {profiles.some((p) => !p.hasPin && cam.allowedProfileIds.includes(p.id)) && (
+                          <p className="text-[11px] text-amber-300">
+                            {lang === 'de'
+                              ? 'Ein Profil ohne PIN kann jeder im Heimnetz wählen und damit diese Kamera sehen.'
+                              : 'Anyone on the home network can pick a profile without a PIN and watch this camera.'}
+                          </p>
+                        )}
                       </div>
                     )}
 
