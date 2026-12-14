@@ -71,6 +71,7 @@ test.describe.serial('Feedback for children (E2E)', () => {
     await row.getByTitle('Abhaken').click();
     await expect(feedback).toHaveCount(0);
     await parentRow.getByRole('button', { name: /Bestätigen/ }).click();
+    await parent.page.getByRole('dialog', { name: 'Wer hat es erledigt?' }).getByRole('button', { name: 'Freigeben' }).click();
     await expect(feedback.locator('[data-task-review="approved"]')).toContainText('Genehmigt');
 
     expect(await marked(kid.page)).toBe(true);

@@ -45,10 +45,12 @@ import {
   reopenTodoItemApi,
 } from '../api';
 import { getFullTodoListIds } from '@shared/profilePermissions';
+import { needsApproval } from '@shared/taskRules';
 import { useI18n } from '../i18n';
 import { recentReview, TaskFeedback } from './TaskFeedback';
 import { Confetti } from './Confetti';
 import { TreasureChest } from './TreasureChest';
+import { TaskRecipientDialog, type RecipientRequest } from './TaskRecipientDialog';
 import { RewardsAdminView } from './RewardsAdminView';
 import {
   MONDAY_FIRST_WEEKDAYS,
@@ -147,7 +149,9 @@ interface TaskFormState {
   recurrenceDays: number[];
   assignedUserIds: string[];
   assignmentMode: TodoAssignmentMode;
-  requiresApproval: boolean;
+  /** 
+ull follows the default, which depends on the points. */
+  requiresApproval: boolean | null;
   priority: 'low' | 'normal' | 'high';
   dueDate: string;
   linkedChestId: string;
@@ -210,6 +214,7 @@ export function TodoListsView({
   const [quickPoints, setQuickPoints] = useState<number>(10);
   const [quickCategory, setQuickCategory] = useState<TodoCategory>('household');
   const [quickRecurrence, setQuickRecurrence] = useState<TodoRecurrence>('once');
+  const [quickApproval, setQuickApproval] = useState(true);
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
 
   // Full Task Modal (no backdrop close!)
@@ -235,6 +240,9 @@ export function TodoListsView({
     accentColor?: string;
     voucher?: MemberVoucher;
   } | null>(null);
+
+  // "Who did it?" before points are paid by a parent or admin
+  const [recipientRequest, setRecipientRequest] = useState<RecipientRequest | null>(null);
 
   // Confetti rain: every number is a new one, 0 means none
   const [confettiRun, setConfettiRun] = useState(0);
@@ -437,7 +445,7 @@ export function TodoListsView({
           category: quickCategory,
           points: Math.max(0, Math.round(quickPoints)),
           recurrence: quickRecurrence,
-          requiresApproval: false,
+          requiresApproval: quickApproval && quickPoints > 0,
           createdAt: new Date().toISOString(),
           createdByProfileId: activeProfile?.id,
           createdByName: activeProfile?.displayName || activeProfile?.name,
@@ -463,6 +471,7 @@ export function TodoListsView({
     await onSaveTodoLists(next);
     setQuickTitle('');
     setSelectedTemplateId('');
+    setQuickApproval(true);
   };
 
   const handleSelectTemplate = (tplId: string) => {
@@ -487,7 +496,7 @@ export function TodoListsView({
       recurrenceDays: [1, 2, 3, 4, 5],
       assignedUserIds: [],
       assignmentMode: 'individual',
-      requiresApproval: false,
+      requiresApproval: quickApproval ? null : false,
       priority: 'normal',
       dueDate: '',
       linkedChestId: '',
@@ -508,7 +517,11 @@ export function TodoListsView({
       recurrenceDays: item.recurrenceDays ?? [6],
       assignedUserIds: isAdminUser ? existingIds : activeProfile ? [activeProfile.id] : [],
       assignmentMode: isAdminUser ? getTaskMode(item) : 'first_wins',
-      requiresApproval: isAdminUser ? Boolean(item.requiresApproval) : false,
+      requiresApproval: !isAdminUser
+        ? false
+        : (item.points ?? 0) > 0
+          ? needsApproval(item)
+          : item.requiresApproval || null,
       priority: item.priority ?? 'normal',
       dueDate: item.dueDate ?? '',
       linkedChestId: isAdminUser ? item.linkedChestId ?? '' : '',
@@ -561,7 +574,7 @@ export function TodoListsView({
               assignedUserIds: normalizedAssigneeIds.length > 0 ? normalizedAssigneeIds : undefined,
               assignedToProfileId: normalizedAssigneeIds.length === 1 ? normalizedAssigneeIds[0] : undefined,
               assignmentMode: effectiveMode,
-              requiresApproval: taskModal.requiresApproval,
+              requiresApproval: taskModal.requiresApproval ?? taskModal.points > 0,
               priority: taskModal.priority,
               dueDate: taskModal.dueDate || undefined,
               linkedChestId: taskModal.linkedChestId || undefined,
@@ -583,7 +596,7 @@ export function TodoListsView({
         assignedUserIds: normalizedAssigneeIds.length > 0 ? normalizedAssigneeIds : undefined,
         assignedToProfileId: normalizedAssigneeIds.length === 1 ? normalizedAssigneeIds[0] : undefined,
         assignmentMode: effectiveMode,
-        requiresApproval: taskModal.requiresApproval,
+        requiresApproval: taskModal.requiresApproval ?? taskModal.points > 0,
         priority: taskModal.priority,
         dueDate: taskModal.dueDate || undefined,
         linkedChestId: taskModal.linkedChestId || undefined,
@@ -614,6 +627,11 @@ export function TodoListsView({
         : getEffectiveTaskStatus(item, activeProfile?.id, isManager);
 
     if (st === 'done' && !isManager) return;
+    const open = st !== 'done' && st !== 'pending_approval';
+    if (open && isManager && profiles.length > 0 && (item.points ?? 0) > 0) {
+      setRecipientRequest({ kind: 'complete', listId, item, shareId: explicitProfileId });
+      return;
+    }
     setBusyId(item.id);
     try {
       if (st === 'done' || st === 'pending_approval') {
@@ -628,7 +646,50 @@ export function TodoListsView({
         }
         return;
       }
-      const res = await completeTodoItemApi(listId, item.id, targetUid ?? activeProfile?.id);
+      await completeTask(listId, item, targetUid ?? activeProfile?.id);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  /** Toast after a parent or admin has said who did it (`chosen`, `null` for without points). */
+  const showAwarded = (
+    res: {
+      alreadyAwarded?: boolean;
+      pointsAwarded?: number;
+      awardedToProfileId?: string;
+      bonusChestsGranted?: Array<{ chestName: string }>;
+    },
+    chosen: string | null
+  ) => {
+    const de = lang === 'de';
+    if (res.alreadyAwarded) {
+      showToast('ok', ALREADY_AWARDED[de ? 'de' : 'en']);
+      return;
+    }
+    if (!res.awardedToProfileId) {
+      // The server names nobody for a task that was done in the meantime, too
+      if (chosen) showToast('ok', de ? 'War schon erledigt.' : 'Was done already.');
+      else showToast('ok', de ? 'Erledigt — ohne Punkte.' : 'Done — without points.');
+      return;
+    }
+    const name = profileNameMap.get(res.awardedToProfileId) || res.awardedToProfileId;
+    const chest = res.bonusChestsGranted?.[0]?.chestName;
+    const bonus = chest ? (de ? ` · Bonus-Truhe „${chest}“` : ` · Bonus chest "${chest}"`) : '';
+    showToast('ok', `+${res.pointsAwarded ?? 0} ${de ? 'Pkt. an' : 'pts to'} ${name}${bonus}`);
+  };
+
+  /** `awardTo` is set when a parent or admin has named who did it. */
+  const completeTask = async (
+    listId: string,
+    item: TodoItem,
+    shareId: string | undefined,
+    awardTo?: string | null
+  ) => {
+    const individual = isTaskIndividualMulti(item);
+    setBusyId(item.id);
+    try {
+      const res = await completeTodoItemApi(listId, item.id, shareId, awardTo);
       if (!res.ok) {
         showToast('err', res.error || (lang === 'de' ? 'Fehler beim Abhaken.' : 'Could not complete task.'));
         return;
@@ -636,7 +697,9 @@ export function TodoListsView({
       celebrate();
       if (res.todoLists) onTodoListsChanged(res.todoLists);
       if (res.rewards) setRewardsData(res.rewards);
-      if (res.pendingApproval) {
+      if (awardTo !== undefined) {
+        showAwarded(res, awardTo);
+      } else if (res.pendingApproval) {
         showToast(
           'ok',
           lang === 'de'
@@ -680,33 +743,44 @@ export function TodoListsView({
   };
 
   const handleApproveTask = async (listId: string, item: TodoItem, profileId?: string) => {
+    if (profiles.length > 0 && (item.points ?? 0) > 0) {
+      const assignees = getTaskAssigneeIds(item);
+      // Same order as the server: the share of a multi-member task, else who handed it in
+      const submittedBy = isTaskIndividualMulti(item)
+        ? profileId ?? assignees.find((uid) => item.completionsByUser?.[uid]?.status === 'pending_approval')
+        : item.completedByProfileId ?? (assignees.length === 1 ? assignees[0] : undefined);
+      setRecipientRequest({ kind: 'approve', listId, item, shareId: profileId, submittedBy });
+      return;
+    }
+    await approveTask(listId, item, profileId);
+  };
+
+  const approveTask = async (listId: string, item: TodoItem, shareId?: string, awardTo?: string | null) => {
     setBusyId(item.id);
     try {
-      const res = await approveTodoItemApi(listId, item.id, profileId);
+      const res = await approveTodoItemApi(listId, item.id, shareId, awardTo);
       if (!res.ok) {
         showToast('err', res.error || 'Error');
         return;
       }
       if (res.todoLists) onTodoListsChanged(res.todoLists);
       if (res.rewards) setRewardsData(res.rewards);
-      const bonusMsg =
-        (res.bonusChestsGranted ?? []).length > 0
-          ? ` · Bonus-Truhe „${res.bonusChestsGranted![0].chestName}“`
-          : '';
-      const whoLabel = profileId && profileNameMap.get(profileId) ? ` (${profileNameMap.get(profileId)})` : '';
-      if (res.alreadyAwarded) {
-        showToast('ok', ALREADY_AWARDED[lang === 'de' ? 'de' : 'en']);
-        return;
-      }
-      showToast(
-        'ok',
-        lang === 'de'
-          ? `Bestätigt${whoLabel} (+${res.pointsAwarded ?? 0} Pkt. gutgeschrieben${bonusMsg})`
-          : `Approved${whoLabel} (+${res.pointsAwarded ?? 0} pts awarded${bonusMsg})`
-      );
+      if (awardTo === undefined) showToast('ok', lang === 'de' ? 'Bestätigt.' : 'Approved.');
+      else showAwarded(res, awardTo);
     } finally {
       setBusyId(null);
     }
+  };
+
+  const handleRecipient = (awardTo: string | null) => {
+    if (!recipientRequest) return;
+    const { kind, listId, item, shareId } = recipientRequest;
+    setRecipientRequest(null);
+    if (kind === 'approve') {
+      void approveTask(listId, item, shareId, awardTo);
+      return;
+    }
+    void completeTask(listId, item, shareId, awardTo);
   };
 
   const handleRejectTask = async (listId: string, item: TodoItem, profileId?: string) => {
@@ -1270,6 +1344,17 @@ export function TodoListsView({
                         ))}
                       </select>
                     )}
+                    {isAdminUser && (
+                      <label className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-2 text-xs text-slate-300">
+                        <input
+                          type="checkbox"
+                          checked={quickApproval}
+                          onChange={(e) => setQuickApproval(e.target.checked)}
+                          className="accent-cyan-400"
+                        />
+                        <span>{lang === 'de' ? 'Freigabe nötig' : 'Needs approval'}</span>
+                      </label>
+                    )}
                     <button
                       type="button"
                       onClick={() => void handleQuickAddTask()}
@@ -1486,7 +1571,7 @@ export function TodoListsView({
                               </span>
                             )}
 
-                            {item.requiresApproval && !isDone && (
+                            {needsApproval(item) && !isDone && (
                               <span className="inline-flex items-center gap-0.5 rounded-md border border-slate-800 bg-slate-900 px-1.5 py-0.5 text-slate-300">
                                 <ShieldCheck className="h-2.5 w-2.5 text-cyan-400" />
                                 {lang === 'de' ? 'Freigabe' : 'Approval'}
@@ -2256,14 +2341,22 @@ export function TodoListsView({
                   <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2.5">
                     <input
                       type="checkbox"
-                      checked={taskModal.requiresApproval}
+                      checked={needsApproval({
+                        points: taskModal.points,
+                        requiresApproval: taskModal.requiresApproval ?? undefined,
+                      })}
                       onChange={(e) => setTaskModal({ ...taskModal, requiresApproval: e.target.checked })}
                       className="accent-cyan-400"
                     />
                     <span>
-                      {lang === 'de'
-                        ? 'Vier-Augen-Freigabe (Punkte erst nach Eltern-Bestätigung)'
-                        : 'Four-eyes approval (points awarded after parent approval)'}
+                      <span className="block">
+                        {lang === 'de' ? 'Vor der Punktevergabe durch Eltern prüfen' : 'Parent checks before points are paid'}
+                      </span>
+                      <span className="block text-[10px] text-slate-400">
+                        {lang === 'de'
+                          ? 'Aus: Punkte gibt es sofort beim Abhaken.'
+                          : 'Off: points are paid as soon as it is ticked off.'}
+                      </span>
                     </span>
                   </label>
 
@@ -2326,6 +2419,16 @@ export function TodoListsView({
             </div>
           </div>
         </div>
+      )}
+
+      {recipientRequest && isManager && (
+        <TaskRecipientDialog
+          request={recipientRequest}
+          profiles={profiles}
+          assigneeIds={getTaskAssigneeIds(recipientRequest.item)}
+          onPick={handleRecipient}
+          onClose={() => setRecipientRequest(null)}
+        />
       )}
 
       {/* ── Chest Opening Reveal Modal (Backdrop Click-to-Close strictly disabled!) ── */}

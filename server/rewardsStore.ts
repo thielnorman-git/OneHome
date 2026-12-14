@@ -22,7 +22,7 @@ export const DEFAULT_FAMILY_TASK_TEMPLATES: TodoTaskTemplate[] = [
     category: 'kitchen',
     points: 10,
     recurrence: 'daily',
-    requiresApproval: false,
+    requiresApproval: true,
     linkedChestId: 'chest-bronze',
   },
   {
@@ -32,7 +32,7 @@ export const DEFAULT_FAMILY_TASK_TEMPLATES: TodoTaskTemplate[] = [
     category: 'kitchen',
     points: 10,
     recurrence: 'bonus',
-    requiresApproval: false,
+    requiresApproval: true,
     linkedChestId: 'chest-bronze',
   },
   {
@@ -54,7 +54,7 @@ export const DEFAULT_FAMILY_TASK_TEMPLATES: TodoTaskTemplate[] = [
     points: 15,
     recurrence: 'daily',
     recurrenceDays: [1, 2, 3, 4, 5],
-    requiresApproval: false,
+    requiresApproval: true,
     linkedChestId: 'chest-bronze',
   },
   {
@@ -65,7 +65,7 @@ export const DEFAULT_FAMILY_TASK_TEMPLATES: TodoTaskTemplate[] = [
     points: 15,
     recurrence: 'weekly',
     recurrenceDays: [3, 6],
-    requiresApproval: false,
+    requiresApproval: true,
     linkedChestId: 'chest-silver',
   },
   {
@@ -75,7 +75,7 @@ export const DEFAULT_FAMILY_TASK_TEMPLATES: TodoTaskTemplate[] = [
     category: 'kitchen',
     points: 10,
     recurrence: 'daily',
-    requiresApproval: false,
+    requiresApproval: true,
     linkedChestId: 'chest-bronze',
   },
   {
@@ -85,7 +85,7 @@ export const DEFAULT_FAMILY_TASK_TEMPLATES: TodoTaskTemplate[] = [
     category: 'kitchen',
     points: 5,
     recurrence: 'daily',
-    requiresApproval: false,
+    requiresApproval: true,
     linkedChestId: 'chest-bronze',
   },
   {
@@ -546,7 +546,7 @@ export function claimTaskReward(item: TodoItem, slot: string, completedAt: strin
 export function rememberPaidCompletions(item: TodoItem): void {
   if (isIndividualMultiTask(item)) {
     for (const [profileId, entry] of Object.entries(item.completionsByUser ?? {})) {
-      if (entry.status === 'done' && entry.completedAt) claimTaskReward(item, profileId, entry.completedAt);
+      if (entry.status === 'done' && !entry.unpaid && entry.completedAt) claimTaskReward(item, profileId, entry.completedAt);
     }
   } else if ((item.done || item.status === 'done') && item.completedByProfileId && item.completedAt) {
     claimTaskReward(item, '*', item.completedAt);

@@ -105,7 +105,8 @@ test.describe.serial('Rewards and task assignment (E2E)', () => {
     await signIn(page, 'Paula Eltern', '4321');
     const task = page.locator('[data-task="Aufgabe kid"]');
     await task.getByTitle('Abhaken').click();
-    await expect(page.getByText('+5 Punkte gutgeschrieben!')).toBeVisible();
+    await page.getByRole('dialog', { name: 'Wer hat es erledigt?' }).getByRole('button', { name: 'Lina Kind' }).click();
+    await expect(page.getByText('+5 Pkt. an Lina Kind')).toBeVisible();
 
     const account = page.getByLabel('Mitglied wählen').locator('option');
     await expect(account.filter({ hasText: 'Lina Kind' })).toContainText('5 Pkt.');
@@ -122,6 +123,7 @@ test.describe.serial('Rewards and task assignment (E2E)', () => {
     const task = page.locator('[data-task="Aufgabe kid"]');
     await task.getByTitle('Wieder öffnen').click();
     await task.getByTitle('Abhaken').click();
+    await page.getByRole('dialog', { name: 'Wer hat es erledigt?' }).getByRole('button', { name: 'Lina Kind' }).click();
     await expect(page.getByText('Die Punkte dafür wurden schon gutgeschrieben.')).toBeVisible();
 
     const account = page.getByLabel('Mitglied wählen').locator('option');

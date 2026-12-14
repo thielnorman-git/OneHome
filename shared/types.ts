@@ -1021,6 +1021,8 @@ export interface TodoUserCompletion {
   completedByName?: string;
   approvedByProfileId?: string;
   approvedAt?: string;
+  /** Finished "without points": nobody has been paid for this share, so it stays payable. */
+  unpaid?: boolean;
 }
 
 /** Server-written state of one member's latest hand-in; clients cannot set it. */

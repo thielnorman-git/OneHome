@@ -1828,9 +1828,12 @@ export async function fulfillVoucherApi(voucherId: string): Promise<{
 export async function completeTodoItemApi(
   listId: string,
   itemId: string,
-  profileId?: string
+  profileId?: string,
+  /** Parents and admins only: who did it, `null` for "without points". */
+  awardTo?: string | null
 ): Promise<{
   ok: boolean;
+  awardedToProfileId?: string;
   pendingApproval?: boolean;
   alreadyAwarded?: boolean;
   pointsAwarded?: number;
@@ -1845,11 +1848,12 @@ export async function completeTodoItemApi(
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...getActiveProfileHeaders() },
-      body: JSON.stringify({ profileId }),
+      body: JSON.stringify({ profileId, awardTo }),
     }
   );
   return (await res.json()) as {
     ok: boolean;
+    awardedToProfileId?: string;
     pendingApproval?: boolean;
     alreadyAwarded?: boolean;
     pointsAwarded?: number;
@@ -1864,7 +1868,8 @@ export async function completeTodoItemApi(
 export async function approveTodoItemApi(
   listId: string,
   itemId: string,
-  profileId?: string
+  profileId?: string,
+  awardTo?: string | null
 ): Promise<{
   ok: boolean;
   alreadyAwarded?: boolean;
@@ -1880,7 +1885,7 @@ export async function approveTodoItemApi(
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...getActiveProfileHeaders() },
-      body: JSON.stringify(profileId ? { profileId } : {}),
+      body: JSON.stringify({ profileId, awardTo }),
     }
   );
   return (await res.json()) as {
