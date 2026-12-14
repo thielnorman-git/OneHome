@@ -876,6 +876,16 @@ export type ShoppingCategory =
   | 'Household'
   | 'Other';
 
+/** Item a child (`member`) profile asks for; not on the household list until a parent or admin approves it. */
+export interface ShoppingSuggestion {
+  id: string;
+  name: string;
+  quantity?: string;
+  profileId: string;
+  profileName: string;
+  createdAt: string;
+}
+
 export interface ShoppingItem {
   id: string;
   name: string;

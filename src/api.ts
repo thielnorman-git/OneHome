@@ -638,6 +638,39 @@ export const checkBringViewItemApi = (listUuid: string, name: string) =>
 export const deleteBringViewItemApi = (listUuid: string, name: string) =>
   bringViewListRequest(listUuid, 'items', 'DELETE', { name });
 
+// ── Children's shopping suggestions ──────────────────────────────────────────
+
+export interface ShoppingSuggestionsResponse {
+  ok: boolean;
+  suggestions?: import('@shared/types').ShoppingSuggestion[];
+  /** After an approval: the household list and, with Bring! connected, the sync result. */
+  shoppingList?: HubData['shoppingList'];
+  bring?: { ok: boolean; error?: string };
+  error?: string;
+}
+
+async function suggestionRequest(
+  path: string,
+  method: 'GET' | 'POST' | 'DELETE',
+  body?: object
+): Promise<ShoppingSuggestionsResponse> {
+  const res = await fetch(`/api/shopping-suggestions${path}`, {
+    method,
+    cache: 'no-store',
+    headers: { ...getActiveProfileHeaders(), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return (await res.json()) as ShoppingSuggestionsResponse;
+}
+
+export const fetchShoppingSuggestionsApi = () => suggestionRequest('', 'GET');
+export const createShoppingSuggestionApi = (name: string, quantity?: string) =>
+  suggestionRequest('', 'POST', { name, quantity });
+export const deleteShoppingSuggestionApi = (id: string) =>
+  suggestionRequest(`/${encodeURIComponent(id)}`, 'DELETE');
+export const approveShoppingSuggestionApi = (id: string, name: string, quantity: string) =>
+  suggestionRequest(`/${encodeURIComponent(id)}/approve`, 'POST', { name, quantity });
+
 export async function connectBringApi(payload: {
   authProvider?: 'email' | 'apple' | 'google' | 'facebook' | 'token';
   email?: string;

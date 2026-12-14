@@ -125,12 +125,17 @@ describe('Profile rights require a server-verified profile session', () => {
     expect(await canAdjustPoints(open)).toBe(403);
     const toggle = await request(srv.baseUrl).post('/api/smarthome/ent-1/toggle').set('Cookie', open);
     expect(toggle.status).toBe(403);
-    // Member rights remain: the profile may still edit the shopping list
+    // Member rights only: like a child it may suggest, but not write the shopping list
+    const suggestion = await request(srv.baseUrl)
+      .post('/api/shopping-suggestions')
+      .set('Cookie', open)
+      .send({ name: 'Apfel' });
+    expect(suggestion.status).toBe(200);
     const shopping = await request(srv.baseUrl)
       .put('/api/hub')
       .set('Cookie', open)
       .send({ shoppingList: [{ id: 'a', name: 'Apfel', checked: false }] });
-    expect(shopping.status).toBe(200);
+    expect(shopping.status).toBe(403);
   });
 
   it('does not let a PIN-less parent set a first PIN to gain parent rights', async () => {

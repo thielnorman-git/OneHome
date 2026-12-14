@@ -28,18 +28,20 @@ export type EditDomain = 'shopping' | 'meals' | 'inventory';
  * Single source of truth for domain WRITE rights (used by server guards AND UI):
  *   - verified admin session -> always allowed
  *   - guest (no profile) -> never allowed
+ *   - child (`member`) profile -> never writes the shopping list, whatever `canEditShopping` says;
+ *     it can only suggest items (`canSuggestShopping`)
  *   - profile -> `canEditShopping` / `canEditMeals` / `canEditInventory`
  *     (`canEditInventory` falls back to `canEditShopping` for profiles saved before it existed)
  */
 export function canEditDomain(
-  profile: Pick<FamilyProfile, 'permissions'> | null | undefined,
+  profile: Pick<FamilyProfile, 'permissions' | 'role'> | null | undefined,
   isAdmin: boolean,
   domain: EditDomain
 ): boolean {
   if (isAdmin) return true;
   if (!profile) return false;
   const p = profile.permissions;
-  if (domain === 'shopping') return p.canEditShopping === true;
+  if (domain === 'shopping') return profile.role !== 'member' && p.canEditShopping === true;
   if (domain === 'meals') return p.canEditMeals === true;
   return typeof p.canEditInventory === 'boolean' ? p.canEditInventory : p.canEditShopping === true;
 }
@@ -55,6 +57,19 @@ export function canViewOtherBringLists(
   isAdmin: boolean
 ): boolean {
   return isAdmin || profile?.role === 'admin';
+}
+
+/** Parents and admins decide about children's shopping suggestions (server guard AND UI). */
+export function canReviewShoppingSuggestions(
+  profile: Pick<FamilyProfile, 'permissions' | 'role'> | null | undefined,
+  isAdmin: boolean
+): boolean {
+  return canEditDomain(profile, isAdmin, 'shopping');
+}
+
+/** Child (`member`) profiles with access to the shopping module suggest instead of adding. */
+export function canSuggestShopping(profile: FamilyProfile | null | undefined): boolean {
+  return profile?.role === 'member' && resolveEffectiveProfileModules(profile, false).allowed.shopping;
 }
 
 export interface EffectiveProfileModules {
