@@ -125,10 +125,10 @@
       - **Versuchslimit Admin-Passwort (nach Abnahme auf 3101 nach `main` gemergt, `1bca6f7`; Pi-Rollout offen):** siehe §3.4. Bewusster Kompromiss: Jeder im LAN kann die Admin-Anmeldung durch Fehlversuche zeitweise blockieren.
      - **Bring!-Listenauswahl für Admins (nach Abnahme auf 3101 mit Bring!-Mock nach `main` gemergt, `990bbcd`; Pi-Rollout und Live-Check mit echtem Bring!-Konto offen):** siehe §4.
      - **Bring!-Tokens bei `PUT /api/settings` geschützt (nach `main` gemergt, `a2de4d4`; Abnahme per `npm run test:ci`; Pi-Rollout offen):** siehe §4.
-  1f. **Bugfix In-App-Update (Branch `fix/in-app-update`; Abnahme, Merge und Pi-Rollout offen):**
+  1f. **Bugfix In-App-Update (nach Abnahme auf 3101 mit simuliertem Watcher nach `main` gemergt, `f2aba4c`; Docker-Build, Pi-Rollout und Live-Check offen):**
      - Ursache: Der Dialog lud nach 24 s neu, sobald `/api/health` antwortete, also noch während der alte Container lief; der Watcher prüfte nur alle 30 s. Fehler und laufende Builds waren nicht sichtbar.
      - Fix: siehe §4 „Docker In-App-Update“.
-     - Rollout auf dem Pi: erstes Update per Terminal (`./scripts/update-rpi.sh --prune`), danach `sudo systemctl restart onehome-updater`.
+     - Rollout auf dem Pi: erstes Update per Terminal (`./scripts/update-rpi.sh --prune`) und direkt ein zweites Mal (der erste Lauf nutzt noch das alte Skript ohne Commit-Prüfung), danach `sudo systemctl restart onehome-updater`.
   2. **Security — `GET /api/settings` liefert Admins Klartext-Secrets (eigener Branch):** `sanitizeSettingsForClient(…, isAdmin=true)` leert nur `adminPasswordHash`; Hue-Key, Bosch-PEM, Bring!-Passwort/Tokens, Kalender-Credentials usw. gehen im Klartext an Admin-Clients (Widerspruch zu §3.3). `POST /api/bring/connect` gibt außerdem `bring` inkl. Secrets zurück. Fix erfordert Anpassung der Einstellungs-UI (Platzhalter + `configuredSecrets`), daher separat.
   3. **Bekanntes Rennen beim Bring!-Reconcile (vorbestehend):** `runBringAutoReconcileOnce` liest `currentHubData.shoppingList` vor den Netzwerkaufrufen und speichert danach `nextList`. Ein `PUT /api/hub` in diesem Fenster (z. B. neu hinzugefügter Artikel) kann überschrieben werden. Lösung: Merge gegen den aktuellen Stand oder eine Sperre für Einkaufslisten-Schreibzugriffe.
   4. **Test- & CI-Härtung:**
