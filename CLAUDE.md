@@ -165,7 +165,7 @@
      - Visuelle E2E-Prüfung für `PUT /api/profiles/reorder` im `ProfileSwitcher` ergänzen.
   4a. **Modularisierung `server/index.ts` (drei Branches):**
      - **Branch 1 `refactor/server-core-lib` (nach `main` gemergt, `dbaed1a`; Pi-Rollout offen):** Zustand, Dienste und Guards ausgelagert, Routen unverändert in `index.ts`. Keine Änderung am API-Verhalten.
-     - **Branch 2 `refactor/server-routes-household` (lokal committet, Abnahme auf 3101 offen, nicht gemergt):** Hub, Belohnungen, Aufgaben, Profile, Rezepte und Einkauf liegen in eigenen Routern (§1). Handler zeilengleich verschoben, keine Änderung am API-Verhalten; `route-inventory.api.test.ts` unverändert grün.
+     - **Branch 2 `refactor/server-routes-household` (nach Abnahme auf 3101 nach `main` gemergt; Pi-Rollout offen):** Hub, Belohnungen, Aufgaben, Profile, Rezepte und Einkauf liegen in eigenen Routern (§1). Handler zeilengleich verschoben, keine Änderung am API-Verhalten; `route-inventory.api.test.ts` unverändert grün.
      - **Offen:** Branch 3 `refactor/server-routes-system` (System, Kalender, Geräte, Medien, Kameras, LAN-Proxy, `PUT /api/settings`, HTTP-Start).
      - **Beim Umbau bewusst unverändert, eigene Branches:** `POST /api/calendars/sync`, `POST /api/google/auth-url` und `/calendars/list`, `GET /api/devices/ignored`, `GET /api/youtube/library`, Chefkoch-Suche/-Vorschau und `POST /api/media/resolve` prüfen keine Sitzung; `POST`/`DELETE /api/calendars/sources` speichern aufgefrischte Tokens nicht.
   4b. **Rückmeldungen aus dem Durchklick (Dezember 2026):**
