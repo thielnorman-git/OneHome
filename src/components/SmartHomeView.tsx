@@ -51,6 +51,7 @@ import {
 import { climateState } from '../climate';
 import { readableDeviceName } from '@shared/deviceName';
 import { batteryPercent } from '@shared/battery';
+import { unreachableDevices } from '@shared/deviceHealth';
 import { CamerasView } from './CamerasView';
 import { useI18n } from '../i18n';
 
@@ -284,13 +285,8 @@ export function SmartHomeView({
 
   // ── Maintenance Analysis ───────────────────────────────────────────────────
   const maintenanceData = useMemo(() => {
-    const isUnreachable = (e: SmartHomeEntity): boolean => {
-      const st = String(e.state ?? '').toLowerCase();
-      if (st === 'unavailable' || st === 'offline' || st === 'unreachable' || st === 'unknown') return true;
-      if (e.attributes.reachable === false || e.attributes.available === false) return true;
-      if (String(e.attributes.communicationQuality ?? '').toUpperCase() === 'BAD') return true;
-      return false;
-    };
+    // One entry per physical device, not per reading
+    const offlineById = new Map(unreachableDevices(entities).map((e) => [e.id, e]));
 
     const byRoom = new Map<
       string,
@@ -306,7 +302,7 @@ export function SmartHomeView({
     let totalOfflineCount = 0;
     for (const e of entities) {
       const batteryPct = batteryPercent(e);
-      const offline = isUnreachable(e);
+      const offline = offlineById.get(e.id);
       const isLow = batteryPct !== null && batteryPct <= 30;
       if (batteryPct === null && !offline) continue;
 
@@ -318,7 +314,7 @@ export function SmartHomeView({
         if (isLow) totalIssues += 1;
       }
       if (offline) {
-        bucket.unreachable.push(e);
+        bucket.unreachable.push(offline);
         totalOfflineCount += 1;
         totalIssues += 1;
       }
