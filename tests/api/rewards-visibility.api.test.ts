@@ -29,7 +29,10 @@ describe('rewards: public progress, private vault', () => {
       expect(list.filter((entry: any) => entry.profileId !== own)).toEqual([]);
     }
     for (const [id, account] of Object.entries<any>(rewards.accounts)) {
-      if (id !== own) expect(Object.keys(account).sort()).toEqual(['chestsOpened', 'points', 'profileId']);
+      if (id === own) continue;
+      const { currentStreak, ...rest } = account;
+      expect(Object.keys(rest).sort()).toEqual(['chestsOpened', 'points', 'profileId']);
+      if (currentStreak !== undefined) expect(currentStreak).toBeGreaterThan(0);
     }
   };
 
@@ -49,13 +52,14 @@ describe('rewards: public progress, private vault', () => {
     }
     await call('POST', '/api/rewards/direct/redeem', sibling, { rewardId: 'rew-dinner-choice' });
     await call('POST', '/api/rewards/chests/open', sibling, { chestId: 'chest-bronze' });
+    await call('POST', '/api/rewards/streak/adjust', admin, { profileId: SIBLING, currentStreak: 3 });
   });
 
   afterAll(async () => {
     await srv?.stop();
   });
 
-  it('shows a child the own vault and only points and opened chests of others', async () => {
+  it('shows a child the own vault and only points, opened chests and streak of others', async () => {
     const own = await rewardsFor(sibling);
     expectPrivateVault(own, SIBLING);
     expect(own.vouchers).toHaveLength(2);
@@ -65,7 +69,9 @@ describe('rewards: public progress, private vault', () => {
     expectPrivateVault(other, KID);
     expect(other.vouchers).toEqual([]);
     expect(other.ledger.map((e: any) => e.reason)).toEqual([`Start ${KID}`]);
-    expect(other.accounts[SIBLING]).toEqual({ profileId: SIBLING, points: 180, chestsOpened: 1 });
+    expect(other.accounts[SIBLING]).toEqual({ profileId: SIBLING, points: 180, chestsOpened: 1, currentStreak: 3 });
+    // Without a streak there is no field that could be shown as 0
+    expect((await rewardsFor(sibling)).accounts[KID]).toEqual({ profileId: KID, points: 300, chestsOpened: 0 });
     expect(JSON.stringify(other)).not.toContain(`Start ${SIBLING}`);
     // The family settings the chest view needs stay complete
     expect(other.chests.length).toBeGreaterThan(0);

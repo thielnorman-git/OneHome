@@ -22,6 +22,8 @@ const voucher = (id: string, profileId: string, source: MemberVoucher['source'])
   redeemed: false,
 });
 
+const WEEK = '2026-12-14';
+
 const store = (): RewardsStoreData => ({
   version: 1,
   updatedAt: '2026-12-14T10:00:00.000Z',
@@ -51,10 +53,10 @@ const store = (): RewardsStoreData => ({
 });
 
 describe('rewards visibility', () => {
-  it('keeps the own vault complete and reduces others to points and opened chests', () => {
-    const view = buildRewardsView(store(), { manager: false, profileId: 'a' });
+  it('keeps the own vault complete and reduces others to points, opened chests and streak', () => {
+    const view = buildRewardsView(store(), { manager: false, profileId: 'a' }, WEEK);
     expect(view.accounts.a).toEqual({ ...account('a', 10), chestsOpened: 1 });
-    expect(view.accounts.b).toEqual({ profileId: 'b', points: 0, chestsOpened: 1 });
+    expect(view.accounts.b).toEqual({ profileId: 'b', points: 0, chestsOpened: 1, currentStreak: 3 });
     // A chest won without a stored account still counts
     expect(view.accounts.c).toEqual({ profileId: 'c', points: 0, chestsOpened: 1 });
     expect(view.vouchers.map((v) => v.id)).toEqual(['1']);
@@ -62,9 +64,20 @@ describe('rewards visibility', () => {
     expect(view.ledger.map((e) => e.id)).toEqual(['led-a']);
   });
 
+  it('leaves out a streak of 0 and one from an earlier week', () => {
+    const viewer = { manager: false, profileId: 'a' };
+    const none = store();
+    none.accounts.b.currentStreak = 0;
+    expect(buildRewardsView(none, viewer, WEEK).accounts.b).not.toHaveProperty('currentStreak');
+    const nextWeek = buildRewardsView(store(), viewer, '2026-12-21');
+    expect(nextWeek.accounts.b).not.toHaveProperty('currentStreak');
+    // The own account stays as stored
+    expect(nextWeek.accounts.a.currentStreak).toBe(3);
+  });
+
   it('gives managers every record', () => {
     const data = store();
-    const view = buildRewardsView(data, { manager: true });
+    const view = buildRewardsView(data, { manager: true }, WEEK);
     expect(view.vouchers).toEqual(data.vouchers);
     expect(view.bonusChests).toEqual(data.bonusChests);
     expect(view.ledger).toEqual(data.ledger);
@@ -73,7 +86,7 @@ describe('rewards visibility', () => {
 
   it('opens no vault without a profile and never changes the stored data', () => {
     const data = store();
-    const view = buildRewardsView(data, { manager: false });
+    const view = buildRewardsView(data, { manager: false }, WEEK);
     expect(view.vouchers).toEqual([]);
     expect(view.ledger).toEqual([]);
     expect(data).toEqual(store());

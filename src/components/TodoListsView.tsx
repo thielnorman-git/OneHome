@@ -1136,7 +1136,7 @@ export function TodoListsView({
               <div className="np-card space-y-2.5 rounded-3xl p-5">
                 <div className="flex items-center gap-2 text-xs font-semibold text-white">
                   <Award className="h-4 w-4 text-amber-400" />
-                  <span>{lang === 'de' ? 'Familien-Fortschritt' : 'Family progress'}</span>
+                  <span>{lang === 'de' ? 'Familien-Streaks & Punkte' : 'Family streaks & points'}</span>
                 </div>
                 <div className="space-y-1.5">
                   {profiles.map((p) => {
@@ -1146,8 +1146,10 @@ export function TodoListsView({
                     const bonusCnt = (rewardsData?.bonusChests ?? []).filter(
                       (b) => b.profileId === p.id && !b.opened
                     ).length;
-                    // Streak and waiting chests belong to the own vault; others show points and chests only
-                    const showVault = isManager || p.id === activeProfile?.id;
+                    // Only the own row shows progress towards the goal. Others show a running streak,
+                    // never a missing one; their waiting chests are visible to managers only.
+                    const isOwnRow = p.id === activeProfile?.id;
+                    const showVault = isManager || isOwnRow;
                     const openedCnt = acc?.chestsOpened ?? 0;
                     return (
                       <div
@@ -1170,7 +1172,11 @@ export function TodoListsView({
                           )}
                         </div>
                         <div className="flex shrink-0 items-center gap-2 font-mono text-[11px] tabular-nums">
-                          {showVault && <span className="text-emerald-300">🔥 {streakCycle}/{reqStreakDays}</span>}
+                          {(isOwnRow || streakCycle > 0) && (
+                            <span className="text-emerald-300" title={lang === 'de' ? 'Wochen-Streak' : 'Weekly streak'}>
+                              🔥 {isOwnRow ? `${streakCycle}/${reqStreakDays}` : streakCycle}
+                            </span>
+                          )}
                           <span className="text-slate-400">
                             {openedCnt}{' '}
                             {lang === 'de' ? (openedCnt === 1 ? 'Truhe' : 'Truhen') : openedCnt === 1 ? 'chest' : 'chests'}

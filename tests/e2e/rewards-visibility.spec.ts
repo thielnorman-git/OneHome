@@ -5,7 +5,7 @@ import { createRewardsHub, createRewardsProfiles } from '../helpers/rewardsFixtu
 
 const PASSWORD = 'VisibilityE2E!2026';
 
-/** #47/#48: others show points and opened chests only; vouchers and history stay in the own vault. */
+/** #47/#48: others show points, opened chests and a running streak; vouchers and history stay private. */
 test.describe.serial('Rewards visibility (E2E)', () => {
   let srv: IsolatedServer;
 
@@ -31,6 +31,7 @@ test.describe.serial('Rewards visibility (E2E)', () => {
     const sibling = await loginAsProfile(srv, 'profile-sibling', '2222');
     await post('/api/rewards/direct/redeem', sibling, { rewardId: 'rew-dinner-choice' });
     await post('/api/rewards/chests/open', sibling, { chestId: 'chest-bronze' });
+    await post('/api/rewards/streak/adjust', admin, { profileId: 'profile-sibling', currentStreak: 3 });
   });
 
   test.afterAll(async () => {
@@ -61,13 +62,16 @@ test.describe.serial('Rewards visibility (E2E)', () => {
   const overflow = (page: Page) =>
     page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
-  test("47. a child sees others' progress, but not their streak, vouchers or history", async ({ browser }) => {
+  test("47. a child sees others' progress and streak, but not their vouchers or history", async ({ browser }) => {
     const { context, page, errors } = await open(browser, 'Lina Kind', '1234');
     await openTasks(page);
 
     await expect(row(page, 'profile-sibling')).toContainText('1 Truhe');
-    await expect(row(page, 'profile-sibling')).not.toContainText('🔥');
-    // Nothing earned yet reads like any other value
+    await expect(page.getByText('Familien-Streaks & Punkte')).toBeVisible();
+    await expect(row(page, 'profile-sibling')).toContainText('🔥 3');
+    await expect(row(page, 'profile-sibling')).not.toContainText('/5');
+    // No streak, no marker; nothing earned yet reads like any other value
+    await expect(row(page, 'profile-parent')).not.toContainText('🔥');
     await expect(row(page, 'profile-parent')).toHaveText(/0 Truhen\s*0 Pkt\./);
     await expect(row(page, 'profile-kid')).toContainText('🔥 0/5');
     expect(await overflow(page)).toBeLessThanOrEqual(0);
@@ -86,8 +90,9 @@ test.describe.serial('Rewards visibility (E2E)', () => {
     const { context, page, errors } = await open(browser, 'Paula Eltern', '4321');
     await openTasks(page);
 
-    await expect(row(page, 'profile-sibling')).toContainText('🔥');
+    await expect(row(page, 'profile-sibling')).toContainText('🔥 3');
     await expect(row(page, 'profile-sibling')).toContainText('1 Truhe');
+    await expect(row(page, 'profile-kid')).not.toContainText('🔥');
     await page.getByRole('button', { name: /Schatztruhen/ }).first().click();
     await expect(page.getByText(/Alle offenen Familien-Gutscheine \(2\)/)).toBeVisible();
     await page.getByLabel('Mitglied wählen').selectOption('profile-sibling');

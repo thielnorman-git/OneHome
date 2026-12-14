@@ -5,8 +5,9 @@
 import type { MemberRewardAccount, RewardsStoreData } from './types.js';
 
 /**
- * One account as sent to a client. `profileId`, `points` and `chestsOpened` are public; the streak
- * fields are missing for other members unless the viewer manages rewards.
+ * One account as sent to a client. `profileId`, `points`, `chestsOpened` and a running
+ * `currentStreak` are public; the remaining streak fields are missing for other members unless the
+ * viewer manages rewards.
  */
 export type RewardAccountView = Pick<MemberRewardAccount, 'profileId' | 'points'> &
   Partial<Omit<MemberRewardAccount, 'profileId' | 'points'>> & { chestsOpened: number };
@@ -16,8 +17,11 @@ export type RewardsView = Omit<RewardsStoreData, 'accounts'> & { accounts: Recor
 /** Managers see everything. Anybody else owns one vault, named by `profileId`. */
 export type RewardsViewer = { manager: boolean; profileId?: string };
 
-/** Chests, reward pool and streak rule are family-wide settings and stay visible to every profile. */
-export function buildRewardsView(data: RewardsStoreData, viewer: RewardsViewer): RewardsView {
+/**
+ * Chests, reward pool and streak rule are family-wide settings and stay visible to every profile.
+ * `weekStart` (YYYY-MM-DD, Monday) ends streaks of earlier weeks, since others get no dates to tell.
+ */
+export function buildRewardsView(data: RewardsStoreData, viewer: RewardsViewer, weekStart: string): RewardsView {
   // Vouchers are never removed, so they count opened chests even after the ledger was trimmed
   const opened = new Map<string, number>();
   for (const v of data.vouchers ?? []) {
@@ -30,7 +34,14 @@ export function buildRewardsView(data: RewardsStoreData, viewer: RewardsViewer):
   for (const id of new Set([...Object.keys(data.accounts), ...opened.keys()])) {
     const account = data.accounts[id];
     const progress = { profileId: id, points: account?.points ?? 0, chestsOpened: opened.get(id) ?? 0 };
-    accounts[id] = isOwn(id) ? { ...account, ...progress } : progress;
+    if (isOwn(id)) {
+      accounts[id] = { ...account, ...progress };
+      continue;
+    }
+    // A streak of 0 is left out entirely, so there is nothing to show as a deficit
+    const running = !account?.lastCompletedDate || account.lastCompletedDate >= weekStart;
+    const streak = running ? account?.currentStreak ?? 0 : 0;
+    accounts[id] = streak > 0 ? { ...progress, currentStreak: streak } : progress;
   }
 
   return {
