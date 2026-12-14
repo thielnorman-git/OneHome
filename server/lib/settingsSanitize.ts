@@ -1,0 +1,99 @@
+/** Redaction of secrets before settings leave the server. */
+import { type IntegrationSettings } from '../../shared/types.js';
+import { getConfiguredSecretFlags } from '../configStore.js';
+
+export function redactUrlCredentials(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    if (u.username || u.password) {
+      u.username = '';
+      u.password = '';
+      return u.toString();
+    }
+    return rawUrl;
+  } catch {
+    return rawUrl;
+  }
+}
+
+export function sanitizeSettingsForClient(
+  settings: IntegrationSettings,
+  isAdmin: boolean
+): IntegrationSettings {
+  const configuredSecrets = getConfiguredSecretFlags(settings);
+  if (isAdmin) {
+    return {
+      ...settings,
+      dashboardPrefs: {
+        ...settings.dashboardPrefs,
+        adminPasswordHash: '',
+      },
+      configuredSecrets,
+    } as IntegrationSettings;
+  }
+  return {
+    ...settings,
+    dashboardPrefs: {
+      ...settings.dashboardPrefs,
+      adminPasswordHash: '',
+      adminPin: '',
+    },
+    homeAssistant: {
+      ...settings.homeAssistant,
+      token: '',
+    },
+    hue: {
+      ...settings.hue,
+      apiKey: '',
+    },
+    boschSmartHome: {
+      ...settings.boschSmartHome,
+      systemPassword: '',
+      clientKeyPem: '',
+    },
+    spotify: {
+      ...settings.spotify,
+      clientSecret: '',
+      accessToken: '',
+      refreshToken: '',
+    },
+    youtube: {
+      ...settings.youtube,
+      clientSecret: '',
+      accessToken: '',
+      refreshToken: '',
+    },
+    bring: {
+      ...settings.bring,
+      password: '',
+      accessToken: '',
+      refreshToken: '',
+    },
+    transitSocial: settings.transitSocial
+      ? {
+          ...settings.transitSocial,
+          xBearerToken: '',
+          instagramAccessToken: '',
+        }
+      : settings.transitSocial,
+    calendars: (settings.calendars ?? []).map((cal) => ({
+      ...cal,
+      password: '',
+      clientSecret: '',
+      accessToken: '',
+      refreshToken: '',
+    })),
+    cameras: settings.cameras
+      ? {
+          ...settings.cameras,
+          ffmpegPath: '',
+          cameras: (settings.cameras.cameras ?? []).map((cam) => ({
+            ...cam,
+            mainStreamUrl: redactUrlCredentials(cam.mainStreamUrl),
+            subStreamUrl: cam.subStreamUrl ? redactUrlCredentials(cam.subStreamUrl) : cam.subStreamUrl,
+          })),
+        }
+      : settings.cameras,
+    configuredSecrets,
+  } as IntegrationSettings;
+}
