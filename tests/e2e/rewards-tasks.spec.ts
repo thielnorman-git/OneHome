@@ -1,11 +1,14 @@
 import { test, expect, type Browser, type Page } from '@playwright/test';
-import { startIsolatedServer, loginAsAdmin, type IsolatedServer } from '../helpers/testServer.js';
+import { startIsolatedServer, loginAsAdmin, loginAsProfile, type IsolatedServer } from '../helpers/testServer.js';
 import { createTestSettingsFixture } from '../helpers/fixtures.js';
 import { createRewardsHub, createRewardsProfiles } from '../helpers/rewardsFixtures.js';
 
 const PASSWORD = 'RewardsE2E!2026';
 
-/** #39-#41: rewards are only deleted after a confirmation, and tasks reach and pay the assignee. */
+/**
+ * #39-#41: rewards are only deleted after a confirmation, and tasks reach and pay the assignee.
+ * #45/#46: a task pays once, and parents manage rewards from the task view.
+ */
 test.describe.serial('Rewards and task assignment (E2E)', () => {
   let srv: IsolatedServer;
 
@@ -110,5 +113,68 @@ test.describe.serial('Rewards and task assignment (E2E)', () => {
 
     expect(errors).toEqual([]);
     await context.close();
+  });
+
+  test('45. ticking a reopened task off again pays nothing', async ({ browser }) => {
+    const { context, page, errors } = await open(browser);
+    await signIn(page, 'Paula Eltern', '4321');
+    await page.getByRole('button', { name: 'Alle', exact: true }).first().click();
+    const task = page.locator('[data-task="Aufgabe kid"]');
+    await task.getByTitle('Wieder öffnen').click();
+    await task.getByTitle('Abhaken').click();
+    await expect(page.getByText('Die Punkte dafür wurden schon gutgeschrieben.')).toBeVisible();
+
+    const account = page.getByLabel('Mitglied wählen').locator('option');
+    await expect(account.filter({ hasText: 'Lina Kind' })).toContainText('5 Pkt.');
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
+  test('46. a parent manages rewards from the task view, a child cannot', async ({ browser }) => {
+    const parent = await open(browser);
+    const { page } = parent;
+    await signIn(page, 'Paula Eltern', '4321');
+    await page.getByRole('button', { name: 'Verwalten' }).click();
+
+    // Correct a balance by hand
+    const row = page.locator('div.rounded-2xl').filter({ has: page.getByPlaceholder('+/- Pkt.') });
+    const kidRow = row.filter({ hasText: 'Lina Kind' }).last();
+    await kidRow.getByPlaceholder('+/- Pkt.').fill('100');
+    await kidRow.getByRole('button', { name: 'Buchen' }).click();
+    await expect(page.getByText('Punkte angepasst.')).toBeVisible();
+    await expect(kidRow).toContainText('105 Pkt.');
+
+    await page.getByRole('button', { name: /^Belohnungs-Pool/ }).click();
+    await expect(page.getByRole('button', { name: 'Neue Belohnung' })).toBeVisible();
+    await page.getByRole('button', { name: 'Aufgaben-Verknüpfung' }).click();
+    await expect(page.getByRole('button', { name: /Alltags-Aufgaben/ })).toHaveCount(0);
+
+    // Fulfill a voucher the child has bought
+    const cookie = await loginAsProfile(srv, 'profile-kid', '1234');
+    const bought = await fetch(`${srv.baseUrl}/api/rewards/direct/redeem`, {
+      method: 'POST',
+      headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rewardId: 'rew-dinner-choice' }),
+    });
+    expect(bought.ok).toBe(true);
+    await page.getByRole('button', { name: 'Aufgaben', exact: true }).last().click();
+    await page.getByRole('button', { name: 'Verwalten' }).click();
+    await page.getByRole('button', { name: 'Gutscheine & Verlauf' }).click();
+    await page.getByRole('button', { name: '✓ Eingelöst' }).click();
+    await expect(page.getByText('✓ Abgehakt')).toBeVisible();
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+    ).toBeLessThanOrEqual(0);
+    expect(parent.errors).toEqual([]);
+    await parent.context.close();
+
+    const kid = await open(browser);
+    await signIn(kid.page, 'Lina Kind', '1234');
+    await expect(kid.page.getByRole('button', { name: /Schatztruhen/ }).first()).toBeVisible();
+    await expect(kid.page.getByRole('button', { name: 'Verwalten' })).toHaveCount(0);
+    expect(kid.errors).toEqual([]);
+    await kid.context.close();
   });
 });

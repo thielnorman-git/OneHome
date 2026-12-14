@@ -1052,6 +1052,11 @@ export interface TodoItem {
    */
   temporaryAssignee?: { profileId: string; since: string };
   /**
+   * Server-written: the cycle already paid out, per profile ('individual' mode) or under '*'.
+   * Keeps a reopened and re-completed task from paying twice (see `rewardCycleKey`).
+   */
+  awards?: Record<string, string>;
+  /**
    * 'individual' (default for multiple assignees): each assigned member completes independently via completionsByUser.
    * 'first_wins': first assigned member to complete finishes the task for everyone and receives the coins.
    */

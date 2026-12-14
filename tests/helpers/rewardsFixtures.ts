@@ -3,8 +3,8 @@ import { createTestProfilesFixture, hashTestPin } from './fixtures.js';
 import { createFeedbackProfiles, feedbackTask } from './feedbackFixtures.js';
 
 /**
- * Admin (1111), Lina (1234, only `list-kids` assigned), Ben (2222), Paula (4321, parent) and
- * Peter, a parent without PIN.
+ * Admin (1111), Lina (1234, only `list-kids` assigned), Ben (2222), Paula (4321, parent), Rita
+ * (5555, parent with only `list-kids`) and Peter, a parent without PIN.
  */
 export function createRewardsProfiles(): ReturnType<typeof createTestProfilesFixture> {
   const profiles = createFeedbackProfiles();
@@ -15,6 +15,13 @@ export function createRewardsProfiles(): ReturnType<typeof createTestProfilesFix
   kid.assignedTodoListIds = ['list-kids'];
   kid.permissions = { ...(kid.permissions as object), canEditTodos: true };
   list.push({ ...byId('profile-parent'), id: 'profile-parent-nopin', name: 'Peter Eltern', pinHash: undefined });
+  list.push({
+    ...byId('profile-parent'),
+    id: 'profile-parent-limited',
+    name: 'Rita Eltern',
+    pinHash: hashTestPin('5555'),
+    assignedTodoListIds: ['list-kids'],
+  });
   return profiles;
 }
 
@@ -39,6 +46,17 @@ export function createRewardsHub() {
           feedbackTask('sibling', ['profile-sibling'], open),
           feedbackTask('either', ['profile-kid', 'profile-sibling'], { ...open, assignmentMode: 'first_wins' }),
           feedbackTask('anyone', [], open),
+          feedbackTask('daily', ['profile-kid'], { ...open, recurrence: 'daily' }),
+          feedbackTask('both', ['profile-kid', 'profile-sibling'], { ...open, assignmentMode: 'individual' }),
+          // Finished before the server recorded paid cycles
+          feedbackTask('legacy', ['profile-kid'], {
+            ...open,
+            done: true,
+            status: 'done',
+            completedByProfileId: 'profile-kid',
+            completedAt: '2026-01-05T10:00:00.000Z',
+          }),
+          feedbackTask('approval', ['profile-kid'], { requiresApproval: true }),
         ],
       },
     ],

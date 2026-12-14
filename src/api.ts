@@ -1832,6 +1832,7 @@ export async function completeTodoItemApi(
 ): Promise<{
   ok: boolean;
   pendingApproval?: boolean;
+  alreadyAwarded?: boolean;
   pointsAwarded?: number;
   streakUpdated?: boolean;
   bonusChestsGranted?: Array<{ id: string; chestName: string; reason: string }>;
@@ -1850,6 +1851,7 @@ export async function completeTodoItemApi(
   return (await res.json()) as {
     ok: boolean;
     pendingApproval?: boolean;
+    alreadyAwarded?: boolean;
     pointsAwarded?: number;
     streakUpdated?: boolean;
     bonusChestsGranted?: Array<{ id: string; chestName: string; reason: string }>;
@@ -1865,6 +1867,7 @@ export async function approveTodoItemApi(
   profileId?: string
 ): Promise<{
   ok: boolean;
+  alreadyAwarded?: boolean;
   pointsAwarded?: number;
   streakUpdated?: boolean;
   bonusChestsGranted?: Array<{ id: string; chestName: string; reason: string }>;
@@ -1882,6 +1885,7 @@ export async function approveTodoItemApi(
   );
   return (await res.json()) as {
     ok: boolean;
+    alreadyAwarded?: boolean;
     pointsAwarded?: number;
     streakUpdated?: boolean;
     bonusChestsGranted?: Array<{ id: string; chestName: string; reason: string }>;

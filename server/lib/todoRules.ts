@@ -101,7 +101,7 @@ export function validateTodoListsWrite(
   session: { isAdmin: boolean; profile: FamilyProfile | null }
 ): { ok: true; todoLists: HubData['todoLists'] } | { ok: false; error: string } {
   if (isStrictAdminSession(session)) {
-    // Reviews and temporary assignees are written by the approval routes only, a whole-list save keeps the stored ones
+    // Reviews, temporary assignees and paid cycles are written by the task routes only, a whole-list save keeps the stored ones
     const storedItems = new Map(existingLists.flatMap((l) => l.items.map((it) => [it.id, it] as const)));
     const normalized = incomingLists.map((list) => ({
       ...list,
@@ -109,6 +109,7 @@ export function validateTodoListsWrite(
         ...normalizeTodoItemAssignments(it),
         reviews: storedItems.get(it.id)?.reviews,
         temporaryAssignee: storedItems.get(it.id)?.temporaryAssignee,
+        awards: storedItems.get(it.id)?.awards,
       })),
     }));
     return { ok: true, todoLists: normalized };

@@ -2653,6 +2653,7 @@ export default function App() {
                     profiles={familyProfiles}
                     activeProfile={activeProfile}
                     onSaveTodoLists={handleSaveTodoLists}
+                    onTodoListsChanged={(next) => setHub((prev) => ({ ...prev, todoLists: next }))}
                   />
                 )}
                 {tab === 'meals' && (

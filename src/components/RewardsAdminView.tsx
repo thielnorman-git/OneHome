@@ -37,6 +37,8 @@ interface RewardsAdminViewProps {
   profiles: FamilyProfile[];
   todoLists: TodoList[];
   onTodoListsChanged?: (next: TodoList[]) => void;
+  /** Importing template tasks needs the admin session. */
+  canSeedTasks?: boolean;
 }
 
 const RARITY_OPTIONS: Array<{ value: RewardRarity; de: string; en: string }> = [
@@ -50,6 +52,7 @@ export function RewardsAdminView({
   profiles,
   todoLists,
   onTodoListsChanged,
+  canSeedTasks = true,
 }: RewardsAdminViewProps) {
   const { lang } = useI18n();
   const [subTab, setSubTab] = useState<'chests' | 'pool' | 'vouchers' | 'tasks'>('chests');
@@ -688,13 +691,15 @@ export function RewardsAdminView({
                 {lang === 'de' ? 'Aufgaben mit Punkten & Truhen-Verknüpfung' : 'Tasks with Points & Chest Links'}
               </h3>
             </div>
-            <button
-              type="button"
-              onClick={() => void handleSeedTasks()}
-              className="rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25"
-            >
-              {lang === 'de' ? '+ Alltags-Aufgaben ergänzen' : '+ Add Everyday Family Tasks'}
-            </button>
+            {canSeedTasks && (
+              <button
+                type="button"
+                onClick={() => void handleSeedTasks()}
+                className="rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25"
+              >
+                {lang === 'de' ? '+ Alltags-Aufgaben ergänzen' : '+ Add Everyday Family Tasks'}
+              </button>
+            )}
           </div>
           <div className="space-y-1.5">
             {linkedTasks.map(({ listName, item }) => {

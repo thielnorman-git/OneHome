@@ -39,7 +39,7 @@ describe('which tasks a profile sees and may save', () => {
   it('adds assigned tasks of other lists, and nothing else of them', () => {
     expect(titles(filterHubForProfile(hub(), profile('profile-kid'), false).todoLists)).toEqual([
       ['list-kids', ['kid']],
-      ['list-home', ['elsewhere', 'either']],
+      ['list-home', ['elsewhere', 'either', 'daily', 'both', 'legacy', 'approval']],
     ]);
   });
 

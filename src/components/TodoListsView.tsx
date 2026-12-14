@@ -17,6 +17,7 @@ import {
   Sparkles,
   Trash2,
   X,
+  Settings2,
 } from 'lucide-react';
 import type {
   FamilyProfile,
@@ -48,6 +49,7 @@ import { useI18n } from '../i18n';
 import { recentReview, TaskFeedback } from './TaskFeedback';
 import { Confetti } from './Confetti';
 import { TreasureChest } from './TreasureChest';
+import { RewardsAdminView } from './RewardsAdminView';
 import {
   MONDAY_FIRST_WEEKDAYS,
   startOfIsoWeek,
@@ -61,10 +63,17 @@ interface TodoListsViewProps {
   /** Unlocked admin session on this device; an admin profile alone grants no admin rights. */
   isAdmin?: boolean;
   onSaveTodoLists: (next: TodoList[]) => Promise<void>;
+  /** Lists the server has already saved (answer of a task action): show them, do not write them back. */
+  onTodoListsChanged: (next: TodoList[]) => void;
 }
 
 /** Time to read what was won before the chest dialog closes. */
 const CHEST_REVEAL_MS = 8000;
+
+const ALREADY_AWARDED = {
+  de: 'Erledigt. Die Punkte dafür wurden schon gutgeschrieben.',
+  en: 'Done. The points for this have been awarded already.',
+};
 
 const LIST_COLORS = ['#06b6d4', '#10b981', '#f59e0b', '#a855f7', '#ec4899', '#3b82f6'];
 
@@ -151,6 +160,7 @@ export function TodoListsView({
   activeProfile,
   isAdmin = false,
   onSaveTodoLists,
+  onTodoListsChanged,
 }: TodoListsViewProps) {
   const { lang } = useI18n();
   const isAdminUser = isAdmin || (!activeProfile && profiles.length === 0);
@@ -183,7 +193,10 @@ export function TodoListsView({
     return true;
   };
 
-  const [viewMode, setViewMode] = useState<'tasks' | 'rewards'>('tasks');
+  const [selectedView, setViewMode] = useState<'tasks' | 'rewards' | 'manage'>('tasks');
+  // Parents manage rewards right here; the server enforces the same rule (`isRewardsManager`)
+  const canManageRewards = Boolean(isAdmin || activeProfile?.role === 'admin' || activeProfile?.role === 'parent');
+  const viewMode = selectedView === 'manage' && !canManageRewards ? 'tasks' : selectedView;
   const [activeListId, setActiveListId] = useState<string>(() => todoLists[0]?.id ?? '');
   const [statusFilter, setStatusFilter] = useState<'all' | 'mine' | 'open' | 'approval' | 'done'>('open');
   const [categoryFilter, setCategoryFilter] = useState<TodoCategory | 'all'>('all');
@@ -251,7 +264,8 @@ export function TodoListsView({
 
   useEffect(() => {
     void loadRewards();
-  }, [loadRewards, activeProfile?.id]);
+    // viewMode: the management view changes points and chests on its own
+  }, [loadRewards, activeProfile?.id, viewMode]);
 
   // An approval on another device also changes points and chests
   useEffect(() => {
@@ -609,7 +623,7 @@ export function TodoListsView({
           return;
         }
         if (res.todoLists) {
-          await onSaveTodoLists(res.todoLists);
+          onTodoListsChanged(res.todoLists);
           if (res.rewards) setRewardsData(res.rewards);
         }
         return;
@@ -620,7 +634,7 @@ export function TodoListsView({
         return;
       }
       celebrate();
-      if (res.todoLists) await onSaveTodoLists(res.todoLists);
+      if (res.todoLists) onTodoListsChanged(res.todoLists);
       if (res.rewards) setRewardsData(res.rewards);
       if (res.pendingApproval) {
         showToast(
@@ -629,6 +643,8 @@ export function TodoListsView({
             ? 'Abgehakt — wartet auf Freigabe durch Eltern.'
             : 'Checked off — waiting for parent approval.'
         );
+      } else if (res.alreadyAwarded) {
+        showToast('ok', ALREADY_AWARDED[lang === 'de' ? 'de' : 'en']);
       } else if ((res.bonusChestsGranted ?? []).length > 0) {
         const b = res.bonusChestsGranted![0];
         showToast(
@@ -671,13 +687,17 @@ export function TodoListsView({
         showToast('err', res.error || 'Error');
         return;
       }
-      if (res.todoLists) await onSaveTodoLists(res.todoLists);
+      if (res.todoLists) onTodoListsChanged(res.todoLists);
       if (res.rewards) setRewardsData(res.rewards);
       const bonusMsg =
         (res.bonusChestsGranted ?? []).length > 0
           ? ` · Bonus-Truhe „${res.bonusChestsGranted![0].chestName}“`
           : '';
       const whoLabel = profileId && profileNameMap.get(profileId) ? ` (${profileNameMap.get(profileId)})` : '';
+      if (res.alreadyAwarded) {
+        showToast('ok', ALREADY_AWARDED[lang === 'de' ? 'de' : 'en']);
+        return;
+      }
       showToast(
         'ok',
         lang === 'de'
@@ -694,7 +714,7 @@ export function TodoListsView({
     try {
       const res = await rejectTodoItemApi(listId, item.id, profileId);
       if (res.ok && res.todoLists) {
-        await onSaveTodoLists(res.todoLists);
+        onTodoListsChanged(res.todoLists);
         if (res.rewards) setRewardsData(res.rewards);
       }
     } finally {
@@ -930,7 +950,7 @@ export function TodoListsView({
               ))}
             </select>
           )}
-          <div className="flex rounded-2xl border border-slate-800 bg-slate-950 p-1">
+          <div className="flex flex-wrap rounded-2xl border border-slate-800 bg-slate-950 p-1">
             <button
               type="button"
               onClick={() => setViewMode('tasks')}
@@ -960,6 +980,20 @@ export function TodoListsView({
                 </span>
               )}
             </button>
+            {canManageRewards && (
+              <button
+                type="button"
+                onClick={() => setViewMode('manage')}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                  viewMode === 'manage'
+                    ? 'bg-amber-500/20 text-amber-200 ring-1 ring-amber-500/40'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <Settings2 className="h-3.5 w-3.5" />
+                <span>{lang === 'de' ? 'Verwalten' : 'Manage'}</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -981,7 +1015,14 @@ export function TodoListsView({
 
       {activeProfile?.role === 'member' && <TaskFeedback todoLists={todoLists} profileId={activeProfile.id} />}
 
-      {viewMode === 'tasks' ? (
+      {viewMode === 'manage' ? (
+        <RewardsAdminView
+          profiles={profiles}
+          todoLists={todoLists}
+          onTodoListsChanged={onTodoListsChanged}
+          canSeedTasks={isAdmin}
+        />
+      ) : viewMode === 'tasks' ? (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Left: Lists & Family Points Overview */}
           <aside className="space-y-4 lg:col-span-4">
