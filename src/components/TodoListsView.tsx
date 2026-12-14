@@ -46,6 +46,8 @@ import {
 import { getFullTodoListIds } from '@shared/profilePermissions';
 import { useI18n } from '../i18n';
 import { recentReview, TaskFeedback } from './TaskFeedback';
+import { Confetti } from './Confetti';
+import { TreasureChest } from './TreasureChest';
 import {
   MONDAY_FIRST_WEEKDAYS,
   startOfIsoWeek,
@@ -60,6 +62,9 @@ interface TodoListsViewProps {
   isAdmin?: boolean;
   onSaveTodoLists: (next: TodoList[]) => Promise<void>;
 }
+
+/** Time to read what was won before the chest dialog closes. */
+const CHEST_REVEAL_MS = 8000;
 
 const LIST_COLORS = ['#06b6d4', '#10b981', '#f59e0b', '#a855f7', '#ec4899', '#3b82f6'];
 
@@ -214,9 +219,21 @@ export function TodoListsView({
   const [chestReveal, setChestReveal] = useState<{
     opening: boolean;
     chestName: string;
-    chestIcon: string;
+    accentColor?: string;
     voucher?: MemberVoucher;
   } | null>(null);
+
+  // Confetti rain: every number is a new one, 0 means none
+  const [confettiRun, setConfettiRun] = useState(0);
+  const celebrate = () => setConfettiRun((n) => n + 1);
+
+  // The won voucher is stored, so the dialog can close by itself
+  const revealedVoucherId = chestReveal?.voucher?.id;
+  useEffect(() => {
+    if (!revealedVoucherId) return;
+    const timer = window.setTimeout(() => setChestReveal(null), CHEST_REVEAL_MS);
+    return () => window.clearTimeout(timer);
+  }, [revealedVoucherId]);
 
   useEffect(() => {
     if (activeProfile?.id) {
@@ -602,6 +619,7 @@ export function TodoListsView({
         showToast('err', res.error || (lang === 'de' ? 'Fehler beim Abhaken.' : 'Could not complete task.'));
         return;
       }
+      celebrate();
       if (res.todoLists) await onSaveTodoLists(res.todoLists);
       if (res.rewards) setRewardsData(res.rewards);
       if (res.pendingApproval) {
@@ -697,14 +715,15 @@ export function TodoListsView({
     setChestReveal({
       opening: true,
       chestName: chest.name,
-      chestIcon: chest.icon || '🎁',
+      accentColor: chest.accentColor,
     });
     const [res] = await Promise.all([
+      // A lost connection must not leave the dialog shaking without a way out
       openTreasureChestApi({
         chestId: chest.id,
         bonusChestId,
         profileId: currentAccountProfileId,
-      }),
+      }).catch(() => ({ ok: false, error: undefined, voucher: undefined, rewards: undefined })),
       new Promise((resolve) => window.setTimeout(resolve, 700)),
     ]);
     if (!res.ok || !res.voucher) {
@@ -716,9 +735,10 @@ export function TodoListsView({
     setChestReveal({
       opening: false,
       chestName: chest.name,
-      chestIcon: chest.icon || '🎁',
+      accentColor: chest.accentColor,
       voucher: res.voucher,
     });
+    celebrate();
   };
 
   const handleRedeemDirect = async (rewardId: string) => {
@@ -2256,11 +2276,17 @@ export function TodoListsView({
       {/* ── Chest Opening Reveal Modal (Backdrop Click-to-Close strictly disabled!) ── */}
       {chestReveal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-sm space-y-4 rounded-3xl border border-amber-500/40 bg-slate-900 p-6 text-center shadow-2xl">
-            <div className={`mx-auto flex h-16 w-16 items-center justify-center rounded-2xl border border-amber-400/40 bg-amber-500/15 text-3xl ${chestReveal.opening ? 'animate-pulse' : ''}`}>
-              {chestReveal.opening ? chestReveal.chestIcon : chestReveal.voucher?.icon || '🎉'}
-            </div>
-
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={chestReveal.chestName}
+            className="max-h-[90vh] w-full max-w-sm space-y-4 overflow-y-auto overflow-x-hidden rounded-3xl border border-amber-500/40 bg-slate-900 p-6 text-center shadow-2xl"
+          >
+            <TreasureChest
+              open={!chestReveal.opening}
+              accentColor={chestReveal.accentColor}
+              prize={chestReveal.voucher?.icon || '🎉'}
+            />
             {chestReveal.opening ? (
               <div className="space-y-1">
                 <h3 className="text-base font-bold text-white">{chestReveal.chestName}</h3>
@@ -2304,6 +2330,8 @@ export function TodoListsView({
           </div>
         </div>
       )}
+
+      {confettiRun > 0 && <Confetti key={confettiRun} onDone={() => setConfettiRun(0)} />}
     </div>
   );
 }
