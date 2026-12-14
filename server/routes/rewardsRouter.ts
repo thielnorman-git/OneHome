@@ -1,6 +1,7 @@
 import express from 'express';
 import type { AppContext } from '../context.js';
 import { logEvent } from '../logger.js';
+import { rewardsForSession } from '../lib/rewardsView.js';
 import { isRewardsManager } from '../middleware/sessionGuards.js';
 import { extractRequestSession } from '../profileStore.js';
 import {
@@ -27,7 +28,7 @@ export function createRewardsRouter(ctx: AppContext) {
     }
     res.json({
       ok: true,
-      rewards: state.rewards,
+      rewards: rewardsForSession(state.rewards, session),
       templates: DEFAULT_FAMILY_TASK_TEMPLATES,
     });
   });
@@ -59,7 +60,7 @@ export function createRewardsRouter(ctx: AppContext) {
         : {}),
     });
     logEvent('info', 'rewards', 'Updated chests, reward pool, and streak configuration');
-    res.json({ ok: true, rewards: state.rewards });
+    res.json({ ok: true, rewards: rewardsForSession(state.rewards, session) });
   });
 
   // Removes one reward only, so a client with an outdated pool cannot bring others back or drop new
@@ -80,7 +81,7 @@ export function createRewardsRouter(ctx: AppContext) {
       rewards: state.rewards.rewards.filter((r) => r.id !== reward.id),
     });
     logEvent('info', 'rewards', `Deleted reward "${reward.title}"`);
-    res.json({ ok: true, rewards: state.rewards });
+    res.json({ ok: true, rewards: rewardsForSession(state.rewards, session) });
   });
 
   router.post('/api/rewards/points/adjust', async (req, res) => {
@@ -111,7 +112,7 @@ export function createRewardsRouter(ctx: AppContext) {
       account.points
     );
     state.rewards = await saveRewardsStore(state.rewards);
-    res.json({ ok: true, rewards: state.rewards, account });
+    res.json({ ok: true, rewards: rewardsForSession(state.rewards, session), account });
   });
 
   router.post('/api/rewards/streak/adjust', async (req, res) => {
@@ -136,7 +137,7 @@ export function createRewardsRouter(ctx: AppContext) {
       account.longestStreak = Math.max(account.longestStreak, account.currentStreak);
     }
     state.rewards = await saveRewardsStore(state.rewards);
-    res.json({ ok: true, rewards: state.rewards, account });
+    res.json({ ok: true, rewards: rewardsForSession(state.rewards, session), account });
   });
 
   router.post('/api/rewards/chests/open', async (req, res) => {
@@ -252,7 +253,7 @@ export function createRewardsRouter(ctx: AppContext) {
 
     state.rewards = await saveRewardsStore(state.rewards);
     logEvent('info', 'rewards', `Opened ${chest.name} for ${targetProfileId} -> ${reward.title}`);
-    res.json({ ok: true, voucher, reward, chest, rewards: state.rewards });
+    res.json({ ok: true, voucher, reward, chest, rewards: rewardsForSession(state.rewards, session) });
   });
 
   router.post('/api/rewards/direct/redeem', async (req, res) => {
@@ -311,7 +312,7 @@ export function createRewardsRouter(ctx: AppContext) {
       account.points
     );
     state.rewards = await saveRewardsStore(state.rewards);
-    res.json({ ok: true, voucher, rewards: state.rewards });
+    res.json({ ok: true, voucher, rewards: rewardsForSession(state.rewards, session) });
   });
 
   router.post('/api/rewards/vouchers/:id/fulfill', async (req, res) => {
@@ -330,7 +331,7 @@ export function createRewardsRouter(ctx: AppContext) {
     voucher.redeemedByProfileId = session.profile?.id;
     voucher.redeemedByName = session.profile?.displayName || session.profile?.name || 'Admin';
     state.rewards = await saveRewardsStore(state.rewards);
-    res.json({ ok: true, voucher, rewards: state.rewards });
+    res.json({ ok: true, voucher, rewards: rewardsForSession(state.rewards, session) });
   });
 
   return router;

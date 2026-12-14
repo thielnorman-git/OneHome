@@ -23,7 +23,6 @@ import type {
   FamilyProfile,
   MemberVoucher,
   RewardRarity,
-  RewardsStoreData,
   TodoAssignmentMode,
   TodoCategory,
   TodoItem,
@@ -33,6 +32,7 @@ import type {
   TodoTaskTemplate,
   TreasureChestConfig,
 } from '@shared/types';
+import type { RewardsView } from '@shared/rewardsVisibility';
 import {
   approveTodoItemApi,
   completeTodoItemApi,
@@ -216,7 +216,7 @@ export function TodoListsView({
   const [taskModal, setTaskModal] = useState<TaskFormState | null>(null);
 
   // Rewards & Chests state
-  const [rewardsData, setRewardsData] = useState<RewardsStoreData | null>(null);
+  const [rewardsData, setRewardsData] = useState<RewardsView | null>(null);
   const [templates, setTemplates] = useState<TodoTaskTemplate[]>([]);
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -265,7 +265,7 @@ export function TodoListsView({
   useEffect(() => {
     void loadRewards();
     // viewMode: the management view changes points and chests on its own
-  }, [loadRewards, activeProfile?.id, viewMode]);
+  }, [loadRewards, activeProfile?.id, isAdmin, viewMode]);
 
   // An approval on another device also changes points and chests
   useEffect(() => {
@@ -1136,7 +1136,7 @@ export function TodoListsView({
               <div className="np-card space-y-2.5 rounded-3xl p-5">
                 <div className="flex items-center gap-2 text-xs font-semibold text-white">
                   <Award className="h-4 w-4 text-amber-400" />
-                  <span>{lang === 'de' ? 'Punkte & Streaks' : 'Points & Streaks'}</span>
+                  <span>{lang === 'de' ? 'Familien-Fortschritt' : 'Family progress'}</span>
                 </div>
                 <div className="space-y-1.5">
                   {profiles.map((p) => {
@@ -1146,9 +1146,13 @@ export function TodoListsView({
                     const bonusCnt = (rewardsData?.bonusChests ?? []).filter(
                       (b) => b.profileId === p.id && !b.opened
                     ).length;
+                    // Streak and waiting chests belong to the own vault; others show points and chests only
+                    const showVault = isManager || p.id === activeProfile?.id;
+                    const openedCnt = acc?.chestsOpened ?? 0;
                     return (
                       <div
                         key={p.id}
+                        data-member-progress={p.id}
                         className="flex items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-950/60 px-3 py-2 text-xs"
                       >
                         <div className="flex min-w-0 items-center gap-2">
@@ -1159,14 +1163,18 @@ export function TodoListsView({
                             {p.avatar || (p.displayName || p.name).slice(0, 1).toUpperCase()}
                           </span>
                           <span className="truncate font-medium text-slate-200">{p.displayName || p.name}</span>
-                          {bonusCnt > 0 && (
+                          {showVault && bonusCnt > 0 && (
                             <span className="rounded-full bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300">
                               🎁 {bonusCnt}
                             </span>
                           )}
                         </div>
                         <div className="flex shrink-0 items-center gap-2 font-mono text-[11px] tabular-nums">
-                          <span className="text-emerald-300">🔥 {streakCycle}/{reqStreakDays}</span>
+                          {showVault && <span className="text-emerald-300">🔥 {streakCycle}/{reqStreakDays}</span>}
+                          <span className="text-slate-400">
+                            {openedCnt}{' '}
+                            {lang === 'de' ? (openedCnt === 1 ? 'Truhe' : 'Truhen') : openedCnt === 1 ? 'chest' : 'chests'}
+                          </span>
                           <span className="font-semibold text-amber-300">{pts} Pkt.</span>
                         </div>
                       </div>

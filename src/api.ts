@@ -1679,7 +1679,7 @@ export async function addManualDeviceApi(payload: {
 // ── To-Do Workflow, Rewards, Streaks & Treasure Chests API ──────────────────
 export async function fetchRewardsApi(): Promise<{
   ok: boolean;
-  rewards?: import('@shared/types').RewardsStoreData;
+  rewards?: import('@shared/rewardsVisibility').RewardsView;
   templates?: import('@shared/types').TodoTaskTemplate[];
   error?: string;
 }> {
@@ -1689,7 +1689,7 @@ export async function fetchRewardsApi(): Promise<{
   });
   return (await res.json()) as {
     ok: boolean;
-    rewards?: import('@shared/types').RewardsStoreData;
+    rewards?: import('@shared/rewardsVisibility').RewardsView;
     templates?: import('@shared/types').TodoTaskTemplate[];
     error?: string;
   };
@@ -1699,7 +1699,7 @@ export async function saveRewardsConfigApi(payload: {
   chests?: import('@shared/types').TreasureChestConfig[];
   rewards?: import('@shared/types').RewardPoolItem[];
   streakRule?: import('@shared/types').StreakRuleConfig;
-}): Promise<{ ok: boolean; rewards?: import('@shared/types').RewardsStoreData; error?: string }> {
+}): Promise<{ ok: boolean; rewards?: import('@shared/rewardsVisibility').RewardsView; error?: string }> {
   const res = await fetch('/api/rewards/config', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json', ...getActiveProfileHeaders() },
@@ -1707,21 +1707,21 @@ export async function saveRewardsConfigApi(payload: {
   });
   return (await res.json()) as {
     ok: boolean;
-    rewards?: import('@shared/types').RewardsStoreData;
+    rewards?: import('@shared/rewardsVisibility').RewardsView;
     error?: string;
   };
 }
 
 export async function deleteRewardApi(
   rewardId: string
-): Promise<{ ok: boolean; rewards?: import('@shared/types').RewardsStoreData; error?: string }> {
+): Promise<{ ok: boolean; rewards?: import('@shared/rewardsVisibility').RewardsView; error?: string }> {
   const res = await fetch(`/api/rewards/items/${encodeURIComponent(rewardId)}`, {
     method: 'DELETE',
     headers: getActiveProfileHeaders(),
   });
   return (await res.json()) as {
     ok: boolean;
-    rewards?: import('@shared/types').RewardsStoreData;
+    rewards?: import('@shared/rewardsVisibility').RewardsView;
     error?: string;
   };
 }
@@ -1730,7 +1730,7 @@ export async function adjustMemberPointsApi(payload: {
   profileId: string;
   delta: number;
   reason?: string;
-}): Promise<{ ok: boolean; rewards?: import('@shared/types').RewardsStoreData; error?: string }> {
+}): Promise<{ ok: boolean; rewards?: import('@shared/rewardsVisibility').RewardsView; error?: string }> {
   const res = await fetch('/api/rewards/points/adjust', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...getActiveProfileHeaders() },
@@ -1738,7 +1738,7 @@ export async function adjustMemberPointsApi(payload: {
   });
   return (await res.json()) as {
     ok: boolean;
-    rewards?: import('@shared/types').RewardsStoreData;
+    rewards?: import('@shared/rewardsVisibility').RewardsView;
     error?: string;
   };
 }
@@ -1747,7 +1747,7 @@ export async function adjustMemberStreakApi(payload: {
   profileId: string;
   currentStreak?: number;
   reset?: boolean;
-}): Promise<{ ok: boolean; rewards?: import('@shared/types').RewardsStoreData; error?: string }> {
+}): Promise<{ ok: boolean; rewards?: import('@shared/rewardsVisibility').RewardsView; error?: string }> {
   const res = await fetch('/api/rewards/streak/adjust', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...getActiveProfileHeaders() },
@@ -1755,7 +1755,7 @@ export async function adjustMemberStreakApi(payload: {
   });
   return (await res.json()) as {
     ok: boolean;
-    rewards?: import('@shared/types').RewardsStoreData;
+    rewards?: import('@shared/rewardsVisibility').RewardsView;
     error?: string;
   };
 }
@@ -1769,7 +1769,7 @@ export async function openTreasureChestApi(payload: {
   voucher?: import('@shared/types').MemberVoucher;
   reward?: import('@shared/types').RewardPoolItem;
   chest?: import('@shared/types').TreasureChestConfig;
-  rewards?: import('@shared/types').RewardsStoreData;
+  rewards?: import('@shared/rewardsVisibility').RewardsView;
   error?: string;
 }> {
   const res = await fetch('/api/rewards/chests/open', {
@@ -1782,7 +1782,7 @@ export async function openTreasureChestApi(payload: {
     voucher?: import('@shared/types').MemberVoucher;
     reward?: import('@shared/types').RewardPoolItem;
     chest?: import('@shared/types').TreasureChestConfig;
-    rewards?: import('@shared/types').RewardsStoreData;
+    rewards?: import('@shared/rewardsVisibility').RewardsView;
     error?: string;
   };
 }
@@ -1793,7 +1793,7 @@ export async function redeemDirectRewardApi(payload: {
 }): Promise<{
   ok: boolean;
   voucher?: import('@shared/types').MemberVoucher;
-  rewards?: import('@shared/types').RewardsStoreData;
+  rewards?: import('@shared/rewardsVisibility').RewardsView;
   error?: string;
 }> {
   const res = await fetch('/api/rewards/direct/redeem', {
@@ -1804,14 +1804,14 @@ export async function redeemDirectRewardApi(payload: {
   return (await res.json()) as {
     ok: boolean;
     voucher?: import('@shared/types').MemberVoucher;
-    rewards?: import('@shared/types').RewardsStoreData;
+    rewards?: import('@shared/rewardsVisibility').RewardsView;
     error?: string;
   };
 }
 
 export async function fulfillVoucherApi(voucherId: string): Promise<{
   ok: boolean;
-  rewards?: import('@shared/types').RewardsStoreData;
+  rewards?: import('@shared/rewardsVisibility').RewardsView;
   error?: string;
 }> {
   const res = await fetch(`/api/rewards/vouchers/${encodeURIComponent(voucherId)}/fulfill`, {
@@ -1820,7 +1820,7 @@ export async function fulfillVoucherApi(voucherId: string): Promise<{
   });
   return (await res.json()) as {
     ok: boolean;
-    rewards?: import('@shared/types').RewardsStoreData;
+    rewards?: import('@shared/rewardsVisibility').RewardsView;
     error?: string;
   };
 }
@@ -1837,7 +1837,7 @@ export async function completeTodoItemApi(
   streakUpdated?: boolean;
   bonusChestsGranted?: Array<{ id: string; chestName: string; reason: string }>;
   todoLists?: import('@shared/types').TodoList[];
-  rewards?: import('@shared/types').RewardsStoreData;
+  rewards?: import('@shared/rewardsVisibility').RewardsView;
   error?: string;
 }> {
   const res = await fetch(
@@ -1856,7 +1856,7 @@ export async function completeTodoItemApi(
     streakUpdated?: boolean;
     bonusChestsGranted?: Array<{ id: string; chestName: string; reason: string }>;
     todoLists?: import('@shared/types').TodoList[];
-    rewards?: import('@shared/types').RewardsStoreData;
+    rewards?: import('@shared/rewardsVisibility').RewardsView;
     error?: string;
   };
 }
@@ -1872,7 +1872,7 @@ export async function approveTodoItemApi(
   streakUpdated?: boolean;
   bonusChestsGranted?: Array<{ id: string; chestName: string; reason: string }>;
   todoLists?: import('@shared/types').TodoList[];
-  rewards?: import('@shared/types').RewardsStoreData;
+  rewards?: import('@shared/rewardsVisibility').RewardsView;
   error?: string;
 }> {
   const res = await fetch(
@@ -1890,7 +1890,7 @@ export async function approveTodoItemApi(
     streakUpdated?: boolean;
     bonusChestsGranted?: Array<{ id: string; chestName: string; reason: string }>;
     todoLists?: import('@shared/types').TodoList[];
-    rewards?: import('@shared/types').RewardsStoreData;
+    rewards?: import('@shared/rewardsVisibility').RewardsView;
     error?: string;
   };
 }
@@ -1902,7 +1902,7 @@ export async function rejectTodoItemApi(
 ): Promise<{
   ok: boolean;
   todoLists?: import('@shared/types').TodoList[];
-  rewards?: import('@shared/types').RewardsStoreData;
+  rewards?: import('@shared/rewardsVisibility').RewardsView;
   error?: string;
 }> {
   const res = await fetch(
@@ -1916,7 +1916,7 @@ export async function rejectTodoItemApi(
   return (await res.json()) as {
     ok: boolean;
     todoLists?: import('@shared/types').TodoList[];
-    rewards?: import('@shared/types').RewardsStoreData;
+    rewards?: import('@shared/rewardsVisibility').RewardsView;
     error?: string;
   };
 }
@@ -1928,7 +1928,7 @@ export async function reopenTodoItemApi(
 ): Promise<{
   ok: boolean;
   todoLists?: import('@shared/types').TodoList[];
-  rewards?: import('@shared/types').RewardsStoreData;
+  rewards?: import('@shared/rewardsVisibility').RewardsView;
   error?: string;
 }> {
   const res = await fetch(
@@ -1942,7 +1942,7 @@ export async function reopenTodoItemApi(
   return (await res.json()) as {
     ok: boolean;
     todoLists?: import('@shared/types').TodoList[];
-    rewards?: import('@shared/types').RewardsStoreData;
+    rewards?: import('@shared/rewardsVisibility').RewardsView;
     error?: string;
   };
 }

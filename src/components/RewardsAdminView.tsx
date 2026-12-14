@@ -17,11 +17,11 @@ import type {
   FamilyProfile,
   RewardPoolItem,
   RewardRarity,
-  RewardsStoreData,
   StreakRuleConfig,
   TodoList,
   TreasureChestConfig,
 } from '@shared/types';
+import type { RewardsView } from '@shared/rewardsVisibility';
 import {
   adjustMemberPointsApi,
   adjustMemberStreakApi,
@@ -56,7 +56,7 @@ export function RewardsAdminView({
 }: RewardsAdminViewProps) {
   const { lang } = useI18n();
   const [subTab, setSubTab] = useState<'chests' | 'pool' | 'vouchers' | 'tasks'>('chests');
-  const [data, setData] = useState<RewardsStoreData | null>(null);
+  const [data, setData] = useState<RewardsView | null>(null);
   const [chests, setChests] = useState<TreasureChestConfig[]>([]);
   const [rewards, setRewards] = useState<RewardPoolItem[]>([]);
   const [streakRule, setStreakRule] = useState<StreakRuleConfig>({
