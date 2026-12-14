@@ -23,6 +23,7 @@ import type {
   TransitSeverity,
   WeatherForecastData,
 } from '@shared/types';
+import type { UpdateProgress } from './updateProgress';
 
 // ── Unified Session Binding (Single Source of Truth: Cookie + X-Active-Profile-Id) ──
 const SESSION_STORAGE_KEY = 'oh-session-v2';
@@ -1059,12 +1060,14 @@ export interface SystemUpdateStatus {
   executionMode?: 'script' | 'host_trigger';
   hostWatcherReady?: boolean;
   updatePending?: boolean;
+  updateRunning?: boolean;
   lastUpdateResult?: {
     ok: boolean;
     finishedAt?: string;
     commit?: string;
     exitCode?: number;
     message?: string;
+    logTail?: string;
   };
   updateCommand?: string;
   installWatcherCommand?: string;
@@ -1075,6 +1078,17 @@ export interface SystemUpdateStatus {
 export async function fetchSystemUpdateStatusApi(): Promise<SystemUpdateStatus> {
   const res = await fetch('/api/system/update-status');
   return (await res.json()) as SystemUpdateStatus;
+}
+
+/** `null` while the server is unreachable or still an older version without this route. */
+export async function fetchSystemUpdateProgressApi(): Promise<UpdateProgress | null> {
+  try {
+    const res = await fetch('/api/system/update-progress', { cache: 'no-store' });
+    if (!res.ok) return null;
+    return (await res.json()) as UpdateProgress;
+  } catch {
+    return null;
+  }
 }
 
 export async function triggerSystemUpdateApi(targetCommit?: string): Promise<{

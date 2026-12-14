@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, Check, CheckCircle2, Copy, DownloadCloud, Lock, RefreshCw, Shield, X } from 'lucide-react';
 import {
+  fetchSystemUpdateProgressApi,
   fetchSystemUpdateStatusApi,
   triggerSystemUpdateApi,
   type SystemUpdateStatus,
 } from '../api';
 import { useI18n } from '../i18n';
+import { evaluateUpdateProgress, type UpdateBaseline } from '../updateProgress';
 import { Dialog } from './ui/Dialog';
 
 interface SystemUpdateModalProps {
@@ -31,6 +33,63 @@ export function SystemUpdateModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const pollTimerRef = useRef<number | null>(null);
 
+  const stopPolling = useCallback(() => {
+    if (pollTimerRef.current) {
+      window.clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  }, []);
+
+  /** Reloads only once the update is proven done: new commit or a new result from the host watcher. */
+  const startProgressPolling = useCallback(
+    (baseline: UpdateBaseline) => {
+      stopPolling();
+      setRestarting(true);
+      const startedAt = Date.now();
+      const timer = window.setInterval(async () => {
+        const progress = await fetchSystemUpdateProgressApi();
+        // Closed or restarted while the request was in flight
+        if (pollTimerRef.current !== timer) return;
+        const outcome = evaluateUpdateProgress(baseline, progress, Date.now() - startedAt);
+        if (outcome === 'waiting') return;
+        stopPolling();
+        if (outcome === 'done') {
+          window.location.reload();
+          return;
+        }
+        setRestarting(false);
+        setUpdating(false);
+        const result = progress?.lastUpdateResult;
+        if (outcome === 'failed' && result) {
+          setStatus((prev) => (prev ? { ...prev, lastUpdateResult: result } : prev));
+          setErrorMsg(
+            lang === 'de'
+              ? 'Update fehlgeschlagen. OneHome läuft mit dem bisherigen Stand weiter.'
+              : 'Update failed. OneHome keeps running the previous version.'
+          );
+        } else {
+          setErrorMsg(
+            lang === 'de'
+              ? 'Das Update hat sich nicht zurückgemeldet. Prüfe auf dem Pi: journalctl -u onehome-updater'
+              : 'The update did not report back. Check on the Pi: journalctl -u onehome-updater'
+          );
+        }
+      }, 3000);
+      pollTimerRef.current = timer;
+    },
+    [lang, stopPolling]
+  );
+
+  const readBaseline = useCallback(async (mode: UpdateBaseline['mode'], res: SystemUpdateStatus | null) => {
+    const progress = await fetchSystemUpdateProgressApi();
+    return {
+      mode,
+      commit: progress?.commit ?? res?.currentCommit,
+      startedAt: progress?.startedAt,
+      resultFinishedAt: (progress ?? res)?.lastUpdateResult?.finishedAt,
+    } satisfies UpdateBaseline;
+  }, []);
+
   const checkUpdates = useCallback(async () => {
     setLoading(true);
     setErrorMsg(null);
@@ -38,41 +97,27 @@ export function SystemUpdateModal({
       const res = await fetchSystemUpdateStatusApi();
       setStatus(res);
       if (res.error) setErrorMsg(res.error);
+      // An update started earlier (or on another device) is still in progress
+      if (res.updateRunning || (res.updatePending && res.hostWatcherReady)) {
+        setUpdating(true);
+        startProgressPolling(await readBaseline('host_trigger', res));
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Update-Prüfung fehlgeschlagen.');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [readBaseline, startProgressPolling]);
 
   useEffect(() => {
     if (!open) return;
     void checkUpdates();
     return () => {
-      if (pollTimerRef.current) {
-        window.clearInterval(pollTimerRef.current);
-        pollTimerRef.current = null;
-      }
+      stopPolling();
+      setRestarting(false);
+      setUpdating(false);
     };
-  }, [open, checkUpdates]);
-
-  const startRestartPolling = () => {
-    setRestarting(true);
-    let sawDown = false;
-    let ticks = 0;
-    pollTimerRef.current = window.setInterval(async () => {
-      ticks += 1;
-      try {
-        const res = await fetch('/api/health', { cache: 'no-store' });
-        if (res.ok && (sawDown || ticks >= 8)) {
-          if (pollTimerRef.current) window.clearInterval(pollTimerRef.current);
-          window.location.reload();
-        }
-      } catch {
-        sawDown = true;
-      }
-    }, 3000);
-  };
+  }, [open, checkUpdates, stopPolling]);
 
   const handleTriggerUpdate = async () => {
     if (!isAdmin || updating || restarting) return;
@@ -80,6 +125,7 @@ export function SystemUpdateModal({
     setErrorMsg(null);
     setHostTriggerMsg(null);
     try {
+      const before = await readBaseline('host_trigger', status);
       const res = await triggerSystemUpdateApi(status?.remoteCommit);
       if (!res.ok) {
         setErrorMsg(res.error || (lang === 'de' ? 'Update konnte nicht gestartet werden.' : 'Could not start update.'));
@@ -96,7 +142,7 @@ export function SystemUpdateModal({
         setUpdating(false);
         return;
       }
-      startRestartPolling();
+      startProgressPolling({ ...before, mode: res.mode ?? 'host_trigger' });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Update-Start fehlgeschlagen.');
       setUpdating(false);
@@ -108,8 +154,7 @@ export function SystemUpdateModal({
   return (
     <Dialog
       open={open}
-      onClose={restarting ? undefined : onClose}
-      disableEscape={restarting}
+      onClose={onClose}
       ariaLabelledBy="system-update-title"
       backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
       panelClassName="np-card w-full max-w-md max-h-[90vh] overflow-y-auto rounded-3xl border border-slate-800 shadow-2xl"
@@ -124,16 +169,14 @@ export function SystemUpdateModal({
               <p className="text-[11px] text-slate-400">... just another Family Hub</p>
             </div>
           </div>
-          {!restarting && (
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label={lang === 'de' ? 'Schließen' : 'Close'}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 transition hover:bg-slate-800/60 hover:text-white"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={lang === 'de' ? 'Schließen' : 'Close'}
+            className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-slate-400 transition hover:bg-slate-800/60 hover:text-white"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
 
         <div className="space-y-4 p-5">
@@ -141,14 +184,12 @@ export function SystemUpdateModal({
             <div className="flex flex-col items-center gap-3 py-6 text-center">
               <RefreshCw className="h-8 w-8 animate-spin text-cyan-400" />
               <div className="text-sm font-semibold text-white">
-                {lang === 'de'
-                  ? 'System wird aktualisiert & neu gestartet…'
-                  : 'Updating & restarting OneHome…'}
+                {lang === 'de' ? 'Update läuft…' : 'Update running…'}
               </div>
               <p className="text-xs text-slate-400">
                 {lang === 'de'
-                  ? 'Die Seite lädt automatisch neu, sobald OneHome wieder erreichbar ist.'
-                  : 'This page will automatically reload as soon as OneHome is back online.'}
+                  ? 'Der Neubau dauert einige Minuten. Die Seite lädt automatisch neu, sobald der neue Stand läuft.'
+                  : 'The rebuild takes a few minutes. This page reloads once the new version is running.'}
               </p>
             </div>
           ) : (
@@ -228,6 +269,11 @@ export function SystemUpdateModal({
                   <span className={status.lastUpdateResult.ok ? 'text-emerald-300' : 'text-rose-300'}>
                     {status.lastUpdateResult.message}
                   </span>
+                  {isAdmin && !status.lastUpdateResult.ok && status.lastUpdateResult.logTail && (
+                    <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-xl border border-slate-800 bg-slate-950/80 p-2 font-mono text-[10px] text-slate-300">
+                      {status.lastUpdateResult.logTail}
+                    </pre>
+                  )}
                 </div>
               )}
 

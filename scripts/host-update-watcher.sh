@@ -8,7 +8,9 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 CONTAINER_NAME="${ONEHOME_CONTAINER_NAME:-onehome-central}"
-POLL_INTERVAL="${ONEHOME_WATCHER_INTERVAL:-30}"
+POLL_INTERVAL="${ONEHOME_WATCHER_INTERVAL:-5}"
+HEARTBEAT_INTERVAL="${ONEHOME_HEARTBEAT_INTERVAL:-10}"
+LOG_TAIL_LINES=20
 
 write_container_file() {
   local rel_path="$1"
@@ -40,33 +42,78 @@ clear_trigger() {
   fi
 }
 
+remove_container_file() {
+  local rel_path="$1"
+  rm -f "${REPO_DIR}/data/${rel_path}" 2>/dev/null || true
+  if command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "${CONTAINER_NAME}"; then
+    docker exec "${CONTAINER_NAME}" rm -f "/app/data/${rel_path}" 2>/dev/null || true
+  fi
+}
+
+now_iso() {
+  date -u +%Y-%m-%dT%H:%M:%SZ
+}
+
+# Last lines of a log file as the content of a JSON string (control characters removed, escaped)
+json_log_tail() {
+  tail -n "${LOG_TAIL_LINES}" "$1" \
+    | sed -e 's/\x1b\[[0-9;]*[A-Za-z]//g' \
+    | tr -d '\000-\010\013-\037' \
+    | cut -c1-300 \
+    | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/\t/ /g' \
+    | awk '{printf "%s\\n", $0}'
+}
+
+run_update() {
+  local log_file heartbeat_pid done_iso commit_short result_json
+  local exit_code=0
+  log_file="$(mktemp)"
+
+  # Keep both files fresh during the build, so the app keeps showing "update running"
+  write_container_file ".update-running" "$(now_iso)"
+  (
+    while true; do
+      sleep "${HEARTBEAT_INTERVAL}"
+      write_container_file ".update-worker-ready" "$(now_iso)"
+      write_container_file ".update-running" "$(now_iso)"
+    done
+  ) &
+  heartbeat_pid=$!
+
+  (
+    cd "${REPO_DIR}"
+    HTTPS=true ./scripts/update-rpi.sh --prune
+  ) 2>&1 | tee "${log_file}" || exit_code=${PIPESTATUS[0]}
+
+  kill "${heartbeat_pid}" 2>/dev/null || true
+  wait "${heartbeat_pid}" 2>/dev/null || true
+
+  done_iso="$(now_iso)"
+  commit_short="$(git -C "${REPO_DIR}" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+  if [ "${exit_code}" -eq 0 ]; then
+    result_json="{\"ok\":true,\"finishedAt\":\"${done_iso}\",\"commit\":\"${commit_short}\",\"exitCode\":0,\"message\":\"Update erfolgreich abgeschlossen (${commit_short}).\"}"
+    echo "[onehome-updater] ${done_iso} Update succeeded (commit ${commit_short})"
+  else
+    result_json="{\"ok\":false,\"finishedAt\":\"${done_iso}\",\"commit\":\"${commit_short}\",\"exitCode\":${exit_code},\"message\":\"Update fehlgeschlagen (Exit-Code ${exit_code}).\",\"logTail\":\"$(json_log_tail "${log_file}")\"}"
+    echo "[onehome-updater] ${done_iso} Update failed (exit ${exit_code})"
+  fi
+  rm -f "${log_file}"
+  write_container_file ".update-last-result.json" "${result_json}"
+  write_container_file ".update-worker-ready" "${done_iso}"
+  remove_container_file ".update-running"
+}
+
 echo "[onehome-updater] Watching ${REPO_DIR} (container: ${CONTAINER_NAME}, interval: ${POLL_INTERVAL}s)"
 
 while true; do
-  NOW_ISO="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  NOW_ISO="$(now_iso)"
   write_container_file ".update-worker-ready" "${NOW_ISO}"
 
   if has_trigger; then
     echo "[onehome-updater] ${NOW_ISO} Update requested — running HTTPS=true ./scripts/update-rpi.sh --prune"
+    write_container_file ".update-running" "${NOW_ISO}"
     clear_trigger
-
-    EXIT_CODE=0
-    (
-      cd "${REPO_DIR}"
-      HTTPS=true ./scripts/update-rpi.sh --prune
-    ) || EXIT_CODE=$?
-
-    DONE_ISO="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    COMMIT_SHORT="$(git -C "${REPO_DIR}" rev-parse --short HEAD 2>/dev/null || echo unknown)"
-    if [ "${EXIT_CODE}" -eq 0 ]; then
-      RESULT_JSON="{\"ok\":true,\"finishedAt\":\"${DONE_ISO}\",\"commit\":\"${COMMIT_SHORT}\",\"exitCode\":0,\"message\":\"Update erfolgreich abgeschlossen (${COMMIT_SHORT}).\"}"
-      echo "[onehome-updater] ${DONE_ISO} Update succeeded (commit ${COMMIT_SHORT})"
-    else
-      RESULT_JSON="{\"ok\":false,\"finishedAt\":\"${DONE_ISO}\",\"commit\":\"${COMMIT_SHORT}\",\"exitCode\":${EXIT_CODE},\"message\":\"Update fehlgeschlagen (Exit-Code ${EXIT_CODE}).\"}"
-      echo "[onehome-updater] ${DONE_ISO} Update failed (exit ${EXIT_CODE})"
-    fi
-    write_container_file ".update-last-result.json" "${RESULT_JSON}"
-    write_container_file ".update-worker-ready" "${DONE_ISO}"
+    run_update
   fi
 
   sleep "${POLL_INTERVAL}"
