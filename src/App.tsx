@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { resolveEffectiveProfileModules, restrictPinlessProfile } from '@shared/profilePermissions';
+import {
+  canReviewShoppingSuggestions,
+  resolveEffectiveProfileModules,
+  restrictPinlessProfile,
+} from '@shared/profilePermissions';
 import {
   Activity,
   AlertTriangle,
@@ -116,6 +120,8 @@ import { MyProfileView } from './components/MyProfileView';
 import { PinPadModal, ProfileAvatar, ProfileSwitcher } from './components/ProfileSwitcher';
 import { ProfileGateModal } from './components/ProfileGateModal';
 import { PantryShoppingView } from './components/PantryShoppingView';
+import { SuggestionCountBadge, SuggestionNotice } from './components/SuggestionBadges';
+import { useOpenSuggestionCount } from './useOpenSuggestionCount';
 import { fetchInventoryApi } from './api';
 import type { PantryItem } from '@shared/types';
 import { AdminCenterView, type AdminSection } from './components/AdminCenterView';
@@ -1375,8 +1381,6 @@ export default function App() {
     return () => registerOpenMediaView(null);
   }, [kioskMode, isAdmin, activeProfile, registerOpenMediaView]);
 
-  const getTabBadge = (_id: NavTab): number | undefined => undefined;
-
   const ColorModeIcon = colorMode === 'light' ? Sun : colorMode === 'system' ? Monitor : Moon;
 
   const allSmartHomeRooms = useMemo(() => {
@@ -1476,6 +1480,14 @@ export default function App() {
     [activeProfile, isAdmin]
   );
 
+  // Parents and admins see on every page that children wait for an approval
+  const openSuggestions = useOpenSuggestionCount(
+    effectiveModules.visible.shopping && canReviewShoppingSuggestions(activeProfile, isAdmin),
+    `${activeProfile?.id ?? ''}:${isAdmin}`
+  );
+  const getTabBadge = (id: NavTab): number | undefined =>
+    id === 'shopping' && openSuggestions > 0 ? openSuggestions : undefined;
+
   useEffect(() => {
     if (!effectiveModules.visible.inventory) {
       setPantryItems([]);
@@ -1524,15 +1536,7 @@ export default function App() {
               <Icon className={tabStyle === 'compact' ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
               <span>{t(item.labelKey)}</span>
             </span>
-            {badge !== undefined && (
-              <span
-                className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] tabular-nums ${
-                  active ? 'bg-cyan-500/20 text-cyan-200' : 'bg-slate-900/80 text-slate-400'
-                }`}
-              >
-                {badge}
-              </span>
-            )}
+            {badge !== undefined && <SuggestionCountBadge count={badge} />}
           </button>
         );
       })}
@@ -1622,17 +1626,7 @@ export default function App() {
               <Icon className={tabStyle === 'compact' ? 'h-3.5 w-3.5' : 'h-3.5 w-3.5'} />
               <span>{t(item.labelKey)}</span>
             </span>
-            {badge !== undefined && (
-              <span
-                className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums ${
-                  active
-                    ? 'border-amber-500/50 bg-amber-500/10 text-amber-400'
-                    : 'border-zinc-800 bg-zinc-950 text-zinc-400'
-                }`}
-              >
-                {badge}
-              </span>
-            )}
+            {badge !== undefined && <SuggestionCountBadge count={badge} />}
           </button>
         );
       })}
@@ -2186,11 +2180,7 @@ export default function App() {
                       >
                         <Icon className="h-5 w-5 shrink-0" />
                         <span className="max-w-full truncate px-0.5">{t(item.labelKey)}</span>
-                        {badge !== undefined && (
-                          <span className="absolute top-1.5 right-1.5 rounded-full bg-blue-100 px-1.5 py-0.5 font-mono text-[9px] font-bold leading-none text-blue-700 tabular-nums">
-                            {badge}
-                          </span>
-                        )}
+                        {badge !== undefined && <SuggestionCountBadge count={badge} className="absolute top-1.5 right-1.5" />}
                       </button>
                     );
                   })}
@@ -2457,6 +2447,9 @@ export default function App() {
               </div>
             ) : (
               <>
+                {tab === 'overview' && openSuggestions > 0 && (
+                  <SuggestionNotice count={openSuggestions} onOpen={() => selectTab('shopping')} />
+                )}
                 {tab === 'overview' && (
                   <OverviewView
                     key={activeProfile?.id || 'family'}
@@ -2821,11 +2814,7 @@ export default function App() {
                     <Icon className="h-4 w-4 shrink-0" />
                     <span className="truncate">{t(item.labelKey)}</span>
                   </span>
-                  {badge !== undefined && badge > 0 && (
-                    <span className="rounded-md bg-slate-800 px-2 py-0.5 font-mono text-[11px] text-slate-300">
-                      {badge}
-                    </span>
-                  )}
+                  {badge !== undefined && <SuggestionCountBadge count={badge} />}
                 </button>
               );
             })}

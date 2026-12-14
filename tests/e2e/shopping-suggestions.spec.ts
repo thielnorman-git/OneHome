@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
+import { loginAsProfile, startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
 import {
   createParentShoppingProfile,
   createTestProfilesFixture,
@@ -9,6 +9,7 @@ import { createMockBringSettings, startMockBringServer, type MockBringServer } f
 
 /**
  * #21/#22: a child suggests items and can withdraw them; a parent edits, approves and rejects.
+ * #21-#23 also cover the reviewer's counter on the navigation and the overview.
  */
 test.describe.serial('Children shopping suggestions (E2E)', () => {
   let srv: IsolatedServer;
@@ -37,16 +38,29 @@ test.describe.serial('Children shopping suggestions (E2E)', () => {
     await bring?.stop();
   });
 
-  async function openShoppingAs(page: Page, profileName: string, pin: string) {
+  const shoppingTab = (page: Page) => page.getByRole('tab', { name: /Vorräte & Einkauf|Pantry & Shopping/i }).first();
+  const badges = (page: Page) => page.locator('[data-suggestion-badge]');
+  const notice = (page: Page) => page.locator('[data-suggestion-notice]');
+  const badgeNumber = (page: Page) => shoppingTab(page).locator('[data-suggestion-badge] [aria-hidden]');
+
+  async function open(page: Page) {
     await page.route('**/api/weather**', (route) =>
       route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, weather: null }) })
     );
     await page.goto(srv.baseUrl, { waitUntil: 'domcontentloaded' });
+  }
+
+  async function signInAs(page: Page, profileName: string, pin: string) {
+    await open(page);
     await page.getByRole('dialog').getByRole('button', { name: new RegExp(profileName) }).click();
     const pinPad = page.getByRole('dialog', { name: new RegExp(profileName) });
     for (const digit of pin) await pinPad.getByRole('button', { name: digit, exact: true }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
-    await page.getByRole('tab', { name: /Vorräte & Einkauf|Pantry & Shopping/i }).first().click();
+  }
+
+  async function openShoppingAs(page: Page, profileName: string, pin: string) {
+    await signInAs(page, profileName, pin);
+    await shoppingTab(page).click();
   }
 
   test('21. child suggests items, sees them marked and withdraws one', async ({ page }) => {
@@ -64,10 +78,21 @@ test.describe.serial('Children shopping suggestions (E2E)', () => {
     // Nothing reached the household list
     await expect(page.locator('[data-shopping-item]')).toHaveCount(0);
     expect(bring.state.purchase).toEqual([]);
+
+    // The approval counter is for parents and admins, not for the child
+    await expect(badges(page)).toHaveCount(0);
+    await page.getByRole('tab', { name: /Übersicht|Dashboard|Hub/i }).first().click();
+    await expect(shoppingTab(page)).toBeVisible();
+    await expect(notice(page)).toHaveCount(0);
+    await expect(badges(page)).toHaveCount(0);
   });
 
   test('22. parent edits and approves one suggestion and rejects the other', async ({ page }) => {
-    await openShoppingAs(page, 'Paula Eltern', '4321');
+    // Counted on the overview, before the shopping list was ever opened
+    await signInAs(page, 'Paula Eltern', '4321');
+    await expect(notice(page)).toContainText('2 Vorschläge warten auf Freigabe');
+    await expect(badgeNumber(page)).toHaveText('2');
+    await notice(page).click();
     const box = page.locator('[data-shopping-suggestions]');
     await expect(box).toContainText('Vorschläge der Kinder (2)');
 
@@ -78,8 +103,42 @@ test.describe.serial('Children shopping suggestions (E2E)', () => {
     await sweets.getByRole('button', { name: 'Freigeben' }).click();
 
     await expect(page.locator('[data-shopping-item]').filter({ hasText: 'Fruchtgummi' })).toContainText('Lina Kind');
+    // Updated right away, not only with the next poll (30 s)
+    await expect(badgeNumber(page)).toHaveText('1');
     await box.locator('[data-suggestion="Limo"]').getByRole('button', { name: 'Ablehnen' }).click();
     await expect(box).toHaveCount(0);
+    await expect(badges(page)).toHaveCount(0);
     expect(bring.state.purchase).toEqual([{ name: 'Fruchtgummi', specification: '1 Tüte' }]);
+  });
+
+  test('23. admin session sees the counter, also in the iPhone drawer; none without suggestions', async ({ page }) => {
+    await open(page);
+    const gate = page.getByRole('dialog');
+    await gate.getByRole('button', { name: /Verwaltung/ }).click();
+    await gate.getByLabel('Administrator-Passwort').fill('OneHomeE2E!2026');
+    await gate.getByRole('button', { name: 'Entsperren' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await page.getByRole('tab', { name: /Übersicht|Dashboard|Hub/i }).first().click();
+    await expect(shoppingTab(page)).toBeVisible();
+    await expect(notice(page)).toHaveCount(0);
+    await expect(badges(page)).toHaveCount(0);
+
+    // A child suggests something on another device; returning to the tab picks it up
+    const cookie = await loginAsProfile(srv, 'profile-kid', '1234');
+    const created = await fetch(`${srv.baseUrl}/api/shopping-suggestions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie, 'X-Active-Profile-Id': 'profile-kid' },
+      body: JSON.stringify({ name: 'Kakao' }),
+    });
+    expect(created.status).toBe(200);
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await expect(notice(page)).toContainText('1 Vorschlag wartet auf Freigabe');
+    await expect(badgeNumber(page)).toHaveText('1');
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(notice(page)).toBeVisible();
+    await page.getByRole('button', { name: 'Menü öffnen' }).click();
+    const drawerEntry = page.getByRole('button', { name: /Vorräte & Einkauf/ });
+    await expect(drawerEntry.locator('[data-suggestion-badge]')).toBeVisible();
   });
 });

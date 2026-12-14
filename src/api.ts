@@ -649,6 +649,9 @@ export interface ShoppingSuggestionsResponse {
   error?: string;
 }
 
+/** Fired after this device created, withdrew, rejected or approved a suggestion. */
+export const SHOPPING_SUGGESTIONS_CHANGED_EVENT = 'oh:shopping-suggestions-changed';
+
 async function suggestionRequest(
   path: string,
   method: 'GET' | 'POST' | 'DELETE',
@@ -660,6 +663,8 @@ async function suggestionRequest(
     headers: { ...getActiveProfileHeaders(), ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
+  // Also after a refusal: somebody else may have decided meanwhile
+  if (method !== 'GET') window.dispatchEvent(new Event(SHOPPING_SUGGESTIONS_CHANGED_EVENT));
   return (await res.json()) as ShoppingSuggestionsResponse;
 }
 
