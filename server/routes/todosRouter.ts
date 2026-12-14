@@ -1,0 +1,467 @@
+import express from 'express';
+import type { AppContext } from '../context.js';
+import { saveHubData } from '../hubStore.js';
+import type { createRewardsAward } from '../lib/rewardsAward.js';
+import { reviewerName, setTaskReview, syncAggregateIndividualStatus } from '../lib/todoRules.js';
+import { isRewardsManager, isStrictAdminSession } from '../middleware/sessionGuards.js';
+import { extractRequestSession } from '../profileStore.js';
+import {
+  DEFAULT_FAMILY_TASK_TEMPLATES,
+  getTaskAssignedUserIds,
+  isIndividualMultiTask,
+  resetRecurringTasksForToday,
+  todayDateIso,
+} from '../rewardsStore.js';
+
+interface Deps extends ReturnType<typeof createRewardsAward> {
+  broadcastHubChanged: () => void;
+}
+
+/** To-do workflow with four-eyes approval, plus the admin view and default templates. */
+export function createTodosRouter(ctx: AppContext, { broadcastHubChanged, awardCompletedTask }: Deps) {
+  const { state, sessionAuth } = ctx;
+  const router = express.Router();
+
+  router.post('/api/todos/:listId/items/:itemId/complete', async (req, res) => {
+    const session = extractRequestSession(req, state.hub.familyProfiles ?? [], sessionAuth);
+    if (!session.profile && !session.isAdmin) {
+      res.status(403).json({ ok: false, error: 'Gastmodus ist schreibgeschützt.' });
+      return;
+    }
+    const { listId, itemId } = req.params;
+    const body = (req.body ?? {}) as { profileId?: string };
+    const list = state.hub.todoLists.find((l) => l.id === listId);
+    const item = list?.items.find((it) => it.id === itemId);
+    if (!list || !item) {
+      res.status(404).json({ ok: false, error: 'Aufgabe nicht gefunden.' });
+      return;
+    }
+
+    const manager = isRewardsManager(session);
+    const assignedIds = getTaskAssignedUserIds(item);
+    const completerId =
+      (manager && body.profileId ? String(body.profileId).trim() : session.profile?.id) ||
+      assignedIds[0] ||
+      '';
+
+    if (assignedIds.length > 0 && completerId && !assignedIds.includes(completerId) && !manager) {
+      res.status(403).json({ ok: false, error: 'Diese Aufgabe ist anderen Familienmitgliedern zugewiesen.' });
+      return;
+    }
+
+    const completerProfile = (state.hub.familyProfiles ?? []).find((p) => p.id === completerId);
+    const completerName = completerProfile?.displayName || completerProfile?.name || 'Familie';
+    const nowIso = new Date().toISOString();
+    const today = todayDateIso();
+
+    // Multi-assignee 'individual' mode: per-member completion & approval state
+    if (isIndividualMultiTask(item)) {
+      const targetId =
+        completerId && assignedIds.includes(completerId)
+          ? completerId
+          : assignedIds.find((uid) => item.completionsByUser?.[uid]?.status !== 'done') || assignedIds[0];
+      const targetProfile = (state.hub.familyProfiles ?? []).find((p) => p.id === targetId);
+      const targetName = targetProfile?.displayName || targetProfile?.name || completerName;
+
+      const prevEntry = item.completionsByUser?.[targetId];
+      if (prevEntry?.status === 'done') {
+        res.json({ ok: true, todoLists: state.hub.todoLists, rewards: state.rewards, pointsAwarded: 0 });
+        return;
+      }
+
+      item.completionsByUser = { ...(item.completionsByUser ?? {}) };
+
+      if (item.requiresApproval && !manager) {
+        item.completionsByUser[targetId] = {
+          status: 'pending_approval',
+          completedAt: nowIso,
+          completedByName: targetName,
+        };
+        setTaskReview(item, targetId, { status: 'submitted', at: nowIso, byName: targetName });
+        syncAggregateIndividualStatus(item);
+        state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
+        broadcastHubChanged();
+        res.json({
+          ok: true,
+          pendingApproval: true,
+          todoLists: state.hub.todoLists,
+          rewards: state.rewards,
+          pointsAwarded: 0,
+        });
+        return;
+      }
+
+      item.completionsByUser[targetId] = {
+        status: 'done',
+        completedAt: nowIso,
+        completedByName: targetName,
+        ...(manager ? { approvedByProfileId: session.profile?.id, approvedAt: nowIso } : {}),
+      };
+      item.lastResetDate = today;
+      setTaskReview(
+        item,
+        targetId,
+        item.requiresApproval ? { status: 'approved', at: nowIso, byName: reviewerName(session.profile) } : null
+      );
+      syncAggregateIndividualStatus(item);
+      state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
+      broadcastHubChanged();
+
+      const award = targetId
+        ? await awardCompletedTask({ item, memberProfileId: targetId, actorProfile: session.profile })
+        : { pointsAwarded: 0, streakUpdated: false, bonusChestsGranted: [] };
+
+      res.json({
+        ok: true,
+        pendingApproval: false,
+        todoLists: state.hub.todoLists,
+        rewards: state.rewards,
+        ...award,
+      });
+      return;
+    }
+
+    // Standard single-assignee OR 'first_wins' mode: first completion finishes for all
+    if (item.done || item.status === 'done') {
+      res.json({ ok: true, todoLists: state.hub.todoLists, rewards: state.rewards, pointsAwarded: 0 });
+      return;
+    }
+
+    // Four-eyes approval: if active and completed by a non-manager (`member`), hold for parent/admin confirmation
+    if (item.requiresApproval && !manager) {
+      item.done = false;
+      item.status = 'pending_approval';
+      item.completedByProfileId = completerId || undefined;
+      item.completedByName = completerName;
+      item.completedAt = nowIso;
+      setTaskReview(item, completerId, { status: 'submitted', at: nowIso, byName: completerName });
+      state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
+      broadcastHubChanged();
+      res.json({
+        ok: true,
+        pendingApproval: true,
+        todoLists: state.hub.todoLists,
+        rewards: state.rewards,
+        pointsAwarded: 0,
+      });
+      return;
+    }
+
+    item.done = true;
+    item.status = 'done';
+    item.completedByProfileId = completerId || undefined;
+    item.completedByName = completerName;
+    item.completedAt = nowIso;
+    item.lastResetDate = today;
+    if (manager) {
+      item.approvedByProfileId = session.profile?.id;
+      item.approvedAt = nowIso;
+    }
+    setTaskReview(
+      item,
+      completerId,
+      item.requiresApproval ? { status: 'approved', at: nowIso, byName: reviewerName(session.profile) } : null
+    );
+    state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
+    broadcastHubChanged();
+
+    const award = completerId
+      ? await awardCompletedTask({ item, memberProfileId: completerId, actorProfile: session.profile })
+      : { pointsAwarded: 0, streakUpdated: false, bonusChestsGranted: [] };
+
+    res.json({
+      ok: true,
+      pendingApproval: false,
+      todoLists: state.hub.todoLists,
+      rewards: state.rewards,
+      ...award,
+    });
+  });
+
+  router.post('/api/todos/:listId/items/:itemId/approve', async (req, res) => {
+    const session = extractRequestSession(req, state.hub.familyProfiles ?? [], sessionAuth);
+    if (!isRewardsManager(session)) {
+      res.status(403).json({ ok: false, error: 'Nur Admin oder Eltern dürfen Aufgaben freigeben.' });
+      return;
+    }
+    const { listId, itemId } = req.params;
+    const body = (req.body ?? {}) as { profileId?: string };
+    const list = state.hub.todoLists.find((l) => l.id === listId);
+    const item = list?.items.find((it) => it.id === itemId);
+    if (!list || !item) {
+      res.status(404).json({ ok: false, error: 'Aufgabe nicht gefunden.' });
+      return;
+    }
+    const nowIso = new Date().toISOString();
+
+    if (isIndividualMultiTask(item)) {
+      const assignedIds = getTaskAssignedUserIds(item);
+      const targetId =
+        (body.profileId ? String(body.profileId).trim() : '') ||
+        assignedIds.find((uid) => item.completionsByUser?.[uid]?.status === 'pending_approval') ||
+        '';
+      if (!targetId) {
+        res.json({ ok: true, todoLists: state.hub.todoLists, rewards: state.rewards, pointsAwarded: 0 });
+        return;
+      }
+      const prev = item.completionsByUser?.[targetId];
+      if (prev?.status === 'done') {
+        res.json({ ok: true, todoLists: state.hub.todoLists, rewards: state.rewards, pointsAwarded: 0 });
+        return;
+      }
+      const memberProfile = (state.hub.familyProfiles ?? []).find((p) => p.id === targetId);
+      item.completionsByUser = { ...(item.completionsByUser ?? {}) };
+      item.completionsByUser[targetId] = {
+        status: 'done',
+        completedAt: prev?.completedAt || nowIso,
+        completedByName: prev?.completedByName || memberProfile?.displayName || memberProfile?.name,
+        approvedByProfileId: session.profile?.id,
+        approvedAt: nowIso,
+      };
+      item.lastResetDate = todayDateIso();
+      setTaskReview(item, targetId, { status: 'approved', at: nowIso, byName: reviewerName(session.profile) });
+      syncAggregateIndividualStatus(item);
+      state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
+      broadcastHubChanged();
+
+      const award = await awardCompletedTask({ item, memberProfileId: targetId, actorProfile: session.profile });
+      res.json({ ok: true, todoLists: state.hub.todoLists, rewards: state.rewards, ...award });
+      return;
+    }
+
+    if (item.done && item.status === 'done') {
+      res.json({ ok: true, todoLists: state.hub.todoLists, rewards: state.rewards, pointsAwarded: 0 });
+      return;
+    }
+    const memberId = item.completedByProfileId || getTaskAssignedUserIds(item)[0] || '';
+    item.done = true;
+    item.status = 'done';
+    item.approvedByProfileId = session.profile?.id;
+    item.approvedAt = nowIso;
+    item.lastResetDate = todayDateIso();
+    setTaskReview(item, memberId, { status: 'approved', at: nowIso, byName: reviewerName(session.profile) });
+    state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
+    broadcastHubChanged();
+
+    const award = memberId
+      ? await awardCompletedTask({ item, memberProfileId: memberId, actorProfile: session.profile })
+      : { pointsAwarded: 0, streakUpdated: false, bonusChestsGranted: [] };
+
+    res.json({
+      ok: true,
+      todoLists: state.hub.todoLists,
+      rewards: state.rewards,
+      ...award,
+    });
+  });
+
+  router.post('/api/todos/:listId/items/:itemId/reject', async (req, res) => {
+    const session = extractRequestSession(req, state.hub.familyProfiles ?? [], sessionAuth);
+    if (!isRewardsManager(session)) {
+      res.status(403).json({ ok: false, error: 'Nur Admin oder Eltern dürfen Freigaben zurücksetzen.' });
+      return;
+    }
+    const { listId, itemId } = req.params;
+    const body = (req.body ?? {}) as { profileId?: string };
+    const list = state.hub.todoLists.find((l) => l.id === listId);
+    const item = list?.items.find((it) => it.id === itemId);
+    if (!list || !item) {
+      res.status(404).json({ ok: false, error: 'Aufgabe nicht gefunden.' });
+      return;
+    }
+    if (isIndividualMultiTask(item)) {
+      const assignedIds = getTaskAssignedUserIds(item);
+      const targetId =
+        (body.profileId ? String(body.profileId).trim() : '') ||
+        assignedIds.find((uid) => item.completionsByUser?.[uid]?.status === 'pending_approval') ||
+        '';
+      if (targetId && item.completionsByUser?.[targetId]) {
+        const nextMap = { ...item.completionsByUser };
+        delete nextMap[targetId];
+        item.completionsByUser = Object.keys(nextMap).length > 0 ? nextMap : undefined;
+        setTaskReview(item, targetId, {
+          status: 'rejected',
+          at: new Date().toISOString(),
+          byName: reviewerName(session.profile),
+        });
+        syncAggregateIndividualStatus(item);
+      }
+      state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
+      broadcastHubChanged();
+      res.json({ ok: true, todoLists: state.hub.todoLists, rewards: state.rewards });
+      return;
+    }
+    const completerId = item.completedByProfileId;
+    if (completerId) {
+      setTaskReview(item, completerId, {
+        status: 'rejected',
+        at: new Date().toISOString(),
+        byName: reviewerName(session.profile),
+      });
+      // An open-to-all task stays with whoever has to redo it, so the feedback reaches that child
+      const openToAll = getTaskAssignedUserIds(item).length === 0;
+      if (openToAll) {
+        item.assignedUserIds = [completerId];
+        item.assignedToProfileId = completerId;
+      }
+      // Recurring duties go back to everyone at the next reset, another rejection restarts that period
+      const recurring = item.recurrence === 'daily' || item.recurrence === 'weekly';
+      if (recurring && (openToAll || item.temporaryAssignee?.profileId === completerId)) {
+        item.temporaryAssignee = { profileId: completerId, since: todayDateIso() };
+      }
+    }
+    item.done = false;
+    item.status = 'open';
+    item.completedAt = undefined;
+    item.completedByProfileId = undefined;
+    item.completedByName = undefined;
+    state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
+    broadcastHubChanged();
+    res.json({ ok: true, todoLists: state.hub.todoLists, rewards: state.rewards });
+  });
+
+  router.post('/api/todos/:listId/items/:itemId/reopen', async (req, res) => {
+    const session = extractRequestSession(req, state.hub.familyProfiles ?? [], sessionAuth);
+    if (!session.profile && !session.isAdmin) {
+      res.status(403).json({ ok: false, error: 'Gastmodus ist schreibgeschützt.' });
+      return;
+    }
+    const { listId, itemId } = req.params;
+    const body = (req.body ?? {}) as { profileId?: string };
+    const list = state.hub.todoLists.find((l) => l.id === listId);
+    const item = list?.items.find((it) => it.id === itemId);
+    if (!list || !item) {
+      res.status(404).json({ ok: false, error: 'Aufgabe nicht gefunden.' });
+      return;
+    }
+
+    if (isIndividualMultiTask(item)) {
+      const manager = isRewardsManager(session);
+      const targetId =
+        (manager && body.profileId ? String(body.profileId).trim() : session.profile?.id) || '';
+      if (!targetId) {
+        if (!manager) {
+          res.status(403).json({ ok: false, error: 'Forbidden: Profil erforderlich.' });
+          return;
+        }
+        // Manager reopening entire task when no specific profileId given
+        item.completionsByUser = undefined;
+        item.reviews = undefined;
+        syncAggregateIndividualStatus(item);
+        state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
+        broadcastHubChanged();
+        res.json({ ok: true, todoLists: state.hub.todoLists, rewards: state.rewards });
+        return;
+      }
+      const entry = item.completionsByUser?.[targetId];
+      if (entry?.status === 'done' && !manager) {
+        res.status(403).json({
+          ok: false,
+          error: 'Forbidden: Bereits erledigte Aufgaben dürfen nur von Admin oder Eltern wieder geöffnet werden.',
+        });
+        return;
+      }
+      if (entry && item.completionsByUser) {
+        const nextMap = { ...item.completionsByUser };
+        delete nextMap[targetId];
+        item.completionsByUser = Object.keys(nextMap).length > 0 ? nextMap : undefined;
+        setTaskReview(item, targetId, null);
+        syncAggregateIndividualStatus(item);
+      }
+      state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
+      broadcastHubChanged();
+      res.json({ ok: true, todoLists: state.hub.todoLists, rewards: state.rewards });
+      return;
+    }
+
+    const isCurrentlyDone = Boolean(item.done || item.status === 'done');
+    if (isCurrentlyDone && !isRewardsManager(session)) {
+      res.status(403).json({
+        ok: false,
+        error: 'Forbidden: Bereits erledigte Aufgaben dürfen nur von Admin oder Eltern wieder geöffnet werden.',
+      });
+      return;
+    }
+    if (
+      item.status === 'pending_approval' &&
+      !isRewardsManager(session) &&
+      item.completedByProfileId &&
+      session.profile?.id &&
+      item.completedByProfileId !== session.profile.id
+    ) {
+      res.status(403).json({
+        ok: false,
+        error: 'Forbidden: Nur eigene ausstehende Freigaben dürfen zurückgezogen werden.',
+      });
+      return;
+    }
+    setTaskReview(item, item.completedByProfileId ?? '', null);
+    item.done = false;
+    item.status = 'open';
+    item.completedAt = undefined;
+    item.completedByProfileId = undefined;
+    item.completedByName = undefined;
+    item.approvedAt = undefined;
+    item.approvedByProfileId = undefined;
+    state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
+    broadcastHubChanged();
+    res.json({ ok: true, todoLists: state.hub.todoLists, rewards: state.rewards });
+  });
+
+  // Admin-only unfiltered list of ALL current To-Do lists & tasks (used by Admin Family Profile Editor)
+  router.get('/api/admin/todo-lists', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const session = extractRequestSession(req, state.hub.familyProfiles ?? [], sessionAuth);
+    if (!isStrictAdminSession(session)) {
+      res.status(403).json({ ok: false, error: 'Forbidden: Nur Administratoren dürfen alle Aufgabenlisten abrufen.' });
+      return;
+    }
+    const reset = resetRecurringTasksForToday(state.hub.todoLists);
+    if (reset.changed) {
+      state.hub = await saveHubData({ ...state.hub, todoLists: reset.lists });
+    }
+    res.json({ ok: true, todoLists: state.hub.todoLists });
+  });
+
+  router.post('/api/todos/seed-defaults', async (req, res) => {
+    const session = extractRequestSession(req, state.hub.familyProfiles ?? [], sessionAuth);
+    if (!isStrictAdminSession(session)) {
+      res.status(403).json({ ok: false, error: 'Forbidden: Nur Administratoren dürfen Vorlagen mit Münzwerten importieren.' });
+      return;
+    }
+    const body = (req.body ?? {}) as { listId?: string };
+    const targetList =
+      (body.listId ? state.hub.todoLists.find((l) => l.id === body.listId) : undefined) ??
+      state.hub.todoLists[0];
+    if (!targetList) {
+      res.status(404).json({ ok: false, error: 'Keine Ziel-Liste vorhanden.' });
+      return;
+    }
+    const existingTitles = new Set(targetList.items.map((it) => it.title.trim().toLowerCase()));
+    const nowIso = new Date().toISOString();
+    const today = todayDateIso();
+    const added = DEFAULT_FAMILY_TASK_TEMPLATES.filter(
+      (tpl) => !existingTitles.has(tpl.titleDe.trim().toLowerCase())
+    ).map((tpl, idx) => ({
+      id: `task-tpl-${tpl.id}-${Date.now()}-${idx}`,
+      title: tpl.titleDe,
+      done: false,
+      status: 'open' as const,
+      priority: tpl.points >= 20 ? ('high' as const) : ('normal' as const),
+      category: tpl.category,
+      points: tpl.points,
+      recurrence: tpl.recurrence,
+      ...(tpl.recurrenceDays ? { recurrenceDays: [...tpl.recurrenceDays] } : {}),
+      requiresApproval: Boolean(tpl.requiresApproval),
+      linkedChestId: tpl.linkedChestId,
+      lastResetDate: today,
+      createdAt: nowIso,
+    }));
+    targetList.items = [...targetList.items, ...added];
+    state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
+    broadcastHubChanged();
+    res.json({ ok: true, addedCount: added.length, todoLists: state.hub.todoLists });
+  });
+
+  return router;
+}
