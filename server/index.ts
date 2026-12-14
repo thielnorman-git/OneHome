@@ -4213,6 +4213,10 @@ app.post('/api/bring/connect', async (req, res) => {
 
   const result = await listBringLists(creds);
   if (!result.ok || !result.auth) {
+    // Stored credentials may have been refreshed before the failure; a single-use token must not get lost
+    if (!body.password && !body.accessToken && !body.refreshToken) {
+      await persistBringAuthIfChanged(result.auth);
+    }
     res.json({ ok: false, lists: [], error: result.error || 'Bring! Anmeldung fehlgeschlagen.' });
     return;
   }

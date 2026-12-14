@@ -1,0 +1,83 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import request from 'supertest';
+import { loginAsAdmin, startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
+import { createTestProfilesFixture, createTestSettingsFixture } from '../helpers/fixtures.js';
+import {
+  createMockBringSettings,
+  MOCK_BRING_LIST_UUID,
+  MOCK_BRING_SECOND_LIST_NAME,
+  MOCK_BRING_SECOND_LIST_UUID,
+  startMockBringServer,
+  type MockBringServer,
+} from '../helpers/mockBringServer.js';
+
+const PASSWORD = 'BringLists!2026';
+const INITIAL_REFRESH = 'mock-refresh-lists';
+
+describe('Bring! list selection for admins (isolated server + local Bring! mock)', () => {
+  let srv: IsolatedServer;
+  let bring: MockBringServer;
+  let admin: string;
+
+  const readDiskBring = async () => {
+    const raw = await fs.readFile(path.join(srv.dataDir, 'settings.json'), 'utf8');
+    return (JSON.parse(raw) as { bring: Record<string, string> }).bring;
+  };
+  const post = (url: string, body: object) => request(srv.baseUrl).post(url).set('Cookie', admin).send(body);
+
+  beforeAll(async () => {
+    bring = await startMockBringServer({ initialRefreshToken: INITIAL_REFRESH });
+    srv = await startIsolatedServer({
+      env: { ONEHOME_BRING_API_BASE: bring.baseUrl },
+      fixtures: {
+        settings: {
+          ...createTestSettingsFixture({ adminPassword: PASSWORD }),
+          bring: createMockBringSettings(INITIAL_REFRESH),
+        },
+        profiles: createTestProfilesFixture(),
+      },
+    });
+    admin = await loginAsAdmin(srv, PASSWORD);
+  });
+
+  afterAll(async () => {
+    await srv?.stop();
+    await bring?.stop();
+  });
+
+  it('keeps a refreshed token when selecting a list fails afterwards, and reports the error', async () => {
+    bring.state.failListsFetch = true;
+    const res = await post('/api/bring/connect', { listUuid: MOCK_BRING_SECOND_LIST_UUID });
+    bring.state.failListsFetch = false;
+
+    expect(res.body.ok).toBe(false);
+    expect(res.body.error).toContain('HTTP 500');
+    const disk = await readDiskBring();
+    expect(bring.state.validRefreshTokens.has(disk.refreshToken)).toBe(true);
+    expect(disk.listUuid).toBe(MOCK_BRING_LIST_UUID);
+  });
+
+  it('loads both lists with the stored tokens and saves the selected one', async () => {
+    const lists = await post('/api/bring/lists', {});
+    expect(lists.body.ok).toBe(true);
+    expect((lists.body.lists as Array<{ name: string }>).map((l) => l.name)).toEqual([
+      'OneHome',
+      MOCK_BRING_SECOND_LIST_NAME,
+    ]);
+
+    const selected = await post('/api/bring/connect', { listUuid: MOCK_BRING_SECOND_LIST_UUID });
+    expect(selected.body.ok).toBe(true);
+    const disk = await readDiskBring();
+    expect(disk.listUuid).toBe(MOCK_BRING_SECOND_LIST_UUID);
+    expect(disk.listName).toBe(MOCK_BRING_SECOND_LIST_NAME);
+  });
+
+  it('checks a newly sent password instead of answering with the stored account', async () => {
+    const res = await post('/api/bring/connect', { email: 'other@example.test', password: 'wrong' });
+    expect(res.body.ok).toBe(false);
+    expect(res.body.lists).toEqual([]);
+    expect((await readDiskBring()).email).toBe('family@example.test');
+  });
+});

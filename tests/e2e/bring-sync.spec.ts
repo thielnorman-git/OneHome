@@ -1,9 +1,14 @@
 import { test, expect, type Page } from '@playwright/test';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
 import { createTestProfilesFixture, createTestSettingsFixture } from '../helpers/fixtures.js';
 import {
   createMockBringSettings,
   createParentShoppingProfile,
+  MOCK_BRING_LIST_UUID,
+  MOCK_BRING_SECOND_LIST_NAME,
+  MOCK_BRING_SECOND_LIST_UUID,
   startMockBringServer,
   type MockBringServer,
 } from '../helpers/mockBringServer.js';
@@ -166,6 +171,69 @@ test.describe.serial('Bring! sync & shopping permissions for non-admin profiles 
     await expect(page.getByRole('button', { name: /Küchen-Basics importieren|Import Kitchen Basics/ })).toHaveCount(0);
 
     expect(hubWrites).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('18. Admin settings — Bring! lists load automatically, selection is saved, errors are shown', async ({ page }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+    await page.route('**/api/weather**', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, weather: null }) })
+    );
+    const storedBring = async () =>
+      JSON.parse(await fs.readFile(path.join(srv.dataDir, 'settings.json'), 'utf8')).bring as Record<string, string>;
+
+    /** Signs in through the profile gate if it shows, then opens Admin > Settings > Media. */
+    const openBringSettings = async () => {
+      const gate = page.getByRole('dialog', { name: /Profil auswählen|Select profile/i });
+      const adminTab = page.getByRole('tab', { name: /^Admin/ }).first();
+      await expect(gate.or(adminTab).first()).toBeVisible({ timeout: 10_000 });
+      if (await gate.isVisible()) {
+        await gate.getByRole('button', { name: /Verwaltung|Administration/ }).click();
+        const unlockDialog = page.getByRole('dialog').first();
+        await unlockDialog.getByLabel(/Administrator-Passwort|Administrator password/).fill('OneHomeE2E!2026');
+        await unlockDialog.getByRole('button', { name: /Entsperren|Unlock/ }).click();
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+      }
+      await adminTab.click();
+      await page.getByRole('button', { name: /^(Einstellungen|Settings)/ }).first().click();
+      await page.getByRole('button', { name: /Medien|Media/ }).first().click();
+    };
+
+    await page.goto(srv.baseUrl, { waitUntil: 'domcontentloaded' });
+    await openBringSettings();
+
+    // Loaded without any click, with the configured list preselected
+    const select = page.getByRole('combobox', { name: 'Bring! list' });
+    await expect(select).toHaveValue(MOCK_BRING_LIST_UUID);
+
+    // A failing selection is visible and changes nothing
+    bring.state.failListsFetch = true;
+    await select.selectOption(MOCK_BRING_SECOND_LIST_UUID);
+    await expect(page.getByRole('alert').filter({ hasText: 'HTTP 500' })).toBeVisible();
+    await expect(select).toHaveValue(MOCK_BRING_LIST_UUID);
+    bring.state.failListsFetch = false;
+
+    await select.selectOption(MOCK_BRING_SECOND_LIST_UUID);
+    await expect(page.getByRole('status').filter({ hasText: MOCK_BRING_SECOND_LIST_NAME })).toBeVisible();
+    expect((await storedBring()).listUuid).toBe(MOCK_BRING_SECOND_LIST_UUID);
+
+    // A failing automatic load is visible too; afterwards the saved list is preselected
+    bring.state.failListsFetch = true;
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await openBringSettings();
+    await expect(page.getByRole('alert').filter({ hasText: 'HTTP 500' })).toBeVisible();
+    bring.state.failListsFetch = false;
+    await page.getByRole('button', { name: 'Load Bring! Lists' }).click();
+    await expect(select).toHaveValue(MOCK_BRING_SECOND_LIST_UUID);
+
+    // The account modal in "Pantry & Shopping" reports a failed load as well
+    bring.state.failListsFetch = true;
+    await page.getByRole('tab', { name: /Vorräte & Einkauf|Pantry & Shopping/i }).first().click();
+    await page.getByRole('button', { name: /Konto & Liste|^Account$/ }).first().click();
+    await expect(page.getByText(/HTTP 500/).first()).toBeVisible();
+    bring.state.failListsFetch = false;
+
     expect(pageErrors).toEqual([]);
   });
 });

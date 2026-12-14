@@ -740,6 +740,21 @@ export default function App() {
     await loadSnapshot();
   };
 
+  /** Mirrors a Bring! change the server already saved, so later settings saves don't revert it. */
+  const handleBringSettingsChanged = (nextBring: IntegrationSettings['bring'], connected: boolean) => {
+    setSettings((prev) =>
+      prev
+        ? {
+            ...prev,
+            bring: nextBring,
+            configuredSecrets: prev.configuredSecrets
+              ? { ...prev.configuredSecrets, bringConnected: connected }
+              : prev.configuredSecrets,
+          }
+        : prev
+    );
+  };
+
   const handleSaveSettings = async (next: IntegrationSettings) => {
     const saved = await saveSettings(next);
     setSettings(saved);
@@ -2606,19 +2621,7 @@ export default function App() {
                       initialSubTab={tab === 'inventory' ? 'inventory' : undefined}
                       onSaveHub={handleSaveHub}
                       onShoppingSynced={(patch) => setHub((prev) => ({ ...prev, ...patch }))}
-                      onBringSettingsChanged={(nextBring, connected) =>
-                        setSettings((prev) =>
-                          prev
-                            ? {
-                                ...prev,
-                                bring: nextBring,
-                                configuredSecrets: prev.configuredSecrets
-                                  ? { ...prev.configuredSecrets, bringConnected: connected }
-                                  : prev.configuredSecrets,
-                              }
-                            : prev
-                        )
-                      }
+                      onBringSettingsChanged={handleBringSettingsChanged}
                       onPantryChanged={setPantryItems}
                       onOpenEditRecipe={(rec) => {
                         setPendingEditRecipe(rec);
@@ -2659,6 +2662,7 @@ export default function App() {
                     onSaveRules={handleSaveRules}
                     onRunRule={handleRunRule}
                     onSaveSettings={handleSaveSettings}
+                    onBringSettingsChanged={handleBringSettingsChanged}
                     onUpdateAppearance={handleUpdateAppearance}
                   />
                 )}
