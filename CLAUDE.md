@@ -169,7 +169,7 @@
   8. **E2E nach Profil-Anmeldung:** Der Profilwechsel schließt offene Menüs. Vor dem Öffnen des Mobilmenüs auf `Dashboard · <Name>` warten, sonst wackelt der Test.
 
 ## 6. Offene Punkte & Live-Checks
-- **Stand:** `main` = `origin/main`, kein `beta`-Branch. Gate: `npm run test:ci`. Erledigtes steht in `git log`, nicht hier. Pi-Rollout bestätigt bis `c8ef407`; spätere Stände rollt der Nutzer aus (nie Claude).
+- **Stand:** `main` = `origin/main`, kein `beta`-Branch. Gate: `npm run test:ci`. Erledigtes steht in `git log`, nicht hier. Auf dem Pi bestätigt ist nur der Stand bis `c8ef407`. Neuere `main`-Stände (u. a. Belohnungen, Stundenpläne, Smart-Home-Umbau) sind **nicht** ausgerollt bzw. bestätigt; den Rollout macht der Nutzer manuell, nie Claude.
 - **Infrastruktur:** Vorhanden: `Dockerfile` (`node:22-alpine`), `docker-compose.yml`, `docker-compose.linux-host.yml`, `.github/workflows/ci.yml` (Node 20; `verify` mit `typecheck`/`test`/`build`, `docker`-Image-Check, ohne Playwright), `docs/github-actions-ci.yml`, `scripts/`. Fehlend: `CONTRIBUTING.md`, `beta`-Branch (nur für `docs/ISSUE-WORKFLOW.md`).
 - **Offene Bugs & Lücken (priorisiert):**
   1. **Security — `GET /api/settings` liefert Admins Klartext-Secrets** (Widerspruch zu §3.3): `sanitizeSettingsForClient(…, isAdmin=true)` leert nur `adminPasswordHash`; Hue-Key, Bosch-PEM, Bring!-Passwort/Tokens, Kalender-Credentials gehen an Admin-Clients, `POST /api/bring/connect` gibt `bring` samt Secrets zurück. Fix braucht Platzhalter + `configuredSecrets` in der Einstellungs-UI, eigener Branch.
