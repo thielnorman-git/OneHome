@@ -31,6 +31,8 @@ import {
 export interface WeatherWidgetProps {
   weather: WeatherForecastData | null;
   compact?: boolean;
+  /** Follow the preset radius tokens. */
+  rounded?: boolean;
   size?: WidgetSize;
   onRefresh?: () => void;
   onConfigure?: () => void;
@@ -38,7 +40,7 @@ export interface WeatherWidgetProps {
 
 type WeatherTab = 'overview' | 'hourly' | 'daily' | 'air';
 
-function WeatherWidgetSwiss({ weather, compact = false, size, onRefresh, onConfigure }: WeatherWidgetProps) {
+function WeatherWidgetSwiss({ weather, compact = false, size, onRefresh, onConfigure, rounded = false }: WeatherWidgetProps) {
   const { t, locale, lang } = useI18n();
   const effectiveSize: WidgetSize = compact ? 'sm' : (size ?? 'lg');
   const [activeTab, setActiveTab] = useState<WeatherTab>('overview');
@@ -52,15 +54,22 @@ function WeatherWidgetSwiss({ weather, compact = false, size, onRefresh, onConfi
     return { min, max: Math.max(min + 1, max) };
   }, [weather?.daily]);
 
+  // `rounded` follows the preset radius tokens (overview); without it the fixed 2px look stays (kiosk).
+  const panel = rounded ? 'rounded-2xl' : 'rounded-[2px]';
+  const box = rounded ? 'rounded-xl' : 'rounded-[2px]';
+  const control = rounded ? 'rounded-lg' : 'rounded-[2px]';
+  const chip = rounded ? 'rounded-md' : 'rounded-[2px]';
+  const frame = rounded ? 'overflow-hidden rounded-xl' : '';
+
   if (!weather) {
     return (
-      <div className="flex items-center justify-between rounded-[2px] border border-zinc-800 bg-zinc-900 p-4 text-xs text-zinc-400">
+      <div className={`flex items-center justify-between ${panel} border border-zinc-800 bg-zinc-900 p-4 text-xs text-zinc-400`}>
         <span>{t('weather.unavailable')}</span>
         {onConfigure && (
           <button
             type="button"
             onClick={onConfigure}
-            className="rounded-[2px] border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-xs font-medium text-amber-400 transition-colors hover:border-amber-400"
+            className={`${control} border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-xs font-medium text-amber-400 transition-colors hover:border-amber-400`}
           >
             {lang === 'de' ? 'Wetter konfigurieren' : 'Configure Weather'}
           </button>
@@ -84,7 +93,7 @@ function WeatherWidgetSwiss({ weather, compact = false, size, onRefresh, onConfi
 
   if (effectiveSize === 'sm') {
     return (
-      <div className="flex h-full flex-col justify-between gap-3 rounded-[2px] border border-zinc-800 bg-zinc-900 p-4">
+      <div className={`flex h-full flex-col justify-between gap-3 ${panel} border border-zinc-800 bg-zinc-900 p-4`}>
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <WeatherGlyph
@@ -116,7 +125,7 @@ function WeatherWidgetSwiss({ weather, compact = false, size, onRefresh, onConfi
             </span>
           )}
         </div>
-        <div className="grid grid-cols-3 gap-px border border-zinc-800 bg-zinc-800">
+        <div className={`grid grid-cols-3 gap-px border border-zinc-800 bg-zinc-800 ${frame}`}>
           {weather.daily.slice(0, 3).map((d, idx) => (
             <div key={d.date} className="bg-zinc-950 px-2 py-1.5 text-center">
               <div className="text-[10px] font-medium tracking-wider text-zinc-400 uppercase">
@@ -154,7 +163,7 @@ function WeatherWidgetSwiss({ weather, compact = false, size, onRefresh, onConfi
     : [];
 
   return (
-    <div className="flex h-full flex-col justify-between rounded-[2px] border border-zinc-800 bg-zinc-900 shadow-none">
+    <div className={`flex h-full flex-col justify-between ${panel} ${rounded ? 'overflow-hidden' : ''} border border-zinc-800 bg-zinc-900 shadow-none`}>
       {/* Header bar with integrated sub-tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 px-5 py-2.5">
         <div className="flex items-center gap-2.5">
@@ -170,7 +179,7 @@ function WeatherWidgetSwiss({ weather, compact = false, size, onRefresh, onConfi
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex border border-zinc-800 bg-zinc-950">
+          <div className={`flex border border-zinc-800 bg-zinc-950 ${rounded ? 'rounded-lg' : ''}`}>
             {tabs.map((tab) => {
               const active = activeTab === tab.id;
               return (
@@ -178,7 +187,7 @@ function WeatherWidgetSwiss({ weather, compact = false, size, onRefresh, onConfi
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`border-r border-zinc-800 px-2.5 py-1 text-[11px] font-medium tracking-wide transition-colors last:border-r-0 ${
+                  className={`border-r border-zinc-800 px-2.5 py-1 text-[11px] font-medium tracking-wide transition-colors last:border-r-0 ${rounded ? 'first:rounded-l-lg last:rounded-r-lg' : ''} ${
                     active
                       ? 'bg-zinc-900 text-amber-400'
                       : 'text-zinc-400 hover:bg-zinc-900/60 hover:text-zinc-200'
@@ -194,7 +203,7 @@ function WeatherWidgetSwiss({ weather, compact = false, size, onRefresh, onConfi
             <button
               type="button"
               onClick={onRefresh}
-              className="rounded-[2px] border border-zinc-800 bg-zinc-950 p-1.5 text-zinc-400 transition-colors hover:border-zinc-600 hover:text-zinc-100"
+              className={`${control} border border-zinc-800 bg-zinc-950 p-1.5 text-zinc-400 transition-colors hover:border-zinc-600 hover:text-zinc-100`}
               title={t('action.refresh')}
             >
               <RefreshCw className="h-3.5 w-3.5" />
@@ -204,7 +213,7 @@ function WeatherWidgetSwiss({ weather, compact = false, size, onRefresh, onConfi
             <button
               type="button"
               onClick={onConfigure}
-              className="rounded-[2px] border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-[11px] font-medium text-zinc-400 transition-colors hover:border-zinc-600 hover:text-zinc-100"
+              className={`${control} border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-[11px] font-medium text-zinc-400 transition-colors hover:border-zinc-600 hover:text-zinc-100`}
             >
               {lang === 'de' ? 'Standort' : 'Location'}
             </button>
@@ -218,7 +227,7 @@ function WeatherWidgetSwiss({ weather, compact = false, size, onRefresh, onConfi
           {/* Hero + Advisories */}
           <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
             <div className="flex items-center gap-4">
-              <div className="flex h-13 w-13 shrink-0 items-center justify-center rounded-[2px] border border-zinc-800 bg-zinc-950">
+              <div className={`flex h-13 w-13 shrink-0 items-center justify-center ${box} border border-zinc-800 bg-zinc-950`}>
                 <WeatherGlyph
                   icon={weather.current.icon}
                   isDay={weather.current.isDay ?? true}
@@ -261,7 +270,7 @@ function WeatherWidgetSwiss({ weather, compact = false, size, onRefresh, onConfi
                 {weather.advisories.map((adv, i) => (
                   <span
                     key={`${adv.kind}-${i}`}
-                    className={`inline-flex items-center gap-1.5 rounded-[2px] border px-2 py-1 text-[11px] font-medium ${
+                    className={`inline-flex items-center gap-1.5 ${chip} border px-2 py-1 text-[11px] font-medium ${
                       adv.level === 'warn'
                         ? 'border-amber-500/50 bg-amber-500/10 text-amber-300'
                         : 'border-zinc-800 bg-zinc-950 text-zinc-300'
@@ -433,7 +442,7 @@ function WeatherWidgetSwiss({ weather, compact = false, size, onRefresh, onConfi
                   {lang === 'de' ? 'Verlauf & Diagramm →' : 'Chart & Hourly →'}
                 </button>
               </div>
-              <div className="grid grid-cols-4 gap-px border border-zinc-800 bg-zinc-800 sm:grid-cols-8">
+              <div className={`grid grid-cols-4 gap-px border border-zinc-800 bg-zinc-800 sm:grid-cols-8 ${frame}`}>
                 {compactHourly.map((h, idx) => (
                   <div
                     key={h.time}
@@ -482,7 +491,7 @@ function WeatherWidgetSwiss({ weather, compact = false, size, onRefresh, onConfi
                   key={day.date}
                   type="button"
                   onClick={() => setSelectedDayIdx(idx)}
-                  className={`px-2.5 py-2.5 text-center transition-colors ${
+                  className={`px-2.5 py-2.5 text-center transition-colors ${rounded ? 'focus-visible:-outline-offset-2' : ''} ${
                     isSelected
                       ? 'border-t-2 border-t-amber-400 bg-zinc-950'
                       : 'bg-zinc-900 hover:bg-zinc-950/70'
@@ -579,11 +588,11 @@ function WeatherWidgetSwiss({ weather, compact = false, size, onRefresh, onConfi
             )}
           </div>
 
-          <div className="rounded-[2px] border border-zinc-800 bg-zinc-950 p-3">
+          <div className={`${box} border border-zinc-800 bg-zinc-950 p-3`}>
             <WeatherHourlyChart hourly={hourly} unitSymbol={unitSymbol} variant="swiss" lang={lang} />
           </div>
 
-          <div className="overflow-x-auto border border-zinc-800">
+          <div className={`overflow-x-auto border border-zinc-800 ${rounded ? 'rounded-xl' : ''}`}>
             <div className="grid min-w-[640px] grid-cols-12 gap-px bg-zinc-800">
               {hourly.filter((_, idx) => idx % 2 === 0).slice(0, 12).map((h, idx) => (
                 <div
@@ -718,7 +727,7 @@ function WeatherWidgetSwiss({ weather, compact = false, size, onRefresh, onConfi
             </div>
 
             {weather.sun && (
-              <div className="rounded-[2px] border border-zinc-800 bg-zinc-950 p-3.5">
+              <div className={`${box} border border-zinc-800 bg-zinc-950 p-3.5`}>
                 <div className="flex items-center justify-between font-mono text-xs tabular-nums">
                   <span className="inline-flex items-center gap-1.5 text-amber-300">
                     <Sunrise className="h-3.5 w-3.5" /> {weather.sun.sunrise}
@@ -749,7 +758,7 @@ function WeatherWidgetSwiss({ weather, compact = false, size, onRefresh, onConfi
               </div>
             )}
 
-            <div className="grid grid-cols-2 gap-px border border-zinc-800 bg-zinc-800">
+            <div className={`grid grid-cols-2 gap-px border border-zinc-800 bg-zinc-800 ${frame}`}>
               <div className="bg-zinc-950 p-3">
                 <div className="flex items-center gap-1 text-[10px] tracking-wider text-zinc-500 uppercase">
                   <Thermometer className="h-3 w-3" /> {lang === 'de' ? 'Taupunkt' : 'Dew Point'}
@@ -813,7 +822,7 @@ function WeatherWidgetSwiss({ weather, compact = false, size, onRefresh, onConfi
 
             {weather.airQuality ? (
               <>
-                <div className="rounded-[2px] border border-zinc-800 bg-zinc-950 p-3.5">
+                <div className={`${box} border border-zinc-800 bg-zinc-950 p-3.5`}>
                   <div className="h-1.5 w-full bg-zinc-800">
                     <div
                       className={`h-full ${aqiMeta.barClass}`}
@@ -858,7 +867,7 @@ function WeatherWidgetSwiss({ weather, compact = false, size, onRefresh, onConfi
                     {lang === 'de' ? 'Pollenflug (Körner/m³)' : 'Pollen Count (grains/m³)'}
                   </div>
                   {pollenItems.length > 0 ? (
-                    <div className="grid grid-cols-2 gap-px border border-zinc-800 bg-zinc-800 sm:grid-cols-3">
+                    <div className={`grid grid-cols-2 gap-px border border-zinc-800 bg-zinc-800 sm:grid-cols-3 ${frame}`}>
                       {pollenItems.map((p) => {
                         const meta = getPollenMeta(p.value, lang);
                         return (
@@ -880,14 +889,14 @@ function WeatherWidgetSwiss({ weather, compact = false, size, onRefresh, onConfi
                       })}
                     </div>
                   ) : (
-                    <div className="rounded-[2px] border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-500">
+                    <div className={`${box} border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-500`}>
                       {lang === 'de' ? 'Keine Pollenflug-Daten verfügbar.' : 'No pollen data available.'}
                     </div>
                   )}
                 </div>
               </>
             ) : (
-              <div className="rounded-[2px] border border-zinc-800 bg-zinc-950 p-4 text-xs text-zinc-500">
+              <div className={`${box} border border-zinc-800 bg-zinc-950 p-4 text-xs text-zinc-500`}>
                 {lang === 'de'
                   ? 'Luftqualitätsdaten sind momentan nicht verfügbar – klicke auf Aktualisieren.'
                   : 'Air quality data currently unavailable — click Refresh.'}

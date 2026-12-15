@@ -690,14 +690,18 @@ export function TransitAlertsCompactWidget({
   size = 'md',
   onOpenFull,
   onOpenInApp,
+  rounded = false,
 }: {
   feed: TransitFeedSnapshot | null;
   limit?: number;
   size?: 'sm' | 'md' | 'lg';
   onOpenFull?: () => void;
   onOpenInApp?: (url: string, title: string) => void;
+  /** Level-based radius tokens (overview); the kiosk keeps its previous ones. */
+  rounded?: boolean;
 }) {
   const { lang, locale } = useI18n();
+  const chip = rounded ? 'rounded-md' : 'rounded';
   const effectiveAlertLimit = limit ?? (size === 'sm' ? 1 : size === 'md' ? 3 : 6);
   const effectiveDepLimit = size === 'sm' ? 3 : size === 'md' ? 4 : 8;
   const alerts = (feed?.alerts ?? []).slice(0, effectiveAlertLimit);
@@ -705,7 +709,7 @@ export function TransitAlertsCompactWidget({
   const issues = (feed?.channelStatuses ?? []).filter((s) => s.status !== 'ok' && s.status !== 'cached');
 
   return (
-    <section className={`np-card h-full space-y-3 rounded-3xl ${size === 'sm' ? 'p-4' : 'p-5'}`}>
+    <section className={`np-card h-full space-y-3 ${rounded ? 'rounded-2xl' : 'rounded-3xl'} ${size === 'sm' ? 'p-4' : 'p-5'}`}>
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <TrainFront className="h-4 w-4 text-emerald-400" />
@@ -719,7 +723,7 @@ export function TransitAlertsCompactWidget({
                 : 'Public Transit & Disruptions'}
           </h3>
           {(feed?.alerts.length ?? 0) > 0 && (
-            <span className="rounded-lg bg-rose-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-rose-300 tabular-nums">
+            <span className={`${rounded ? 'rounded-md' : 'rounded-lg'} bg-rose-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-rose-300 tabular-nums`}>
               {feed?.alerts.length}
             </span>
           )}
@@ -749,7 +753,7 @@ export function TransitAlertsCompactWidget({
             >
               <div className="flex min-w-0 items-center gap-2">
                 <span
-                  className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-bold ${lineBadgeStyle(
+                  className={`shrink-0 ${chip} border px-1.5 py-0.5 font-mono text-[10px] font-bold ${lineBadgeStyle(
                     dep.line
                   )}`}
                 >
@@ -772,7 +776,7 @@ export function TransitAlertsCompactWidget({
       )}
 
       {alerts.length === 0 ? (
-        <div className="rounded-2xl border border-slate-800/80 bg-slate-950/60 px-3.5 py-3 text-xs text-slate-400">
+        <div className={`${rounded ? 'rounded-xl' : 'rounded-2xl'} border border-slate-800/80 bg-slate-950/60 px-3.5 py-3 text-xs text-slate-400`}>
           {issues.length > 0
             ? lang === 'de'
               ? `${issues.length} Kanal/Kanäle derzeit blockiert oder erfordern Zugang/Bridge — Details unter „Nahverkehr“.`
@@ -790,24 +794,24 @@ export function TransitAlertsCompactWidget({
               <div
                 key={a.id}
                 onClick={() => onOpenInApp?.(a.url, a.channelLabel)}
-                className="flex cursor-pointer flex-col gap-1.5 rounded-2xl border border-slate-800/90 bg-slate-950/60 p-3 transition hover:border-cyan-500/40"
+                className={`flex cursor-pointer flex-col gap-1.5 ${rounded ? 'rounded-xl' : 'rounded-2xl'} border border-slate-800/90 bg-slate-950/60 p-3 transition hover:border-cyan-500/40`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className={`rounded border px-1.5 py-0.5 text-[9px] font-bold uppercase ${plat.cls}`}>
+                    <span className={`${chip} border px-1.5 py-0.5 text-[9px] font-bold uppercase ${plat.cls}`}>
                       {plat.label}
                     </span>
                     <span className="text-xs font-semibold text-white">{a.channelLabel}</span>
                     {a.lines.slice(0, 4).map((l) => (
                       <span
                         key={l}
-                        className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-bold ${lineBadgeStyle(l)}`}
+                        className={`${chip} border px-1.5 py-0.5 font-mono text-[10px] font-bold ${lineBadgeStyle(l)}`}
                       >
                         {l}
                       </span>
                     ))}
                   </div>
-                  <span className={`rounded border px-1.5 py-0.5 text-[9px] font-semibold ${sev.cls}`}>
+                  <span className={`${chip} border px-1.5 py-0.5 text-[9px] font-semibold ${sev.cls}`}>
                     {sev.label}
                   </span>
                 </div>

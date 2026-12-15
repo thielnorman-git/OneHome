@@ -348,7 +348,6 @@ export function OverviewView({
   onOpenInApp,
 }: OverviewViewProps) {
   const { t, locale, lang } = useI18n();
-  const isSwiss = true;
   const { stats, smartHome, hueScenes = [], services, calendarEvents, calendarSources, webUntisData = [] } = snapshot;
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -725,18 +724,14 @@ export function OverviewView({
   const renderWidgetEditBar = (id: OverviewWidgetId, idx: number, size: WidgetSize) =>
     customizeMode ? (
       <div
-        className={`mb-1.5 flex flex-wrap items-center justify-between gap-2 border px-2.5 py-1.5 text-[11px] ${
-          isSwiss
-            ? 'rounded-[2px] border-amber-400/50 bg-zinc-900'
-            : 'rounded-2xl border-cyan-500/40 bg-cyan-500/[0.08]'
-        }`}
+        className="mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/50 bg-zinc-900 px-2.5 py-1.5 text-[11px]"
       >
         <div
           {...getWidgetHandleProps(id)}
           role="button"
           tabIndex={0}
           title={lang === 'de' ? 'Ziehen zum Verschieben' : 'Drag to reorder'}
-          className="inline-flex min-h-[38px] cursor-grab items-center gap-1.5 rounded-xl px-2 py-1 font-mono text-[11px] font-semibold tracking-wider text-amber-400 uppercase select-none active:cursor-grabbing"
+          className="inline-flex min-h-[38px] cursor-grab items-center gap-1.5 rounded-lg px-2 py-1 font-mono text-[11px] font-semibold tracking-wider text-amber-400 uppercase select-none active:cursor-grabbing"
         >
           <GripVertical className="h-4 w-4 shrink-0" />
           <span>{WIDGET_META[id][lang]}</span>
@@ -808,37 +803,18 @@ export function OverviewView({
     icon: React.ReactNode,
     body: React.ReactNode,
     opts?: { subtitle?: string; action?: React.ReactNode; noPadding?: boolean }
-  ) => {
-    if (isSwiss) {
-      return (
-        <SwissSection
-          title={title}
-          subtitle={opts?.subtitle}
-          icon={icon}
-          action={opts?.action}
-          noPadding={opts?.noPadding}
-          className="h-full"
-        >
-          {body}
-        </SwissSection>
-      );
-    }
-    return (
-      <section className="np-card flex h-full flex-col overflow-hidden rounded-3xl">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 px-5 py-3.5">
-          <div className="flex items-center gap-2">
-            <span className="text-cyan-400">{icon}</span>
-            <div>
-              <h2 className="text-sm font-semibold text-white">{title}</h2>
-              {opts?.subtitle && <p className="text-[11px] text-slate-400">{opts.subtitle}</p>}
-            </div>
-          </div>
-          {opts?.action}
-        </div>
-        <div className={opts?.noPadding ? 'flex-1' : 'flex-1 p-5'}>{body}</div>
-      </section>
-    );
-  };
+  ) => (
+    <SwissSection
+      title={title}
+      subtitle={opts?.subtitle}
+      icon={icon}
+      action={opts?.action}
+      noPadding={opts?.noPadding}
+      className="h-full"
+    >
+      {body}
+    </SwissSection>
+  );
 
   // ── Adaptive Widget Renderer (sm = Simple, md = Normal, lg = Detailed) ─────
   const renderWidget = (id: OverviewWidgetId, idx: number) => {
@@ -860,6 +836,7 @@ export function OverviewView({
     if (id === 'weather') {
       content = (
         <WeatherWidget
+          rounded
           weather={weather}
           size={size}
           onRefresh={onRefreshWeather}
@@ -878,7 +855,7 @@ export function OverviewView({
             <button
               type="button"
               onClick={() => onNavigate('smarthome')}
-              className="rounded-[2px] border border-zinc-800 bg-zinc-950 p-2.5 text-left hover:border-amber-400/50"
+              className="rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 text-left hover:border-amber-400/50"
             >
               <div className="text-[10px] text-zinc-500 uppercase">{t('hub.quickStats.lights')}</div>
               <div className="mt-0.5 font-mono text-lg font-semibold text-amber-400 tabular-nums">
@@ -888,7 +865,7 @@ export function OverviewView({
             <button
               type="button"
               onClick={() => onNavigate('calendars')}
-              className="rounded-[2px] border border-zinc-800 bg-zinc-950 p-2.5 text-left hover:border-cyan-400/50"
+              className="rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 text-left hover:border-cyan-400/50"
             >
               <div className="text-[10px] text-zinc-500 uppercase">{t('hub.quickStats.events')}</div>
               <div className="mt-0.5 font-mono text-lg font-semibold text-zinc-100 tabular-nums">
@@ -898,7 +875,7 @@ export function OverviewView({
             <button
               type="button"
               onClick={() => onNavigate('services')}
-              className="rounded-[2px] border border-zinc-800 bg-zinc-950 p-2.5 text-left hover:border-cyan-400/50"
+              className="rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 text-left hover:border-cyan-400/50"
             >
               <div className="text-[10px] text-zinc-500 uppercase">{t('hub.quickStats.dashboards')}</div>
               <div className="mt-0.5 font-mono text-lg font-semibold text-zinc-100 tabular-nums">
@@ -908,7 +885,7 @@ export function OverviewView({
             <button
               type="button"
               onClick={() => (isAdmin ? onNavigate('devices') : onNavigate('todos'))}
-              className="rounded-[2px] border border-zinc-800 bg-zinc-950 p-2.5 text-left hover:border-emerald-400/50"
+              className="rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 text-left hover:border-emerald-400/50"
             >
               <div className="text-[10px] text-zinc-500 uppercase">{t('hub.quickStats.devices')}</div>
               <div className="mt-0.5 font-mono text-lg font-semibold text-emerald-400 tabular-nums">
@@ -920,9 +897,7 @@ export function OverviewView({
       } else {
         content = (
           <div
-            className={`grid h-full gap-px border border-zinc-800 bg-zinc-800 ${
-              isSwiss ? 'rounded-[2px]' : 'overflow-hidden rounded-3xl'
-            } ${size === 'lg' ? 'grid-cols-2 lg:grid-cols-4' : 'grid-cols-2'}`}
+            className={`grid h-full gap-px overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-800 ${size === 'lg' ? 'grid-cols-2 lg:grid-cols-4' : 'grid-cols-2'}`}
           >
             <SwissMetricCell
               label={t('hub.quickStats.lights')}
@@ -969,6 +944,7 @@ export function OverviewView({
     if (id === 'transit') {
       content = (
         <TransitAlertsCompactWidget
+          rounded
           feed={transitFeed ?? null}
           size={size}
           onOpenFull={() => onNavigate('transit')}
@@ -1052,7 +1028,7 @@ export function OverviewView({
                 return (
                   <div
                     key={tile.mergeKey}
-                    className={`group flex items-center justify-between gap-2.5 rounded-2xl border p-3.5 text-left transition ${
+                    className={`group flex items-center justify-between gap-2.5 rounded-xl border p-3.5 text-left transition ${
                       tile.active > 0
                         ? 'border-amber-500/35 bg-zinc-950/90 hover:border-amber-400/55 hover:bg-zinc-900/90'
                         : 'border-zinc-800/90 bg-zinc-900/70 hover:border-zinc-700 hover:bg-zinc-900'
@@ -1074,7 +1050,7 @@ export function OverviewView({
                       <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] tabular-nums">
                         <span className="text-zinc-400">{deviceLabel}</span>
                         <span
-                          className={`rounded-full border px-1.5 py-0.5 text-[9px] font-semibold ${
+                          className={`rounded-md border px-1.5 py-0.5 text-[9px] font-semibold ${
                             tile.active > 0
                               ? 'border-amber-500/35 bg-amber-500/15 text-amber-300'
                               : 'border-zinc-800 bg-zinc-950/70 text-zinc-400'
@@ -1123,7 +1099,7 @@ export function OverviewView({
                               ? `Licht in ${tile.room} einschalten`
                               : `Turn on lights in ${tile.room}`
                         }
-                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border transition disabled:opacity-50 ${
+                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition disabled:opacity-50 ${
                           isLit
                             ? 'border-amber-400/50 bg-amber-500/20 text-amber-300 hover:bg-amber-500/30'
                             : 'border-zinc-800 bg-zinc-950/80 text-zinc-500 hover:border-zinc-700 hover:text-zinc-200'
@@ -1188,7 +1164,7 @@ export function OverviewView({
                     key={sc.id}
                     type="button"
                     onClick={() => onActivateScene(sc.id, sc.groupId)}
-                    className="rounded-xl border border-zinc-800 bg-zinc-900/90 px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition-colors hover:border-amber-400/60 hover:text-amber-200"
+                    className="rounded-lg border border-zinc-800 bg-zinc-900/90 px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition-colors hover:border-amber-400/60 hover:text-amber-200"
                   >
                     {sc.name}
                     {sceneRoomFilter === 'all' && sc.roomLabel ? (
@@ -1200,7 +1176,7 @@ export function OverviewView({
                   <button
                     type="button"
                     onClick={() => setShowAllScenes((v) => !v)}
-                    className="rounded-xl border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-[11px] font-medium text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200"
+                    className="rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-[11px] font-medium text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200"
                   >
                     {showAllScenes
                       ? lang === 'de'
@@ -1254,7 +1230,7 @@ export function OverviewView({
                   key={ev.id}
                   type="button"
                   onClick={() => setSelectedEvent(ev)}
-                  className="flex w-full items-center justify-between gap-3 bg-zinc-900 px-5 py-3 text-left transition-colors hover:bg-zinc-950"
+                  className="flex w-full items-center justify-between gap-3 bg-zinc-900 px-5 py-3 text-left transition-colors focus-visible:-outline-offset-2 hover:bg-zinc-950"
                 >
                   <div className="flex min-w-0 items-center gap-3">
                     <span className="h-6 w-0.5 shrink-0" style={{ backgroundColor: ev.color }} />
@@ -1293,6 +1269,7 @@ export function OverviewView({
             <div className="flex items-center gap-2">
               {nonUntisSources.length > 0 && (
                 <CalendarFilterDropdown
+                  rounded
                   sources={nonUntisSources}
                   visibleCalendarIds={visibleCalendarIds}
                   onToggleCalendar={onToggleCalendarVisibility}
@@ -1345,7 +1322,7 @@ export function OverviewView({
                     key={ev.id}
                     type="button"
                     onClick={() => setSelectedEvent(ev)}
-                    className="flex w-full items-center justify-between gap-3 bg-slate-900 px-4 py-2.5 text-left transition hover:bg-slate-950"
+                    className="flex w-full items-center justify-between gap-3 bg-slate-900 px-4 py-2.5 text-left transition focus-visible:-outline-offset-2 hover:bg-slate-950"
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
                       <span className="h-7 w-1 shrink-0 rounded-full" style={{ backgroundColor: ev.color }} />
@@ -1392,7 +1369,7 @@ export function OverviewView({
                 {openHomeworks.map((hw) => (
                   <div
                     key={hw.id}
-                    className="flex items-center justify-between gap-2 rounded-[2px] border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-[11px]"
+                    className="flex items-center justify-between gap-2 rounded-md border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-[11px]"
                   >
                     <span className="truncate text-zinc-200">
                       <strong className="text-amber-300">{hw.subject}:</strong> {hw.text}
@@ -1461,13 +1438,13 @@ export function OverviewView({
               return (
                 <div
                   key={m.slot}
-                  className="flex items-center gap-3 rounded-[2px] border border-zinc-800 bg-zinc-950 p-3"
+                  className="flex items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-950 p-3"
                 >
                   {size === 'lg' && rec?.imageUrl && (
                     <img
                       src={rec.imageUrl}
                       alt={m.val}
-                      className="h-12 w-12 shrink-0 rounded-[2px] object-cover"
+                      className="h-12 w-12 shrink-0 rounded-lg object-cover"
                       loading="lazy"
                     />
                   )}
@@ -1526,7 +1503,7 @@ export function OverviewView({
               const catItems = items.filter((i) => i.category === cat.id);
               if (!catItems.length) return null;
               return (
-                <div key={cat.id} className="rounded-[2px] border border-zinc-800 bg-zinc-950 p-3">
+                <div key={cat.id} className="rounded-xl border border-zinc-800 bg-zinc-950 p-3">
                   <div className={`mb-1.5 text-[10px] font-semibold uppercase ${cat.accent}`}>
                     {cat.icon} {lang === 'de' ? cat.labelDe : cat.labelEn}
                   </div>
@@ -1549,7 +1526,7 @@ export function OverviewView({
               return (
                 <div
                   key={it.id}
-                  className="flex items-center justify-between gap-2 rounded-[2px] border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs"
+                  className="flex items-center justify-between gap-2 rounded-md border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs"
                 >
                   <span className="flex min-w-0 items-center gap-1.5 truncate text-zinc-200">
                     {match && <span>{match.icon}</span>}
@@ -1677,7 +1654,7 @@ export function OverviewView({
                     <button
                       type="button"
                       onClick={() => onOpenInApp(svc.url, svc.name)}
-                      className="inline-flex flex-1 items-center justify-center gap-1 rounded-[2px] border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] font-medium text-zinc-200 transition-colors hover:border-amber-400 hover:text-amber-400"
+                      className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] font-medium text-zinc-200 transition-colors hover:border-amber-400 hover:text-amber-400"
                     >
                       {t('action.open')} <ExternalLink className="h-3 w-3" />
                     </button>
@@ -1686,7 +1663,7 @@ export function OverviewView({
                       href={svc.url}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex flex-1 items-center justify-center gap-1 rounded-[2px] border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] font-medium text-zinc-200 transition-colors hover:border-amber-400 hover:text-amber-400"
+                      className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] font-medium text-zinc-200 transition-colors hover:border-amber-400 hover:text-amber-400"
                     >
                       {t('action.open')} <ExternalLink className="h-3 w-3" />
                     </a>
@@ -1695,7 +1672,7 @@ export function OverviewView({
                     <button
                       type="button"
                       onClick={() => copyUrl(svc.id, svc.url)}
-                      className="rounded-[2px] border border-zinc-800 bg-zinc-950 p-1 text-zinc-400 hover:border-zinc-600 hover:text-zinc-100"
+                      className="rounded-lg border border-zinc-800 bg-zinc-950 p-1 text-zinc-400 hover:border-zinc-600 hover:text-zinc-100"
                       title={lang === 'de' ? 'URL kopieren' : 'Copy URL'}
                     >
                       {copiedId === svc.id ? (
@@ -1782,9 +1759,7 @@ export function OverviewView({
           <button
             type="button"
             onClick={() => setCustomizeMode((v) => !v)}
-            className={`inline-flex items-center gap-1.5 border px-3 py-1.5 text-xs font-medium transition-colors ${
-              isSwiss ? 'rounded-[2px]' : 'rounded-xl'
-            } ${
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
               customizeMode
                 ? 'border-amber-400 bg-amber-400/15 text-amber-400'
                 : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-700 hover:text-zinc-100'
@@ -1807,11 +1782,7 @@ export function OverviewView({
       {/* Expanded Layout Editor: Presets + Add/Remove Widget Catalog */}
       {customizeMode && !effectiveModules.isGuest && (
         <div
-          className={`space-y-4 border p-4 ${
-            isSwiss
-              ? 'rounded-[2px] border-amber-400/40 bg-zinc-900'
-              : 'np-card rounded-3xl border-cyan-500/35'
-          }`}
+          className="space-y-4 rounded-2xl border border-amber-400/40 bg-zinc-900 p-4"
         >
           {/* Presets Row */}
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1826,7 +1797,7 @@ export function OverviewView({
                     key={key}
                     type="button"
                     onClick={() => void onUpdateOverviewLayout?.(preset.layout)}
-                    className="rounded-[2px] border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:border-amber-400 hover:text-amber-300"
+                    className="rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:border-amber-400 hover:text-amber-300"
                   >
                     {lang === 'de' ? preset.labelDe : preset.labelEn}
                   </button>
@@ -1837,7 +1808,7 @@ export function OverviewView({
             <button
               type="button"
               onClick={() => void onUpdateOverviewLayout?.(LAYOUT_PRESETS.default.layout)}
-              className="inline-flex items-center gap-1 rounded-[2px] border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-[11px] text-zinc-400 hover:border-zinc-600 hover:text-zinc-100"
+              className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-[11px] text-zinc-400 hover:border-zinc-600 hover:text-zinc-100"
             >
               <RotateCcw className="h-3 w-3" /> {lang === 'de' ? 'Zurücksetzen' : 'Reset'}
             </button>
@@ -1861,7 +1832,7 @@ export function OverviewView({
                     key={id}
                     type="button"
                     onClick={() => toggleWidgetVisibility(id)}
-                    className={`inline-flex items-center gap-1.5 rounded-[2px] border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
                       visible
                         ? 'border-amber-400/50 bg-amber-400/10 text-amber-300'
                         : 'border-zinc-800 bg-zinc-950 text-zinc-500 hover:border-zinc-700 hover:text-zinc-300'
@@ -1870,7 +1841,7 @@ export function OverviewView({
                     {visible ? <Eye className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
                     <span>{WIDGET_META[id][lang]}</span>
                     {visible && (
-                      <span className="rounded-[2px] bg-zinc-950 px-1 font-mono text-[9px] text-zinc-400 uppercase">
+                      <span className="rounded-md bg-zinc-950 px-1 font-mono text-[9px] text-zinc-400 uppercase">
                         {sz}
                       </span>
                     )}
@@ -1900,7 +1871,7 @@ export function OverviewView({
                 aria-selected={activeTab}
                 type="button"
                 onClick={() => setTabletTabId(id)}
-                className={`inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition ${
+                className={`inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition ${
                   activeTab
                     ? 'bg-slate-800 text-white shadow-xs ring-1 ring-cyan-500/40'
                     : 'text-slate-400 hover:bg-slate-900/60 hover:text-slate-200'
@@ -1941,11 +1912,7 @@ export function OverviewView({
       {/* Admin Network Bar */}
       {isAdmin && (
         <div
-          className={`flex flex-wrap items-center justify-between gap-3 border px-5 py-3 text-xs ${
-            isSwiss
-              ? 'rounded-[2px] border-zinc-800 bg-zinc-900 text-zinc-400'
-              : 'np-card rounded-2xl text-slate-400'
-          }`}
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-800 bg-zinc-900 px-5 py-3 text-xs text-zinc-400"
         >
           <span className="inline-flex items-center gap-2 font-mono text-[11px] tabular-nums">
             <Router className="h-3.5 w-3.5 text-amber-400" />
