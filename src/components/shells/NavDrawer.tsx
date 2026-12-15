@@ -1,0 +1,91 @@
+import { useEffect } from 'react';
+import { X } from 'lucide-react';
+import type { ShellNavItem } from './shellTypes';
+
+interface NavDrawerProps {
+  open: boolean;
+  items: ShellNavItem[];
+  activeId: string;
+  lang: 'de' | 'en';
+  onSelect: (id: string) => void;
+  onClose: () => void;
+}
+
+/**
+ * Slide-Over-Navigation für schmale Viewports. Reines Auswahl-Overlay ohne Eingabeformular:
+ * schließt per Escape, Schließen-Knopf, Klick außerhalb und Wischen nach links (CLAUDE.md §3.7).
+ */
+export default function NavDrawer({ open, items, activeId, lang, onSelect, onClose }: NavDrawerProps) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
+  let touchStartX: number | null = null;
+
+  return (
+    <div
+      className="oh-shell-drawer-root"
+      data-open={open ? 'true' : 'false'}
+      aria-hidden={!open}
+      inert={!open ? true : undefined}
+      data-testid="shell-drawer"
+    >
+      <div className="oh-shell-drawer-backdrop" onClick={onClose} data-testid="shell-drawer-backdrop" />
+      <aside
+        role="dialog"
+        aria-modal="true"
+        aria-label={lang === 'de' ? 'Hauptnavigation' : 'Main navigation'}
+        className="oh-shell-drawer-panel"
+        onTouchStart={(e) => {
+          touchStartX = e.touches[0]?.clientX ?? null;
+        }}
+        onTouchEnd={(e) => {
+          const endX = e.changedTouches[0]?.clientX ?? null;
+          if (touchStartX !== null && endX !== null && endX - touchStartX < -55) onClose();
+          touchStartX = null;
+        }}
+      >
+        <div className="oh-shell-drawer-head">
+          <span className="oh-shell-brand">OneHome</span>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={lang === 'de' ? 'Menü schließen' : 'Close menu'}
+            className="oh-shell-touch oh-shell-iconbtn"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+        <nav className="oh-shell-drawer-nav" aria-label={lang === 'de' ? 'Hauptnavigation' : 'Main navigation'}>
+          {items.map((item) => {
+            const Icon = item.icon;
+            const active = item.id === activeId;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-current={active ? 'page' : undefined}
+                data-testid={`shell-nav-${item.id}`}
+                onClick={() => {
+                  onSelect(item.id);
+                  onClose();
+                }}
+                className="oh-shell-navitem oh-shell-touch"
+                data-active={active ? 'true' : 'false'}
+              >
+                <Icon className="h-5 w-5 shrink-0" />
+                <span className="truncate">{item.label}</span>
+                {item.badge ? <span className="oh-shell-badge">{item.badge}</span> : null}
+              </button>
+            );
+          })}
+        </nav>
+      </aside>
+    </div>
+  );
+}

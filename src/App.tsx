@@ -134,6 +134,9 @@ import { fetchInventoryApi } from './api';
 import type { PantryItem } from '@shared/types';
 import { AdminCenterView, type AdminSection } from './components/AdminCenterView';
 import { CommandPalette } from './components/CommandPalette';
+import AppShell from './components/shells/AppShell';
+import type { ShellNavItem } from './components/shells/shellTypes';
+import { useLayoutConfig } from './context/LayoutConfigContext';
 import { KioskView } from './components/KioskView';
 import { SystemUpdateModal } from './components/SystemUpdateModal';
 import { ProfileSelfEditModal } from './components/ProfileSelfEditModal';
@@ -198,6 +201,12 @@ export default function App() {
   const isDaylightPastel = designPreset === 'daylight_pastel';
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [profileEditOpen, setProfileEditOpen] = useState(false);
+  const {
+    shell: layoutShell,
+    shellActive,
+    drawer: layoutDrawer,
+    deviceClass: layoutDeviceClass,
+  } = useLayoutConfig();
   const [daylightClock, setDaylightClock] = useState<string>(() =>
     new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })
   );
@@ -1737,6 +1746,356 @@ export default function App() {
   const renderAdminTabButton = (orientation: 'horizontal' | 'vertical') =>
     classicUi ? renderAdminTabButtonClassic(orientation) : renderAdminTabButtonSwiss(orientation);
 
+  const shellItems: ShellNavItem[] = [
+    ...visibleNavItems.map((item) => ({
+      id: item.id,
+      label: t(item.labelKey),
+      icon: item.icon,
+      badge: getTabBadge(item.id),
+    })),
+    ...(isAdmin ? [{ id: 'admin', label: t('nav.admin'), icon: ShieldCheck }] : []),
+  ];
+  const handleShellSelect = (id: string) => {
+    if (id === 'admin') openAdminArea();
+    else selectTab(id as NavTab);
+  };
+  const shellWeatherLabel = weather
+    ? `°`
+    : undefined;
+  const mainContent = (
+          <div className="flex min-w-0 flex-1 flex-col">
+
+          {(errorMsg || toast || (isAdmin && (snapshot?.scan.warnings.length ?? 0) > 0)) && (
+            classicUi ? (
+              <div className="space-y-2 px-4 pt-4 sm:px-6">
+              {errorMsg && (
+                <div className="flex items-center gap-2 rounded-2xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
+              {toast && !kioskMode && (
+                <div className="flex items-center gap-2 rounded-2xl border border-cyan-500/40 bg-cyan-500/10 px-4 py-2.5 text-xs text-cyan-200">
+                  <Activity className="h-4 w-4 shrink-0" />
+                  <span>{toast}</span>
+                </div>
+              )}
+              {isAdmin &&
+                snapshot?.scan.warnings.map((w, i) => (
+                  <div
+                    key={i}
+                    className="flex items-center gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-200"
+                  >
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    <span>{w}</span>
+                  </div>
+                ))}
+            </div>
+            ) : (
+              <div className="space-y-2 px-4 pt-4 sm:px-6">
+              {errorMsg && (
+                <div role="alert" className="flex items-center gap-2.5 rounded-[2px] border border-rose-500/50 border-l-2 border-l-rose-500 bg-zinc-900 px-4 py-2.5 text-xs text-rose-300">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" aria-hidden="true" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
+              {toast && !kioskMode && (
+                <div role="status" aria-live="polite" className="flex items-center gap-2.5 rounded-[2px] border border-zinc-800 border-l-2 border-l-cyan-400 bg-zinc-900 px-4 py-2.5 text-xs text-zinc-200">
+                  <Activity className="h-4 w-4 shrink-0 text-cyan-400" aria-hidden="true" />
+                  <span>{toast}</span>
+                </div>
+              )}
+              {isAdmin &&
+                snapshot?.scan.warnings.map((w, i) => (
+                  <div
+                    key={i}
+                    role="status"
+                    className="flex items-center gap-2.5 rounded-[2px] border border-zinc-800 border-l-2 border-l-amber-400 bg-zinc-900 px-4 py-2 text-xs text-amber-300"
+                  >
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" aria-hidden="true" />
+                    <span>{w}</span>
+                  </div>
+                ))}
+            </div>
+            )
+          )}
+
+          <main
+            id="onehome-main"
+            className={`oh-main-shell flex-1 p-3 sm:p-5 lg:p-6 ${
+              effectiveShowMiniPlayer
+                ? 'pb-[calc(6.5rem+env(safe-area-inset-bottom))] sm:pb-24'
+                : 'pb-[calc(1.5rem+env(safe-area-inset-bottom))]'
+            }`}
+          >
+            {/* Persistent MediaPlayerView: stays unclipped in-viewport (opacity 0.02) when backgrounded so Chromium/Edge/Safari never throttle Spotify/YouTube/Radio */}
+            {(mediaMounted || tab === 'media') && (
+              <div
+                className={
+                  isMediaViewVisible
+                    ? 'block'
+                    : 'pointer-events-none fixed right-0 bottom-0 -z-10 h-[220px] w-[360px] opacity-[0.02]'
+                }
+              >
+                <MediaPlayerView
+                  presets={
+                    effectiveModules.isGuest
+                      ? hub.mediaPresets.filter((p) => p.kind === 'radio' && !p.profileId)
+                      : hub.mediaPresets
+                  }
+                  activeProfile={activeProfile}
+                  guestRadioOnly={effectiveModules.isGuest}
+                  externalPlayRequest={externalMediaPlay}
+                  youtube={settings?.youtube}
+                  mediaAccounts={settings?.dashboardPrefs?.mediaAccounts}
+                  backgroundMode={mediaBackgroundMode}
+                  isViewVisible={isMediaViewVisible}
+                  controllerRef={mediaControllerRef}
+                  onSavePresets={(mediaPresets) => handleSaveHub({ mediaPresets })}
+                  onUpdateMediaAccounts={handleUpdateMediaAccounts}
+                  onOpenMyProfile={() => selectTab('profile')}
+                />
+              </div>
+            )}
+            {embeddedTarget ? (
+              <EmbeddedWebViewer
+                url={embeddedTarget.url}
+                title={embeddedTarget.title}
+                onClose={() => setEmbeddedTarget(null)}
+              />
+            ) : !snapshot ? (
+              <div className="flex h-64 items-center justify-center text-sm text-slate-400">
+                Loading OneHome…
+              </div>
+            ) : (
+              <>
+                {tab === 'overview' && openSuggestions > 0 && (
+                  <SuggestionNotice count={openSuggestions} onOpen={() => selectTab('shopping')} />
+                )}
+                {tab === 'overview' && (
+                  <OverviewView
+                    cameraSelected={cameraSelected}
+                    key={activeProfile?.id || 'family'}
+                    snapshot={snapshot}
+                    weather={weather}
+                    transitFeed={transitFeed}
+                    hub={hub}
+                    todoLists={hub.todoLists}
+                    activeProfile={activeProfile}
+                    hiddenServiceIds={hiddenServiceIds}
+                    visibleCalendarIds={visibleCalendarIds}
+                    hiddenDashboardRooms={settings?.dashboardPrefs?.hiddenDashboardRooms ?? []}
+                    roomNameAliases={settings?.dashboardPrefs?.roomNameAliases ?? {}}
+                    overviewLayout={activeOverviewLayout}
+                    isAdmin={isAdmin}
+                    onRefreshWeather={() => void fetchWeatherApi(true).then(setWeather)}
+                    onToggleCalendarVisibility={(id) => void handleToggleCalendarVisibility(id)}
+                    onUpdateOverviewLayout={handleUpdateOverviewLayout}
+                    onNavigate={selectTab}
+                    onOpenSmartHomeDrill={(drill) => {
+                      setSmartHomeDrill(drill);
+                      selectTab('smarthome');
+                    }}
+                    onToggleRoomLights={async (rawRooms, state) => {
+                      for (const rm of rawRooms) {
+                        await handleRoomLights(rm, state);
+                      }
+                    }}
+                    onActivateScene={(sceneId, groupId) => void handleActivateScene(sceneId, groupId)}
+                    onOpenInApp={(url, title) => setEmbeddedTarget({ url, title })}
+                  />
+                )}
+                {tab === 'smarthome' && (
+                  <SmartHomeView
+                    entities={snapshot.smartHome}
+                    hueScenes={snapshot.hueScenes}
+                    roomAliases={settings?.dashboardPrefs?.roomNameAliases}
+                    roomlessRooms={settings?.roomlessDeviceRooms}
+                    history={snapshot.history}
+                    initialDrill={smartHomeDrill}
+                    isAdmin={isAdmin}
+                    activeProfile={activeProfile}
+                    accessibleCamerasCount={canViewCameras ? accessibleCamerasCount : 0}
+                    onOpenCameraAdminSettings={canAccessAdmin ? () => openAdminArea('settings') : undefined}
+                    onAction={handleSmartAction}
+                    onRoomLights={handleRoomLights}
+                    onActivateScene={handleActivateScene}
+                    onSceneBrightness={handleSceneBrightness}
+                    onBatteryReplaced={handleBatteryReplaced}
+                  />
+                )}
+                {tab === 'services' && (
+                  <ServicesDashboardsView
+                    services={snapshot.services}
+                    hiddenServiceIds={hiddenServiceIds}
+                    isAdmin={isAdmin}
+                    onToggleServiceVisibility={(id) => void handleToggleServiceVisibility(id)}
+                    onPinService={handlePinService}
+                    onOpenInApp={(url, title) => setEmbeddedTarget({ url, title })}
+                  />
+                )}
+                {tab === 'calendars' && (
+                  <CalendarsView
+                    events={snapshot.calendarEvents.filter(
+                      (e) => e.sourceType !== 'webuntis' && enabledCalendarIdSet.has(e.sourceId)
+                    )}
+                    sources={enabledCalendarSources.filter((s) => s.type !== 'webuntis')}
+                    profiles={familyProfiles}
+                    canManageCalendars={
+                      isAdmin ||
+                      activeProfile?.role === 'admin' ||
+                      activeProfile?.role === 'parent'
+                    }
+                    visibleCalendarIds={visibleCalendarIds}
+                    onToggleCalendarVisibility={(id) => void handleToggleCalendarVisibility(id)}
+                    onSyncCalendars={handleSyncCalendars}
+                    onProfilesChanged={(nextProfiles) =>
+                      setHub((prev) => (prev ? { ...prev, familyProfiles: nextProfiles } : prev))
+                    }
+                  />
+                )}
+                {tab === 'timetables' && (
+                  <TimetablesView
+                    events={snapshot.calendarEvents.filter(
+                      (e) => e.sourceType === 'webuntis' && enabledCalendarIdSet.has(e.sourceId)
+                    )}
+                    sources={enabledCalendarSources.filter((s) => s.type === 'webuntis')}
+                    webUntisData={(snapshot.webUntisData ?? []).filter((d) =>
+                      enabledCalendarIdSet.has(d.sourceId)
+                    )}
+                    activeProfile={activeProfile}
+                    onSyncCalendars={handleSyncCalendars}
+                  />
+                )}
+                {tab === 'cameras' && canViewCameras && (
+                  <CamerasView isAdmin={isAdmin} activeProfile={activeProfile} />
+                )}
+                {tab === 'transit' && (
+                  <TransitAlertsView
+                    feed={transitFeed}
+                    activeProfile={activeProfile}
+                    refreshing={transitRefreshing}
+                    isAdmin={isAdmin}
+                    onRefresh={handleRefreshTransit}
+                    onOpenSettings={() => {
+                      if (isAdmin) openAdminArea('settings');
+                      else void openAdminAuthModal('settings');
+                    }}
+                    onOpenInApp={(url, title) => setEmbeddedTarget({ url, title })}
+                  />
+                )}
+                {tab === 'profile' && (
+                  <MyProfileView
+                    profiles={familyProfiles}
+                    activeProfile={activeProfile}
+                    todoLists={hub.todoLists}
+                    calendarSources={enabledCalendarSources}
+                    onProfilesChanged={handleProfilesChanged}
+                    onSaveTodoLists={handleSaveTodoLists}
+                    onRequestSelectProfile={(id) => requestSelectProfile(id)}
+                    onPlayPersonalMedia={(item) => {
+                      setMediaMounted(true);
+                      setExternalMediaPlay({ ...item, nonce: Date.now() });
+                      selectTab('media');
+                    }}
+                    onOpenTransit={() => selectTab('transit')}
+                    onOpenTodos={() => selectTab('todos')}
+                    onOpenMeals={() => selectTab('meals')}
+                  />
+                )}
+                {tab === 'todos' && (
+                  <TodoListsView
+                    isAdmin={isAdmin}
+                    todoLists={hub.todoLists}
+                    profiles={familyProfiles}
+                    activeProfile={activeProfile}
+                    onSaveTodoLists={handleSaveTodoLists}
+                    onTodoListsChanged={(next) => setHub((prev) => ({ ...prev, todoLists: next }))}
+                  />
+                )}
+                {tab === 'meals' && (
+                  <MealsRecipesView
+                    hub={hub}
+                    bring={settings?.bring}
+                    bringConnected={Boolean(settings?.configuredSecrets?.bringConnected)}
+                    isAdmin={isAdmin}
+                    activeProfile={activeProfile}
+                    pantryItems={pantryItems}
+                    initialEditRecipe={pendingEditRecipe}
+                    onClearInitialEditRecipe={() => setPendingEditRecipe(null)}
+                    onSaveHub={handleSaveHub}
+                    onRecipesHydrated={(freshRecipes) =>
+                      setHub((prev) => ({ ...prev, savedRecipes: freshRecipes }))
+                    }
+                    onPantryChanged={setPantryItems}
+                    onOpenShoppingList={() => selectTab('shopping')}
+                  />
+                )}
+                {(tab === 'shopping' || tab === 'inventory') &&
+                  (effectiveModules.visible.shopping || effectiveModules.visible.inventory) && (
+                    <PantryShoppingView
+                      hub={hub}
+                      bring={settings?.bring}
+                      bringConnected={Boolean(settings?.configuredSecrets?.bringConnected)}
+                      isAdmin={isAdmin}
+                      activeProfile={activeProfile}
+                      pantryItems={pantryItems}
+                      canViewShopping={effectiveModules.visible.shopping}
+                      canViewInventory={effectiveModules.visible.inventory}
+                      initialSubTab={tab === 'inventory' ? 'inventory' : undefined}
+                      onSaveHub={handleSaveHub}
+                      onShoppingSynced={(patch) => setHub((prev) => ({ ...prev, ...patch }))}
+                      onBringSettingsChanged={handleBringSettingsChanged}
+                      onPantryChanged={setPantryItems}
+                      onOpenEditRecipe={(rec) => {
+                        setPendingEditRecipe(rec);
+                        selectTab('meals');
+                      }}
+                    />
+                  )}
+                {tab === 'admin' && (
+                  <AdminCenterView
+                    isAdmin={isAdmin}
+                    adminPwdConfigured={adminPwdConfigured}
+                    section={adminSection}
+                    onSelectSection={setAdminSection}
+                    onUnlock={handleUnlockAdminDirect}
+                    onLock={handleLockAdmin}
+                    profiles={familyProfiles}
+                    activeProfile={activeProfile}
+                    adminProfiles={familyProfiles.filter((p) => p.permissions.canAccessAdmin)}
+                    calendarSources={snapshot.calendarSources}
+                    todoLists={hub.todoLists}
+                    onTodoListsChanged={(next) => setHub((prev) => ({ ...prev, todoLists: next }))}
+                    onProfilesChanged={handleProfilesChanged}
+                    onSwitchToProfile={requestSelectProfile}
+                    snapshot={snapshot}
+                    settings={settings}
+                    hiddenServiceIds={hiddenServiceIds}
+                    smartHomeRooms={smartHomeLightRooms}
+                    allSmartHomeRooms={allSmartHomeRooms}
+                    onScan={handleScan}
+                    onSyncCalendars={handleSyncCalendars}
+                    onWakeOnLan={handleWakeOnLan}
+                    onToggleTrust={handleToggleTrust}
+                    onUpdateDevice={handleUpdateDevice}
+                    onToggleHiddenDeviceCategory={handleToggleHiddenDeviceCategory}
+                    onToggleServiceVisibility={(id) => void handleToggleServiceVisibility(id)}
+                    onPinService={handlePinService}
+                    onOpenInApp={(url, title) => setEmbeddedTarget({ url, title })}
+                    onSaveRules={handleSaveRules}
+                    onRunRule={handleRunRule}
+                    onSaveSettings={handleSaveSettings}
+                    onBringSettingsChanged={handleBringSettingsChanged}
+                    onUpdateAppearance={handleUpdateAppearance}
+                  />
+                )}
+              </>
+            )}
+          </main>
+          </div>
+  );
+
   return (
     <I18nContext.Provider value={i18nValue}>
       {kioskMode && snapshot && (
@@ -1789,6 +2148,27 @@ export default function App() {
                 : 'flex min-h-screen flex-col bg-zinc-950 text-zinc-100'
         }
       >
+        {shellActive ? (
+          <AppShell
+            shell={layoutShell}
+            items={shellItems}
+            activeId={tab}
+            onSelect={handleShellSelect}
+            title={activeTitle}
+            clock={daylightClock}
+            weatherLabel={shellWeatherLabel}
+            profileName={activeProfile?.displayName || (lang === 'de' ? 'Familie' : 'Family')}
+            drawer={layoutDrawer}
+            deviceClass={layoutDeviceClass}
+            lang={lang === 'de' ? 'de' : 'en'}
+            onOpenProfile={() => (activeProfile ? setProfileEditOpen(true) : setProfileGateOpen(true))}
+            onOpenSettings={() => (isAdmin ? openAdminArea('settings') : void openAdminAuthModal('settings'))}
+            onOpenQuickAction={() => setPaletteOpen(true)}
+          >
+            {mainContent}
+          </AppShell>
+        ) : (
+        <>
         {/* Global Persistent Top Shell (Daylight Pastel Light/Dark / Classic / Swiss Grid) */}
         {isDaylightPastel ? (
           <header className="oh-header sticky top-0 z-40 border-b border-slate-800/90 backdrop-blur-md">
@@ -2408,338 +2788,10 @@ export default function App() {
           )}
 
           {/* Main Content */}
-          <div className="flex min-w-0 flex-1 flex-col">
-
-          {(errorMsg || toast || (isAdmin && (snapshot?.scan.warnings.length ?? 0) > 0)) && (
-            classicUi ? (
-              <div className="space-y-2 px-4 pt-4 sm:px-6">
-              {errorMsg && (
-                <div className="flex items-center gap-2 rounded-2xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
-                  <AlertTriangle className="h-4 w-4 shrink-0" />
-                  <span>{errorMsg}</span>
-                </div>
-              )}
-              {toast && !kioskMode && (
-                <div className="flex items-center gap-2 rounded-2xl border border-cyan-500/40 bg-cyan-500/10 px-4 py-2.5 text-xs text-cyan-200">
-                  <Activity className="h-4 w-4 shrink-0" />
-                  <span>{toast}</span>
-                </div>
-              )}
-              {isAdmin &&
-                snapshot?.scan.warnings.map((w, i) => (
-                  <div
-                    key={i}
-                    className="flex items-center gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-200"
-                  >
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                    <span>{w}</span>
-                  </div>
-                ))}
-            </div>
-            ) : (
-              <div className="space-y-2 px-4 pt-4 sm:px-6">
-              {errorMsg && (
-                <div role="alert" className="flex items-center gap-2.5 rounded-[2px] border border-rose-500/50 border-l-2 border-l-rose-500 bg-zinc-900 px-4 py-2.5 text-xs text-rose-300">
-                  <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" aria-hidden="true" />
-                  <span>{errorMsg}</span>
-                </div>
-              )}
-              {toast && !kioskMode && (
-                <div role="status" aria-live="polite" className="flex items-center gap-2.5 rounded-[2px] border border-zinc-800 border-l-2 border-l-cyan-400 bg-zinc-900 px-4 py-2.5 text-xs text-zinc-200">
-                  <Activity className="h-4 w-4 shrink-0 text-cyan-400" aria-hidden="true" />
-                  <span>{toast}</span>
-                </div>
-              )}
-              {isAdmin &&
-                snapshot?.scan.warnings.map((w, i) => (
-                  <div
-                    key={i}
-                    role="status"
-                    className="flex items-center gap-2.5 rounded-[2px] border border-zinc-800 border-l-2 border-l-amber-400 bg-zinc-900 px-4 py-2 text-xs text-amber-300"
-                  >
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" aria-hidden="true" />
-                    <span>{w}</span>
-                  </div>
-                ))}
-            </div>
-            )
-          )}
-
-          <main
-            id="onehome-main"
-            className={`oh-main-shell flex-1 p-3 sm:p-5 lg:p-6 ${
-              effectiveShowMiniPlayer
-                ? 'pb-[calc(6.5rem+env(safe-area-inset-bottom))] sm:pb-24'
-                : 'pb-[calc(1.5rem+env(safe-area-inset-bottom))]'
-            }`}
-          >
-            {/* Persistent MediaPlayerView: stays unclipped in-viewport (opacity 0.02) when backgrounded so Chromium/Edge/Safari never throttle Spotify/YouTube/Radio */}
-            {(mediaMounted || tab === 'media') && (
-              <div
-                className={
-                  isMediaViewVisible
-                    ? 'block'
-                    : 'pointer-events-none fixed right-0 bottom-0 -z-10 h-[220px] w-[360px] opacity-[0.02]'
-                }
-              >
-                <MediaPlayerView
-                  presets={
-                    effectiveModules.isGuest
-                      ? hub.mediaPresets.filter((p) => p.kind === 'radio' && !p.profileId)
-                      : hub.mediaPresets
-                  }
-                  activeProfile={activeProfile}
-                  guestRadioOnly={effectiveModules.isGuest}
-                  externalPlayRequest={externalMediaPlay}
-                  youtube={settings?.youtube}
-                  mediaAccounts={settings?.dashboardPrefs?.mediaAccounts}
-                  backgroundMode={mediaBackgroundMode}
-                  isViewVisible={isMediaViewVisible}
-                  controllerRef={mediaControllerRef}
-                  onSavePresets={(mediaPresets) => handleSaveHub({ mediaPresets })}
-                  onUpdateMediaAccounts={handleUpdateMediaAccounts}
-                  onOpenMyProfile={() => selectTab('profile')}
-                />
-              </div>
-            )}
-            {embeddedTarget ? (
-              <EmbeddedWebViewer
-                url={embeddedTarget.url}
-                title={embeddedTarget.title}
-                onClose={() => setEmbeddedTarget(null)}
-              />
-            ) : !snapshot ? (
-              <div className="flex h-64 items-center justify-center text-sm text-slate-400">
-                Loading OneHome…
-              </div>
-            ) : (
-              <>
-                {tab === 'overview' && openSuggestions > 0 && (
-                  <SuggestionNotice count={openSuggestions} onOpen={() => selectTab('shopping')} />
-                )}
-                {tab === 'overview' && (
-                  <OverviewView
-                    cameraSelected={cameraSelected}
-                    key={activeProfile?.id || 'family'}
-                    snapshot={snapshot}
-                    weather={weather}
-                    transitFeed={transitFeed}
-                    hub={hub}
-                    todoLists={hub.todoLists}
-                    activeProfile={activeProfile}
-                    hiddenServiceIds={hiddenServiceIds}
-                    visibleCalendarIds={visibleCalendarIds}
-                    hiddenDashboardRooms={settings?.dashboardPrefs?.hiddenDashboardRooms ?? []}
-                    roomNameAliases={settings?.dashboardPrefs?.roomNameAliases ?? {}}
-                    overviewLayout={activeOverviewLayout}
-                    isAdmin={isAdmin}
-                    onRefreshWeather={() => void fetchWeatherApi(true).then(setWeather)}
-                    onToggleCalendarVisibility={(id) => void handleToggleCalendarVisibility(id)}
-                    onUpdateOverviewLayout={handleUpdateOverviewLayout}
-                    onNavigate={selectTab}
-                    onOpenSmartHomeDrill={(drill) => {
-                      setSmartHomeDrill(drill);
-                      selectTab('smarthome');
-                    }}
-                    onToggleRoomLights={async (rawRooms, state) => {
-                      for (const rm of rawRooms) {
-                        await handleRoomLights(rm, state);
-                      }
-                    }}
-                    onActivateScene={(sceneId, groupId) => void handleActivateScene(sceneId, groupId)}
-                    onOpenInApp={(url, title) => setEmbeddedTarget({ url, title })}
-                  />
-                )}
-                {tab === 'smarthome' && (
-                  <SmartHomeView
-                    entities={snapshot.smartHome}
-                    hueScenes={snapshot.hueScenes}
-                    roomAliases={settings?.dashboardPrefs?.roomNameAliases}
-                    roomlessRooms={settings?.roomlessDeviceRooms}
-                    history={snapshot.history}
-                    initialDrill={smartHomeDrill}
-                    isAdmin={isAdmin}
-                    activeProfile={activeProfile}
-                    accessibleCamerasCount={canViewCameras ? accessibleCamerasCount : 0}
-                    onOpenCameraAdminSettings={canAccessAdmin ? () => openAdminArea('settings') : undefined}
-                    onAction={handleSmartAction}
-                    onRoomLights={handleRoomLights}
-                    onActivateScene={handleActivateScene}
-                    onSceneBrightness={handleSceneBrightness}
-                    onBatteryReplaced={handleBatteryReplaced}
-                  />
-                )}
-                {tab === 'services' && (
-                  <ServicesDashboardsView
-                    services={snapshot.services}
-                    hiddenServiceIds={hiddenServiceIds}
-                    isAdmin={isAdmin}
-                    onToggleServiceVisibility={(id) => void handleToggleServiceVisibility(id)}
-                    onPinService={handlePinService}
-                    onOpenInApp={(url, title) => setEmbeddedTarget({ url, title })}
-                  />
-                )}
-                {tab === 'calendars' && (
-                  <CalendarsView
-                    events={snapshot.calendarEvents.filter(
-                      (e) => e.sourceType !== 'webuntis' && enabledCalendarIdSet.has(e.sourceId)
-                    )}
-                    sources={enabledCalendarSources.filter((s) => s.type !== 'webuntis')}
-                    profiles={familyProfiles}
-                    canManageCalendars={
-                      isAdmin ||
-                      activeProfile?.role === 'admin' ||
-                      activeProfile?.role === 'parent'
-                    }
-                    visibleCalendarIds={visibleCalendarIds}
-                    onToggleCalendarVisibility={(id) => void handleToggleCalendarVisibility(id)}
-                    onSyncCalendars={handleSyncCalendars}
-                    onProfilesChanged={(nextProfiles) =>
-                      setHub((prev) => (prev ? { ...prev, familyProfiles: nextProfiles } : prev))
-                    }
-                  />
-                )}
-                {tab === 'timetables' && (
-                  <TimetablesView
-                    events={snapshot.calendarEvents.filter(
-                      (e) => e.sourceType === 'webuntis' && enabledCalendarIdSet.has(e.sourceId)
-                    )}
-                    sources={enabledCalendarSources.filter((s) => s.type === 'webuntis')}
-                    webUntisData={(snapshot.webUntisData ?? []).filter((d) =>
-                      enabledCalendarIdSet.has(d.sourceId)
-                    )}
-                    activeProfile={activeProfile}
-                    onSyncCalendars={handleSyncCalendars}
-                  />
-                )}
-                {tab === 'cameras' && canViewCameras && (
-                  <CamerasView isAdmin={isAdmin} activeProfile={activeProfile} />
-                )}
-                {tab === 'transit' && (
-                  <TransitAlertsView
-                    feed={transitFeed}
-                    activeProfile={activeProfile}
-                    refreshing={transitRefreshing}
-                    isAdmin={isAdmin}
-                    onRefresh={handleRefreshTransit}
-                    onOpenSettings={() => {
-                      if (isAdmin) openAdminArea('settings');
-                      else void openAdminAuthModal('settings');
-                    }}
-                    onOpenInApp={(url, title) => setEmbeddedTarget({ url, title })}
-                  />
-                )}
-                {tab === 'profile' && (
-                  <MyProfileView
-                    profiles={familyProfiles}
-                    activeProfile={activeProfile}
-                    todoLists={hub.todoLists}
-                    calendarSources={enabledCalendarSources}
-                    onProfilesChanged={handleProfilesChanged}
-                    onSaveTodoLists={handleSaveTodoLists}
-                    onRequestSelectProfile={(id) => requestSelectProfile(id)}
-                    onPlayPersonalMedia={(item) => {
-                      setMediaMounted(true);
-                      setExternalMediaPlay({ ...item, nonce: Date.now() });
-                      selectTab('media');
-                    }}
-                    onOpenTransit={() => selectTab('transit')}
-                    onOpenTodos={() => selectTab('todos')}
-                    onOpenMeals={() => selectTab('meals')}
-                  />
-                )}
-                {tab === 'todos' && (
-                  <TodoListsView
-                    isAdmin={isAdmin}
-                    todoLists={hub.todoLists}
-                    profiles={familyProfiles}
-                    activeProfile={activeProfile}
-                    onSaveTodoLists={handleSaveTodoLists}
-                    onTodoListsChanged={(next) => setHub((prev) => ({ ...prev, todoLists: next }))}
-                  />
-                )}
-                {tab === 'meals' && (
-                  <MealsRecipesView
-                    hub={hub}
-                    bring={settings?.bring}
-                    bringConnected={Boolean(settings?.configuredSecrets?.bringConnected)}
-                    isAdmin={isAdmin}
-                    activeProfile={activeProfile}
-                    pantryItems={pantryItems}
-                    initialEditRecipe={pendingEditRecipe}
-                    onClearInitialEditRecipe={() => setPendingEditRecipe(null)}
-                    onSaveHub={handleSaveHub}
-                    onRecipesHydrated={(freshRecipes) =>
-                      setHub((prev) => ({ ...prev, savedRecipes: freshRecipes }))
-                    }
-                    onPantryChanged={setPantryItems}
-                    onOpenShoppingList={() => selectTab('shopping')}
-                  />
-                )}
-                {(tab === 'shopping' || tab === 'inventory') &&
-                  (effectiveModules.visible.shopping || effectiveModules.visible.inventory) && (
-                    <PantryShoppingView
-                      hub={hub}
-                      bring={settings?.bring}
-                      bringConnected={Boolean(settings?.configuredSecrets?.bringConnected)}
-                      isAdmin={isAdmin}
-                      activeProfile={activeProfile}
-                      pantryItems={pantryItems}
-                      canViewShopping={effectiveModules.visible.shopping}
-                      canViewInventory={effectiveModules.visible.inventory}
-                      initialSubTab={tab === 'inventory' ? 'inventory' : undefined}
-                      onSaveHub={handleSaveHub}
-                      onShoppingSynced={(patch) => setHub((prev) => ({ ...prev, ...patch }))}
-                      onBringSettingsChanged={handleBringSettingsChanged}
-                      onPantryChanged={setPantryItems}
-                      onOpenEditRecipe={(rec) => {
-                        setPendingEditRecipe(rec);
-                        selectTab('meals');
-                      }}
-                    />
-                  )}
-                {tab === 'admin' && (
-                  <AdminCenterView
-                    isAdmin={isAdmin}
-                    adminPwdConfigured={adminPwdConfigured}
-                    section={adminSection}
-                    onSelectSection={setAdminSection}
-                    onUnlock={handleUnlockAdminDirect}
-                    onLock={handleLockAdmin}
-                    profiles={familyProfiles}
-                    activeProfile={activeProfile}
-                    adminProfiles={familyProfiles.filter((p) => p.permissions.canAccessAdmin)}
-                    calendarSources={snapshot.calendarSources}
-                    todoLists={hub.todoLists}
-                    onTodoListsChanged={(next) => setHub((prev) => ({ ...prev, todoLists: next }))}
-                    onProfilesChanged={handleProfilesChanged}
-                    onSwitchToProfile={requestSelectProfile}
-                    snapshot={snapshot}
-                    settings={settings}
-                    hiddenServiceIds={hiddenServiceIds}
-                    smartHomeRooms={smartHomeLightRooms}
-                    allSmartHomeRooms={allSmartHomeRooms}
-                    onScan={handleScan}
-                    onSyncCalendars={handleSyncCalendars}
-                    onWakeOnLan={handleWakeOnLan}
-                    onToggleTrust={handleToggleTrust}
-                    onUpdateDevice={handleUpdateDevice}
-                    onToggleHiddenDeviceCategory={handleToggleHiddenDeviceCategory}
-                    onToggleServiceVisibility={(id) => void handleToggleServiceVisibility(id)}
-                    onPinService={handlePinService}
-                    onOpenInApp={(url, title) => setEmbeddedTarget({ url, title })}
-                    onSaveRules={handleSaveRules}
-                    onRunRule={handleRunRule}
-                    onSaveSettings={handleSaveSettings}
-                    onBringSettingsChanged={handleBringSettingsChanged}
-                    onUpdateAppearance={handleUpdateAppearance}
-                  />
-                )}
-              </>
-            )}
-          </main>
-          </div>
+          {mainContent}
         </div>
+        </>
+        )}
 
 
         <CommandPalette

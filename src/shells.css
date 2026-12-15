@@ -1,0 +1,343 @@
+/* Layout-Shells (CLAUDE.md §8). Farben nur über bestehende Theme-Tokens, Radien nur über --radius-*. */
+.oh-shell {
+  --surface-rail: var(--oh-tabbar-bg);
+  --surface-active: var(--oh-bg);
+  --oh-shell-touch: 44px;
+  --oh-shell-corner: 16px;
+  background: var(--oh-bg);
+  color: var(--oh-text);
+}
+.oh-shell[data-device-class="kiosk"] {
+  --oh-shell-touch: 48px;
+}
+
+.oh-shell-touch {
+  min-width: var(--oh-shell-touch);
+  min-height: var(--oh-shell-touch);
+}
+
+/* ── Kopfzeile ── */
+.oh-shell-header {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  background: var(--oh-header-bg);
+  border-bottom: 1px solid var(--oh-card-border);
+  padding-top: env(safe-area-inset-top);
+}
+.oh-shell-header-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+}
+.oh-shell-title {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  line-height: 1.15;
+}
+.oh-shell-brand {
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.oh-shell-page {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  opacity: 0.7;
+}
+.oh-shell-header-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.oh-shell-clock {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.oh-shell-pill {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--oh-card-border);
+  background: var(--oh-card-bg);
+  border-radius: var(--radius-md, 6px);
+  padding: 4px 10px;
+  font-size: 12px;
+}
+@media (min-width: 768px) {
+  .oh-shell-pill {
+    display: inline-flex;
+  }
+}
+.oh-shell-iconbtn,
+.oh-shell-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-lg, 8px);
+  color: inherit;
+}
+.oh-shell-iconbtn:hover {
+  background: var(--oh-tile-bg);
+}
+.oh-shell-avatar {
+  border: 1px solid var(--oh-card-border);
+  background: var(--oh-card-bg);
+  font-weight: 700;
+  border-radius: 9999px;
+}
+
+/* ── Navigationseinträge ── */
+.oh-shell-navitem {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  opacity: 0.75;
+  cursor: pointer;
+  text-align: left;
+}
+.oh-shell-navitem:hover {
+  opacity: 1;
+  background: var(--oh-tile-bg);
+}
+.oh-shell-navitem[data-active="true"] {
+  opacity: 1;
+  font-weight: 600;
+}
+.oh-shell-badge {
+  margin-left: auto;
+  min-width: 20px;
+  border-radius: 9999px;
+  background: var(--oh-tile-hover);
+  color: var(--oh-bg);
+  padding: 0 6px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+/* ── Drawer (< 1024 px) ── */
+.oh-shell-drawer-root {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+.oh-shell-drawer-root[data-open="true"] {
+  pointer-events: auto;
+  opacity: 1;
+}
+.oh-shell-drawer-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgb(0 0 0 / 0.55);
+}
+.oh-shell-drawer-panel {
+  position: absolute;
+  inset: 0 auto 0 0;
+  display: flex;
+  width: 290px;
+  max-width: 85vw;
+  flex-direction: column;
+  background: var(--surface-rail);
+  color: var(--oh-text);
+  border-right: 1px solid var(--oh-card-border);
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+  transform: translateX(-100%);
+  transition: transform 0.2s ease-out;
+}
+.oh-shell-drawer-root[data-open="true"] .oh-shell-drawer-panel {
+  transform: translateX(0);
+}
+.oh-shell-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--oh-card-border);
+}
+.oh-shell-drawer-nav {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  padding: 8px;
+}
+.oh-shell-drawer-nav .oh-shell-navitem {
+  border-radius: var(--radius-lg, 8px);
+  padding: 0 12px;
+}
+.oh-shell-drawer-nav .oh-shell-navitem[data-active="true"] {
+  background: var(--surface-active);
+}
+
+/* ── Hauptfläche ── */
+.oh-shell-main {
+  min-width: 0;
+  flex: 1;
+  background: var(--surface-active);
+}
+
+/* ── card-tabs: 100dvh, kein Seiten-Scroll ── */
+.oh-shell--card-tabs {
+  display: flex;
+  height: 100dvh;
+  overflow: hidden;
+}
+.oh-shell-rail {
+  display: flex;
+  width: 96px;
+  flex-shrink: 0;
+  flex-direction: column;
+  gap: 18px;
+  overflow-y: auto;
+  background: var(--surface-rail);
+  padding: 16px 0 96px 8px;
+}
+.oh-shell-body {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+}
+.oh-shell--card-tabs .oh-shell-main {
+  overflow-y: auto;
+  padding: 12px;
+}
+.oh-shell-navitem--tabs {
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: 8px 4px;
+  font-size: 11px;
+  text-align: center;
+  border-radius: var(--radius-xl, 12px) 0 0 var(--radius-xl, 12px);
+}
+.oh-shell-navlabel {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.oh-shell-navitem--tabs[data-active="true"] {
+  background: var(--surface-active);
+}
+/* Konkave Ecken: der aktive Tab läuft oben und unten in die Hauptfläche aus. */
+.oh-shell-navitem--tabs[data-active="true"]::before,
+.oh-shell-navitem--tabs[data-active="true"]::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  width: var(--oh-shell-corner);
+  height: var(--oh-shell-corner);
+  pointer-events: none;
+}
+.oh-shell-navitem--tabs[data-active="true"]::before {
+  top: calc(-1 * var(--oh-shell-corner));
+  background: radial-gradient(circle at 0 0, transparent var(--oh-shell-corner), var(--surface-active) calc(var(--oh-shell-corner) + 0.5px));
+}
+.oh-shell-navitem--tabs[data-active="true"]::after {
+  bottom: calc(-1 * var(--oh-shell-corner));
+  background: radial-gradient(circle at 0 100%, transparent var(--oh-shell-corner), var(--surface-active) calc(var(--oh-shell-corner) + 0.5px));
+}
+.oh-shell-fab {
+  position: fixed;
+  left: max(20px, env(safe-area-inset-left));
+  bottom: max(20px, env(safe-area-inset-bottom));
+  z-index: 35;
+  display: inline-flex;
+  width: 56px;
+  height: 56px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 9999px;
+  background: var(--oh-tile-hover);
+  color: var(--oh-bg);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.35);
+  cursor: pointer;
+}
+
+/* ── bento-top ── */
+.oh-shell--bento-top,
+.oh-shell--sidebar-classic {
+  display: flex;
+  min-height: 100dvh;
+  flex-direction: column;
+}
+.oh-shell-topbar {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  padding: 0 12px;
+  background: var(--surface-rail);
+  border-top: 1px solid var(--oh-card-border);
+}
+.oh-shell-navitem--bar {
+  flex-shrink: 0;
+  padding: 0 14px;
+  border-bottom: 2px solid transparent;
+}
+.oh-shell-navitem--bar[data-active="true"] {
+  border-bottom-color: var(--oh-tile-hover);
+}
+.oh-shell-main--bento {
+  padding: 16px;
+}
+.oh-shell-bento {
+  margin: 0 auto;
+  width: 100%;
+  max-width: 1780px;
+}
+
+/* ── sidebar-classic ── */
+.oh-shell-split {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+}
+.oh-shell-sidebar {
+  display: flex;
+  width: 240px;
+  flex-shrink: 0;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  background: var(--surface-rail);
+  border-right: 1px solid var(--oh-card-border);
+  padding: 8px;
+}
+.oh-shell-navitem--list {
+  padding: 0 12px;
+  border-radius: var(--radius-lg, 8px);
+}
+.oh-shell-navitem--list[data-active="true"] {
+  background: var(--surface-active);
+}
+.oh-shell--sidebar-classic .oh-shell-main {
+  padding: 16px;
+}
+
+@media (max-width: 1023px) {
+  .oh-shell--card-tabs .oh-shell-main {
+    padding: 8px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .oh-shell-drawer-root,
+  .oh-shell-drawer-panel {
+    transition: none;
+  }
+}

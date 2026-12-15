@@ -36,6 +36,8 @@ import {
 } from '../api';
 import { applySavedBring, newBringPassword, omitUnchangedBringTokens } from '../bringSettings';
 import { useI18n } from '../i18n';
+import { useLayoutConfig } from '../context/LayoutConfigContext';
+import { shellToNavLayout, type LayoutShell } from '../layoutConfig';
 import { getKioskModuleLabel, normalizeKioskLayout } from './KioskView';
 import { HuePairingWidget } from './HuePairingWidget';
 import { CleanupCenterCard } from './CleanupCenterCard';
@@ -92,6 +94,7 @@ export function SettingsView({
   onUpdateAppearance,
 }: SettingsViewProps) {
   const { lang, setLang } = useI18n();
+  const layoutCfg = useLayoutConfig();
   const [activeSettingsTab, setActiveSettingsTab] = useState<
     'design' | 'smarthome' | 'calendars' | 'media' | 'transit' | 'services' | 'system'
   >('design');
@@ -1640,6 +1643,71 @@ export function SettingsView({
           </div>
         </div>
 
+        {/* 1b. Layout-Shell (CLAUDE.md §8): geräteabhängig, nur in diesem Browser gespeichert */}
+        <div className="space-y-2.5" data-testid="shell-settings">
+          <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+            {lang === 'de' ? '1b. Layout-Shell (dieses Gerät)' : '1b. Layout shell (this device)'}
+          </div>
+          <div role="radiogroup" aria-label={lang === 'de' ? 'Shell-Modus' : 'Shell mode'} className="flex flex-wrap gap-2">
+            {(['auto', 'manual'] as const).map((mode) => {
+              const active = layoutCfg.overrideMode === mode;
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  data-testid={`shell-mode-${mode}`}
+                  onClick={() => layoutCfg.setOverrideMode(mode)}
+                  className={`min-h-[44px] rounded-lg border px-4 text-xs font-semibold transition ${
+                    active
+                      ? 'border-cyan-500/70 bg-cyan-500/10 text-cyan-200'
+                      : 'border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700'
+                  }`}
+                >
+                  {mode === 'auto'
+                    ? lang === 'de' ? 'Auto (bisherige Oberfläche)' : 'Auto (current interface)'
+                    : lang === 'de' ? 'Manuell (neue Shells)' : 'Manual (new shells)'}
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-[11px] leading-relaxed text-slate-400" data-testid="shell-recommendation">
+            {lang === 'de'
+              ? `Erkannt: ${layoutCfg.deviceClass} · Empfehlung: ${layoutCfg.recommendedShell}. Die neuen Shells werden nur im manuellen Modus angezeigt; Navigation unter 1024 px immer als Hamburger-Menü.`
+              : `Detected: ${layoutCfg.deviceClass} · Recommended: ${layoutCfg.recommendedShell}. New shells are only shown in manual mode; navigation below 1024 px always uses the hamburger menu.`}
+          </p>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            {(
+              [
+                { id: 'card-tabs', title: 'Card Tabs', desc: lang === 'de' ? 'Karteikarten links, Wanddisplay & iPad quer.' : 'Card tabs on the left, wall display & landscape iPad.' },
+                { id: 'bento-top', title: 'Bento Top', desc: lang === 'de' ? 'Navigation oben, ruhiges Raster, Desktop ab 1440 px.' : 'Top navigation, calm grid, desktop from 1440 px.' },
+                { id: 'sidebar-classic', title: 'Sidebar Classic', desc: lang === 'de' ? 'Klassische linke Seitenleiste.' : 'Classic left sidebar.' },
+              ] as Array<{ id: LayoutShell; title: string; desc: string }>
+            ).map((opt) => {
+              const active = layoutCfg.manualShell === opt.id;
+              const navHint = shellToNavLayout(opt.id);
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={active}
+                  data-testid={`shell-option-${opt.id}`}
+                  data-nav-layout={navHint ?? ''}
+                  onClick={() => layoutCfg.setManualShell(opt.id)}
+                  className={`min-h-[44px] rounded-2xl border p-3.5 text-left transition ${
+                    active
+                      ? 'border-cyan-500/70 bg-cyan-500/10 ring-1 ring-cyan-500/35'
+                      : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
+                  }`}
+                >
+                  <span className="text-xs font-bold text-white">{opt.title}</span>
+                  <p className="mt-1 text-[11px] leading-relaxed text-slate-400">{opt.desc}</p>
+                </button>
+              );
+            })}
+          </div>
+        </div>
         {/* 2. Registerkarten / Tab Style */}
         <div className="space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">

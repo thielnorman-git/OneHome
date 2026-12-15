@@ -1,0 +1,143 @@
+/**
+ * Layout-Shells (CLAUDE.md §8, Basis): Auto lässt die bisherige Oberfläche, im manuellen Modus rendern
+ * card-tabs / bento-top / sidebar-classic; unter 1024 px navigiert der Hamburger-Drawer.
+ */
+import { expect, test, type Page } from '@playwright/test';
+import { startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
+import { createTestProfilesFixture, createTestSettingsFixture } from '../helpers/fixtures.js';
+
+const PASSWORD = 'Shells!2026';
+let srv: IsolatedServer;
+
+async function open(page: Page, size: { width: number; height: number }, prefs?: { shell: string; mode: string }) {
+  await page.setViewportSize(size);
+  if (prefs) {
+    await page.addInitScript((p) => {
+      localStorage.setItem('oh-ui-shell', p.shell);
+      localStorage.setItem('oh-ui-shell-mode', p.mode);
+    }, prefs);
+  }
+  await page.route('**/api/weather**', (r) =>
+    r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, weather: null }) })
+  );
+  await page.goto(srv.baseUrl, { waitUntil: 'domcontentloaded' });
+  const gate = page.getByRole('dialog', { name: /Profil auswählen|Select profile/i });
+  await expect(gate).toBeVisible({ timeout: 10_000 });
+  await gate.getByRole('button', { name: /Norman Admin/ }).first().click();
+  await expect(gate).toBeHidden({ timeout: 10_000 });
+}
+
+test.describe.serial('Layout-Shells (E2E)', () => {
+  test.beforeAll(async () => {
+    srv = await startIsolatedServer({
+      serveDist: true,
+      fixtures: {
+        settings: createTestSettingsFixture({ adminPassword: PASSWORD }),
+        profiles: createTestProfilesFixture(),
+      },
+    });
+  });
+
+  test.afterAll(async () => {
+    await srv?.stop();
+  });
+
+  test('Auto-Modus lässt die bisherige Oberfläche unverändert', async ({ page }) => {
+    await open(page, { width: 1920, height: 1080 });
+    await expect(page.locator('[data-shell]')).toHaveCount(0);
+    await expect(page.locator('.oh-header').first()).toBeVisible();
+  });
+
+  test('card-tabs: 100dvh ohne Seiten-Scroll, Rail, aktiver Tab, FAB, 48-px-Ziele', async ({ page }) => {
+    await open(page, { width: 1920, height: 1080 }, { shell: 'card-tabs', mode: 'manual' });
+    const shell = page.locator('[data-shell="card-tabs"]');
+    await expect(shell).toBeVisible();
+    await expect(page.getByTestId('shell-rail')).toBeVisible();
+    await expect(page.getByTestId('shell-fab')).toBeVisible();
+    await expect(page.getByTestId('shell-clock')).toBeVisible();
+
+    const overflow = await page.evaluate(() => ({
+      scroll: document.documentElement.scrollHeight - window.innerHeight,
+      h: (document.querySelector('[data-shell="card-tabs"]') as HTMLElement).getBoundingClientRect().height,
+    }));
+    expect(overflow.scroll).toBeLessThanOrEqual(1);
+    expect(overflow.h).toBe(1080);
+
+    const active = page.locator('.oh-shell-navitem[data-active="true"]');
+    await expect(active).toHaveCount(1);
+    await expect(active).toHaveAttribute('data-testid', 'shell-nav-overview');
+
+    await page.getByTestId('shell-nav-calendars').click();
+    await expect(page.locator('.oh-shell-navitem[data-active="true"]')).toHaveAttribute('data-testid', 'shell-nav-calendars');
+
+    for (const id of ['shell-nav-overview', 'shell-fab']) {
+      const box = (await page.getByTestId(id).boundingBox())!;
+      expect(box.height).toBeGreaterThanOrEqual(44);
+    }
+    const navBox = (await page.getByTestId('shell-nav-overview').boundingBox())!;
+    expect(navBox.height).toBeGreaterThanOrEqual(48);
+  });
+
+  test('bento-top: Navigation oben, kein Hamburger auf dem Desktop', async ({ page }) => {
+    await open(page, { width: 1440, height: 900 }, { shell: 'bento-top', mode: 'manual' });
+    await expect(page.locator('[data-shell="bento-top"]')).toBeVisible();
+    await expect(page.getByTestId('shell-topbar')).toBeVisible();
+    await expect(page.getByTestId('shell-hamburger')).toHaveCount(0);
+    await page.getByTestId('shell-nav-calendars').click();
+    await expect(page.getByTestId('shell-title')).not.toHaveText(/^$/);
+  });
+
+  test('sidebar-classic: linke Seitenleiste auf dem Desktop', async ({ page }) => {
+    await open(page, { width: 1440, height: 900 }, { shell: 'sidebar-classic', mode: 'manual' });
+    await expect(page.getByTestId('shell-sidebar')).toBeVisible();
+    await expect(page.getByTestId('shell-hamburger')).toHaveCount(0);
+  });
+
+  for (const shell of ['card-tabs', 'bento-top', 'sidebar-classic']) {
+    test(`${shell} auf dem iPhone: Hamburger-Drawer statt fester Navigation, kein horizontales Scrollen`, async ({ page }) => {
+      await open(page, { width: 390, height: 844 }, { shell, mode: 'manual' });
+      await expect(page.getByTestId('shell-rail')).toHaveCount(0);
+      await expect(page.getByTestId('shell-sidebar')).toHaveCount(0);
+      await expect(page.getByTestId('shell-topbar')).toHaveCount(0);
+
+      const burger = page.getByTestId('shell-hamburger');
+      await expect(burger).toBeVisible();
+      expect((await burger.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+
+      const hScroll = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      expect(hScroll).toBeLessThanOrEqual(1);
+
+      await burger.click();
+      await expect(page.getByTestId('shell-drawer')).toHaveAttribute('data-open', 'true');
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('shell-drawer')).toHaveAttribute('data-open', 'false');
+
+      await burger.click();
+      await page.getByTestId('shell-drawer-backdrop').click({ position: { x: 370, y: 400 } });
+      await expect(page.getByTestId('shell-drawer')).toHaveAttribute('data-open', 'false');
+
+      await burger.click();
+      await page.getByRole('button', { name: /Menü schließen/ }).click();
+      await expect(page.getByTestId('shell-drawer')).toHaveAttribute('data-open', 'false');
+
+      await burger.click();
+      await page.getByTestId('shell-drawer').getByTestId('shell-nav-calendars').click();
+      await expect(page.getByTestId('shell-drawer')).toHaveAttribute('data-open', 'false');
+      await expect(page.getByTestId('shell-drawer').getByTestId('shell-nav-calendars')).toHaveAttribute('aria-current', 'page');
+    });
+  }
+
+  test('iPad Hochformat (820x1180) navigiert über den Drawer', async ({ page }) => {
+    await open(page, { width: 820, height: 1180 }, { shell: 'card-tabs', mode: 'manual' });
+    await expect(page.getByTestId('shell-hamburger')).toBeVisible();
+    await expect(page.getByTestId('shell-rail')).toHaveCount(0);
+  });
+
+  test('Viewport-Wechsel zur Laufzeit: Rail wird zum Hamburger', async ({ page }) => {
+    await open(page, { width: 1920, height: 1080 }, { shell: 'card-tabs', mode: 'manual' });
+    await expect(page.getByTestId('shell-rail')).toBeVisible();
+    await page.setViewportSize({ width: 600, height: 900 });
+    await expect(page.getByTestId('shell-hamburger')).toBeVisible();
+    await expect(page.getByTestId('shell-rail')).toHaveCount(0);
+  });
+});
