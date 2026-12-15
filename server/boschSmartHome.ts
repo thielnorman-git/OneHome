@@ -613,7 +613,8 @@ export async function fetchBoschEntities(settings: IntegrationSettings): Promise
       }
       if (commSvc?.state && typeof commSvc.state.quality === 'string') {
         devAttrs.communicationQuality = commSvc.state.quality;
-        if (commSvc.state.quality === 'BAD' || commSvc.state.quality === 'UNKNOWN') {
+        // UNKNOWN means "not measured yet"; a weak link does not outweigh a device reported as AVAILABLE
+        if (commSvc.state.quality === 'BAD' && dev.status !== 'AVAILABLE') {
           devAttrs.reachable = false;
         }
       }
