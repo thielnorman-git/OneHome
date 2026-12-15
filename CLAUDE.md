@@ -20,6 +20,7 @@
     - **SQLite (`onehome.db`, `server/db/`):** alle Anwendungsdaten (Einstellungen samt Secrets, Profile, Sitzungen, Aufgaben, Belohnungen, Einkauf, Vorrat, Katalog, Rezepte, Essensplan, Geräte, Medien-Favoriten, Verlauf, WebUntis- und Transit-Cache). Es wird keine JSON-Datei mehr geschrieben.
     - **Ordner:** `certs/`, `motion/`, `recordings/`, `profile-avatars/`, `profile-backgrounds/`.
 - **Design-System (verbindlich):** 5 Presets inkl. **Tageslicht Pastell** (`daylight_pastel`), entkoppelt von Hell/Dunkel/Auto (`data-theme`, `data-color-mode`, `.dark`) mit eigener Dark-Pastel-Palette, schiefergrauem aktivem Nav-Pill, kreisrundem Profilfoto + SVG-Fortschrittsring und Touch-Fokus (`>= 44x44px`). Kein Legacy-`.classic.tsx`-Code.
+  - **Radien nur über Token-Klassen:** Die Presets steuern die Rundung über die `--radius-*`-Variablen (Swiss 2px, Tageslicht Pastell rund). Kein `rounded-[2px]` (bleibt in Pastell eckig), kein nacktes `rounded` (4px in beiden Presets). Ebenen: Seitenkarten und Dialoge `rounded-2xl`, Kacheln und Boxen darin `rounded-xl`, Bedienelemente `rounded-lg`, Chips und kleine Einträge `rounded-md`; Zellen in `gap-px`-Rastern bleiben eckig, der Rahmen rundet mit `overflow-hidden`. Umgesetzt für „Stundenpläne“ und „Essen & Rezepte“ samt `EventDetailModal`; `SwissSection`/`SwissBadge` folgen den Tokens nur mit `rounded` (Übersicht noch fest 2px, Einkaufsliste offen).
 
 ## 2. Arbeitsweisen & Agent-Regeln (verbindlich)
 - **Direkt, sachlich, ingenieursmäßig:** Keine Floskeln, kein Überbau, keine Belehrungen. Schlanke, fokussierte Lösungen.

@@ -1020,9 +1020,7 @@ export function MealsRecipesView({
     return savedRecipes.filter((r) => r.title.toLowerCase().includes(q)).slice(0, 5);
   }, [savedRecipes, quickTitle]);
 
-  const cardShell = isSwiss
-    ? 'rounded-[2px] border border-zinc-800 bg-zinc-900 shadow-none'
-    : 'np-card rounded-3xl';
+  const cardShell = 'rounded-2xl border border-zinc-800 bg-zinc-900 shadow-none';
 
   const headerTitle =
     calendarView === 'month'
@@ -1061,18 +1059,10 @@ export function MealsRecipesView({
                 key={id}
                 type="button"
                 onClick={() => setSubTab(id)}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold transition ${
-                  isSwiss
-                    ? `rounded-[2px] border ${
-                        active
-                          ? 'border-amber-400/60 bg-zinc-950 text-amber-400'
-                          : 'border-zinc-800 bg-zinc-950/60 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
-                      }`
-                    : `rounded-2xl ${
-                        active
-                          ? 'bg-cyan-500/15 text-cyan-200 ring-1 ring-cyan-500/40'
-                          : 'text-slate-300 hover:bg-slate-800/80'
-                      }`
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-semibold transition ${
+                  active
+                    ? 'border-amber-400/60 bg-zinc-950 text-amber-400'
+                    : 'border-zinc-800 bg-zinc-950/60 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" />
@@ -1086,11 +1076,7 @@ export function MealsRecipesView({
           <button
             type="button"
             onClick={onOpenShoppingList}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold transition ${
-              isSwiss
-                ? 'rounded-[2px] border border-emerald-400/40 bg-emerald-400/10 text-emerald-400 hover:bg-emerald-400/20'
-                : 'rounded-xl border border-emerald-500/35 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
-            }`}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold transition rounded-lg border border-emerald-400/40 bg-emerald-400/10 text-emerald-400 hover:bg-emerald-400/20"
           >
             <ShoppingCart className="h-3.5 w-3.5" />
             <span>
@@ -1102,11 +1088,7 @@ export function MealsRecipesView({
 
       {pantryActionMsg && (
         <div
-          className={`flex items-center justify-between gap-2 border px-4 py-2.5 text-xs ${
-            isSwiss
-              ? 'rounded-[2px] border-emerald-400/40 bg-emerald-400/10 text-emerald-300'
-              : 'rounded-2xl border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
-          }`}
+          className="flex items-center justify-between gap-2 border px-4 py-2.5 text-xs rounded-2xl border-emerald-400/40 bg-emerald-400/10 text-emerald-300"
         >
           <span>{pantryActionMsg}</span>
           <button type="button" onClick={() => setPantryActionMsg(null)} className="shrink-0 hover:text-white">
@@ -1117,11 +1099,7 @@ export function MealsRecipesView({
 
       {feedback && (
         <div
-          className={`flex items-center justify-between border px-4 py-2.5 text-xs ${
-            isSwiss
-              ? 'rounded-[2px] border-emerald-400/40 bg-emerald-400/10 text-emerald-300'
-              : 'rounded-2xl border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
-          }`}
+          className="flex items-center justify-between border px-4 py-2.5 text-xs rounded-2xl border-emerald-400/40 bg-emerald-400/10 text-emerald-300"
         >
           <span>{feedback}</span>
           <button type="button" onClick={() => setFeedback(null)} className="hover:text-white">
@@ -1145,11 +1123,7 @@ export function MealsRecipesView({
                 const match = savedRecipes.find((r) => r.title.toLowerCase() === w.wish.toLowerCase());
                 setPendingAssignRecipe(match ?? { title: w.wish, ingredients: [], instructions: '' });
               }}
-              className={`inline-flex items-center gap-1.5 border px-2.5 py-1 text-xs transition ${
-                isSwiss
-                  ? 'rounded-[2px] border-zinc-800 bg-zinc-950 text-zinc-200 hover:border-amber-400/50'
-                  : 'rounded-xl border-slate-800 bg-slate-950/70 text-slate-200 hover:border-cyan-500/40'
-              }`}
+              className="inline-flex items-center gap-1.5 border px-2.5 py-1 text-xs transition rounded-md border-zinc-800 bg-zinc-950 text-zinc-200 hover:border-amber-400/50"
               title={lang === 'de' ? 'Klicken zum Einplanen' : 'Click to schedule'}
             >
               <span>{w.avatar}</span>
@@ -1171,11 +1145,7 @@ export function MealsRecipesView({
           >
             <div className="flex items-center gap-3">
               <div
-                className={`flex h-9 w-9 shrink-0 items-center justify-center ${
-                  isSwiss
-                    ? 'rounded-[2px] border border-zinc-800 bg-zinc-950 text-amber-400'
-                    : 'rounded-2xl bg-amber-500/15 text-amber-400'
-                }`}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 text-amber-400"
               >
                 <UtensilsCrossed className="h-4 w-4" />
               </div>
@@ -1215,11 +1185,7 @@ export function MealsRecipesView({
                           : `Added ${count} weekly ingredient(s) to Shopping List.`
                       );
                     }}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold transition ${
-                      isSwiss
-                        ? 'rounded-[2px] border border-cyan-400/40 bg-cyan-400/10 text-cyan-300 hover:bg-cyan-400/20'
-                        : 'rounded-xl border border-cyan-500/35 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20'
-                    }`}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold transition rounded-lg border border-cyan-400/40 bg-cyan-400/10 text-cyan-300 hover:bg-cyan-400/20"
                   >
                     <ShoppingCart className="h-3.5 w-3.5" />
                     <span>{lang === 'de' ? 'Woche → Einkaufsliste' : 'Week → Shopping'}</span>
@@ -1229,11 +1195,7 @@ export function MealsRecipesView({
                       type="button"
                       disabled={weekBringSending}
                       onClick={() => void handleSendWeekToBring()}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold transition disabled:opacity-50 ${
-                        isSwiss
-                          ? 'rounded-[2px] border border-emerald-400/50 bg-emerald-400/15 text-emerald-300 hover:bg-emerald-400/25'
-                          : 'rounded-xl bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
-                      }`}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold transition disabled:opacity-50 rounded-lg border border-emerald-400/50 bg-emerald-400/15 text-emerald-300 hover:bg-emerald-400/25"
                     >
                       {weekBringSending ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1255,11 +1217,7 @@ export function MealsRecipesView({
                       ? 'Geplante Tage der Vorwoche in noch leere Tage dieser Woche kopieren'
                       : 'Copy planned days from previous week into empty slots'
                   }
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium transition ${
-                    isSwiss
-                      ? 'rounded-[2px] border border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-amber-400/50 hover:text-amber-300'
-                      : 'rounded-xl border border-slate-700 bg-slate-900 text-slate-300 hover:text-white'
-                  }`}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium transition rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-amber-400/50 hover:text-amber-300"
                 >
                   <Copy className="h-3.5 w-3.5" />
                   <span>{lang === 'de' ? 'Vorwoche übernehmen' : 'Copy prev. week'}</span>
@@ -1268,24 +1226,14 @@ export function MealsRecipesView({
 
               {/* Week / Month Switch */}
               <div
-                className={`flex items-center border p-0.5 text-xs ${
-                  isSwiss
-                    ? 'rounded-[2px] border-zinc-800 bg-zinc-950'
-                    : 'rounded-xl border-slate-800 bg-slate-950'
-                }`}
+                className="flex items-center border p-0.5 text-xs rounded-lg border-zinc-800 bg-zinc-950"
               >
                 <button
                   type="button"
                   onClick={() => setCalendarView('week')}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 font-semibold transition ${
-                    isSwiss
-                      ? calendarView === 'week'
-                        ? 'bg-zinc-900 text-amber-400'
-                        : 'text-zinc-400 hover:text-zinc-200'
-                      : `rounded-lg ${
-                          calendarView === 'week' ? 'bg-cyan-500/20 text-cyan-200' : 'text-slate-400 hover:text-white'
-                        }`
-                  }`}
+                  className={`inline-flex items-center gap-1.5 px-2.5 rounded-md py-1 font-semibold transition ${
+                      calendarView === 'week' ? 'bg-zinc-900 text-amber-400' : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
                 >
                   <CalendarDays className="h-3.5 w-3.5" />
                   <span>{lang === 'de' ? 'Woche' : 'Week'}</span>
@@ -1293,15 +1241,9 @@ export function MealsRecipesView({
                 <button
                   type="button"
                   onClick={() => setCalendarView('month')}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 font-semibold transition ${
-                    isSwiss
-                      ? calendarView === 'month'
-                        ? 'bg-zinc-900 text-amber-400'
-                        : 'text-zinc-400 hover:text-zinc-200'
-                      : `rounded-lg ${
-                          calendarView === 'month' ? 'bg-cyan-500/20 text-cyan-200' : 'text-slate-400 hover:text-white'
-                        }`
-                  }`}
+                  className={`inline-flex items-center gap-1.5 px-2.5 rounded-md py-1 font-semibold transition ${
+                      calendarView === 'month' ? 'bg-zinc-900 text-amber-400' : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
                 >
                   <LayoutGrid className="h-3.5 w-3.5" />
                   <span>{lang === 'de' ? 'Monat' : 'Month'}</span>
@@ -1310,24 +1252,20 @@ export function MealsRecipesView({
 
               {/* Prev / Today / Next */}
               <div
-                className={`flex items-center border p-0.5 ${
-                  isSwiss
-                    ? 'rounded-[2px] border-zinc-800 bg-zinc-950'
-                    : 'rounded-xl border-slate-800 bg-slate-950'
-                }`}
+                className="flex items-center border p-0.5 rounded-lg border-zinc-800 bg-zinc-950"
               >
                 <button
                   type="button"
                   onClick={() => navigateCalendar(-1)}
                   aria-label={lang === 'de' ? 'Zurück' : 'Previous'}
-                  className="p-1.5 text-zinc-300 hover:text-white"
+                  className="rounded-md p-1.5 text-zinc-300 hover:text-white"
                 >
                   <ChevronLeft className="h-4 w-4" />
                 </button>
                 <button
                   type="button"
                   onClick={jumpToToday}
-                  className="px-2.5 py-1 text-xs font-semibold text-zinc-200 hover:text-white"
+                  className="rounded-md px-2.5 py-1 text-xs font-semibold text-zinc-200 hover:text-white"
                 >
                   {lang === 'de' ? 'Heute' : 'Today'}
                 </button>
@@ -1335,7 +1273,7 @@ export function MealsRecipesView({
                   type="button"
                   onClick={() => navigateCalendar(1)}
                   aria-label={lang === 'de' ? 'Weiter' : 'Next'}
-                  className="p-1.5 text-zinc-300 hover:text-white"
+                  className="rounded-md p-1.5 text-zinc-300 hover:text-white"
                 >
                   <ChevronRight className="h-4 w-4" />
                 </button>
@@ -1415,11 +1353,7 @@ export function MealsRecipesView({
                             </span>
                             {isToday && (
                               <span
-                                className={`px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase ${
-                                  isSwiss
-                                    ? 'rounded-[2px] bg-amber-400 text-zinc-950'
-                                    : 'rounded bg-amber-400 text-slate-950'
-                                }`}
+                                className="px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase rounded-md bg-amber-400 text-zinc-950"
                               >
                                 {lang === 'de' ? 'Heute' : 'Today'}
                               </span>
@@ -1454,7 +1388,7 @@ export function MealsRecipesView({
                                 );
                               }}
                               title={lang === 'de' ? 'Zutaten auf Einkaufsliste' : 'Add to Shopping List'}
-                              className="rounded border border-emerald-500/35 bg-emerald-500/10 p-1.5 text-emerald-400"
+                              className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 p-1.5 text-emerald-400"
                             >
                               <ShoppingCart className="h-3.5 w-3.5" />
                             </button>
@@ -1467,7 +1401,7 @@ export function MealsRecipesView({
                                 setDateDraft({ ...entry, ingredients: [...entry.ingredients] });
                               }}
                               title={t('action.edit')}
-                              className="rounded border border-zinc-800 bg-zinc-950 p-1.5 text-zinc-400 hover:text-white"
+                              className="rounded-lg border border-zinc-800 bg-zinc-950 p-1.5 text-zinc-400 hover:text-white"
                             >
                               <Edit3 className="h-3.5 w-3.5" />
                             </button>
@@ -1486,7 +1420,7 @@ export function MealsRecipesView({
                                 value={dateDraft[s.slot]}
                                 onChange={(e) => setDateDraft({ ...dateDraft, [s.slot]: e.target.value })}
                                 placeholder={s.label}
-                                className="rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white focus:border-amber-400 focus:outline-none"
+                                className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white focus:border-amber-400 focus:outline-none"
                               />
                             ))}
                           </div>
@@ -1504,7 +1438,7 @@ export function MealsRecipesView({
                                 })
                               }
                               placeholder={`${t('meals.ingredients')} (kommagetrennt)`}
-                              className="min-w-[200px] flex-1 rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-200 focus:border-amber-400 focus:outline-none"
+                              className="min-w-[200px] flex-1 rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-200 focus:border-amber-400 focus:outline-none"
                             />
                             <button
                               type="button"
@@ -1512,7 +1446,7 @@ export function MealsRecipesView({
                                 setEditingDateKey(null);
                                 setDateDraft(null);
                               }}
-                              className="rounded-[2px] border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300"
+                              className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300"
                             >
                               {t('action.cancel')}
                             </button>
@@ -1523,7 +1457,7 @@ export function MealsRecipesView({
                                 setEditingDateKey(null);
                                 setDateDraft(null);
                               }}
-                              className="rounded-[2px] bg-amber-400 px-3.5 py-1.5 text-xs font-semibold text-zinc-950"
+                              className="rounded-lg bg-amber-400 px-3.5 py-1.5 text-xs font-semibold text-zinc-950"
                             >
                               {t('action.save')}
                             </button>
@@ -1546,11 +1480,7 @@ export function MealsRecipesView({
 
                                 {isQuickOpen ? (
                                   <div
-                                    className={`space-y-2 border p-2.5 ${
-                                      isSwiss
-                                        ? 'rounded-[2px] border-amber-400/60 bg-zinc-950'
-                                        : 'rounded-2xl border-cyan-500/50 bg-slate-950'
-                                    }`}
+                                    className="space-y-2 border p-2.5 rounded-xl border-amber-400/60 bg-zinc-950"
                                   >
                                     <div className="flex items-center gap-1.5">
                                       <input
@@ -1569,13 +1499,13 @@ export function MealsRecipesView({
                                         placeholder={
                                           lang === 'de' ? 'Gericht tippen + Enter…' : 'Type meal + Enter…'
                                         }
-                                        className="min-w-0 flex-1 rounded-[2px] border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-white focus:border-amber-400 focus:outline-none"
+                                        className="min-w-0 flex-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-white focus:border-amber-400 focus:outline-none"
                                       />
                                       <button
                                         type="button"
                                         disabled={!quickTitle.trim()}
                                         onClick={() => void handleQuickAddTitle(dateKey, s.slot, quickTitle)}
-                                        className="rounded-[2px] bg-amber-400 px-2 py-1 text-[11px] font-semibold text-zinc-950 disabled:opacity-40"
+                                        className="rounded-lg bg-amber-400 px-2 py-1 text-[11px] font-semibold text-zinc-950 disabled:opacity-40"
                                       >
                                         OK
                                       </button>
@@ -1605,13 +1535,13 @@ export function MealsRecipesView({
                                               setQuickSlot(null);
                                               setQuickTitle('');
                                             }}
-                                            className="flex w-full items-center gap-2 rounded-[2px] border border-zinc-800 bg-zinc-900 px-2 py-1 text-left text-[11px] text-zinc-200 hover:border-amber-400/50 hover:text-white"
+                                            className="flex w-full items-center gap-2 rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-left text-[11px] text-zinc-200 hover:border-amber-400/50 hover:text-white"
                                           >
                                             {r.imageUrl ? (
                                               <img
                                                 src={r.imageUrl}
                                                 alt=""
-                                                className="h-5 w-5 shrink-0 rounded-[2px] object-cover"
+                                                className="h-5 w-5 shrink-0 rounded-md object-cover"
                                               />
                                             ) : (
                                               <BookOpen className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
@@ -1630,7 +1560,7 @@ export function MealsRecipesView({
                                         setQuickSlot(null);
                                         setSubTab('recipes');
                                       }}
-                                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-[2px] border border-emerald-400/30 bg-emerald-400/10 py-1 text-[10px] font-semibold text-emerald-300 hover:bg-emerald-400/20"
+                                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-400/30 bg-emerald-400/10 py-1 text-[10px] font-semibold text-emerald-300 hover:bg-emerald-400/20"
                                     >
                                       <ChefHat className="h-3 w-3" />
                                       <span>{lang === 'de' ? 'Auf Chefkoch suchen' : 'Search Chefkoch'}</span>
@@ -1638,11 +1568,7 @@ export function MealsRecipesView({
                                   </div>
                                 ) : title ? (
                                   <div
-                                    className={`group flex items-center gap-2.5 border p-2 transition ${
-                                      isSwiss
-                                        ? 'rounded-[2px] border-zinc-800 bg-zinc-950/75 hover:border-amber-400/50'
-                                        : 'rounded-2xl border-slate-800 bg-slate-950/70 hover:border-cyan-500/45'
-                                    }`}
+                                    className="group flex items-center gap-2.5 border p-2 transition rounded-xl border-zinc-800 bg-zinc-950/75 hover:border-amber-400/50"
                                   >
                                     {rec?.imageUrl && (
                                       <button
@@ -1659,7 +1585,7 @@ export function MealsRecipesView({
                                             fallbackUrl: entry.recipeUrl,
                                           })
                                         }
-                                        className="h-10 w-10 shrink-0 overflow-hidden rounded-[2px] bg-zinc-900"
+                                        className="h-10 w-10 shrink-0 overflow-hidden rounded-md bg-zinc-900"
                                       >
                                         <img
                                           src={rec.imageUrl}
@@ -1771,11 +1697,7 @@ export function MealsRecipesView({
                                       setQuickSlot({ dateKey, slot: s.slot });
                                       setQuickTitle('');
                                     }}
-                                    className={`flex w-full items-center gap-1.5 border border-dashed px-2.5 py-2 text-left text-[11px] transition disabled:cursor-default disabled:opacity-40 ${
-                                      isSwiss
-                                        ? 'rounded-[2px] border-zinc-800/90 text-zinc-600 hover:border-zinc-600 hover:bg-zinc-950 hover:text-zinc-300'
-                                        : 'rounded-xl border-slate-800/80 text-slate-600 hover:border-slate-600 hover:bg-slate-950/60 hover:text-slate-300'
-                                    }`}
+                                    className="flex w-full items-center gap-1.5 rounded-xl border border-dashed border-zinc-800/90 px-2.5 py-2 text-left text-[11px] text-zinc-600 transition hover:border-zinc-600 hover:bg-zinc-950 hover:text-zinc-300 disabled:cursor-default disabled:opacity-40"
                                   >
                                     <Plus className="h-3 w-3 shrink-0" />
                                     <span>{lang === 'de' ? 'Planen' : 'Plan'}</span>
@@ -1799,7 +1721,7 @@ export function MealsRecipesView({
                                   );
                                 }}
                                 title={lang === 'de' ? 'Tageszutaten auf Einkaufsliste' : 'Day ingredients to Shopping List'}
-                                className="rounded-[2px] border border-emerald-400/30 bg-emerald-400/10 p-1.5 text-emerald-400 hover:bg-emerald-400/20"
+                                className="rounded-lg border border-emerald-400/30 bg-emerald-400/10 p-1.5 text-emerald-400 hover:bg-emerald-400/20"
                               >
                                 <ShoppingCart className="h-3.5 w-3.5" />
                               </button>
@@ -1812,7 +1734,7 @@ export function MealsRecipesView({
                                   setDateDraft({ ...entry, ingredients: [...entry.ingredients] });
                                 }}
                                 title={t('action.edit')}
-                                className="rounded-[2px] border border-zinc-800 bg-zinc-950 p-1.5 text-zinc-400 hover:border-zinc-600 hover:text-white"
+                                className="rounded-lg border border-zinc-800 bg-zinc-950 p-1.5 text-zinc-400 hover:border-zinc-600 hover:text-white"
                               >
                                 <Edit3 className="h-3.5 w-3.5" />
                               </button>
@@ -1822,7 +1744,7 @@ export function MealsRecipesView({
                                 type="button"
                                 onClick={() => void deleteCalendarDay(date)}
                                 title={lang === 'de' ? 'Tag leeren' : 'Clear day'}
-                                className="rounded-[2px] border border-zinc-800 bg-zinc-950 p-1.5 text-zinc-500 hover:border-rose-500/40 hover:text-rose-400"
+                                className="rounded-lg border border-zinc-800 bg-zinc-950 p-1.5 text-zinc-500 hover:border-rose-500/40 hover:text-rose-400"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
                               </button>
@@ -1864,9 +1786,7 @@ export function MealsRecipesView({
                         setSelectedDateKey(dateKey);
                         setCkTargetDate(dateKey);
                       }}
-                      className={`flex min-h-[86px] flex-col justify-between border p-2 text-left transition ${
-                        isSwiss ? 'rounded-[2px]' : 'rounded-2xl'
-                      } ${
+                      className={`flex min-h-[86px] flex-col justify-between rounded-xl border p-2 text-left transition ${
                         isSelected
                           ? isSwiss
                             ? 'border-amber-400 bg-zinc-950'
@@ -1913,9 +1833,7 @@ export function MealsRecipesView({
                 });
                 return (
                   <div
-                    className={`border p-4 ${
-                      isSwiss ? 'rounded-[2px] border-zinc-800 bg-zinc-950' : 'rounded-2xl border-slate-800 bg-slate-950/70'
-                    }`}
+                    className="border p-4 rounded-xl border-zinc-800 bg-zinc-950"
                   >
                     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                       <span className="text-sm font-semibold text-white capitalize">{selLabel}</span>
@@ -1950,11 +1868,7 @@ export function MealsRecipesView({
                                 fallbackUrl: selEntry.recipeUrl,
                               })
                             }
-                            className={`flex items-center gap-2.5 border p-2.5 text-left transition ${
-                              isSwiss
-                                ? 'rounded-[2px] border-zinc-800 bg-zinc-900 hover:border-amber-400/50'
-                                : 'rounded-xl border-slate-800 bg-slate-900/70 hover:border-cyan-500/40'
-                            }`}
+                            className="flex items-center gap-2.5 border p-2.5 text-left transition rounded-lg border-zinc-800 bg-zinc-900 hover:border-amber-400/50"
                           >
                             <span className={`h-2 w-2 shrink-0 rounded-full ${s.dot}`} />
                             <div className="min-w-0">
@@ -1982,11 +1896,7 @@ export function MealsRecipesView({
           <section className={`${cardShell} space-y-4 p-5`}>
             <div className="flex items-center gap-2.5">
               <div
-                className={`flex h-9 w-9 items-center justify-center ${
-                  isSwiss
-                    ? 'rounded-[2px] border border-zinc-800 bg-zinc-950 text-emerald-400'
-                    : 'rounded-2xl bg-emerald-500/15 text-emerald-400'
-                }`}
+                className="flex h-9 w-9 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 text-emerald-400"
               >
                 <ChefHat className="h-5 w-5" />
               </div>
@@ -2010,14 +1920,14 @@ export function MealsRecipesView({
                     onChange={(e) => setCkQuery(e.target.value)}
                     onKeyDown={(e) => e.key === 'Enter' && void handleChefkochSearch()}
                     placeholder={t('meals.chefkoch.searchPlaceholder')}
-                    className="w-full rounded-[2px] border border-zinc-800 bg-zinc-950 py-2 pr-3 pl-9 text-xs text-white placeholder-zinc-500"
+                    className="w-full rounded-lg border border-zinc-800 bg-zinc-950 py-2 pr-3 pl-9 text-xs text-white placeholder-zinc-500"
                   />
                 </div>
                 <button
                   type="button"
                   onClick={() => void handleChefkochSearch()}
                   disabled={ckLoading || !ckQuery.trim()}
-                  className="inline-flex items-center gap-1.5 rounded-[2px] bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-50"
                 >
                   {ckLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
                   <span>{t('media.search')}</span>
@@ -2030,13 +1940,13 @@ export function MealsRecipesView({
                   onChange={(e) => setCkUrl(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && void handleImportChefkochUrl()}
                   placeholder={t('meals.chefkoch.urlPlaceholder')}
-                  className="flex-1 rounded-[2px] border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-200 placeholder-zinc-500"
+                  className="flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-200 placeholder-zinc-500"
                 />
                 <button
                   type="button"
                   onClick={() => void handleImportChefkochUrl()}
                   disabled={ckLoading || !ckUrl.trim()}
-                  className="rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs font-medium text-zinc-200 hover:border-zinc-500 disabled:opacity-50"
+                  className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs font-medium text-zinc-200 hover:border-zinc-500 disabled:opacity-50"
                 >
                   {t('meals.chefkoch.importUrl')}
                 </button>
@@ -2044,7 +1954,7 @@ export function MealsRecipesView({
             </div>
 
             {ckError && (
-              <div className="rounded-[2px] border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+              <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
                 {ckError}
               </div>
             )}
@@ -2072,9 +1982,7 @@ export function MealsRecipesView({
                     <div
                       key={recipe.id}
                       data-chefkoch-card={recipe.id}
-                      className={`flex flex-col justify-between border p-3 transition hover:border-emerald-500/50 ${
-                        isSwiss ? 'rounded-[2px] border-zinc-800 bg-zinc-950' : 'rounded-2xl border-slate-800 bg-slate-950/70'
-                      }`}
+                      className="flex flex-col justify-between border p-3 transition hover:border-emerald-500/50 rounded-xl border-zinc-800 bg-zinc-950"
                     >
                       <button
                         type="button"
@@ -2085,7 +1993,7 @@ export function MealsRecipesView({
                           <img
                             src={recipe.imageUrl}
                             alt={recipe.title}
-                            className="mb-2.5 h-28 w-full rounded-[2px] object-cover"
+                            className="mb-2.5 h-28 w-full rounded-lg object-cover"
                             loading="lazy"
                           />
                         )}
@@ -2104,7 +2012,7 @@ export function MealsRecipesView({
                         type="button"
                         disabled={ckImportingId === recipe.id}
                         onClick={() => void handlePickChefkochResult(recipe)}
-                        className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-[2px] bg-emerald-500/15 px-3 py-1.5 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50"
+                        className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-500/15 px-3 py-1.5 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50"
                       >
                         {ckImportingId === recipe.id ? (
                           <Loader2 className="h-3 w-3 animate-spin" />
@@ -2123,7 +2031,7 @@ export function MealsRecipesView({
                       data-chefkoch-load-more
                       disabled={ckLoadingMore}
                       onClick={() => void handleChefkochSearch(true)}
-                      className="inline-flex items-center gap-2 rounded-[2px] border border-emerald-500/40 bg-emerald-500/10 px-4 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
+                      className="inline-flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-4 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
                     >
                       {ckLoadingMore ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -2153,13 +2061,13 @@ export function MealsRecipesView({
                   value={recipeSearch}
                   onChange={(e) => setRecipeSearch(e.target.value)}
                   placeholder={lang === 'de' ? 'Rezepte filtern…' : 'Filter recipes…'}
-                  className="rounded-[2px] border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-xs text-white"
+                  className="rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-xs text-white"
                 />
                 {canEditMeals && (
                   <button
                     type="button"
                     onClick={() => setShowNewRecipeForm((v) => !v)}
-                    className="inline-flex items-center gap-1 rounded-[2px] bg-amber-400 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-amber-300"
+                    className="inline-flex items-center gap-1 rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-amber-300"
                   >
                     <Plus className="h-3.5 w-3.5" /> {lang === 'de' ? 'Eigenes Rezept' : 'New Recipe'}
                   </button>
@@ -2168,28 +2076,28 @@ export function MealsRecipesView({
             </div>
 
             {showNewRecipeForm && (
-              <div className="space-y-3 rounded-[2px] border border-amber-400/40 bg-zinc-950 p-4">
+              <div className="space-y-3 rounded-xl border border-amber-400/40 bg-zinc-950 p-4">
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                   <input
                     type="text"
                     value={newRecipe.title}
                     onChange={(e) => setNewRecipe({ ...newRecipe, title: e.target.value })}
                     placeholder={lang === 'de' ? 'Rezeptname…' : 'Recipe title…'}
-                    className="rounded-[2px] border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-white"
+                    className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-white"
                   />
                   <input
                     type="text"
                     value={newRecipe.prepTime ?? ''}
                     onChange={(e) => setNewRecipe({ ...newRecipe, prepTime: e.target.value })}
                     placeholder={lang === 'de' ? 'Zeit (z. B. 30 min)' : 'Prep time'}
-                    className="rounded-[2px] border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-white"
+                    className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-white"
                   />
                   <input
                     type="text"
                     value={newRecipe.servings ?? ''}
                     onChange={(e) => setNewRecipe({ ...newRecipe, servings: e.target.value })}
                     placeholder={lang === 'de' ? 'Portionen (z. B. 4)' : 'Servings'}
-                    className="rounded-[2px] border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-white"
+                    className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-white"
                   />
                 </div>
                 <div className="flex items-center gap-2">
@@ -2200,11 +2108,11 @@ export function MealsRecipesView({
                       value={newRecipe.imageUrl ?? ''}
                       onChange={(e) => setNewRecipe({ ...newRecipe, imageUrl: e.target.value.trim() || undefined })}
                       placeholder={lang === 'de' ? 'Bild-URL (optional, z. B. https://…)' : 'Image URL (optional)'}
-                      className="w-full rounded-[2px] border border-zinc-800 bg-zinc-900 py-2 pr-3 pl-8 text-xs text-white"
+                      className="w-full rounded-lg border border-zinc-800 bg-zinc-900 py-2 pr-3 pl-8 text-xs text-white"
                     />
                   </div>
                   {newRecipe.imageUrl && (
-                    <img src={newRecipe.imageUrl} alt="" className="h-9 w-12 shrink-0 rounded-[2px] object-cover" />
+                    <img src={newRecipe.imageUrl} alt="" className="h-9 w-12 shrink-0 rounded-lg object-cover" />
                   )}
                 </div>
                 <textarea
@@ -2212,27 +2120,27 @@ export function MealsRecipesView({
                   value={newRecipeIngText}
                   onChange={(e) => setNewRecipeIngText(e.target.value)}
                   placeholder={lang === 'de' ? 'Zutaten (eine pro Zeile oder kommagetrennt)…' : 'Ingredients (one per line)…'}
-                  className="w-full rounded-[2px] border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-white"
+                  className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-white"
                 />
                 <textarea
                   rows={4}
                   value={newRecipe.instructions}
                   onChange={(e) => setNewRecipe({ ...newRecipe, instructions: e.target.value })}
                   placeholder={lang === 'de' ? 'Kochanleitung / Zubereitung…' : 'Cooking instructions…'}
-                  className="w-full rounded-[2px] border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-white"
+                  className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-white"
                 />
                 <div className="flex justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => setShowNewRecipeForm(false)}
-                    className="rounded-[2px] border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300"
+                    className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300"
                   >
                     {t('action.cancel')}
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleCreateOwnRecipe()}
-                    className="rounded-[2px] bg-amber-400 px-4 py-1.5 text-xs font-semibold text-zinc-950"
+                    className="rounded-lg bg-amber-400 px-4 py-1.5 text-xs font-semibold text-zinc-950"
                   >
                     {t('action.save')}
                   </button>
@@ -2241,7 +2149,7 @@ export function MealsRecipesView({
             )}
 
             {filteredSavedRecipes.length === 0 ? (
-              <p className="rounded-[2px] border border-dashed border-zinc-800 p-8 text-center text-xs text-zinc-500">
+              <p className="rounded-xl border border-dashed border-zinc-800 p-8 text-center text-xs text-zinc-500">
                 {lang === 'de' ? 'Noch keine Rezepte im Rezeptbuch.' : 'No recipes in your recipe book yet.'}
               </p>
             ) : (
@@ -2256,16 +2164,14 @@ export function MealsRecipesView({
                   return (
                   <div
                     key={recKey}
-                    className={`flex flex-col justify-between border p-4 ${
-                      isSwiss ? 'rounded-[2px] border-zinc-800 bg-zinc-950' : 'rounded-2xl border-slate-800 bg-slate-950/70'
-                    }`}
+                    className="flex flex-col justify-between border p-4 rounded-xl border-zinc-800 bg-zinc-950"
                   >
                     <div>
                       {rec.imageUrl && (
                         <img
                           src={rec.imageUrl}
                           alt={rec.title}
-                          className="mb-3 h-32 w-full rounded-[2px] object-cover"
+                          className="mb-3 h-32 w-full rounded-lg object-cover"
                           loading="lazy"
                         />
                       )}
@@ -2298,7 +2204,7 @@ export function MealsRecipesView({
                         </span>
                         {pantryItems.length > 0 && (
                           <span
-                            className={`rounded px-1.5 py-0.5 font-sans text-[10px] font-semibold ${
+                            className={`rounded-md px-1.5 py-0.5 font-sans text-[10px] font-semibold ${
                               stockMatch.status === 'complete'
                                 ? 'bg-emerald-500/20 text-emerald-300'
                                 : stockMatch.status === 'partial'
@@ -2408,14 +2314,14 @@ export function MealsRecipesView({
                             fallbackUrl: rec.url,
                           })
                         }
-                        className="inline-flex items-center gap-1 rounded-[2px] border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-cyan-300 hover:border-zinc-600"
+                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-cyan-300 hover:border-zinc-600"
                       >
                         <BookOpen className="h-3 w-3" /> {lang === 'de' ? 'Anleitung' : 'Recipe'}
                       </button>
                       <button
                         type="button"
                         onClick={() => setPendingAssignRecipe(rec)}
-                        className="inline-flex items-center gap-1 rounded-[2px] border border-emerald-400/40 bg-emerald-400/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-400/20"
+                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/40 bg-emerald-400/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-400/20"
                       >
                         <Calendar className="h-3 w-3" /> {lang === 'de' ? 'Einplanen' : 'Schedule'}
                       </button>
@@ -2472,16 +2378,12 @@ export function MealsRecipesView({
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
         >
           <div
-            className={`max-h-[88vh] w-full max-w-2xl overflow-y-auto border p-6 ${
-              isSwiss
-                ? 'rounded-[2px] border-zinc-700 bg-zinc-900'
-                : 'rounded-3xl border-slate-700 bg-slate-900 shadow-2xl'
-            }`}
+            className="max-h-[88vh] w-full max-w-2xl overflow-y-auto border p-6 rounded-2xl border-zinc-700 bg-zinc-900"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[2px] border border-zinc-800 bg-zinc-950 text-emerald-400">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 text-emerald-400">
                   <BookOpen className="h-5 w-5" />
                 </div>
                 <div>
@@ -2532,7 +2434,7 @@ export function MealsRecipesView({
                         setEditingRecipeInModal(false);
                       }
                     }}
-                    className="inline-flex items-center gap-1 rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-200 hover:border-zinc-500"
+                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-200 hover:border-zinc-500"
                   >
                     <Edit3 className="h-3.5 w-3.5" />
                     <span>{editingRecipeInModal ? t('action.cancel') : t('action.edit')}</span>
@@ -2555,7 +2457,7 @@ export function MealsRecipesView({
                   value={recipeDraft.title}
                   onChange={(e) => setRecipeDraft({ ...recipeDraft, title: e.target.value })}
                   placeholder={lang === 'de' ? 'Rezeptname' : 'Recipe Title'}
-                  className="w-full rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
+                  className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
                 />
                 <div className="grid grid-cols-2 gap-2">
                   <input
@@ -2563,14 +2465,14 @@ export function MealsRecipesView({
                     value={recipeDraft.prepTime ?? ''}
                     onChange={(e) => setRecipeDraft({ ...recipeDraft, prepTime: e.target.value })}
                     placeholder={lang === 'de' ? 'Zubereitungszeit' : 'Prep time'}
-                    className="rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-zinc-200"
+                    className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-zinc-200"
                   />
                   <input
                     type="text"
                     value={recipeDraft.servings ?? ''}
                     onChange={(e) => setRecipeDraft({ ...recipeDraft, servings: e.target.value })}
                     placeholder={lang === 'de' ? 'Portionen' : 'Servings'}
-                    className="rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-zinc-200"
+                    className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-zinc-200"
                   />
                 </div>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -2581,7 +2483,7 @@ export function MealsRecipesView({
                       setRecipeDraft({ ...recipeDraft, imageUrl: e.target.value.trim() || undefined })
                     }
                     placeholder={lang === 'de' ? 'Rezeptbild-URL (optional)' : 'Recipe image URL (optional)'}
-                    className="rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-zinc-200"
+                    className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-zinc-200"
                   />
                   <input
                     type="url"
@@ -2590,11 +2492,11 @@ export function MealsRecipesView({
                       setRecipeDraft({ ...recipeDraft, url: e.target.value.trim() || undefined })
                     }
                     placeholder={lang === 'de' ? 'Rezept-Link / Chefkoch-URL (optional)' : 'Source URL (optional)'}
-                    className="rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-zinc-200"
+                    className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-zinc-200"
                   />
                 </div>
                 {/* Row-by-row Editable & Deletable Ingredient List */}
-                <div className="space-y-2 rounded-[2px] border border-zinc-800 bg-zinc-950 p-3">
+                <div className="space-y-2 rounded-xl border border-zinc-800 bg-zinc-950 p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] font-semibold text-zinc-400 uppercase">
                       {t('meals.ingredients')} ({recipeDraft.ingredients.length})
@@ -2607,7 +2509,7 @@ export function MealsRecipesView({
                           ingredients: mergeDuplicateIngredients(recipeDraft.ingredients),
                         })
                       }
-                      className="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] font-medium text-zinc-300 hover:border-cyan-500/40 hover:text-cyan-200"
+                      className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] font-medium text-zinc-300 hover:border-cyan-500/40 hover:text-cyan-200"
                     >
                       {lang === 'de' ? 'Duplikate zusammenführen' : 'Merge duplicates'}
                     </button>
@@ -2623,7 +2525,7 @@ export function MealsRecipesView({
                             next[idx] = e.target.value;
                             setRecipeDraft({ ...recipeDraft, ingredients: next });
                           }}
-                          className="flex-1 rounded-[2px] border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100"
+                          className="flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100"
                         />
                         <button
                           type="button"
@@ -2634,7 +2536,7 @@ export function MealsRecipesView({
                             })
                           }
                           title={lang === 'de' ? 'Zutat entfernen' : 'Remove ingredient'}
-                          className="rounded p-1.5 text-zinc-500 hover:bg-rose-500/15 hover:text-rose-400"
+                          className="rounded-lg p-1.5 text-zinc-500 hover:bg-rose-500/15 hover:text-rose-400"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -2657,7 +2559,7 @@ export function MealsRecipesView({
                         }
                       }}
                       placeholder={lang === 'de' ? 'Neue Zutat (z. B. 500 g Kartoffeln)…' : 'Add ingredient…'}
-                      className="flex-1 rounded-[2px] border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-white"
+                      className="flex-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-white"
                     />
                     <button
                       type="button"
@@ -2669,7 +2571,7 @@ export function MealsRecipesView({
                         });
                         setNewDraftIngredient('');
                       }}
-                      className="inline-flex items-center gap-1 rounded-[2px] border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25"
+                      className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25"
                     >
                       <Plus className="h-3.5 w-3.5" />
                       <span>{lang === 'de' ? 'Zutat' : 'Add'}</span>
@@ -2681,20 +2583,20 @@ export function MealsRecipesView({
                   value={recipeDraft.instructions}
                   onChange={(e) => setRecipeDraft({ ...recipeDraft, instructions: e.target.value })}
                   placeholder={lang === 'de' ? 'Kochanleitung / Zubereitung…' : 'Cooking instructions…'}
-                  className="w-full rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs leading-relaxed text-zinc-100"
+                  className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs leading-relaxed text-zinc-100"
                 />
                 <div className="flex justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => setEditingRecipeInModal(false)}
-                    className="rounded-[2px] border border-zinc-700 px-3.5 py-2 text-xs text-zinc-300"
+                    className="rounded-lg border border-zinc-700 px-3.5 py-2 text-xs text-zinc-300"
                   >
                     {t('action.cancel')}
                   </button>
                   <button
                     type="button"
                     onClick={() => void saveActiveRecipeModal(recipeDraft)}
-                    className="rounded-[2px] bg-amber-400 px-4 py-2 text-xs font-semibold text-zinc-950"
+                    className="rounded-lg bg-amber-400 px-4 py-2 text-xs font-semibold text-zinc-950"
                   >
                     {t('action.save')}
                   </button>
@@ -2706,18 +2608,18 @@ export function MealsRecipesView({
                   <img
                     src={activeRecipeModal.recipe.imageUrl}
                     alt={activeRecipeModal.recipe.title}
-                    className="h-48 w-full rounded-[2px] object-cover"
+                    className="h-48 w-full rounded-xl object-cover"
                   />
                 )}
 
                 <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-300">
                   {activeRecipeModal.recipe.prepTime && (
-                    <span className="inline-flex items-center gap-1 rounded-[2px] border border-zinc-800 bg-zinc-950 px-2.5 py-1">
+                    <span className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-950 px-2.5 py-1">
                       <Clock className="h-3.5 w-3.5 text-cyan-400" /> {activeRecipeModal.recipe.prepTime}
                     </span>
                   )}
                   {activeRecipeModal.recipe.servings && (
-                    <span className="inline-flex items-center gap-1 rounded-[2px] border border-zinc-800 bg-zinc-950 px-2.5 py-1">
+                    <span className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-950 px-2.5 py-1">
                       <Users className="h-3.5 w-3.5 text-amber-400" /> {activeRecipeModal.recipe.servings}{' '}
                       {lang === 'de' ? 'Portionen' : 'servings'}
                     </span>
@@ -2727,7 +2629,7 @@ export function MealsRecipesView({
                       href={activeRecipeModal.recipe.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 rounded-[2px] border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:border-cyan-400/50 hover:text-cyan-300"
+                      className="inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:border-cyan-400/50 hover:text-cyan-300"
                     >
                       <ExternalLink className="h-3 w-3 text-cyan-400" />
                       <span>{lang === 'de' ? 'Originalrezept' : 'Source Recipe'}</span>
@@ -2743,7 +2645,7 @@ export function MealsRecipesView({
                           text: lang === 'de' ? 'Im Rezeptbuch gespeichert.' : 'Saved to Recipe Book.',
                         });
                       }}
-                      className="rounded-[2px] border border-cyan-400/40 bg-cyan-400/10 px-2.5 py-1 text-[11px] font-medium text-cyan-300"
+                      className="rounded-md border border-cyan-400/40 bg-cyan-400/10 px-2.5 py-1 text-[11px] font-medium text-cyan-300"
                     >
                       + {lang === 'de' ? 'Im Rezeptbuch sichern' : 'Save to Recipe Book'}
                     </button>
@@ -2773,7 +2675,7 @@ export function MealsRecipesView({
                   );
 
                   return (
-                    <div className="space-y-2.5 rounded-[2px] border border-zinc-800 bg-zinc-950 p-4">
+                    <div className="space-y-2.5 rounded-xl border border-zinc-800 bg-zinc-950 p-4">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2">
                           <h4 className="text-xs font-bold tracking-wider text-emerald-400 uppercase">
@@ -2783,7 +2685,7 @@ export function MealsRecipesView({
                             value={modalPortions}
                             onChange={(e) => setModalPortions(Number(e.target.value))}
                             aria-label={lang === 'de' ? 'Portionen' : 'Portions'}
-                            className="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[11px] text-zinc-200"
+                            className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[11px] text-zinc-200"
                           >
                             {[1, 2, 3, 4, 6, 8].map((p) => (
                               <option key={p} value={p}>
@@ -2816,7 +2718,7 @@ export function MealsRecipesView({
                                   }
                                 }}
                                 disabled={selectedPayload.length === 0}
-                                className="inline-flex items-center gap-1 rounded-[2px] border border-cyan-400/40 bg-cyan-400/10 px-2.5 py-1 text-[11px] font-semibold text-cyan-300 disabled:opacity-40"
+                                className="inline-flex items-center gap-1 rounded-lg border border-cyan-400/40 bg-cyan-400/10 px-2.5 py-1 text-[11px] font-semibold text-cyan-300 disabled:opacity-40"
                               >
                                 <ShoppingCart className="h-3 w-3" />{' '}
                                 {lang === 'de'
@@ -2840,7 +2742,7 @@ export function MealsRecipesView({
                                   inModal: true,
                                 })
                               }
-                              className={`inline-flex items-center gap-1.5 rounded-[2px] px-3 py-1 text-[11px] font-bold transition disabled:opacity-50 ${
+                              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-[11px] font-bold transition disabled:opacity-50 ${
                                 isSlotCooked || cookedRecipeKeys.has(activeRecipeModal.recipe.id || 'modal-cook')
                                   ? 'bg-emerald-500 text-zinc-950 hover:bg-emerald-400'
                                   : 'border border-zinc-700 bg-zinc-900 text-zinc-100 hover:border-amber-400/60'
@@ -2861,7 +2763,7 @@ export function MealsRecipesView({
 
                       {recipeActionMsg && (
                         <div
-                          className={`rounded-[2px] px-2.5 py-1.5 text-[11px] ${
+                          className={`rounded-lg px-2.5 py-1.5 text-[11px] ${
                             recipeActionMsg.ok
                               ? 'bg-emerald-500/15 text-emerald-300'
                               : 'bg-rose-500/15 text-rose-300'
@@ -2888,7 +2790,7 @@ export function MealsRecipesView({
                             return (
                               <div
                                 key={row.raw}
-                                className="flex items-center justify-between gap-2 rounded-[2px] bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-200"
+                                className="flex items-center justify-between gap-2 rounded-lg bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-200"
                               >
                                 <label
                                   title={
@@ -2925,7 +2827,7 @@ export function MealsRecipesView({
                                 </label>
                                 <div className="flex shrink-0 items-center gap-1">
                                   <span
-                                    className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                    className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
                                       row.status === 'available'
                                         ? 'bg-emerald-500/20 text-emerald-300'
                                         : row.status === 'partial'
@@ -2973,7 +2875,7 @@ export function MealsRecipesView({
                                           });
                                         }
                                       }}
-                                      className="rounded border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300 hover:bg-emerald-500/20"
+                                      className="rounded-md border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300 hover:bg-emerald-500/20"
                                     >
                                       + {lang === 'de' ? 'Im Bestand' : 'In Stock'}
                                     </button>
@@ -2989,7 +2891,7 @@ export function MealsRecipesView({
                 })()}
 
                 {/* Cooking Instructions */}
-                <div className="space-y-2 rounded-[2px] border border-zinc-800 bg-zinc-950 p-4">
+                <div className="space-y-2 rounded-xl border border-zinc-800 bg-zinc-950 p-4">
                   <h4 className="text-xs font-bold tracking-wider text-amber-400 uppercase">
                     {lang === 'de' ? 'Kochanleitung / Zubereitung' : 'Cooking Instructions'}
                   </h4>
@@ -3017,7 +2919,7 @@ export function MealsRecipesView({
           open={true}
           onClose={() => setPreviewRecipe(null)}
           ariaLabelledBy="recipe-preview-dialog-title"
-          panelClassName="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-[2px] border border-zinc-700 bg-zinc-900 p-6 shadow-2xl"
+          panelClassName="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-zinc-700 bg-zinc-900 p-6 shadow-2xl"
         >
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
@@ -3025,19 +2927,19 @@ export function MealsRecipesView({
                 <ChefHat className="h-3.5 w-3.5" />
                 <span>{lang === 'de' ? 'Rezept-Vorschau' : 'Recipe Preview'}</span>
                 {previewRecipe.recipe.prepTime && (
-                  <span className="inline-flex items-center gap-1 rounded-[2px] border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300 normal-case">
+                  <span className="inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300 normal-case">
                     <Clock className="h-3 w-3 text-amber-400" />
                     {previewRecipe.recipe.prepTime}
                   </span>
                 )}
                 {previewRecipe.recipe.servings && (
-                  <span className="inline-flex items-center gap-1 rounded-[2px] border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300 normal-case">
+                  <span className="inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300 normal-case">
                     <Users className="h-3 w-3 text-cyan-400" />
                     {previewRecipe.recipe.servings} {lang === 'de' ? 'Portionen' : 'Servings'}
                   </span>
                 )}
                 {typeof previewRecipe.rating === 'number' && (
-                  <span className="inline-flex items-center gap-1 rounded-[2px] border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] text-amber-300 normal-case">
+                  <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] text-amber-300 normal-case">
                     ★ {previewRecipe.rating}
                   </span>
                 )}
@@ -3060,7 +2962,7 @@ export function MealsRecipesView({
                   rel="noopener noreferrer"
                   aria-label={lang === 'de' ? 'Auf Chefkoch öffnen' : 'Open on Chefkoch'}
                   title={lang === 'de' ? 'Auf Chefkoch öffnen' : 'Open on Chefkoch'}
-                  className="rounded-[2px] border border-zinc-700 bg-zinc-950 p-1.5 text-zinc-400 hover:border-zinc-500 hover:text-white"
+                  className="rounded-lg border border-zinc-700 bg-zinc-950 p-1.5 text-zinc-400 hover:border-zinc-500 hover:text-white"
                 >
                   <ExternalLink className="h-4 w-4" />
                 </a>
@@ -3069,7 +2971,7 @@ export function MealsRecipesView({
                 type="button"
                 aria-label={lang === 'de' ? 'Vorschau schließen' : 'Close preview'}
                 onClick={() => setPreviewRecipe(null)}
-                className="rounded-[2px] p-1.5 text-zinc-400 hover:text-white"
+                className="rounded-lg p-1.5 text-zinc-400 hover:text-white"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -3080,21 +2982,21 @@ export function MealsRecipesView({
             <img
               src={previewRecipe.recipe.imageUrl}
               alt={previewRecipe.recipe.title}
-              className="mt-4 max-h-56 w-full rounded-[2px] border border-zinc-800 object-cover"
+              className="mt-4 max-h-56 w-full rounded-xl border border-zinc-800 object-cover"
             />
           )}
 
           {previewError && (
             <div
               role="alert"
-              className="mt-4 rounded-[2px] border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300"
+              className="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300"
             >
               {previewError}
             </div>
           )}
 
           {previewLoading ? (
-            <div className="mt-5 flex items-center justify-center gap-2 rounded-[2px] border border-zinc-800 bg-zinc-950 py-8 text-xs text-zinc-300">
+            <div className="mt-5 flex items-center justify-center gap-2 rounded-xl border border-zinc-800 bg-zinc-950 py-8 text-xs text-zinc-300">
               <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
               <span>
                 {lang === 'de'
@@ -3104,7 +3006,7 @@ export function MealsRecipesView({
             </div>
           ) : (
             <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-12">
-              <div className="rounded-[2px] border border-zinc-800 bg-zinc-950 p-4 md:col-span-5">
+              <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-4 md:col-span-5">
                 <div className="mb-2 flex items-center justify-between text-xs font-semibold tracking-wider text-emerald-400 uppercase">
                   <span>{lang === 'de' ? 'Zutaten' : 'Ingredients'}</span>
                   <span className="font-mono text-[10px] text-zinc-400">
@@ -3127,7 +3029,7 @@ export function MealsRecipesView({
                 )}
               </div>
 
-              <div className="rounded-[2px] border border-zinc-800 bg-zinc-950 p-4 md:col-span-7">
+              <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-4 md:col-span-7">
                 <div className="mb-2 text-xs font-semibold tracking-wider text-amber-400 uppercase">
                   {lang === 'de' ? 'Zubereitung' : 'Instructions'}
                 </div>
@@ -3162,7 +3064,7 @@ export function MealsRecipesView({
                     type="date"
                     value={ckTargetDate}
                     onChange={(e) => setCkTargetDate(e.target.value)}
-                    className="w-full rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
+                    className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
                   />
                 </div>
                 <div>
@@ -3176,7 +3078,7 @@ export function MealsRecipesView({
                     id="preview-target-slot"
                     value={ckTargetSlot}
                     onChange={(e) => setCkTargetSlot(e.target.value as MealSlotKey)}
-                    className="w-full rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
+                    className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
                   >
                     {mealSlots.map((s) => (
                       <option key={s.slot} value={s.slot}>
@@ -3188,7 +3090,7 @@ export function MealsRecipesView({
               </div>
 
               {previewRecipe.recipe.ingredients.length > 0 && (
-                <label className="flex cursor-pointer items-center gap-2 rounded-[2px] border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-300">
+                <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-300">
                   <input
                     type="checkbox"
                     checked={ckAddIngredientsAlso}
@@ -3207,7 +3109,7 @@ export function MealsRecipesView({
                 <button
                   type="button"
                   onClick={() => setPreviewRecipe(null)}
-                  className="rounded-[2px] border border-zinc-700 px-3.5 py-2 text-xs text-zinc-300 hover:border-zinc-500"
+                  className="rounded-lg border border-zinc-700 px-3.5 py-2 text-xs text-zinc-300 hover:border-zinc-500"
                 >
                   {t('action.cancel')}
                 </button>
@@ -3215,7 +3117,7 @@ export function MealsRecipesView({
                   type="button"
                   disabled={previewSaving || previewLoading || previewRecipe.isSaved}
                   onClick={() => void handleSavePreviewAsOwnRecipe()}
-                  className="inline-flex items-center gap-1.5 rounded-[2px] border border-cyan-500/40 bg-cyan-500/15 px-3.5 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3.5 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50"
                 >
                   {previewSaving ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -3238,7 +3140,7 @@ export function MealsRecipesView({
                   type="button"
                   disabled={previewLoading}
                   onClick={() => void handleSchedulePreviewRecipe()}
-                  className="inline-flex items-center gap-1.5 rounded-[2px] bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-50"
                 >
                   <CalendarDays className="h-3.5 w-3.5" />
                   <span>{lang === 'de' ? 'In Essensplan übernehmen' : 'Add to meal plan'}</span>
@@ -3255,16 +3157,12 @@ export function MealsRecipesView({
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
         >
           <div
-            className={`w-full max-w-md border p-6 ${
-              isSwiss
-                ? 'rounded-[2px] border-zinc-700 bg-zinc-900'
-                : 'rounded-3xl border-slate-700 bg-slate-900 shadow-2xl'
-            }`}
+            className="w-full max-w-md border p-6 rounded-2xl border-zinc-700 bg-zinc-900"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[2px] border border-zinc-800 bg-zinc-950 text-emerald-400">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 text-emerald-400">
                   <ChefHat className="h-5 w-5" />
                 </div>
                 <div>
@@ -3292,7 +3190,7 @@ export function MealsRecipesView({
                   type="date"
                   value={ckTargetDate}
                   onChange={(e) => setCkTargetDate(e.target.value)}
-                  className="mb-2 w-full rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
+                  className="mb-2 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
                 />
                 <div className="grid grid-cols-4 gap-1.5">
                   {weekDays.map((d) => {
@@ -3302,7 +3200,7 @@ export function MealsRecipesView({
                         key={key}
                         type="button"
                         onClick={() => setCkTargetDate(key)}
-                        className={`rounded-[2px] border px-2 py-1.5 text-[11px] font-medium ${
+                        className={`rounded-lg border px-2 py-1.5 text-[11px] font-medium ${
                           ckTargetDate === key
                             ? 'border-amber-400 bg-amber-400/15 text-amber-300'
                             : 'border-zinc-800 bg-zinc-950 text-zinc-300'
@@ -3325,7 +3223,7 @@ export function MealsRecipesView({
                       key={slot.slot}
                       type="button"
                       onClick={() => setCkTargetSlot(slot.slot)}
-                      className={`rounded-[2px] border py-2 text-xs font-semibold ${
+                      className={`rounded-lg border py-2 text-xs font-semibold ${
                         ckTargetSlot === slot.slot
                           ? 'border-emerald-400/60 bg-emerald-400/15 text-emerald-300'
                           : 'border-zinc-800 bg-zinc-950 text-zinc-300'
@@ -3338,7 +3236,7 @@ export function MealsRecipesView({
               </div>
 
               <div className="space-y-1.5">
-                <label className="flex cursor-pointer items-center gap-2 rounded-[2px] border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-300">
+                <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-300">
                   <input
                     type="checkbox"
                     checked={ckSaveToBook}
@@ -3348,7 +3246,7 @@ export function MealsRecipesView({
                   <span>{lang === 'de' ? 'Auch im Rezeptbuch speichern' : 'Also save to Recipe Book'}</span>
                 </label>
                 {pendingAssignRecipe.ingredients.length > 0 && (
-                  <label className="flex cursor-pointer items-center gap-2 rounded-[2px] border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-300">
+                  <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-300">
                     <input
                       type="checkbox"
                       checked={ckAddIngredientsAlso}
@@ -3369,7 +3267,7 @@ export function MealsRecipesView({
               <button
                 type="button"
                 onClick={() => setPendingAssignRecipe(null)}
-                className="rounded-[2px] border border-zinc-700 px-3.5 py-2 text-xs text-zinc-300"
+                className="rounded-lg border border-zinc-700 px-3.5 py-2 text-xs text-zinc-300"
               >
                 {t('action.cancel')}
               </button>
@@ -3386,7 +3284,7 @@ export function MealsRecipesView({
                     ckSaveToBook
                   );
                 }}
-                className="rounded-[2px] bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400"
+                className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400"
               >
                 {lang === 'de' ? 'Einplanen' : 'Schedule'}
               </button>
@@ -3401,7 +3299,7 @@ export function MealsRecipesView({
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
         >
           <div
-            className="w-full max-w-md space-y-4 rounded-3xl border border-slate-800 bg-slate-950 p-5 shadow-2xl"
+            className="w-full max-w-md space-y-4 rounded-2xl border border-slate-800 bg-slate-950 p-5 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-2">
@@ -3420,7 +3318,7 @@ export function MealsRecipesView({
               </button>
             </div>
 
-            <div className="flex items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-900/70 px-3 py-2">
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-2">
               <span className="text-xs font-medium text-slate-300">
                 {lang === 'de' ? 'Portionen:' : 'Servings:'}
               </span>
@@ -3432,7 +3330,7 @@ export function MealsRecipesView({
                     chosenPortions: Number(e.target.value),
                   })
                 }
-                className="rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs font-semibold text-white"
+                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs font-semibold text-white"
               >
                 {[1, 2, 3, 4, 6, 8].map((p) => (
                   <option key={p} value={p}>
@@ -3460,7 +3358,7 @@ export function MealsRecipesView({
                     return (
                       <label
                         key={row.raw}
-                        className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-2 text-xs text-slate-200"
+                        className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900/60 px-3 py-2 text-xs text-slate-200"
                       >
                         <span className="flex min-w-0 items-center gap-2">
                           <input
@@ -3502,7 +3400,7 @@ export function MealsRecipesView({
               <button
                 type="button"
                 onClick={() => setPendingCookDialog(null)}
-                className="min-h-[40px] rounded-xl border border-slate-700 bg-slate-900 px-4 py-2 text-xs font-medium text-slate-300 hover:text-white"
+                className="min-h-[40px] rounded-lg border border-slate-700 bg-slate-900 px-4 py-2 text-xs font-medium text-slate-300 hover:text-white"
               >
                 {t('action.cancel')}
               </button>
@@ -3522,7 +3420,7 @@ export function MealsRecipesView({
                     inModal: dlg.inModal,
                   });
                 }}
-                className="min-h-[40px] rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                className="min-h-[40px] rounded-lg bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
               >
                 ✓ {lang === 'de' ? 'Erledigt & Bestand abziehen' : 'Mark Done & Deduct'}
               </button>

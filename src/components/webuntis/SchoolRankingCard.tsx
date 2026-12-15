@@ -205,7 +205,7 @@ export function SchoolRankingCard({
   const totalClassbook = rows.reduce((s, r) => s + r.classbookCount, 0);
 
   return (
-    <section className="rounded-[2px] border border-zinc-800 bg-zinc-900 shadow-none">
+    <section className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900 shadow-none">
       {/* Header strip */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 px-5 py-3">
         <div className="flex items-center gap-2.5">
@@ -219,11 +219,11 @@ export function SchoolRankingCard({
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="inline-flex rounded-[2px] border border-zinc-800 bg-zinc-950 font-mono text-[10px] font-medium">
+          <div className="inline-flex rounded-lg border border-zinc-800 bg-zinc-950 font-mono text-[10px] font-medium">
             <button
               type="button"
               onClick={() => setScope('week')}
-              className={`px-2.5 py-1 tracking-wider uppercase transition-colors ${
+              className={`rounded-l-lg px-2.5 py-1 tracking-wider uppercase transition-colors ${
                 scope === 'week'
                   ? 'bg-amber-500 text-zinc-950 font-semibold'
                   : 'text-zinc-400 hover:text-zinc-100'
@@ -234,7 +234,7 @@ export function SchoolRankingCard({
             <button
               type="button"
               onClick={() => setScope('year')}
-              className={`border-l border-zinc-800 px-2.5 py-1 tracking-wider uppercase transition-colors ${
+              className={`rounded-r-lg border-l border-zinc-800 px-2.5 py-1 tracking-wider uppercase transition-colors ${
                 scope === 'year'
                   ? 'bg-amber-500 text-zinc-950 font-semibold'
                   : 'text-zinc-400 hover:text-zinc-100'
@@ -247,7 +247,7 @@ export function SchoolRankingCard({
           <button
             type="button"
             onClick={() => setCollapsed((v) => !v)}
-            className="rounded-[2px] border border-zinc-800 bg-zinc-950 p-1 text-zinc-400 transition-colors hover:border-zinc-600 hover:text-zinc-100"
+            className="rounded-lg border border-zinc-800 bg-zinc-950 p-1 text-zinc-400 transition-colors hover:border-zinc-600 hover:text-zinc-100"
             aria-label={collapsed ? 'Expand ranking' : 'Collapse ranking'}
           >
             {collapsed ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
@@ -285,7 +285,7 @@ export function SchoolRankingCard({
                     onSelectSource(row.sourceId);
                   }
                 }}
-                className={`cursor-pointer p-4 transition-colors ${
+                className={`cursor-pointer p-4 focus-visible:-outline-offset-2 transition-colors ${
                   isSelected
                     ? 'border-t-2 border-t-amber-400 bg-zinc-950'
                     : 'bg-zinc-900 hover:bg-zinc-950/70'
@@ -295,7 +295,7 @@ export function SchoolRankingCard({
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex min-w-0 items-center gap-3">
                     <div
-                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-[2px] border font-mono text-xs font-semibold tabular-nums ${
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border font-mono text-xs font-semibold tabular-nums ${
                         rank === 1
                           ? 'border-amber-500/60 bg-amber-500/10 text-amber-400'
                           : 'border-zinc-700 bg-zinc-950 text-zinc-400'
@@ -312,18 +312,18 @@ export function SchoolRankingCard({
                         />
                         <span className="truncate text-sm font-semibold text-zinc-100">{row.name}</span>
                         {row.punctualStreakDays === null ? (
-                          <span className="rounded-[2px] border border-emerald-400/40 bg-emerald-400/10 px-1.5 py-0.5 font-mono text-[9px] font-medium text-emerald-400 uppercase">
+                          <span className="rounded-md border border-emerald-400/40 bg-emerald-400/10 px-1.5 py-0.5 font-mono text-[9px] font-medium text-emerald-400 uppercase">
                             0× LATE
                           </span>
                         ) : row.punctualStreakDays >= 3 ? (
-                          <span className="inline-flex items-center gap-0.5 rounded-[2px] border border-emerald-400/40 bg-emerald-400/10 px-1.5 py-0.5 font-mono text-[9px] font-medium text-emerald-400 uppercase tabular-nums">
+                          <span className="inline-flex items-center gap-0.5 rounded-md border border-emerald-400/40 bg-emerald-400/10 px-1.5 py-0.5 font-mono text-[9px] font-medium text-emerald-400 uppercase tabular-nums">
                             <Flame className="h-2.5 w-2.5" /> {row.punctualStreakDays}D
                           </span>
                         ) : null}
                       </div>
                       <div className="mt-1">
                         <span
-                          className={`inline-flex items-center rounded-[2px] border px-1.5 py-0.5 font-mono text-[9px] font-medium tracking-wider uppercase ${row.mood.badgeClass}`}
+                          className={`inline-flex items-center rounded-md border px-1.5 py-0.5 font-mono text-[9px] font-medium tracking-wider uppercase ${row.mood.badgeClass}`}
                         >
                           {lang === 'de' ? row.mood.labelDe : row.mood.labelEn}
                         </span>
@@ -333,7 +333,7 @@ export function SchoolRankingCard({
 
                   {/* Expressive Smiley Gauge */}
                   <div
-                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[2px] border border-zinc-800 bg-zinc-950 text-2xl"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 text-2xl"
                     title={lang === 'de' ? row.mood.labelDe : row.mood.labelEn}
                   >
                     {row.mood.emoji}
@@ -356,7 +356,7 @@ export function SchoolRankingCard({
                       )}
                     </span>
                   </div>
-                  <div className="h-1.5 w-full bg-zinc-950">
+                  <div className="h-1.5 w-full overflow-hidden rounded-md bg-zinc-950">
                     <div
                       className="h-full transition-all duration-300"
                       style={{
@@ -397,7 +397,7 @@ export function SchoolRankingCard({
                       e.stopPropagation();
                       onOpenClassbook(row.sourceId);
                     }}
-                    className="inline-flex items-center gap-1 rounded-[2px] border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-[10px] font-medium tracking-wider text-amber-400 uppercase transition-colors hover:border-amber-400"
+                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-[10px] font-medium tracking-wider text-amber-400 uppercase transition-colors hover:border-amber-400"
                   >
                     <TrendingUp className="h-3 w-3" />
                     {lang === 'de' ? 'Details' : 'Details'}

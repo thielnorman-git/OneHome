@@ -470,10 +470,10 @@ function TimetablesViewSwiss({
   return (
     <div className="space-y-6">
       {/* ═══ TOP COMMAND HEADER ═══ */}
-      <div className="rounded-[2px] border border-zinc-800 bg-zinc-900">
+      <div className="rounded-2xl border border-zinc-800 bg-zinc-900">
         <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
           <div className="flex items-center gap-3.5">
-            <div className="flex h-10 w-10 items-center justify-center rounded-[2px] border border-amber-500/50 bg-zinc-950 text-amber-400">
+            <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-amber-500/50 bg-zinc-950 text-amber-400">
               <GraduationCap className="h-5 w-5" />
             </div>
             <div>
@@ -481,10 +481,10 @@ function TimetablesViewSwiss({
                 <h1 className="text-xl font-semibold tracking-tight text-zinc-100">
                   {lang === 'de' ? 'WebUntis Schul-Hub' : 'WebUntis School Hub'}
                 </h1>
-                <SwissBadge tone="gold">KW {kwNumber}</SwissBadge>
-                {activeClassName && <SwissBadge tone="neutral">{activeClassName}</SwissBadge>}
+                <SwissBadge rounded tone="gold">KW {kwNumber}</SwissBadge>
+                {activeClassName && <SwissBadge rounded tone="neutral">{activeClassName}</SwissBadge>}
                 {nextHoliday && (
-                  <SwissBadge tone={nextHoliday.isActiveNow ? 'emerald' : 'neon'}>
+                  <SwissBadge rounded tone={nextHoliday.isActiveNow ? 'emerald' : 'neon'}>
                     <Palmtree className="h-3 w-3" />
                     {nextHoliday.isActiveNow
                       ? nextHoliday.holiday.name
@@ -533,11 +533,11 @@ function TimetablesViewSwiss({
 
           {/* Week Nav + Export + Sync */}
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center rounded-[2px] border border-zinc-800 bg-zinc-950">
+            <div className="flex items-center rounded-lg border border-zinc-800 bg-zinc-950">
               <button
                 type="button"
                 onClick={() => setAnchorDate((d) => addDays(d, -7))}
-                className="p-2 text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
+                className="rounded-l-lg p-2 text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
                 title={lang === 'de' ? 'Vorherige Woche' : 'Previous week'}
               >
                 <ChevronLeft className="h-4 w-4" />
@@ -552,7 +552,7 @@ function TimetablesViewSwiss({
               <button
                 type="button"
                 onClick={() => setAnchorDate((d) => addDays(d, 7))}
-                className="p-2 text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
+                className="rounded-r-lg p-2 text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
                 title={lang === 'de' ? 'Nächste Woche' : 'Next week'}
               >
                 <ChevronRight className="h-4 w-4" />
@@ -560,11 +560,11 @@ function TimetablesViewSwiss({
             </div>
 
             {untisSources.length > 0 && (
-              <div className="flex items-center rounded-[2px] border border-zinc-800 bg-zinc-950 font-mono text-[11px]">
+              <div className="flex items-center rounded-lg border border-zinc-800 bg-zinc-950 font-mono text-[11px]">
                 <a
                   href={icsRelativeUrl}
                   download
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
+                  className="inline-flex rounded-l-lg items-center gap-1.5 px-2.5 py-1.5 text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
                   title={
                     lang === 'de'
                       ? 'Stundenplan, Prüfungen, HA & Mitteilungen als .ics herunterladen'
@@ -577,7 +577,7 @@ function TimetablesViewSwiss({
                 <button
                   type="button"
                   onClick={() => void handleCopyIcsUrl()}
-                  className="inline-flex items-center gap-1 border-l border-zinc-800 px-2 py-1.5 text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
+                  className="inline-flex rounded-r-lg items-center gap-1 border-l border-zinc-800 px-2 py-1.5 text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
                   title={lang === 'de' ? 'Kalender-Abo-URL kopieren' : 'Copy .ics subscription URL'}
                 >
                   {copiedIcs ? (
@@ -593,7 +593,7 @@ function TimetablesViewSwiss({
             <button
               type="button"
               onClick={() => setShowLiveFrame((v) => !v)}
-              className={`inline-flex items-center gap-1.5 rounded-[2px] border px-3 py-1.5 text-xs font-medium transition-colors ${
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
                 showLiveFrame
                   ? 'border-amber-500 bg-amber-500/10 text-amber-400'
                   : 'border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-zinc-600 hover:text-zinc-100'
@@ -607,7 +607,7 @@ function TimetablesViewSwiss({
               type="button"
               onClick={() => void handleSync()}
               disabled={syncing}
-              className="inline-flex items-center gap-1.5 rounded-[2px] border border-amber-500 bg-amber-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 transition-colors hover:bg-amber-400 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500 bg-amber-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 transition-colors hover:bg-amber-400 disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
               <span>Sync</span>
@@ -617,13 +617,13 @@ function TimetablesViewSwiss({
 
         {/* Child Selector + Weekly Telemetry Strip */}
         {untisSources.length > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800 bg-zinc-950/60 px-5 py-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-b-2xl border-t border-zinc-800 bg-zinc-950/60 px-5 py-2.5">
             <div className="flex flex-wrap items-center gap-1.5">
               {activeProfile && assignedIds.length > 1 && (
                 <button
                   type="button"
                   onClick={() => setSelectedSourceId('PROFILE')}
-                  className={`inline-flex items-center gap-1.5 rounded-[2px] border px-3 py-1 text-xs font-medium transition-colors ${
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1 text-xs font-medium transition-colors ${
                     selectedSourceId === 'PROFILE'
                       ? 'border-amber-400 bg-amber-500/10 text-amber-400'
                       : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-600 hover:text-zinc-100'
@@ -639,7 +639,7 @@ function TimetablesViewSwiss({
                     key={src.id}
                     type="button"
                     onClick={() => setSelectedSourceId(src.id)}
-                    className={`inline-flex items-center gap-2 rounded-[2px] border px-3 py-1 text-xs font-medium transition-colors ${
+                    className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1 text-xs font-medium transition-colors ${
                       selectedSourceId === src.id
                         ? 'border-amber-400 bg-amber-500/10 text-amber-400'
                         : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-600 hover:text-zinc-100'
@@ -659,7 +659,7 @@ function TimetablesViewSwiss({
                 <button
                   type="button"
                   onClick={() => setSelectedSourceId('ALL')}
-                  className={`rounded-[2px] border px-3 py-1 text-xs font-medium transition-colors ${
+                  className={`rounded-lg border px-3 py-1 text-xs font-medium transition-colors ${
                     selectedSourceId === 'ALL'
                       ? 'border-amber-400 bg-amber-500/10 text-amber-400'
                       : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-600 hover:text-zinc-100'
@@ -719,7 +719,7 @@ function TimetablesViewSwiss({
       </div>
 
       {showLiveFrame ? (
-        <div className="overflow-hidden rounded-[2px] border border-zinc-800 bg-zinc-950">
+        <div className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950">
           <iframe title="Untis Timetable" src={liveFrameUrl} className="h-[75vh] w-full border-0" />
         </div>
       ) : (
@@ -794,7 +794,7 @@ function TimetablesViewSwiss({
                     <Icon className="h-3.5 w-3.5" />
                     <span>{item.label}</span>
                     <span
-                      className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums ${
+                      className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums ${
                         active
                           ? 'border-amber-500/50 bg-amber-500/10 text-amber-400'
                           : 'border-zinc-800 bg-zinc-900 text-zinc-500'
@@ -821,11 +821,11 @@ function TimetablesViewSwiss({
                     ? allMessages.length
                     : allAbsences.length + allClassbook.length;
               return (
-                <div className="mb-1.5 inline-flex rounded-[2px] border border-zinc-800 bg-zinc-900 font-mono text-[10px] font-medium">
+                <div className="mb-1.5 inline-flex rounded-lg border border-zinc-800 bg-zinc-900 font-mono text-[10px] font-medium">
                   <button
                     type="button"
                     onClick={() => setScopeFilter('week')}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 tracking-wider uppercase transition-colors ${
+                    className={`inline-flex rounded-l-lg items-center gap-1.5 px-2.5 py-1 tracking-wider uppercase transition-colors ${
                       scopeFilter === 'week'
                         ? 'bg-amber-500 font-semibold text-zinc-950'
                         : 'text-zinc-400 hover:text-zinc-100'
@@ -837,7 +837,7 @@ function TimetablesViewSwiss({
                   <button
                     type="button"
                     onClick={() => setScopeFilter('all')}
-                    className={`inline-flex items-center gap-1.5 border-l border-zinc-800 px-2.5 py-1 tracking-wider uppercase transition-colors ${
+                    className={`inline-flex rounded-r-lg items-center gap-1.5 border-l border-zinc-800 px-2.5 py-1 tracking-wider uppercase transition-colors ${
                       scopeFilter === 'all'
                         ? 'bg-amber-500 font-semibold text-zinc-950'
                         : 'text-zinc-400 hover:text-zinc-100'
@@ -858,7 +858,7 @@ function TimetablesViewSwiss({
             <div className="space-y-6">
               {/* School News of Day / System Message (only rendered if non-empty) */}
               {(systemMessage || newsOfDay.length > 0) && (
-                <div className="rounded-[2px] border border-zinc-800 border-l-2 border-l-amber-400 bg-zinc-900 px-4 py-3 text-xs">
+                <div className="rounded-2xl border border-zinc-800 border-l-2 border-l-amber-400 bg-zinc-900 px-4 py-3 text-xs">
                   <div className="flex items-center gap-2 font-mono text-[10px] font-medium tracking-wider text-amber-400 uppercase">
                     <Megaphone className="h-3.5 w-3.5" />
                     <span>{lang === 'de' ? 'Nachrichten zum Tag / Schwarzes Brett' : 'School Announcements'}</span>
@@ -872,7 +872,7 @@ function TimetablesViewSwiss({
                 </div>
               )}
 
-              <div className="overflow-hidden rounded-[2px] border border-zinc-800 bg-zinc-900">
+              <div className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900">
                 <div className="overflow-x-auto">
                   <div className="min-w-[840px]">
                     {/* Column Header Row */}
@@ -926,9 +926,9 @@ function TimetablesViewSwiss({
                                   {day.toLocaleDateString(locale, { month: '2-digit' })}
                                 </span>
                               </div>
-                              {isToday && <SwissBadge tone="gold">{lang === 'de' ? 'Heute' : 'Today'}</SwissBadge>}
+                              {isToday && <SwissBadge rounded tone="gold">{lang === 'de' ? 'Heute' : 'Today'}</SwissBadge>}
                               {!isToday && dayHoliday && (
-                                <SwissBadge tone="emerald">{dayHoliday.name}</SwissBadge>
+                                <SwissBadge rounded tone="emerald">{dayHoliday.name}</SwissBadge>
                               )}
                             </div>
 
@@ -939,27 +939,27 @@ function TimetablesViewSwiss({
                               dayCbCount > 0) && (
                               <div className="mt-2 flex flex-wrap items-center gap-1 font-mono text-[9px] font-medium uppercase">
                                 {summary.exams > 0 && (
-                                  <span className="border border-fuchsia-400/50 bg-fuchsia-400/10 px-1 text-fuchsia-300">
+                                  <span className="rounded-md border border-fuchsia-400/50 bg-fuchsia-400/10 px-1 text-fuchsia-300">
                                     {summary.exams} PRÜF
                                   </span>
                                 )}
                                 {summary.cancelled > 0 && (
-                                  <span className="border border-rose-500/50 bg-rose-500/10 px-1 text-rose-400">
+                                  <span className="rounded-md border border-rose-500/50 bg-rose-500/10 px-1 text-rose-400">
                                     {summary.cancelled} ENTF
                                   </span>
                                 )}
                                 {summary.subst > 0 && (
-                                  <span className="border border-amber-500/50 bg-amber-500/10 px-1 text-amber-400">
+                                  <span className="rounded-md border border-amber-500/50 bg-amber-500/10 px-1 text-amber-400">
                                     {summary.subst} VERT
                                   </span>
                                 )}
                                 {dayHwCount > 0 && (
-                                  <span className="border border-emerald-400/40 bg-emerald-400/10 px-1 text-emerald-400">
+                                  <span className="rounded-md border border-emerald-400/40 bg-emerald-400/10 px-1 text-emerald-400">
                                     {dayHwCount} HA
                                   </span>
                                 )}
                                 {dayCbCount > 0 && (
-                                  <span className="border border-cyan-400/40 bg-cyan-400/10 px-1 text-cyan-400">
+                                  <span className="rounded-md border border-cyan-400/40 bg-cyan-400/10 px-1 text-cyan-400">
                                     {dayCbCount} KB
                                   </span>
                                 )}
@@ -990,7 +990,7 @@ function TimetablesViewSwiss({
                                   key={d.id}
                                   type="button"
                                   onClick={() => setSubTab('classbook')}
-                                  className="w-full rounded-[2px] border-l-2 border-l-amber-400 bg-zinc-900 px-2 py-1 text-left font-mono text-[10px] font-semibold text-amber-400 transition-colors hover:bg-zinc-800"
+                                  className="w-full rounded-md border-l-2 border-l-amber-400 bg-zinc-900 px-2 py-1 text-left font-mono text-[10px] font-semibold text-amber-400 transition-colors hover:bg-zinc-800"
                                 >
                                   DIENST: {d.duty}
                                 </button>
@@ -1003,7 +1003,7 @@ function TimetablesViewSwiss({
                                     key={ev.id}
                                     type="button"
                                     onClick={() => setInspectedEvent(ev)}
-                                    className={`w-full rounded-[2px] border px-2 py-1 text-left text-[11px] font-medium transition-colors hover:bg-zinc-900 ${
+                                    className={`w-full rounded-md border px-2 py-1 text-left text-[11px] font-medium transition-colors hover:bg-zinc-900 ${
                                       isCancelled
                                         ? 'border-rose-500/40 text-rose-400 line-through'
                                         : isExam
@@ -1020,7 +1020,7 @@ function TimetablesViewSwiss({
                                   key={hw.id}
                                   type="button"
                                   onClick={() => setSubTab('exams_hw')}
-                                  className={`w-full rounded-[2px] border-l-2 bg-zinc-900 px-2 py-1 text-left text-[10px] transition-colors hover:bg-zinc-800 ${
+                                  className={`w-full rounded-md border-l-2 bg-zinc-900 px-2 py-1 text-left text-[10px] transition-colors hover:bg-zinc-800 ${
                                     hw.completed
                                       ? 'border-l-zinc-600 text-zinc-500 line-through'
                                       : 'border-l-emerald-400 text-zinc-200'
@@ -1035,7 +1035,7 @@ function TimetablesViewSwiss({
                                   key={ab.id}
                                   type="button"
                                   onClick={() => setSubTab('classbook')}
-                                  className={`w-full rounded-[2px] border-l-2 bg-zinc-900 px-2 py-1 text-left font-mono text-[10px] font-medium transition-colors hover:bg-zinc-800 ${
+                                  className={`w-full rounded-md border-l-2 bg-zinc-900 px-2 py-1 text-left font-mono text-[10px] font-medium transition-colors hover:bg-zinc-800 ${
                                     ab.isLate
                                       ? 'border-l-orange-400 text-orange-400'
                                       : 'border-l-rose-500 text-rose-400'
@@ -1050,7 +1050,7 @@ function TimetablesViewSwiss({
                                   key={cb.id}
                                   type="button"
                                   onClick={() => setSubTab('classbook')}
-                                  className="w-full rounded-[2px] border-l-2 border-l-cyan-400 bg-zinc-900 px-2 py-1 text-left text-[10px] text-zinc-300 transition-colors hover:bg-zinc-800"
+                                  className="w-full rounded-md border-l-2 border-l-cyan-400 bg-zinc-900 px-2 py-1 text-left text-[10px] text-zinc-300 transition-colors hover:bg-zinc-800"
                                   title={cb.text}
                                 >
                                   <span className="font-mono font-semibold text-cyan-400">
@@ -1160,7 +1160,7 @@ function TimetablesViewSwiss({
                                               type="button"
                                               onClick={() => setInspectedEvent(ev)}
                                               style={{ borderLeftColor: railColor }}
-                                              className={`relative w-full overflow-hidden rounded-[2px] border border-l-2 px-2.5 py-2 text-left transition-colors ${cellSurface} ${
+                                              className={`relative w-full overflow-hidden rounded-md border border-l-2 px-2.5 py-2 text-left transition-colors ${cellSurface} ${
                                                 isLive ? 'ring-1 ring-emerald-400' : ''
                                               }`}
                                             >
@@ -1179,7 +1179,7 @@ function TimetablesViewSwiss({
                                                 </span>
                                                 {ev.meta?.room && (
                                                   <span
-                                                    className={`inline-flex shrink-0 items-center gap-0.5 rounded-[2px] border px-1 py-0.5 font-mono text-[10px] leading-none tabular-nums ${
+                                                    className={`inline-flex shrink-0 items-center gap-0.5 rounded-md border px-1 py-0.5 font-mono text-[10px] leading-none tabular-nums ${
                                                       ev.meta.originalRoom
                                                         ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
                                                         : isCancelled
@@ -1317,7 +1317,7 @@ function TimetablesViewSwiss({
 
               {/* Compact Weekly Digest Below the Grid */}
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-                <SwissSection
+                <SwissSection rounded
                   title={
                     lang === 'de'
                       ? `Prüfungen & Hausaufgaben · KW ${kwNumber}`
@@ -1380,7 +1380,7 @@ function TimetablesViewSwiss({
                   )}
                 </SwissSection>
 
-                <SwissSection
+                <SwissSection rounded
                   title={
                     lang === 'de'
                       ? `Mitteilungen & Klassenbuch · KW ${kwNumber}`
@@ -1464,7 +1464,7 @@ function TimetablesViewSwiss({
           {/* ═══ TAB 2: PRÜFUNGEN & HAUSAUFGABEN ═══ */}
           {subTab === 'exams_hw' && (
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-              <SwissSection
+              <SwissSection rounded
                 title={`${lang === 'de' ? 'Prüfungen & Klassenarbeiten' : 'Exams & Tests'} (${visibleExams.length})`}
                 icon={<Award className="h-4 w-4 text-fuchsia-400" />}
                 noPadding
@@ -1493,7 +1493,7 @@ function TimetablesViewSwiss({
                       <button
                         type="button"
                         onClick={() => setScopeFilter('all')}
-                        className="mt-3 rounded-[2px] border border-amber-500/50 bg-amber-500/10 px-3 py-1.5 font-mono text-[11px] font-medium text-amber-400 hover:bg-amber-500/20"
+                        className="mt-3 rounded-lg border border-amber-500/50 bg-amber-500/10 px-3 py-1.5 font-mono text-[11px] font-medium text-amber-400 hover:bg-amber-500/20"
                       >
                         {lang === 'de'
                           ? `Alle ${allExams.length} im Schuljahr anzeigen`
@@ -1507,11 +1507,11 @@ function TimetablesViewSwiss({
                       <div key={ex.id} className="border-l-2 border-l-fuchsia-400 p-4">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
-                            <SwissBadge tone="exam">{ex.examType || 'Prüfung'}</SwissBadge>
+                            <SwissBadge rounded tone="exam">{ex.examType || 'Prüfung'}</SwissBadge>
                             <span className="text-sm font-semibold text-zinc-100">{ex.subject}</span>
                           </div>
                           <div className="flex items-center gap-2">
-                            {ex.grade && <SwissBadge tone="emerald">Note {ex.grade}</SwissBadge>}
+                            {ex.grade && <SwissBadge rounded tone="emerald">Note {ex.grade}</SwissBadge>}
                             <span className="font-mono text-xs text-zinc-400 tabular-nums">
                               {formatFullDeDate(ex.examDate, locale)}
                             </span>
@@ -1540,16 +1540,16 @@ function TimetablesViewSwiss({
                 )}
               </SwissSection>
 
-              <SwissSection
+              <SwissSection rounded
                 title={`${lang === 'de' ? 'Hausaufgaben' : 'Homeworks'} (${visibleHomeworks.length})`}
                 icon={<ClipboardList className="h-4 w-4 text-emerald-400" />}
                 noPadding
                 action={
-                  <div className="inline-flex rounded-[2px] border border-zinc-800 bg-zinc-950 font-mono text-[10px]">
+                  <div className="inline-flex rounded-lg border border-zinc-800 bg-zinc-950 font-mono text-[10px]">
                     <button
                       type="button"
                       onClick={() => setHwStatusFilter('all')}
-                      className={`px-2 py-1 uppercase ${
+                      className={`rounded-l-lg px-2 py-1 uppercase ${
                         hwStatusFilter === 'all' ? 'bg-amber-500 font-semibold text-zinc-950' : 'text-zinc-400'
                       }`}
                     >
@@ -1558,7 +1558,7 @@ function TimetablesViewSwiss({
                     <button
                       type="button"
                       onClick={() => setHwStatusFilter('open')}
-                      className={`border-l border-zinc-800 px-2 py-1 uppercase ${
+                      className={`rounded-r-lg border-l border-zinc-800 px-2 py-1 uppercase ${
                         hwStatusFilter === 'open' ? 'bg-amber-500 font-semibold text-zinc-950' : 'text-zinc-400'
                       }`}
                     >
@@ -1580,7 +1580,7 @@ function TimetablesViewSwiss({
                       <button
                         type="button"
                         onClick={() => setScopeFilter('all')}
-                        className="mt-3 rounded-[2px] border border-amber-500/50 bg-amber-500/10 px-3 py-1.5 font-mono text-[11px] font-medium text-amber-400 hover:bg-amber-500/20"
+                        className="mt-3 rounded-lg border border-amber-500/50 bg-amber-500/10 px-3 py-1.5 font-mono text-[11px] font-medium text-amber-400 hover:bg-amber-500/20"
                       >
                         {lang === 'de'
                           ? `Alle ${allHomeworks.length} im Schuljahr anzeigen`
@@ -1617,7 +1617,7 @@ function TimetablesViewSwiss({
                                 {hw.subject}
                               </span>
                             </div>
-                            <SwissBadge
+                            <SwissBadge rounded
                               tone={hw.completed ? 'neutral' : isOverdue ? 'danger' : isDueToday ? 'gold' : 'emerald'}
                             >
                               {formatFullDeDate(hw.dueDate, locale)}
@@ -1640,7 +1640,7 @@ function TimetablesViewSwiss({
 
           {/* ═══ TAB 3: MITTEILUNGEN ═══ */}
           {subTab === 'messages' && (
-            <SwissSection
+            <SwissSection rounded
               title={`${
                 msgBox === 'sent'
                   ? lang === 'de'
@@ -1653,11 +1653,11 @@ function TimetablesViewSwiss({
               icon={msgBox === 'sent' ? <Send className="h-4 w-4 text-amber-400" /> : <Mail className="h-4 w-4 text-cyan-400" />}
               noPadding
               action={
-                <div className="inline-flex rounded-[2px] border border-zinc-800 bg-zinc-950 font-mono text-[10px]">
+                <div className="inline-flex rounded-lg border border-zinc-800 bg-zinc-950 font-mono text-[10px]">
                   <button
                     type="button"
                     onClick={() => setMsgBox('incoming')}
-                    className={`px-2.5 py-1 uppercase transition-colors ${
+                    className={`rounded-l-lg px-2.5 py-1 uppercase transition-colors ${
                       msgBox === 'incoming'
                         ? 'bg-amber-500 font-semibold text-zinc-950'
                         : 'text-zinc-400 hover:text-zinc-100'
@@ -1668,7 +1668,7 @@ function TimetablesViewSwiss({
                   <button
                     type="button"
                     onClick={() => setMsgBox('sent')}
-                    className={`border-l border-zinc-800 px-2.5 py-1 uppercase transition-colors ${
+                    className={`rounded-r-lg border-l border-zinc-800 px-2.5 py-1 uppercase transition-colors ${
                       msgBox === 'sent'
                         ? 'bg-amber-500 font-semibold text-zinc-950'
                         : 'text-zinc-400 hover:text-zinc-100'
@@ -1692,7 +1692,7 @@ function TimetablesViewSwiss({
                     <button
                       type="button"
                       onClick={() => setScopeFilter('all')}
-                      className="mt-3 rounded-[2px] border border-amber-500/50 bg-amber-500/10 px-3 py-1.5 font-mono text-[11px] font-medium text-amber-400 hover:bg-amber-500/20"
+                      className="mt-3 rounded-lg border border-amber-500/50 bg-amber-500/10 px-3 py-1.5 font-mono text-[11px] font-medium text-amber-400 hover:bg-amber-500/20"
                     >
                       {lang === 'de'
                         ? `Alle ${msgBox === 'sent' ? allSentMessages.length : allMessages.length} im Schuljahr anzeigen`
@@ -1715,9 +1715,9 @@ function TimetablesViewSwiss({
                     >
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2">
-                          {msg.isReadConfirmation && <SwissBadge tone="gold">LESEBESTÄTIGUNG</SwissBadge>}
-                          {msg.unread && <SwissBadge tone="neon">NEU</SwissBadge>}
-                          {msg.direction === 'sent' && <SwissBadge tone="neutral">GESENDET</SwissBadge>}
+                          {msg.isReadConfirmation && <SwissBadge rounded tone="gold">LESEBESTÄTIGUNG</SwissBadge>}
+                          {msg.unread && <SwissBadge rounded tone="neon">NEU</SwissBadge>}
+                          {msg.direction === 'sent' && <SwissBadge rounded tone="neutral">GESENDET</SwissBadge>}
                           <h4 className="text-sm font-semibold text-zinc-100">{msg.subject}</h4>
                         </div>
                         <span className="font-mono text-xs text-zinc-400 tabular-nums">
@@ -1730,7 +1730,7 @@ function TimetablesViewSwiss({
                           <span>AN: {msg.recipients.join(', ')}</span>
                         )}
                         {msg.targetDates.map((td) => (
-                          <SwissBadge key={td} tone="gold">
+                          <SwissBadge rounded key={td} tone="gold">
                             BEZUG {formatShortDeDate(td, locale)}
                           </SwissBadge>
                         ))}
@@ -1751,7 +1751,7 @@ function TimetablesViewSwiss({
           {subTab === 'classbook' && (
             <div className="space-y-6">
               {/* Swiss Hairline 4-Cell Summary Strip */}
-              <div className="grid grid-cols-2 gap-px rounded-[2px] border border-zinc-800 bg-zinc-800 sm:grid-cols-4">
+              <div className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-800 sm:grid-cols-4">
                 <SwissMetricCell
                   label="Fehlzeiten"
                   value={visibleAbsences.filter((a) => !a.isLate).length}
@@ -1767,7 +1767,7 @@ function TimetablesViewSwiss({
               </div>
 
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-                <SwissSection
+                <SwissSection rounded
                   title={`${lang === 'de' ? 'Fehlzeiten & Verspätungen' : 'Absences & Tardiness'} (${visibleAbsences.length})`}
                   icon={<Clock className="h-4 w-4 text-amber-400" />}
                   noPadding
@@ -1797,7 +1797,7 @@ function TimetablesViewSwiss({
                         <button
                           type="button"
                           onClick={() => setScopeFilter('all')}
-                          className="mt-3 rounded-[2px] border border-amber-500/50 bg-amber-500/10 px-3 py-1.5 font-mono text-[11px] font-medium text-amber-400 hover:bg-amber-500/20"
+                          className="mt-3 rounded-lg border border-amber-500/50 bg-amber-500/10 px-3 py-1.5 font-mono text-[11px] font-medium text-amber-400 hover:bg-amber-500/20"
                         >
                           {lang === 'de'
                             ? `Alle ${allAbsences.length} im Schuljahr anzeigen`
@@ -1814,11 +1814,11 @@ function TimetablesViewSwiss({
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex items-center gap-1.5">
-                              <SwissBadge tone={ab.isLate ? 'gold' : 'danger'}>
+                              <SwissBadge rounded tone={ab.isLate ? 'gold' : 'danger'}>
                                 {ab.isLate ? 'Verspätung' : 'Fehlzeit'}
                               </SwissBadge>
                               {ab.isExcused !== undefined && (
-                                <SwissBadge tone={ab.isExcused ? 'emerald' : 'neutral'}>
+                                <SwissBadge rounded tone={ab.isExcused ? 'emerald' : 'neutral'}>
                                   {ab.excuseStatus || (ab.isExcused ? 'Entschuldigt' : 'Unentschuldigt')}
                                 </SwissBadge>
                               )}
@@ -1850,7 +1850,7 @@ function TimetablesViewSwiss({
                   )}
                 </SwissSection>
 
-                <SwissSection
+                <SwissSection rounded
                   title={`${lang === 'de' ? 'Klassenbucheinträge' : 'Classbook Entries'} (${visibleClassbook.length})`}
                   icon={<UserCheck className="h-4 w-4 text-cyan-400" />}
                   noPadding
@@ -1868,7 +1868,7 @@ function TimetablesViewSwiss({
                         <button
                           type="button"
                           onClick={() => setScopeFilter('all')}
-                          className="mt-3 rounded-[2px] border border-amber-500/50 bg-amber-500/10 px-3 py-1.5 font-mono text-[11px] font-medium text-amber-400 hover:bg-amber-500/20"
+                          className="mt-3 rounded-lg border border-amber-500/50 bg-amber-500/10 px-3 py-1.5 font-mono text-[11px] font-medium text-amber-400 hover:bg-amber-500/20"
                         >
                           {lang === 'de'
                             ? `Alle ${allClassbook.length} im Schuljahr anzeigen`
@@ -1882,8 +1882,8 @@ function TimetablesViewSwiss({
                         <div key={cb.id} className="border-l-2 border-l-cyan-400/70 p-4">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex items-center gap-1.5">
-                              <SwissBadge tone="neon">{cb.category || cb.reason || 'Klassenbuch'}</SwissBadge>
-                              {cb.subject && <SwissBadge tone="neutral">{cb.subject}</SwissBadge>}
+                              <SwissBadge rounded tone="neon">{cb.category || cb.reason || 'Klassenbuch'}</SwissBadge>
+                              {cb.subject && <SwissBadge rounded tone="neutral">{cb.subject}</SwissBadge>}
                             </div>
                             <span className="font-mono text-xs text-zinc-400 tabular-nums">
                               {formatFullDeDate(cb.date, locale)}
@@ -1906,7 +1906,7 @@ function TimetablesViewSwiss({
               {(visibleClassServices.length > 0 || visibleExemptions.length > 0) && (
                 <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
                   {visibleClassServices.length > 0 && (
-                    <SwissSection
+                    <SwissSection rounded
                       title={`${lang === 'de' ? 'Klassendienste / Ordnungsdienst' : 'Class Duties'} (${visibleClassServices.length})`}
                       icon={<ClipboardList className="h-4 w-4 text-amber-400" />}
                       noPadding
@@ -1920,7 +1920,7 @@ function TimetablesViewSwiss({
                             }`}
                           >
                             <div className="flex flex-wrap items-center gap-2">
-                              <SwissBadge tone={svc.isOwnStudent ? 'gold' : 'neutral'}>{svc.duty}</SwissBadge>
+                              <SwissBadge rounded tone={svc.isOwnStudent ? 'gold' : 'neutral'}>{svc.duty}</SwissBadge>
                               <span className={svc.isOwnStudent ? 'font-semibold text-amber-300' : 'text-zinc-200'}>
                                 {svc.studentName}
                               </span>
@@ -1938,7 +1938,7 @@ function TimetablesViewSwiss({
                   )}
 
                   {visibleExemptions.length > 0 && (
-                    <SwissSection
+                    <SwissSection rounded
                       title={`${lang === 'de' ? 'Befreiungen' : 'Exemptions'} (${visibleExemptions.length})`}
                       icon={<ShieldAlert className="h-4 w-4 text-emerald-400" />}
                       noPadding
