@@ -5,6 +5,7 @@ import { MAX_TEMP, MIN_TEMP, clampTemp, climateState, setClimateMode, toggleBoos
 import { useI18n } from '../i18n';
 import { readableDeviceName } from '@shared/deviceName';
 import { CommitSlider } from './CommitSlider';
+import { DeviceValueBadges } from './DeviceValueBadges';
 
 interface ThermostatDialProps {
   entity: SmartHomeEntity;
@@ -213,6 +214,7 @@ export function ThermostatDial({ entity, onAction, onCommit }: ThermostatDialPro
               {lang === 'de' ? 'Ist' : 'Current'}: <span className="font-mono text-slate-200">{currentTemp.toFixed(1)}°C</span>
             </div>
           )}
+          <DeviceValueBadges entity={entity} className="mt-1 justify-center" />
         </div>
       </div>
 

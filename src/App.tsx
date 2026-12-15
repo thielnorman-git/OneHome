@@ -2554,6 +2554,8 @@ export default function App() {
                   <SmartHomeView
                     entities={snapshot.smartHome}
                     hueScenes={snapshot.hueScenes}
+                    roomAliases={settings?.dashboardPrefs?.roomNameAliases}
+                    roomlessRooms={settings?.roomlessDeviceRooms}
                     history={snapshot.history}
                     initialDrill={smartHomeDrill}
                     isAdmin={isAdmin}

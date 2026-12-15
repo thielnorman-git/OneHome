@@ -116,6 +116,7 @@ export type SmartHomeActionType =
   | 'set_brightness'
   | 'set_color'
   | 'set_color_temp'
+  | 'set_effect'
   | 'activate_scene'
   | 'set_temperature'
   | 'set_mode'
@@ -128,6 +129,10 @@ export interface SmartHomeActionRequest {
   value?: number;
   hexColor?: string;
   colorTempK?: number;
+  /** Colour temperature in mirek (1,000,000 / Kelvin); alternative to `colorTempK` */
+  colorTempMirek?: number;
+  /** Hue light effect, "none" ends it */
+  effect?: 'none' | 'colorloop';
   sceneId?: string;
   mode?: 'AUTOMATIC' | 'MANUAL';
   offset?: number;
@@ -1545,6 +1550,8 @@ export interface IntegrationSettings {
   scanPorts: number[];
   trustedMacs: string[];
   deviceOverrides?: Record<string, DeviceOverride>;
+  /** Smart Home devices that report no room: entity id -> room chosen by an admin (aliases live in dashboardPrefs.roomNameAliases) */
+  roomlessDeviceRooms?: Record<string, string>;
   weather: WeatherSettings;
   dashboardPrefs: DashboardPrefs;
   spotify: SpotifySettings;

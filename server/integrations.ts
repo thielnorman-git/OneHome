@@ -8,56 +8,18 @@ import type {
   WebService,
 } from '../shared/types.js';
 import { executeBoschAction } from './boschSmartHome.js';
+import {
+  DEFAULT_MAX_MIREK,
+  DEFAULT_MIN_MIREK,
+  HUE_EFFECTS,
+  hueXyToRgbHex,
+  mirekToKelvin,
+  parseGamut,
+  resolveMirek,
+  rgbHexToHueXy,
+  type HueGamut,
+} from './hueColor.js';
 
-/** Convert #RRGGBB hex color into Philips Hue CIE xy gamut coordinates. */
-function rgbHexToHueXy(hex: string): [number, number] {
-  const clean = hex.replace('#', '');
-  if (clean.length !== 6) return [0.3127, 0.329];
-  const rRaw = parseInt(clean.slice(0, 2), 16) / 255;
-  const gRaw = parseInt(clean.slice(2, 4), 16) / 255;
-  const bRaw = parseInt(clean.slice(4, 6), 16) / 255;
-
-  const gamma = (c: number) => (c > 0.04045 ? Math.pow((c + 0.055) / 1.055, 2.4) : c / 12.92);
-  const r = gamma(rRaw);
-  const g = gamma(gRaw);
-  const b = gamma(bRaw);
-
-  const X = r * 0.664511 + g * 0.154324 + b * 0.162028;
-  const Y = r * 0.283881 + g * 0.668433 + b * 0.047685;
-  const Z = r * 0.000088 + g * 0.07231 + b * 0.986039;
-  const sum = X + Y + Z;
-  if (sum === 0) return [0.3127, 0.329];
-  return [Number((X / sum).toFixed(4)), Number((Y / sum).toFixed(4))];
-}
-
-/** Convert Hue CIE xy coordinates back to approximate #RRGGBB hex for UI swatches. */
-function hueXyToRgbHex(xy: [number, number], bri = 254): string {
-  const [x, y] = xy;
-  if (!y || y <= 0) return '#ffffff';
-  const z = 1 - x - y;
-  const Y = Math.max(0.15, bri / 254);
-  const X = (Y / y) * x;
-  const Z = (Y / y) * z;
-
-  let r = X * 1.656492 - Y * 0.354851 - Z * 0.255038;
-  let g = -X * 0.707196 + Y * 1.655397 + Z * 0.036152;
-  let b = X * 0.051713 - Y * 0.121364 + Z * 1.01153;
-
-  const invGamma = (c: number) => {
-    const clamped = Math.max(0, c);
-    return clamped <= 0.0031308 ? 12.92 * clamped : 1.055 * Math.pow(clamped, 1 / 2.4) - 0.055;
-  };
-  r = invGamma(r);
-  g = invGamma(g);
-  b = invGamma(b);
-
-  const max = Math.max(r, g, b, 1);
-  const toHex = (v: number) =>
-    Math.min(255, Math.max(0, Math.round((v / max) * 255)))
-      .toString(16)
-      .padStart(2, '0');
-  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
-}
 
 interface HaState {
   entity_id: string;
@@ -218,7 +180,14 @@ export async function fetchHueEntities(settings: IntegrationSettings): Promise<{
               xy?: [number, number];
               ct?: number;
               colormode?: string;
+              effect?: string;
               reachable?: boolean;
+            };
+            capabilities?: {
+              control?: {
+                colorgamuttype?: string;
+                ct?: { min?: number; max?: number };
+              };
             };
           }
         >
@@ -272,8 +241,9 @@ export async function fetchHueEntities(settings: IntegrationSettings): Promise<{
     const now = new Date().toISOString();
     const entities: SmartHomeEntity[] = Object.entries(data).map(([lightId, light]) => {
       const tLower = (light.type ?? '').toLowerCase();
+      // "Color temperature light" is a white-spectrum lamp, only "Color light" / "Extended color light" show colours
       const supportsColor =
-        Boolean(light.state?.xy) || tLower.includes('color') || tLower.includes('extended');
+        Boolean(light.state?.xy) || tLower === 'color light' || tLower.includes('extended color');
       const supportsColorTemp =
         typeof light.state?.ct === 'number' ||
         tLower.includes('temperature') ||
@@ -286,6 +256,16 @@ export async function fetchHueEntities(settings: IntegrationSettings): Promise<{
       const hexColor = Array.isArray(light.state?.xy)
         ? hueXyToRgbHex(light.state.xy, light.state.bri ?? 254)
         : undefined;
+      const ctRange = light.capabilities?.control?.ct;
+      const minMirek = typeof ctRange?.min === 'number' && ctRange.min > 0 ? ctRange.min : DEFAULT_MIN_MIREK;
+      const maxMirek = typeof ctRange?.max === 'number' && ctRange.max > minMirek ? ctRange.max : DEFAULT_MAX_MIREK;
+      const supportsEffect = typeof light.state?.effect === 'string';
+      const capabilities = [
+        typeof light.state?.bri === 'number' ? 'Dimming' : 'OnOff',
+        ...(supportsColor ? ['Color'] : []),
+        ...(supportsColorTemp ? ['ColorTemp'] : []),
+        ...(supportsEffect ? ['Effect'] : []),
+      ].join(',');
 
       return {
         id: `hue-${lightId}`,
@@ -306,8 +286,22 @@ export async function fetchHueEntities(settings: IntegrationSettings): Promise<{
           reachable: light.state?.reachable ?? true,
           supportsColor,
           supportsColorTemp,
-          ...(hexColor ? { hexColor } : {}),
-          ...(colorTempK ? { colorTempK, colorTemp: `${colorTempK}K` } : {}),
+          supportsEffect,
+          capabilities,
+          gamut: parseGamut(light.capabilities?.control?.colorgamuttype),
+          ...(hexColor ? { hexColor, colorHex: hexColor } : {}),
+          ...(supportsColorTemp
+            ? {
+                minMirek,
+                maxMirek,
+                minKelvin: mirekToKelvin(maxMirek),
+                maxKelvin: mirekToKelvin(minMirek),
+              }
+            : {}),
+          ...(colorTempK && typeof light.state?.ct === 'number'
+            ? { colorTempK, colorTemp: `${colorTempK}K`, colorTempMirek: light.state.ct }
+            : {}),
+          ...(supportsEffect ? { effect: light.state?.effect ?? 'none' } : {}),
         },
         deviceIp: settings.hue.bridgeIp.trim(),
         controllable: true,
@@ -372,6 +366,8 @@ export interface HueLightLiveState {
   brightness?: number;
   hexColor?: string;
   colorTempK?: number;
+  colorTempMirek?: number;
+  effect?: string;
   reachable: boolean;
 }
 
@@ -400,6 +396,7 @@ export async function fetchHueLightsStateOnly(
               bri?: number;
               xy?: [number, number];
               ct?: number;
+              effect?: string;
               reachable?: boolean;
             };
           }
@@ -424,6 +421,8 @@ export async function fetchHueLightsStateOnly(
         brightness,
         hexColor,
         colorTempK,
+        colorTempMirek: typeof st.ct === 'number' && st.ct > 0 ? st.ct : undefined,
+        effect: typeof st.effect === 'string' ? st.effect : undefined,
         reachable: st.reachable ?? true,
       });
     }
@@ -762,12 +761,27 @@ export async function executeSmartHomeAction(
     let resolvedState = entity.state;
     if (req.action === 'set_color' && req.hexColor) {
       body.on = true;
-      body.xy = rgbHexToHueXy(req.hexColor);
+      body.xy = rgbHexToHueXy(req.hexColor, parseGamut(entity.attributes.gamut) as HueGamut);
       resolvedState = 'on';
-    } else if (req.action === 'set_color_temp' && typeof req.colorTempK === 'number') {
-      const clampedK = Math.max(2000, Math.min(6500, req.colorTempK));
+    } else if (
+      req.action === 'set_color_temp' &&
+      (typeof req.colorTempK === 'number' || typeof req.colorTempMirek === 'number')
+    ) {
+      const attrNum = (v: unknown) => (typeof v === 'number' ? v : undefined);
+      const mirek = resolveMirek(req, {
+        min: attrNum(entity.attributes.minMirek),
+        max: attrNum(entity.attributes.maxMirek),
+      });
+      if (mirek === undefined) return { ok: false, error: 'Invalid colour temperature' };
       body.on = true;
-      body.ct = Math.max(153, Math.min(500, Math.round(1_000_000 / clampedK)));
+      body.ct = mirek;
+      resolvedState = 'on';
+    } else if (req.action === 'set_effect' && req.effect) {
+      if (!(HUE_EFFECTS as readonly string[]).includes(req.effect)) {
+        return { ok: false, error: 'Unsupported Hue effect' };
+      }
+      body.on = true;
+      body.effect = req.effect;
       resolvedState = 'on';
     } else if (req.action === 'activate_scene' && req.sceneId) {
       const scRes = await activateHueScene(req.sceneId, undefined, settings);

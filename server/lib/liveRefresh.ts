@@ -9,6 +9,7 @@ import { logEvent } from '../logger.js';
 import { computeStats, mergeServices } from './snapshotStats.js';
 import { applyStoredBatteryResets } from '../batteryResets.js';
 import { appendHistoryPoint } from '../historyStore.js';
+import { loadSmartHomeSeed } from './seedSmartHome.js';
 import { type AppContext } from '../context.js';
 
 export function createLiveRefresh(
@@ -123,6 +124,8 @@ export function createLiveRefresh(
         ...hue.entities,
         ...bosch.entities,
         ...smartHomeFromLan,
+        // Test instances only (ONEHOME_SEED_SMARTHOME_FILE); empty otherwise
+        ...(loadSmartHomeSeed()?.smartHome ?? []),
       ];
 
       // Ensure every configured / active Smart Home controller (Hue Bridge, Bosch SHC, Home Assistant) is listed under Bridges / Hubs
@@ -254,7 +257,7 @@ export function createLiveRefresh(
         scan: state.scanProgress,
         devices,
         smartHome: applyStoredBatteryResets(smartHome),
-        hueScenes: hue.scenes,
+        hueScenes: [...hue.scenes, ...(loadSmartHomeSeed()?.hueScenes ?? [])],
         services,
         calendarEvents: cal.events,
         calendarSources: cal.updatedSources,

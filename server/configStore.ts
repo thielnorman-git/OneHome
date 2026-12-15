@@ -1,4 +1,5 @@
 import type { AutomationRule, ConfiguredSecretFlags, IntegrationSettings } from '../shared/types.js';
+import { sanitizeRoomlessAssignments } from '../shared/roomName.js';
 import { openDatabase } from './db/connection.js';
 import { readSettings, writeSettings } from './db/repo.js';
 
@@ -50,6 +51,7 @@ export const DEFAULT_SETTINGS: IntegrationSettings = {
   scanPorts: DEFAULT_SCAN_PORTS,
   trustedMacs: [],
   deviceOverrides: {},
+  roomlessDeviceRooms: {},
   weather: {
     enabled: true,
     locationName: 'Berlin',
@@ -336,6 +338,7 @@ export async function loadSettings(): Promise<IntegrationSettings> {
       parsed.deviceOverrides && typeof parsed.deviceOverrides === 'object'
         ? parsed.deviceOverrides
         : {},
+    roomlessDeviceRooms: sanitizeRoomlessAssignments(parsed.roomlessDeviceRooms),
     customServices: parsed.customServices ?? [],
     calendars: parsed.calendars ?? [],
     automations: parsed.automations?.length ? parsed.automations : DEFAULT_AUTOMATIONS,

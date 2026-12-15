@@ -8,6 +8,8 @@ import type { AppContext } from '../context.js';
 import { closeDatabases } from '../db/connection.js';
 import { loadOrCreateHttpsCert } from '../httpsCert.js';
 import { logEvent } from '../logger.js';
+import { applyStoredBatteryResets } from '../batteryResets.js';
+import { loadSmartHomeSeed } from './seedSmartHome.js';
 
 interface Deps {
   port: number;
@@ -62,6 +64,17 @@ export function startHttpServer(app: express.Express, ctx: AppContext, deps: Dep
     // `ONEHOME_DISABLE_STARTUP_SCAN=1` is a test-only override: the LAN sweep stalls file writes for
     // several seconds right after startup and would probe the real network from an isolated instance.
     if (process.env.ONEHOME_DISABLE_STARTUP_SCAN !== '1') void performFullRefresh();
+    else {
+      // Without the sweep nothing fills the snapshot: show the Smart Home test data of this instance, if any
+      const seed = loadSmartHomeSeed();
+      if (seed) {
+        state.snapshot = {
+          ...state.snapshot,
+          smartHome: applyStoredBatteryResets(seed.smartHome),
+          hueScenes: seed.hueScenes,
+        };
+      }
+    }
     // Periodic flag-based Bring! shopping list sync (every 60 seconds) — removes completed items & books into inventory
     startBringAutoSyncTimers();
   });

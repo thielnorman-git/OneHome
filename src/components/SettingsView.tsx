@@ -12,11 +12,13 @@ import type {
   ColorMode,
   DesignPreset,
   FamilyProfile,
+  HueScene,
   IntegrationSettings,
   KioskModuleConfig,
   MediaBackgroundMode,
   NavLayout,
   ServiceKind,
+  SmartHomeEntity,
   TabStyle,
   TransitSocialChannel,
 } from '@shared/types';
@@ -37,6 +39,7 @@ import { useI18n } from '../i18n';
 import { getKioskModuleLabel, normalizeKioskLayout } from './KioskView';
 import { HuePairingWidget } from './HuePairingWidget';
 import { CleanupCenterCard } from './CleanupCenterCard';
+import { SmartHomeRoomAdmin } from './SmartHomeRoomAdmin';
 import { HomeAssistantDialog } from './dialogs/HomeAssistantDialog';
 import { WebUntisDialog } from './dialogs/WebUntisDialog';
 import { GoogleCalendarDialog } from './dialogs/GoogleCalendarDialog';
@@ -51,6 +54,9 @@ import {
 interface SettingsViewProps {
   smartHomeRooms?: Array<{ room: string; count: number }>;
   allSmartHomeRooms?: Array<{ room: string; count: number }>;
+  /** Devices and scenes as the systems report them (no aliases applied), for the room table and diagnosis */
+  smartHomeEntities?: SmartHomeEntity[];
+  smartHomeScenes?: HueScene[];
   profiles?: FamilyProfile[];
   /** Bring! was connected or its list changed here (already saved by the server). */
   onBringSettingsChanged?: (bring: IntegrationSettings['bring'], connected: boolean) => void;
@@ -78,6 +84,8 @@ const HOMELAB_PRESETS: Array<{ name: string; url: string; kind: ServiceKind }> =
 export function SettingsView({
   smartHomeRooms = [],
   allSmartHomeRooms = [],
+  smartHomeEntities = [],
+  smartHomeScenes = [],
   profiles = [],
   onBringSettingsChanged,
   onSaveSettings,
@@ -1191,6 +1199,16 @@ export function SettingsView({
             </div>
           );
         })()}
+
+        <SmartHomeRoomAdmin
+          entities={smartHomeEntities}
+          scenes={smartHomeScenes}
+          aliases={form.dashboardPrefs?.roomNameAliases ?? {}}
+          roomless={form.roomlessDeviceRooms ?? {}}
+          lang={lang === 'de' ? 'de' : 'en'}
+          onAliasesChange={(next) => setForm({ ...form, dashboardPrefs: { ...form.dashboardPrefs, roomNameAliases: next } })}
+          onRoomlessChange={(next) => setForm({ ...form, roomlessDeviceRooms: next })}
+        />
       </section>
       )}
 

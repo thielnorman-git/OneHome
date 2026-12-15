@@ -79,7 +79,8 @@ export function createHueLiveMonitor(
           nextBrightness !== e.numericValue ||
           live.reachable !== prevReachable ||
           (live.hexColor !== undefined && live.hexColor !== prevHex) ||
-          (live.colorTempK !== undefined && live.colorTempK !== prevCtK);
+          (live.colorTempK !== undefined && live.colorTempK !== prevCtK) ||
+          (live.effect !== undefined && live.effect !== e.attributes.effect);
 
         if (!entityChanged) return e;
         changed = true;
@@ -90,8 +91,11 @@ export function createHueLiveMonitor(
           attributes: {
             ...e.attributes,
             reachable: live.reachable,
-            ...(live.hexColor ? { hexColor: live.hexColor } : {}),
-            ...(live.colorTempK ? { colorTempK: live.colorTempK, colorTemp: `${live.colorTempK}K` } : {}),
+            ...(live.hexColor ? { hexColor: live.hexColor, colorHex: live.hexColor } : {}),
+            ...(live.colorTempK
+              ? { colorTempK: live.colorTempK, colorTemp: `${live.colorTempK}K`, colorTempMirek: live.colorTempMirek ?? null }
+              : {}),
+            ...(live.effect !== undefined ? { effect: live.effect } : {}),
           },
           lastUpdated: nowIso,
         };
