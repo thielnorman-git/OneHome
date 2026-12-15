@@ -183,6 +183,7 @@
 - **Konzepte (nicht umgesetzt):**
   - **Bring!-Sync-Architektur:** ereignisbasierter Abgleich statt Voll-Reconcile. In Bring! am Handy eingetragene Artikel darf OneHome **nie** löschen; Einkaufsliste und Warenbestand strikt trennen (Abhaken in Bring! ≠ automatische Buchung ohne klare Regel).
   - **Urheber-Anzeige an Einkaufslisten-Einträgen** (`Milch · Papa`): `createdByProfileId`/`createdByName` setzt heute der Client und zeigt nur `ShoppingListView` teilweise. Offen: serverseitig aus der Session setzen, einheitlich anzeigen (inkl. erledigt und Dashboard-Widget), Bring!-Importe als Quelle „Bring!“.
+  - **Kiosk MagicMirror-Bildschirmschoner:** Startet automatisch nach 10 Minuten Inaktivität im Kiosk-Modus, unterstützt frei konfigurierbare Widgets und den Upload eigener Bilder/Motive. Verlassen nur per PIN-Eingabe oder Abmelden. Offen vor Umsetzung: Konfiguration ausschließlich in der Adminzentrale (§8), Rechte-/Upload-Grenzen serverseitig, Verhältnis zu `canExitKiosk` (§6 Bug 5); Umsetzung nach §2 (Plan, eigener Branch, Testinstanz).
 - **Ausstehende Live-/Hardware-Checks (durch den Nutzer):**
   - Hue/Bosch: Raum-Aliase, Farbe/Farbtemperatur/Effekt an echten Lampen, Ventil/Fenster/Stecker-Watt/Rollladen; der Lux-Dienst `Illuminance` am Bewegungsmelder ist ungeprüft.
   - Bring! mit echtem Konto: Familienliste, Kinder-Vorschläge samt Freigabe-Zähler, Admin-Listenauswahl.
