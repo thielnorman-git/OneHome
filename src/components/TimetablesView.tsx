@@ -54,6 +54,8 @@ import { SchoolRankingCard } from './webuntis/SchoolRankingCard';
 import { extractHolidayInfo, extractSchoolExtras, findHolidayForDay } from './webuntis/webUntisHelpers';
 import { SwissBadge, SwissMetricCell, SwissSection } from './ui/SwissLayout';
 import { useI18n } from '../i18n';
+import { compareNewestFirst, isExamDone } from '../schoolEntries';
+import { formatClock, placeTimeline } from '../timetableTimeline';
 
 interface TimetablesViewProps {
   events: CalendarEvent[];
@@ -115,6 +117,7 @@ function TimetablesViewSwiss({
   const [hwStatusFilter, setHwStatusFilter] = useState<'all' | 'open'>('all');
   const [msgBox, setMsgBox] = useState<'incoming' | 'sent'>('incoming');
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [showAbsences, setShowAbsences] = useState(false);
 
   useEffect(() => {
     const t = setInterval(() => setNowMs(Date.now()), 60000);
@@ -179,11 +182,11 @@ function TimetablesViewSwiss({
   const isInActiveWeek = (dateStr: string) => dateStr >= weekStartKey && dateStr <= weekEndKey;
 
   const allHomeworks = useMemo<WebUntisHomeworkItem[]>(
-    () => filteredExtras.flatMap((x) => x.homeworks).sort((a, b) => a.dueDate.localeCompare(b.dueDate)),
+    () => filteredExtras.flatMap((x) => x.homeworks).sort((a, b) => compareNewestFirst(a.dueDate, b.dueDate)),
     [filteredExtras]
   );
   const allExams = useMemo<WebUntisExamItem[]>(
-    () => filteredExtras.flatMap((x) => x.exams).sort((a, b) => a.examDate.localeCompare(b.examDate)),
+    () => filteredExtras.flatMap((x) => x.exams).sort((a, b) => compareNewestFirst(a.examDate, b.examDate)),
     [filteredExtras]
   );
   const allMessages = useMemo<WebUntisMessageItem[]>(
@@ -450,6 +453,37 @@ function TimetablesViewSwiss({
     (a) => a.isExcused === false
   ).length;
 
+  const absenceLateCount = allAbsences.filter((a) => a.isLate).length;
+  const nowDate = new Date(nowMs);
+  const nowMinOfDay = nowDate.getHours() * 60 + nowDate.getMinutes();
+  const todayColumnIdx = schoolDays.findIndex((d) => toLocalDateKey(d) === toLocalDateKey(nowDate));
+  const timeline = todayColumnIdx >= 0 ? placeTimeline(timeSlots, nowMinOfDay) : null;
+  const renderTimeline = (slotIndex: number, area: 'slot' | 'break') => {
+    if (!timeline || timeline.slotIndex !== slotIndex || timeline.area !== area) return null;
+    return (
+      <div
+        data-testid="time-ticker"
+        data-time={formatClock(nowMinOfDay)}
+        className="pointer-events-none absolute inset-x-0 z-10"
+        style={{ top: `${timeline.pct}%` }}
+        aria-hidden="true"
+      >
+        <span className="absolute top-0 left-0 flex w-[76px] -translate-y-1/2 justify-center">
+          <span className="rounded-md bg-rose-500 px-1.5 py-0.5 font-mono text-[10px] leading-none font-semibold text-white tabular-nums">
+            {formatClock(nowMinOfDay)}
+          </span>
+        </span>
+        <span
+          className="absolute top-0 h-0.5 -translate-y-1/2 bg-rose-500"
+          style={{
+            left: `calc(76px + ${todayColumnIdx} * (100% - 76px) / 5)`,
+            width: 'calc((100% - 76px) / 5)',
+          }}
+        />
+      </div>
+    );
+  };
+
   const visibleExams = scopeFilter === 'week' ? weekExams : allExams;
   const visibleHomeworks = (scopeFilter === 'week' ? weekHomeworks : allHomeworks).filter((h) =>
     hwStatusFilter === 'open' ? !h.completed : true
@@ -617,7 +651,7 @@ function TimetablesViewSwiss({
 
         {/* Child Selector + Weekly Telemetry Strip */}
         {untisSources.length > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-b-2xl border-t border-zinc-800 bg-zinc-950/60 px-5 py-2.5">
+          <div className="relative flex flex-wrap items-center justify-between gap-3 rounded-b-2xl border-t border-zinc-800 bg-zinc-950/60 px-5 py-2.5">
             <div className="flex flex-wrap items-center gap-1.5">
               {activeProfile && assignedIds.length > 1 && (
                 <button
@@ -668,6 +702,30 @@ function TimetablesViewSwiss({
                   {lang === 'de' ? 'Alle' : 'All'}
                 </button>
               )}
+              <button
+                type="button"
+                data-testid="absences-link"
+                aria-expanded={showAbsences}
+                onClick={() => setShowAbsences((v) => !v)}
+                title={
+                  lang === 'de'
+                    ? 'Fehlzeiten, Verspätungen & Ranking'
+                    : 'Absences, tardiness & ranking'
+                }
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors ${
+                  showAbsences
+                    ? 'border-amber-400 bg-amber-500/10 text-amber-400'
+                    : 'border-transparent text-zinc-400 hover:border-zinc-600 hover:text-zinc-100'
+                }`}
+              >
+                <UserCheck className="h-3.5 w-3.5" />
+                <span className="underline decoration-dotted underline-offset-4">
+                  {lang === 'de' ? 'Fehlzeiten' : 'Absences'}
+                </span>
+                <span className="rounded-md border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums">
+                  {absenceLateCount}× {lang === 'de' ? 'spät' : 'late'}
+                </span>
+              </button>
             </div>
 
             {/* Monospace Week Telemetry */}
@@ -714,6 +772,31 @@ function TimetablesViewSwiss({
                 </button>
               )}
             </div>
+
+            {showAbsences && (
+              <div
+                data-testid="absences-popover"
+                className="absolute inset-x-3 top-full z-30 mt-1 shadow-2xl shadow-black/40"
+              >
+                <SchoolRankingCard
+                  sources={sources}
+                  webUntisData={webUntisData}
+                  weekStartKey={weekStartKey}
+                  weekEndKey={weekEndKey}
+                  kwNumber={kwNumber}
+                  todayKey={todayKey}
+                  selectedSourceId={selectedSourceId}
+                  onSelectSource={(id) => setSelectedSourceId(id)}
+                  onOpenClassbook={(id) => {
+                    setSelectedSourceId(id);
+                    setScopeFilter('all');
+                    setSubTab('classbook');
+                    setShowAbsences(false);
+                  }}
+                  onClose={() => setShowAbsences(false)}
+                />
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -724,23 +807,6 @@ function TimetablesViewSwiss({
         </div>
       ) : (
         <>
-          {/* ═══ SMILEY PUNCTUALITY & CLASSBOOK RANKING ═══ */}
-          <SchoolRankingCard
-            sources={sources}
-            webUntisData={webUntisData}
-            weekStartKey={weekStartKey}
-            weekEndKey={weekEndKey}
-            kwNumber={kwNumber}
-            todayKey={todayKey}
-            selectedSourceId={selectedSourceId}
-            onSelectSource={(id) => setSelectedSourceId(id)}
-            onOpenClassbook={(id) => {
-              setSelectedSourceId(id);
-              setScopeFilter('all');
-              setSubTab('classbook');
-            }}
-          />
-
           {/* ═══ SWISS UNDERLINED SUB-NAVIGATION BAR ═══ */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800">
             <div className="flex flex-wrap items-center">
@@ -872,7 +938,19 @@ function TimetablesViewSwiss({
                 </div>
               )}
 
-              <div className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900">
+              <div className="flex items-stretch gap-1.5">
+              {/* Week paging arrows directly beside the grid */}
+              <button
+                type="button"
+                data-testid="week-prev"
+                onClick={() => setAnchorDate((d) => addDays(d, -7))}
+                aria-label={lang === 'de' ? 'Vorherige Woche' : 'Previous week'}
+                title={lang === 'de' ? 'Vorherige Woche' : 'Previous week'}
+                className="sticky top-1/2 my-auto inline-flex h-11 w-7 shrink-0 items-center justify-center self-center rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 transition-colors hover:border-zinc-600 hover:text-amber-400"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <div className="min-w-0 flex-1 overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900">
                 <div className="overflow-x-auto">
                   <div className="min-w-[840px]">
                     {/* Column Header Row */}
@@ -1075,7 +1153,7 @@ function TimetablesViewSwiss({
                         return (
                           <div key={slot.key}>
                             {showBreak && (
-                              <div className="flex items-center justify-center gap-2 border-b border-zinc-800 bg-zinc-950 py-1 font-mono text-[10px] tracking-wider text-zinc-500 uppercase">
+                              <div className="relative flex items-center justify-center gap-2 border-b border-zinc-800 bg-zinc-950 py-1 font-mono text-[10px] tracking-wider text-zinc-500 uppercase">
                                 <Coffee className="h-3 w-3 text-amber-400/70" />
                                 {gapMinutes >= 35
                                   ? lang === 'de'
@@ -1084,10 +1162,12 @@ function TimetablesViewSwiss({
                                   : lang === 'de'
                                     ? `Pause · ${gapMinutes} Min`
                                     : `Break · ${gapMinutes}m`}
+                                {showBreak && renderTimeline(rowIdx, 'break')}
                               </div>
                             )}
 
-                            <div className="grid grid-cols-[76px_repeat(5,minmax(0,1fr))] gap-px bg-zinc-800">
+                            <div className="relative grid grid-cols-[76px_repeat(5,minmax(0,1fr))] gap-px bg-zinc-800">
+                              {renderTimeline(rowIdx, 'slot')}
                               {/* Period Gutter */}
                               <div className="flex flex-col items-center justify-center bg-zinc-950 px-2 py-2.5 text-center font-mono tabular-nums">
                                 <span className="text-[10px] font-semibold text-zinc-500">
@@ -1314,6 +1394,17 @@ function TimetablesViewSwiss({
                   </span>
                 </div>
               </div>
+              <button
+                type="button"
+                data-testid="week-next"
+                onClick={() => setAnchorDate((d) => addDays(d, 7))}
+                aria-label={lang === 'de' ? 'Nächste Woche' : 'Next week'}
+                title={lang === 'de' ? 'Nächste Woche' : 'Next week'}
+                className="sticky top-1/2 my-auto inline-flex h-11 w-7 shrink-0 items-center justify-center self-center rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 transition-colors hover:border-zinc-600 hover:text-amber-400"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+              </div>
 
               {/* Compact Weekly Digest Below the Grid */}
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -1503,12 +1594,28 @@ function TimetablesViewSwiss({
                   </div>
                 ) : (
                   <div className="divide-y divide-zinc-800">
-                    {visibleExams.map((ex) => (
-                      <div key={ex.id} className="border-l-2 border-l-fuchsia-400 p-4">
+                    {visibleExams.map((ex) => {
+                      const examDone = isExamDone(ex, todayKey);
+                      return (
+                      <div
+                        key={ex.id}
+                        data-testid="exam-row"
+                        data-done={examDone ? 'true' : 'false'}
+                        className={`border-l-2 p-4 ${
+                          examDone ? 'border-l-zinc-700 opacity-60' : 'border-l-fuchsia-400'
+                        }`}
+                      >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
-                            <SwissBadge tone="exam">{ex.examType || 'Prüfung'}</SwissBadge>
-                            <span className="text-sm font-semibold text-zinc-100">{ex.subject}</span>
+                            {examDone && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />}
+                            <SwissBadge tone={examDone ? 'neutral' : 'exam'}>{ex.examType || 'Prüfung'}</SwissBadge>
+                            <span
+                              className={`text-sm font-semibold ${
+                                examDone ? 'text-zinc-500 line-through' : 'text-zinc-100'
+                              }`}
+                            >
+                              {ex.subject}
+                            </span>
                           </div>
                           <div className="flex items-center gap-2">
                             {ex.grade && <SwissBadge tone="emerald">Note {ex.grade}</SwissBadge>}
@@ -1535,7 +1642,8 @@ function TimetablesViewSwiss({
                           {ex.teachers.length > 0 && <span>{ex.teachers.join(', ')}</span>}
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </SwissSection>
@@ -1596,6 +1704,8 @@ function TimetablesViewSwiss({
                       return (
                         <div
                           key={hw.id}
+                          data-testid="homework-row"
+                          data-done={hw.completed ? 'true' : 'false'}
                           className={`border-l-2 p-4 ${
                             hw.completed
                               ? 'border-l-zinc-700 opacity-60'
@@ -1623,7 +1733,13 @@ function TimetablesViewSwiss({
                               {formatFullDeDate(hw.dueDate, locale)}
                             </SwissBadge>
                           </div>
-                          <p className="mt-2 whitespace-pre-wrap text-xs text-zinc-300">{hw.text}</p>
+                          <p
+                            className={`mt-2 whitespace-pre-wrap text-xs ${
+                              hw.completed ? 'text-zinc-500 line-through' : 'text-zinc-300'
+                            }`}
+                          >
+                            {hw.text}
+                          </p>
                           {hw.remark && <p className="mt-1 text-[11px] text-amber-400">Hinweis: {hw.remark}</p>}
                           <div className="mt-2 flex flex-wrap items-center gap-3 font-mono text-[10px] text-zinc-500">
                             {hw.teachers.length > 0 && <span>{hw.teachers.join(', ')}</span>}

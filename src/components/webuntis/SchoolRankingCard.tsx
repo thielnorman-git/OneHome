@@ -8,6 +8,7 @@ import {
   ShieldAlert,
   TrendingUp,
   UserCheck,
+  X,
 } from 'lucide-react';
 import type { CalendarSource, WebUntisSourceExtras } from '@shared/types';
 import { useI18n } from '../../i18n';
@@ -22,6 +23,8 @@ interface SchoolRankingCardProps {
   selectedSourceId: string;
   onSelectSource: (sourceId: string) => void;
   onOpenClassbook: (sourceId: string) => void;
+  /** When set, the card is shown as a popover: the collapse toggle becomes a close button. */
+  onClose?: () => void;
 }
 
 interface MoodRating {
@@ -129,6 +132,7 @@ export function SchoolRankingCard({
   selectedSourceId,
   onSelectSource,
   onOpenClassbook,
+  onClose,
 }: SchoolRankingCardProps) {
   const { lang } = useI18n();
   const [scope, setScope] = useState<'year' | 'week'>('year');
@@ -244,14 +248,26 @@ export function SchoolRankingCard({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setCollapsed((v) => !v)}
-            className="rounded-lg border border-zinc-800 bg-zinc-950 p-1 text-zinc-400 transition-colors hover:border-zinc-600 hover:text-zinc-100"
-            aria-label={collapsed ? 'Expand ranking' : 'Collapse ranking'}
-          >
-            {collapsed ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
-          </button>
+          {onClose ? (
+            <button
+              type="button"
+              onClick={onClose}
+              data-testid="absences-popover-close"
+              className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-400 transition-colors hover:border-zinc-600 hover:text-zinc-100"
+              aria-label={lang === 'de' ? 'Schließen' : 'Close'}
+            >
+              <X className="h-4 w-4" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setCollapsed((v) => !v)}
+              className="rounded-lg border border-zinc-800 bg-zinc-950 p-1 text-zinc-400 transition-colors hover:border-zinc-600 hover:text-zinc-100"
+              aria-label={collapsed ? 'Expand ranking' : 'Collapse ranking'}
+            >
+              {collapsed ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
+            </button>
+          )}
         </div>
       </div>
 
