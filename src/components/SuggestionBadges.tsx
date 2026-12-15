@@ -30,7 +30,7 @@ export function SuggestionNotice({ count, onOpen }: { count: number; onOpen: () 
       type="button"
       data-suggestion-notice
       onClick={onOpen}
-      className="mb-4 flex min-h-[44px] w-full items-center gap-2.5 rounded-[2px] border border-amber-400/50 bg-amber-400/10 px-3.5 py-2 text-left text-xs font-semibold text-amber-300 transition-colors hover:bg-amber-400/20"
+      className="mb-4 flex min-h-[44px] w-full items-center gap-2.5 rounded-xl border border-amber-400/50 bg-amber-400/10 px-3.5 py-2 text-left text-xs font-semibold text-amber-300 transition-colors hover:bg-amber-400/20"
     >
       <Lightbulb className="h-4 w-4 shrink-0" />
       <span className="min-w-0 flex-1">

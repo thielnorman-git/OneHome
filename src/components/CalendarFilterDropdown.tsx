@@ -7,12 +7,15 @@ interface CalendarFilterDropdownProps {
   sources: CalendarSource[];
   visibleCalendarIds: string[];
   onToggleCalendar: (sourceId: string) => void;
+  /** Follow the preset radius tokens (overview); without it the fixed 2px look stays (kiosk). */
+  rounded?: boolean;
 }
 
 export function CalendarFilterDropdown({
   sources,
   visibleCalendarIds,
   onToggleCalendar,
+  rounded = false,
 }: CalendarFilterDropdownProps) {
   const { lang } = useI18n();
   const [open, setOpen] = useState(false);
@@ -73,7 +76,7 @@ export function CalendarFilterDropdown({
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="listbox"
         aria-expanded={open}
-        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-[2px] border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:border-zinc-500"
+        className={`inline-flex min-h-[34px] items-center gap-1.5 ${rounded ? 'rounded-lg' : 'rounded-[2px]'} border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:border-zinc-500`}
       >
         {/* Active calendar color dots (max 4 dots to stay calm & compact) */}
         <span className="flex items-center -space-x-0.5">
@@ -93,7 +96,7 @@ export function CalendarFilterDropdown({
         <div
           role="listbox"
           aria-multiselectable="true"
-          className="absolute right-0 z-40 mt-1.5 w-64 max-w-[85vw] overflow-hidden rounded-[2px] border border-zinc-700 bg-zinc-950 text-zinc-100 shadow-xl"
+          className={`absolute right-0 z-40 mt-1.5 w-64 max-w-[85vw] overflow-hidden ${rounded ? 'rounded-xl' : 'rounded-[2px]'} border border-zinc-700 bg-zinc-950 text-zinc-100 shadow-xl`}
         >
           {/* Header with Select / Deselect All */}
           <div className="flex items-center justify-between border-b border-slate-800 px-3 py-2 text-[11px]">
@@ -129,7 +132,7 @@ export function CalendarFilterDropdown({
                   className="flex min-h-[44px] w-full items-center gap-2.5 px-3 py-2 text-left text-xs transition hover:bg-slate-900"
                 >
                   <span
-                    className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition ${
+                    className={`flex h-4 w-4 shrink-0 items-center justify-center ${rounded ? 'rounded-xs' : 'rounded'} border transition ${
                       checked
                         ? 'border-cyan-400 bg-cyan-500 text-slate-950'
                         : 'border-slate-600 bg-slate-900 text-transparent'

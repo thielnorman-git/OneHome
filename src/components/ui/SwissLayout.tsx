@@ -9,8 +9,6 @@ interface SwissSectionProps {
   className?: string;
   bodyClassName?: string;
   noPadding?: boolean;
-  /** Follow the preset radius tokens (2px in Swiss, round in Tageslicht Pastell). */
-  rounded?: boolean;
 }
 
 /**
@@ -26,12 +24,9 @@ export function SwissSection({
   className = '',
   bodyClassName = '',
   noPadding = false,
-  rounded = false,
 }: SwissSectionProps) {
   return (
-    <section
-      className={`${rounded ? 'overflow-hidden rounded-2xl' : 'rounded-[2px]'} border border-zinc-800 bg-zinc-900 shadow-none ${className}`}
-    >
+    <section className={`rounded-2xl border border-zinc-800 bg-zinc-900 shadow-none ${className}`}>
       {(title || action) && (
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 px-5 py-3">
           <div className="flex min-w-0 items-center gap-2.5">
@@ -48,7 +43,8 @@ export function SwissSection({
           {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
         </div>
       )}
-      <div className={noPadding ? bodyClassName : `p-5 ${bodyClassName}`}>{children}</div>
+      {/* Only the body clips, so header popovers (calendar filter) are not cut off. */}
+      <div className={`overflow-hidden rounded-b-2xl ${noPadding ? '' : 'p-5'} ${bodyClassName}`}>{children}</div>
     </section>
   );
 }
@@ -57,8 +53,6 @@ interface SwissBadgeProps {
   children: ReactNode;
   tone?: 'neutral' | 'gold' | 'neon' | 'emerald' | 'danger' | 'exam';
   className?: string;
-  /** Follow the preset radius tokens, see SwissSection. */
-  rounded?: boolean;
 }
 
 const BADGE_TONES: Record<NonNullable<SwissBadgeProps['tone']>, string> = {
@@ -70,10 +64,10 @@ const BADGE_TONES: Record<NonNullable<SwissBadgeProps['tone']>, string> = {
   exam: 'border-fuchsia-400/50 bg-fuchsia-400/10 text-fuchsia-300',
 };
 
-export function SwissBadge({ children, tone = 'neutral', className = '', rounded = false }: SwissBadgeProps) {
+export function SwissBadge({ children, tone = 'neutral', className = '' }: SwissBadgeProps) {
   return (
     <span
-      className={`inline-flex items-center gap-1 ${rounded ? 'rounded-md' : 'rounded-[2px]'} border px-1.5 py-0.5 font-mono text-[10px] font-medium tracking-wider uppercase tabular-nums ${BADGE_TONES[tone]} ${className}`}
+      className={`inline-flex items-center gap-1 rounded-md borderpx-1.5 py-0.5 font-mono text-[10px] font-medium tracking-wider uppercase tabular-nums ${BADGE_TONES[tone]} ${className}`}
     >
       {children}
     </span>
@@ -123,7 +117,7 @@ export function SwissMetricCell({
       <button
         type="button"
         onClick={onClick}
-        className="flex flex-col justify-between bg-zinc-900 p-4 text-left transition-colors hover:bg-zinc-950 focus:outline-none focus-visible:ring-1 focus-visible:ring-amber-400"
+        className="flex flex-col justify-between bg-zinc-900 p-4 text-left transition-colors hover:bg-zinc-950 focus:outline-none focus-visible:-outline-offset-2 focus-visible:ring-1 focus-visible:ring-amber-400 focus-visible:ring-inset"
       >
         {inner}
       </button>

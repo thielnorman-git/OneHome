@@ -481,10 +481,10 @@ function TimetablesViewSwiss({
                 <h1 className="text-xl font-semibold tracking-tight text-zinc-100">
                   {lang === 'de' ? 'WebUntis Schul-Hub' : 'WebUntis School Hub'}
                 </h1>
-                <SwissBadge rounded tone="gold">KW {kwNumber}</SwissBadge>
-                {activeClassName && <SwissBadge rounded tone="neutral">{activeClassName}</SwissBadge>}
+                <SwissBadge tone="gold">KW {kwNumber}</SwissBadge>
+                {activeClassName && <SwissBadge tone="neutral">{activeClassName}</SwissBadge>}
                 {nextHoliday && (
-                  <SwissBadge rounded tone={nextHoliday.isActiveNow ? 'emerald' : 'neon'}>
+                  <SwissBadge tone={nextHoliday.isActiveNow ? 'emerald' : 'neon'}>
                     <Palmtree className="h-3 w-3" />
                     {nextHoliday.isActiveNow
                       ? nextHoliday.holiday.name
@@ -926,9 +926,9 @@ function TimetablesViewSwiss({
                                   {day.toLocaleDateString(locale, { month: '2-digit' })}
                                 </span>
                               </div>
-                              {isToday && <SwissBadge rounded tone="gold">{lang === 'de' ? 'Heute' : 'Today'}</SwissBadge>}
+                              {isToday && <SwissBadge tone="gold">{lang === 'de' ? 'Heute' : 'Today'}</SwissBadge>}
                               {!isToday && dayHoliday && (
-                                <SwissBadge rounded tone="emerald">{dayHoliday.name}</SwissBadge>
+                                <SwissBadge tone="emerald">{dayHoliday.name}</SwissBadge>
                               )}
                             </div>
 
@@ -1317,7 +1317,7 @@ function TimetablesViewSwiss({
 
               {/* Compact Weekly Digest Below the Grid */}
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-                <SwissSection rounded
+                <SwissSection
                   title={
                     lang === 'de'
                       ? `Prüfungen & Hausaufgaben · KW ${kwNumber}`
@@ -1380,7 +1380,7 @@ function TimetablesViewSwiss({
                   )}
                 </SwissSection>
 
-                <SwissSection rounded
+                <SwissSection
                   title={
                     lang === 'de'
                       ? `Mitteilungen & Klassenbuch · KW ${kwNumber}`
@@ -1464,7 +1464,7 @@ function TimetablesViewSwiss({
           {/* ═══ TAB 2: PRÜFUNGEN & HAUSAUFGABEN ═══ */}
           {subTab === 'exams_hw' && (
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-              <SwissSection rounded
+              <SwissSection
                 title={`${lang === 'de' ? 'Prüfungen & Klassenarbeiten' : 'Exams & Tests'} (${visibleExams.length})`}
                 icon={<Award className="h-4 w-4 text-fuchsia-400" />}
                 noPadding
@@ -1507,11 +1507,11 @@ function TimetablesViewSwiss({
                       <div key={ex.id} className="border-l-2 border-l-fuchsia-400 p-4">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
-                            <SwissBadge rounded tone="exam">{ex.examType || 'Prüfung'}</SwissBadge>
+                            <SwissBadge tone="exam">{ex.examType || 'Prüfung'}</SwissBadge>
                             <span className="text-sm font-semibold text-zinc-100">{ex.subject}</span>
                           </div>
                           <div className="flex items-center gap-2">
-                            {ex.grade && <SwissBadge rounded tone="emerald">Note {ex.grade}</SwissBadge>}
+                            {ex.grade && <SwissBadge tone="emerald">Note {ex.grade}</SwissBadge>}
                             <span className="font-mono text-xs text-zinc-400 tabular-nums">
                               {formatFullDeDate(ex.examDate, locale)}
                             </span>
@@ -1540,7 +1540,7 @@ function TimetablesViewSwiss({
                 )}
               </SwissSection>
 
-              <SwissSection rounded
+              <SwissSection
                 title={`${lang === 'de' ? 'Hausaufgaben' : 'Homeworks'} (${visibleHomeworks.length})`}
                 icon={<ClipboardList className="h-4 w-4 text-emerald-400" />}
                 noPadding
@@ -1617,7 +1617,7 @@ function TimetablesViewSwiss({
                                 {hw.subject}
                               </span>
                             </div>
-                            <SwissBadge rounded
+                            <SwissBadge 
                               tone={hw.completed ? 'neutral' : isOverdue ? 'danger' : isDueToday ? 'gold' : 'emerald'}
                             >
                               {formatFullDeDate(hw.dueDate, locale)}
@@ -1640,7 +1640,7 @@ function TimetablesViewSwiss({
 
           {/* ═══ TAB 3: MITTEILUNGEN ═══ */}
           {subTab === 'messages' && (
-            <SwissSection rounded
+            <SwissSection
               title={`${
                 msgBox === 'sent'
                   ? lang === 'de'
@@ -1715,9 +1715,9 @@ function TimetablesViewSwiss({
                     >
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2">
-                          {msg.isReadConfirmation && <SwissBadge rounded tone="gold">LESEBESTÄTIGUNG</SwissBadge>}
-                          {msg.unread && <SwissBadge rounded tone="neon">NEU</SwissBadge>}
-                          {msg.direction === 'sent' && <SwissBadge rounded tone="neutral">GESENDET</SwissBadge>}
+                          {msg.isReadConfirmation && <SwissBadge tone="gold">LESEBESTÄTIGUNG</SwissBadge>}
+                          {msg.unread && <SwissBadge tone="neon">NEU</SwissBadge>}
+                          {msg.direction === 'sent' && <SwissBadge tone="neutral">GESENDET</SwissBadge>}
                           <h4 className="text-sm font-semibold text-zinc-100">{msg.subject}</h4>
                         </div>
                         <span className="font-mono text-xs text-zinc-400 tabular-nums">
@@ -1730,7 +1730,7 @@ function TimetablesViewSwiss({
                           <span>AN: {msg.recipients.join(', ')}</span>
                         )}
                         {msg.targetDates.map((td) => (
-                          <SwissBadge rounded key={td} tone="gold">
+                          <SwissBadge key={td} tone="gold">
                             BEZUG {formatShortDeDate(td, locale)}
                           </SwissBadge>
                         ))}
@@ -1767,7 +1767,7 @@ function TimetablesViewSwiss({
               </div>
 
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-                <SwissSection rounded
+                <SwissSection
                   title={`${lang === 'de' ? 'Fehlzeiten & Verspätungen' : 'Absences & Tardiness'} (${visibleAbsences.length})`}
                   icon={<Clock className="h-4 w-4 text-amber-400" />}
                   noPadding
@@ -1814,11 +1814,11 @@ function TimetablesViewSwiss({
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex items-center gap-1.5">
-                              <SwissBadge rounded tone={ab.isLate ? 'gold' : 'danger'}>
+                              <SwissBadge tone={ab.isLate ? 'gold' : 'danger'}>
                                 {ab.isLate ? 'Verspätung' : 'Fehlzeit'}
                               </SwissBadge>
                               {ab.isExcused !== undefined && (
-                                <SwissBadge rounded tone={ab.isExcused ? 'emerald' : 'neutral'}>
+                                <SwissBadge tone={ab.isExcused ? 'emerald' : 'neutral'}>
                                   {ab.excuseStatus || (ab.isExcused ? 'Entschuldigt' : 'Unentschuldigt')}
                                 </SwissBadge>
                               )}
@@ -1850,7 +1850,7 @@ function TimetablesViewSwiss({
                   )}
                 </SwissSection>
 
-                <SwissSection rounded
+                <SwissSection
                   title={`${lang === 'de' ? 'Klassenbucheinträge' : 'Classbook Entries'} (${visibleClassbook.length})`}
                   icon={<UserCheck className="h-4 w-4 text-cyan-400" />}
                   noPadding
@@ -1882,8 +1882,8 @@ function TimetablesViewSwiss({
                         <div key={cb.id} className="border-l-2 border-l-cyan-400/70 p-4">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex items-center gap-1.5">
-                              <SwissBadge rounded tone="neon">{cb.category || cb.reason || 'Klassenbuch'}</SwissBadge>
-                              {cb.subject && <SwissBadge rounded tone="neutral">{cb.subject}</SwissBadge>}
+                              <SwissBadge tone="neon">{cb.category || cb.reason || 'Klassenbuch'}</SwissBadge>
+                              {cb.subject && <SwissBadge tone="neutral">{cb.subject}</SwissBadge>}
                             </div>
                             <span className="font-mono text-xs text-zinc-400 tabular-nums">
                               {formatFullDeDate(cb.date, locale)}
@@ -1906,7 +1906,7 @@ function TimetablesViewSwiss({
               {(visibleClassServices.length > 0 || visibleExemptions.length > 0) && (
                 <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
                   {visibleClassServices.length > 0 && (
-                    <SwissSection rounded
+                    <SwissSection
                       title={`${lang === 'de' ? 'Klassendienste / Ordnungsdienst' : 'Class Duties'} (${visibleClassServices.length})`}
                       icon={<ClipboardList className="h-4 w-4 text-amber-400" />}
                       noPadding
@@ -1920,7 +1920,7 @@ function TimetablesViewSwiss({
                             }`}
                           >
                             <div className="flex flex-wrap items-center gap-2">
-                              <SwissBadge rounded tone={svc.isOwnStudent ? 'gold' : 'neutral'}>{svc.duty}</SwissBadge>
+                              <SwissBadge tone={svc.isOwnStudent ? 'gold' : 'neutral'}>{svc.duty}</SwissBadge>
                               <span className={svc.isOwnStudent ? 'font-semibold text-amber-300' : 'text-zinc-200'}>
                                 {svc.studentName}
                               </span>
@@ -1938,7 +1938,7 @@ function TimetablesViewSwiss({
                   )}
 
                   {visibleExemptions.length > 0 && (
-                    <SwissSection rounded
+                    <SwissSection
                       title={`${lang === 'de' ? 'Befreiungen' : 'Exemptions'} (${visibleExemptions.length})`}
                       icon={<ShieldAlert className="h-4 w-4 text-emerald-400" />}
                       noPadding

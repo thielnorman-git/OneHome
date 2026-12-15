@@ -265,6 +265,27 @@ export function CamerasView({
 
   if (!canViewCameras) return null;
 
+  // Compact = widget inside an overview card: one level deeper, so preset radius tokens apply.
+  const radius = compact
+    ? {
+        dialog: 'rounded-2xl',
+        card: 'rounded-xl!',
+        box: 'rounded-xl',
+        control: 'rounded-lg',
+        inner: 'rounded-md',
+        chip: 'rounded-md',
+        pill: 'rounded-md',
+      }
+    : {
+        dialog: 'rounded-3xl',
+        card: 'rounded-3xl',
+        box: 'rounded-2xl',
+        control: 'rounded-xl',
+        inner: 'rounded-lg',
+        chip: 'rounded',
+        pill: 'rounded-full',
+      };
+
   return (
     <div className="space-y-4">
       {!compact && (
@@ -309,7 +330,7 @@ export function CamerasView({
       )}
 
       {!ffmpegAvailable && cameras.length > 0 && (
-        <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs text-amber-100">
+        <div className={`${radius.box} border border-amber-500/40 bg-amber-500/10 p-4 text-xs text-amber-100`}>
           <div className="flex items-start gap-2.5">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
             <div className="space-y-2">
@@ -337,17 +358,17 @@ export function CamerasView({
       )}
 
       {actionMsg && (
-        <div className="rounded-2xl border border-cyan-500/35 bg-cyan-500/10 px-4 py-2 text-xs text-cyan-200">
+        <div className={`${radius.box} border border-cyan-500/35 bg-cyan-500/10 px-4 py-2 text-xs text-cyan-200`}>
           {actionMsg}
         </div>
       )}
 
       {loading ? (
-        <div className="np-card rounded-2xl p-8 text-center text-xs text-slate-400">
+        <div className={`np-card ${radius.card} p-8 text-center text-xs text-slate-400`}>
           {lang === 'de' ? 'Lade Kameras…' : 'Loading cameras…'}
         </div>
       ) : cameras.length === 0 ? (
-        <div className="np-card rounded-3xl border border-dashed border-slate-800 p-8 text-center text-xs text-slate-400">
+        <div className={`np-card ${radius.card} border border-dashed border-slate-800 p-8 text-center text-xs text-slate-400`}>
           {lang === 'de'
             ? 'Aktuell sind keine Kameras für dieses Profil freigegeben. Im Admin-Bereich unter Einstellungen → Kameras kannst du Zugriff und Freigaben steuern.'
             : 'No cameras are currently enabled for this profile. Manage access in Admin → Settings → Cameras.'}
@@ -387,7 +408,7 @@ export function CamerasView({
                     : 'All / Family';
 
             return (
-              <div key={cam.id} className="np-card overflow-hidden rounded-3xl border border-slate-800">
+              <div key={cam.id} className={`np-card overflow-hidden ${radius.card} border border-slate-800`}>
                 {/* Camera Card Header */}
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 px-4 py-3">
                   <div className="min-w-0">
@@ -399,14 +420,14 @@ export function CamerasView({
                         </span>
                       )}
                       {item.recording && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] font-bold text-rose-300">
+                        <span className={`inline-flex items-center gap-1 ${radius.pill} bg-rose-500/20 px-2 py-0.5 text-[10px] font-bold text-rose-300`}>
                           <Circle className="h-2 w-2 animate-pulse fill-rose-400 text-rose-400" />
                           REC
                         </span>
                       )}
                       {item.motionActive && (
                         <span
-                          className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-200"
+                          className={`inline-flex items-center gap-1 ${radius.pill} border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-200`}
                           title={
                             item.lastMotionAt
                               ? `${lang === 'de' ? 'Letzte Bewegung' : 'Last motion'}: ${new Date(item.lastMotionAt).toLocaleString(locale)}`
@@ -421,7 +442,7 @@ export function CamerasView({
                       )}
                       {item.sharedStreamActive && !streamErrors[cam.id] && (
                         <span
-                          className="inline-flex items-center gap-1 rounded-full border border-cyan-500/35 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-semibold text-cyan-200"
+                          className={`inline-flex items-center gap-1 ${radius.pill} border border-cyan-500/35 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-semibold text-cyan-200`}
                           title={
                             lang === 'de'
                               ? 'Nur 1 geteilte RTSP-Verbindung zur Kamera aktiv (schont die Kamera)'
@@ -435,7 +456,7 @@ export function CamerasView({
                       )}
                       {item.sharedStreamActive && item.streamFormat === 'fmp4' && !streamErrors[cam.id] && (
                         <span
-                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          className={`inline-flex items-center gap-1 ${radius.pill} px-2 py-0.5 text-[10px] font-semibold ${
                             item.hasAudio
                               ? 'border border-emerald-500/35 bg-emerald-500/15 text-emerald-200'
                               : 'border border-slate-700 bg-slate-900 text-slate-400'
@@ -468,14 +489,14 @@ export function CamerasView({
                   {/* Quality & Mode Controls */}
                   <div className="flex flex-wrap items-center gap-1.5">
                     {hasSub && (
-                      <div className="flex rounded-xl border border-slate-800 bg-slate-950 p-0.5 text-[10px] font-bold">
+                      <div className={`flex ${radius.control} border border-slate-800 bg-slate-950 p-0.5 text-[10px] font-bold`}>
                         <button
                           type="button"
                           onClick={() => {
                             setStreamErrors((p) => ({ ...p, [cam.id]: false }));
                             setQualities((p) => ({ ...p, [cam.id]: 'sub' }));
                           }}
-                          className={`rounded-lg px-2 py-1 transition ${
+                          className={`${radius.inner} px-2 py-1 transition ${
                             quality === 'sub' ? 'bg-cyan-500 text-slate-950' : 'text-slate-400 hover:text-white'
                           }`}
                         >
@@ -487,7 +508,7 @@ export function CamerasView({
                             setStreamErrors((p) => ({ ...p, [cam.id]: false }));
                             setQualities((p) => ({ ...p, [cam.id]: 'main' }));
                           }}
-                          className={`rounded-lg px-2 py-1 transition ${
+                          className={`${radius.inner} px-2 py-1 transition ${
                             quality === 'main' ? 'bg-cyan-500 text-slate-950' : 'text-slate-400 hover:text-white'
                           }`}
                         >
@@ -502,7 +523,7 @@ export function CamerasView({
                         setStreamErrors((p) => ({ ...p, [cam.id]: false }));
                         setLiveActive((p) => ({ ...p, [cam.id]: !isLive }));
                       }}
-                      className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-[11px] font-semibold transition ${
+                      className={`inline-flex items-center gap-1 ${radius.control} border px-2.5 py-1 text-[11px] font-semibold transition ${
                         isLive
                           ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-200'
                           : 'border-slate-700 bg-slate-900 text-slate-300 hover:text-white'
@@ -516,7 +537,7 @@ export function CamerasView({
                       type="button"
                       onClick={() => setFullscreenCamId(cam.id)}
                       title={lang === 'de' ? 'Vollbild' : 'Fullscreen'}
-                      className="rounded-xl border border-slate-800 bg-slate-950 p-1.5 text-slate-300 hover:text-white"
+                      className={`${radius.control} border border-slate-800 bg-slate-950 p-1.5 text-slate-300 hover:text-white`}
                     >
                       <Maximize2 className="h-3.5 w-3.5" />
                     </button>
@@ -598,7 +619,7 @@ export function CamerasView({
                           setStreamLoaded((p) => ({ ...p, [cam.id]: false }));
                           setSnapNonces((p) => ({ ...p, [cam.id]: Date.now() }));
                         }}
-                        className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-[11px] font-medium text-slate-200 hover:bg-slate-800"
+                        className={`${radius.control} border border-slate-700 bg-slate-900 px-3 py-1.5 text-[11px] font-medium text-slate-200 hover:bg-slate-800`}
                       >
                         {lang === 'de' ? 'Erneut verbinden' : 'Reconnect'}
                       </button>
@@ -607,11 +628,11 @@ export function CamerasView({
 
                   <div className="pointer-events-none absolute top-2.5 left-2.5 flex items-center gap-1.5">
                     {streamErrors[cam.id] ? (
-                      <span className="rounded-lg bg-rose-500/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-rose-300 backdrop-blur-sm">
+                      <span className={`${radius.inner} bg-rose-500/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-rose-300 backdrop-blur-sm`}>
                         ● OFFLINE · {quality === 'main' ? '1080p' : '640×360'}
                       </span>
                     ) : (
-                      <span className="rounded-lg bg-black/70 px-2 py-0.5 font-mono text-[10px] font-semibold text-white backdrop-blur-sm">
+                      <span className={`${radius.inner} bg-black/70 px-2 py-0.5 font-mono text-[10px] font-semibold text-white backdrop-blur-sm`}>
                         {isLive
                           ? streamLoaded[cam.id]
                             ? '● LIVE'
@@ -629,7 +650,7 @@ export function CamerasView({
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 px-4 py-3 text-xs">
                   <div className="flex flex-wrap items-center gap-1.5">
                     {isLive && !useMjpeg && (
-                      <div className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-2 py-1">
+                      <div className={`inline-flex items-center gap-1.5 ${radius.control} border border-slate-700 bg-slate-900 px-2 py-1`}>
                         <button
                           type="button"
                           onClick={() => {
@@ -690,7 +711,7 @@ export function CamerasView({
                           setStreamErrors((p) => ({ ...p, [cam.id]: false }));
                           setSnapNonces((p) => ({ ...p, [cam.id]: Date.now() }));
                         }}
-                        className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-200 hover:bg-slate-800"
+                        className={`inline-flex items-center gap-1 ${radius.control} border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-200 hover:bg-slate-800`}
                       >
                         <RefreshCw className="h-3 w-3" />
                         <span>{lang === 'de' ? 'Neues Bild' : 'Refresh'}</span>
@@ -703,7 +724,7 @@ export function CamerasView({
                         download: '1',
                       })}`}
                       download
-                      className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-200 hover:border-cyan-500/40 hover:text-cyan-200"
+                      className={`inline-flex items-center gap-1 ${radius.control} border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-200 hover:border-cyan-500/40 hover:text-cyan-200`}
                     >
                       <Camera className="h-3 w-3" />
                       <span>{lang === 'de' ? 'Schnappschuss' : 'Snapshot'}</span>
@@ -714,7 +735,7 @@ export function CamerasView({
                         type="button"
                         disabled={busyRecCam === cam.id}
                         onClick={() => void handleToggleRecording(item)}
-                        className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                        className={`inline-flex items-center gap-1 ${radius.control} border px-2.5 py-1.5 text-[11px] font-semibold transition ${
                           item.recording
                             ? 'border-rose-500/50 bg-rose-500/20 text-rose-200 hover:bg-rose-500/30'
                             : 'border-slate-700 bg-slate-900 text-slate-200 hover:border-rose-500/40 hover:text-rose-200'
@@ -738,7 +759,7 @@ export function CamerasView({
                         type="button"
                         disabled={busyMotionCam === cam.id}
                         onClick={() => void handleToggleMotion(item)}
-                        className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                        className={`inline-flex items-center gap-1 ${radius.control} border px-2.5 py-1.5 text-[11px] font-semibold transition ${
                           item.motionActive || cam.motionDetection?.enabled
                             ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
                             : 'border-slate-700 bg-slate-900 text-slate-200 hover:border-emerald-500/40 hover:text-emerald-200'
@@ -761,7 +782,7 @@ export function CamerasView({
                       <button
                         type="button"
                         onClick={() => void toggleMotionGallery(cam.id)}
-                        className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition ${
+                        className={`inline-flex items-center gap-1 ${radius.control} border px-2.5 py-1.5 text-[11px] font-medium transition ${
                           expandedMotionCam === cam.id
                             ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
                             : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
@@ -778,7 +799,7 @@ export function CamerasView({
                       <button
                         type="button"
                         onClick={() => void toggleRecordingsList(cam.id)}
-                        className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-200 hover:bg-slate-800"
+                        className={`inline-flex items-center gap-1 ${radius.control} border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-200 hover:bg-slate-800`}
                       >
                         <Film className="h-3 w-3 text-cyan-400" />
                         <span>
@@ -862,7 +883,7 @@ export function CamerasView({
                           return (
                             <div
                               key={snap.fileName}
-                              className="group overflow-hidden rounded-xl border border-slate-800 bg-slate-900/80 transition hover:border-cyan-500/45"
+                              className={`group overflow-hidden ${radius.box} border border-slate-800 bg-slate-900/80 transition hover:border-cyan-500/45`}
                             >
                               <button
                                 type="button"
@@ -876,7 +897,7 @@ export function CamerasView({
                                   className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
                                 />
                                 {snap.scorePct !== undefined && (
-                                  <span className="absolute top-1 right-1 rounded bg-emerald-500/90 px-1.5 py-0.5 font-mono text-[9px] font-bold text-slate-950">
+                                  <span className={`absolute top-1 right-1 ${radius.chip} bg-emerald-500/90 px-1.5 py-0.5 font-mono text-[9px] font-bold text-slate-950`}>
                                     {snap.scorePct}%
                                   </span>
                                 )}
@@ -898,7 +919,7 @@ export function CamerasView({
                                   <a
                                     href={`${snap.url}?${authQuery({ download: '1' })}`}
                                     download={snap.fileName}
-                                    className="rounded p-1 text-slate-400 hover:text-cyan-300"
+                                    className={`${radius.chip} p-1 text-slate-400 hover:text-cyan-300`}
                                     title="Download"
                                   >
                                     <Download className="h-3 w-3" />
@@ -907,7 +928,7 @@ export function CamerasView({
                                     <button
                                       type="button"
                                       onClick={() => void handleDeleteMotionSnap(cam.id, snap.fileName)}
-                                      className="rounded p-1 text-slate-400 hover:text-rose-400"
+                                      className={`${radius.chip} p-1 text-slate-400 hover:text-rose-400`}
                                       title={lang === 'de' ? 'Löschen' : 'Delete'}
                                     >
                                       <Trash2 className="h-3 w-3" />
@@ -938,7 +959,7 @@ export function CamerasView({
                         {(recordingsByCam[cam.id] ?? []).map((rec) => (
                           <div
                             key={rec.fileName}
-                            className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-1.5 text-[11px]"
+                            className={`flex items-center justify-between gap-2 ${radius.box} border border-slate-800 bg-slate-900/70 px-3 py-1.5 text-[11px]`}
                           >
                             <div className="min-w-0">
                               <div className="truncate font-mono text-slate-200">{rec.fileName}</div>
@@ -984,18 +1005,18 @@ export function CamerasView({
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4 backdrop-blur-sm"
         >
           <div
-            className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl border border-slate-700 bg-slate-950"
+            className={`flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden ${radius.dialog} border border-slate-700 bg-slate-950`}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-4 py-3">
               <div className="flex flex-wrap items-center gap-2 text-sm font-bold text-white">
                 <Activity className="h-4 w-4 text-emerald-400" />
                 <span>{lightboxSnap.camName}</span>
-                <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] font-normal text-slate-300">
+                <span className={`${radius.chip} bg-slate-800 px-2 py-0.5 text-[11px] font-normal text-slate-300`}>
                   {new Date(lightboxSnap.snap.createdAt).toLocaleString(locale)}
                 </span>
                 {lightboxSnap.snap.scorePct !== undefined && (
-                  <span className="rounded bg-emerald-500/20 px-2 py-0.5 font-mono text-[11px] text-emerald-300">
+                  <span className={`${radius.chip} bg-emerald-500/20 px-2 py-0.5 font-mono text-[11px] text-emerald-300`}>
                     {lightboxSnap.snap.scorePct}% {lang === 'de' ? 'Bewegung' : 'Motion'}
                   </span>
                 )}
@@ -1004,7 +1025,7 @@ export function CamerasView({
                 <a
                   href={`${lightboxSnap.snap.url}?${authQuery({ download: '1' })}`}
                   download={lightboxSnap.snap.fileName}
-                  className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-cyan-300 hover:bg-slate-800"
+                  className={`inline-flex items-center gap-1 ${radius.control} border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-cyan-300 hover:bg-slate-800`}
                 >
                   <Download className="h-3.5 w-3.5" />
                   <span>Download</span>
@@ -1013,7 +1034,7 @@ export function CamerasView({
                   <button
                     type="button"
                     onClick={() => void handleDeleteMotionSnap(lightboxSnap.camId, lightboxSnap.snap.fileName)}
-                    className="inline-flex items-center gap-1 rounded-xl border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-xs text-rose-300 hover:bg-rose-500/20"
+                    className={`inline-flex items-center gap-1 ${radius.control} border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-xs text-rose-300 hover:bg-rose-500/20`}
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     <span>{lang === 'de' ? 'Löschen' : 'Delete'}</span>
@@ -1022,7 +1043,7 @@ export function CamerasView({
                 <button
                   type="button"
                   onClick={() => setLightboxSnap(null)}
-                  className="rounded-xl border border-slate-700 bg-slate-900 p-1.5 text-slate-300 hover:text-white"
+                  className={`${radius.control} border border-slate-700 bg-slate-900 p-1.5 text-slate-300 hover:text-white`}
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -1045,21 +1066,21 @@ export function CamerasView({
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4 backdrop-blur-sm"
         >
           <div
-            className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-3xl border border-slate-700 bg-slate-950"
+            className={`flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden ${radius.dialog} border border-slate-700 bg-slate-950`}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
               <div className="flex items-center gap-2 text-sm font-bold text-white">
                 <Video className="h-4 w-4 text-cyan-400" />
                 <span>{fullscreenItem.config.name}</span>
-                <span className="rounded bg-slate-800 px-2 py-0.5 font-mono text-[10px] text-cyan-300">
+                <span className={`${radius.chip} bg-slate-800 px-2 py-0.5 font-mono text-[10px] text-cyan-300`}>
                   HD 1080p
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => setFullscreenCamId(null)}
-                className="rounded-xl border border-slate-700 bg-slate-900 p-1.5 text-slate-300 hover:text-white"
+                className={`${radius.control} border border-slate-700 bg-slate-900 p-1.5 text-slate-300 hover:text-white`}
               >
                 <X className="h-4 w-4" />
               </button>
