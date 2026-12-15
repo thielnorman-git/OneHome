@@ -9,6 +9,8 @@ import type {
 } from '../../shared/types.js';
 import { extractRequestSession, filterSnapshotForProfile, type SessionAuth } from '../profileStore.js';
 import { activateHueScene } from '../integrations.js';
+import { resolveRooms, sameRoom } from '../../shared/roomName.js';
+import { isSeedScene } from '../lib/seedSmartHome.js';
 import { attemptHuePairing, discoverHueBridges } from '../hueDiscovery.js';
 import { attemptBoschPairing, discoverBoschControllers } from '../boschSmartHome.js';
 
@@ -90,11 +92,16 @@ export function createSmartHomeRouter(deps: SmartHomeRouterDeps): express.Router
     if (!deps.requireSmartHomeAccess(req, res)) return;
     const room = decodeURIComponent(req.params.room);
     const { state, brightness } = req.body as { state?: 'on' | 'off'; brightness?: number };
-    const targets = deps
-      .getSnapshot()
-      .smartHome.filter(
-        (e) => e.controllable && e.domain === 'light' && (room === 'ALL' || e.room === room)
-      );
+    // Rooms as the view shows them: admin aliases, Hue/Bosch spellings merged, roomless devices placed
+    const settings = deps.getSettings();
+    const snapshot = deps.getSnapshot();
+    const placed = resolveRooms(snapshot.smartHome, snapshot.hueScenes ?? [], {
+      aliases: settings.dashboardPrefs?.roomNameAliases,
+      roomless: settings.roomlessDeviceRooms,
+    }).entities;
+    const targets = placed.filter(
+      (e) => e.controllable && e.domain === 'light' && (room === 'ALL' || sameRoom(e.room, room))
+    );
     for (const t of targets) {
       if (typeof brightness === 'number') {
         const clamped = Math.max(0, Math.min(100, Math.round(brightness)));
@@ -170,7 +177,9 @@ export function createSmartHomeRouter(deps: SmartHomeRouterDeps): express.Router
   router.post('/api/hue/scenes/:id/activate', async (req, res) => {
     if (!deps.requireSmartHomeAccess(req, res)) return;
     const { groupId } = (req.body ?? {}) as { groupId?: string };
-    const result = await activateHueScene(req.params.id, groupId, deps.getSettings());
+    const result = isSeedScene(req.params.id)
+      ? { ok: true }
+      : await activateHueScene(req.params.id, groupId, deps.getSettings());
     if (!result.ok) {
       res.status(400).json(result);
       return;

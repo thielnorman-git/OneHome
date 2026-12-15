@@ -3,7 +3,9 @@ import { batteryKeyOf, batteryPercent, reportedEntity } from '../../shared/batte
 import { applyStoredBatteryResets, setBatteryReset } from '../batteryResets.js';
 import { type SmartHomeActionRequest } from '../../shared/types.js';
 import { executeSmartHomeAction, setHueSceneBrightness } from '../integrations.js';
+import { kelvinToMirek, mirekToKelvin } from '../hueColor.js';
 import { computeStats } from './snapshotStats.js';
+import { isSeedEntity, isSeedScene, simulateSeedAction } from './seedSmartHome.js';
 import { type AppContext } from '../context.js';
 
 export function createEntityActions(
@@ -20,7 +22,10 @@ export function createEntityActions(
     const entity = state.snapshot.smartHome.find((e) => e.id === entityId || e.entityId === entityId);
     if (!entity) return { ok: false, error: 'Entity not found' };
 
-    const res = await executeSmartHomeAction(entity, req, state.settings);
+    // Seeded test devices have no hardware behind them: the command is simulated
+    const res = isSeedEntity(entity.id)
+      ? simulateSeedAction(entity, req)
+      : await executeSmartHomeAction(entity, req, state.settings);
     if (!res.ok) return res;
 
     state.snapshot = {
@@ -28,11 +33,24 @@ export function createEntityActions(
       smartHome: state.snapshot.smartHome.map((e) => {
         if (e.id !== entity.id) return e;
         const updatedAttrs = { ...e.attributes };
-        if (req.action === 'set_color' && req.hexColor) updatedAttrs.hexColor = req.hexColor;
-        if (req.action === 'set_color_temp' && typeof req.colorTempK === 'number') {
-          updatedAttrs.colorTempK = req.colorTempK;
-          updatedAttrs.colorTemp = `${req.colorTempK}K`;
+        if (req.action === 'set_color' && req.hexColor) {
+          updatedAttrs.hexColor = req.hexColor;
+          updatedAttrs.colorHex = req.hexColor;
         }
+        if (req.action === 'set_color_temp') {
+          const kelvin =
+            typeof req.colorTempK === 'number'
+              ? req.colorTempK
+              : typeof req.colorTempMirek === 'number' && req.colorTempMirek > 0
+                ? mirekToKelvin(req.colorTempMirek)
+                : undefined;
+          if (kelvin !== undefined) {
+            updatedAttrs.colorTempK = kelvin;
+            updatedAttrs.colorTemp = `${kelvin}K`;
+            updatedAttrs.colorTempMirek = kelvinToMirek(kelvin);
+          }
+        }
+        if (req.action === 'set_effect' && req.effect) updatedAttrs.effect = req.effect;
         if (req.action === 'set_mode' && req.mode) {
           updatedAttrs.operationMode = req.mode;
         }
@@ -74,7 +92,9 @@ export function createEntityActions(
       .filter((id) => scene.lights?.includes(id));
     if (lightIds.length === 0) return { ok: false, status: 400, error: 'Scene has no controllable lamps' };
 
-    const res = await setHueSceneBrightness(scene, lightIds, percent, state.settings);
+    const res = isSeedScene(scene.id)
+      ? { ok: true, lightIds, error: undefined as string | undefined }
+      : await setHueSceneBrightness(scene, lightIds, percent, state.settings);
     if (!res.ok) return { ok: false, status: 400, error: res.error };
 
     const now = new Date().toISOString();

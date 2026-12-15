@@ -2,6 +2,7 @@ import { Flame, Minus, Plus, Power, Rocket, Sparkles } from 'lucide-react';
 import type { SmartHomeEntity } from '@shared/types';
 import { clampTemp, climateState, setClimateMode, toggleBoost, type ClimateAction } from '../climate';
 import { useI18n } from '../i18n';
+import { DeviceValueBadges } from './DeviceValueBadges';
 import { readableDeviceName } from '@shared/deviceName';
 
 interface HeatingControlProps {
@@ -88,6 +89,7 @@ export function HeatingControl({ entity, onAction }: HeatingControlProps) {
           </button>
         )}
       </div>
+      <DeviceValueBadges entity={entity} />
     </div>
   );
 }

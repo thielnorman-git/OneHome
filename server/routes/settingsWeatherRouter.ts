@@ -1,5 +1,6 @@
 import express from 'express';
 import type { IntegrationSettings, ProfileOverviewLayout, WidgetSize } from '../../shared/types.js';
+import { sanitizeRoomlessAssignments } from '../../shared/roomName.js';
 import { syncMotionDetectors } from '../cameras.js';
 import { isRedactedOrEmptySecret, preserveExistingSecrets, saveSettings } from '../configStore.js';
 import type { AppContext } from '../context.js';
@@ -156,6 +157,10 @@ export function createSettingsWeatherRouter(ctx: AppContext, deps: SettingsWeath
       automations: body.automations ?? state.settings.automations,
       trustedMacs: body.trustedMacs ?? state.settings.trustedMacs,
       deviceOverrides: body.deviceOverrides ?? state.settings.deviceOverrides ?? {},
+      roomlessDeviceRooms:
+        body.roomlessDeviceRooms !== undefined
+          ? sanitizeRoomlessAssignments(body.roomlessDeviceRooms)
+          : (state.settings.roomlessDeviceRooms ?? {}),
     };
     state.settings = await saveSettings(
       preserveExistingSecrets(state.settings, merged, clearSecrets)

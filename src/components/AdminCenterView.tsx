@@ -770,6 +770,8 @@ export function AdminCenterView({
         <SettingsView
           smartHomeRooms={smartHomeRooms}
           allSmartHomeRooms={allSmartHomeRooms}
+          smartHomeEntities={snapshot.smartHome}
+          smartHomeScenes={snapshot.hueScenes}
           profiles={profiles}
           onSaveSettings={onSaveSettings}
           onBringSettingsChanged={onBringSettingsChanged}

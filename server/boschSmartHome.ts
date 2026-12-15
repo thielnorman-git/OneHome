@@ -603,6 +603,9 @@ export async function fetchBoschEntities(settings: IntegrationSettings): Promise
       const battSvc = svcs.find((s) => s.id === 'BatteryLevel');
       const commSvc = svcs.find((s) => s.id === 'CommunicationQuality');
       const powerSvc = svcs.find((s) => s.id === 'PowerMeter');
+      const humSvc = svcs.find((s) => s.id === 'HumidityLevel');
+      const childLockSvc = svcs.find((s) => s.id === 'ChildLock');
+      const luxSvc = svcs.find((s) => s.id === 'IlluminanceLevel' || s.id === 'Illuminance');
 
       // Extract device-level health, battery, and energy attributes
       const devAttrs: Record<string, string | number | boolean | null> = { batteryKey: `bosch:${dev.id}` };
@@ -639,6 +642,7 @@ export async function fetchBoschEntities(settings: IntegrationSettings): Promise
       if (powerSvc?.state) {
         if (typeof powerSvc.state.powerConsumption === 'number') {
           devAttrs.powerW = Number(powerSvc.state.powerConsumption.toFixed(1));
+          devAttrs.powerWatts = devAttrs.powerW;
         }
         if (typeof powerSvc.state.energyConsumption === 'number') {
           devAttrs.energyKwh = Number((powerSvc.state.energyConsumption / 1000).toFixed(2));
@@ -690,10 +694,20 @@ export async function fetchBoschEntities(settings: IntegrationSettings): Promise
           }
           if (typeof valveSvc?.state?.position === 'number') {
             extraAttrs.valve = `${Math.round(valveSvc.state.position)}%`;
+            extraAttrs.valvePosition = Math.round(valveSvc.state.position);
           }
           if (typeof tempSvc?.state?.temperature === 'number') {
             extraAttrs.currentTemperature = Number(tempSvc.state.temperature.toFixed(1));
             extraAttrs.currentTemp = `${Number(tempSvc.state.temperature).toFixed(1)}°C`;
+            extraAttrs.temperature = extraAttrs.currentTemperature;
+          }
+          extraAttrs.targetTemperature = setpoint;
+          extraAttrs.mode = st.boostMode ? 'BOOST' : opMode === 'OFF' ? 'OFF' : opMode === 'MANUAL' ? 'MANUAL' : 'AUTOMATIC';
+          // The controller reports an active window-open (ventilation) detection on the climate service
+          extraAttrs.windowOpen = Boolean(st.ventilationMode ?? st.windowOpen);
+          if (typeof humSvc?.state?.humidity === 'number') extraAttrs.humidity = Math.round(humSvc.state.humidity);
+          if (typeof st.childLock === 'string' || typeof childLockSvc?.state?.childLock === 'string') {
+            extraAttrs.childLock = (childLockSvc?.state?.childLock ?? st.childLock) === 'ON';
           }
         } else if (svc.id === 'ShutterControl') {
           domain = 'cover';
@@ -702,6 +716,7 @@ export async function fetchBoschEntities(settings: IntegrationSettings): Promise
           numericValue = level;
           unit = '%';
           controllable = true;
+          extraAttrs.shutterLevel = level;
         } else if (svc.id === 'TemperatureLevel' && typeof st.temperature === 'number') {
           domain = 'sensor';
           numericValue = Number(st.temperature.toFixed(1));
@@ -729,12 +744,23 @@ export async function fetchBoschEntities(settings: IntegrationSettings): Promise
         } else if (svc.id === 'ShutterContact') {
           domain = 'binary_sensor';
           stateStr = st.value === 'OPEN' ? 'open' : 'closed';
+          extraAttrs.contact = st.value === 'OPEN' ? 'OPEN' : 'CLOSED';
+          extraAttrs.windowOpen = st.value === 'OPEN';
+        } else if (svc.id === 'LatestMotion') {
+          domain = 'binary_sensor';
+          const at = typeof st.latestMotionDetected === 'string' ? Date.parse(st.latestMotionDetected) : NaN;
+          const recent = Number.isFinite(at) && Date.now() - at < 5 * 60 * 1000;
+          stateStr = recent ? 'motion' : 'clear';
+          extraAttrs.motion = recent;
+          if (Number.isFinite(at)) extraAttrs.lastMotion = new Date(at).toISOString();
+          if (typeof luxSvc?.state?.illuminance === 'number') extraAttrs.lux = Math.round(luxSvc.state.illuminance);
         } else if (svc.id === 'WaterLeakageSensor') {
           domain = 'binary_sensor';
           stateStr = st.state === 'LEAKAGE_DETECTED' ? 'leak' : 'dry';
         } else if (svc.id === 'SmokeDetectionSystem' || svc.id === 'Alarm') {
           domain = 'binary_sensor';
           stateStr = st.value === 'ALARM' ? 'alarm' : 'ok';
+          extraAttrs.alarmState = typeof st.value === 'string' ? st.value : 'IDLE_OFF';
         } else if (svc.id === 'AirQualityLevel' && typeof st.temperature === 'number') {
           domain = 'sensor';
           numericValue = Number(st.temperature.toFixed(1));
