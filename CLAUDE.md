@@ -222,7 +222,7 @@
   4e. **Belohnungen & Aufgaben-Zuordnung (`feat/rewards-profile-cleanup`, am 2026-12-15 vom Nutzer abgenommen und nach `main` gemergt; Pi-Rollout und Live-Check offen):** siehe §3.4; dazu Feier-Animationen und Aufgaben- & Belohnungsansicht (§4). Vor dem Pi-Rollout beachten: Aufgaben aus dem früheren Quick-Add tragen `requiresApproval: false` und bleiben ohne Freigabe.
      - **Alte Punktestände werden nicht automatisch korrigiert:** Die Historie (`reward_ledger`, höchstens 300 Einträge) hält weder die damalige Zuweisung noch die Wiederholung fest, und öffnen samt erneutem Abhaken konnte gewollt sein. Eine Migration wäre geraten. Korrektur manuell unter Aufgaben – `Verwalten` (`Gutscheine & Verlauf` zeigt die Buchungen).
      - **Public Progress / Private Vault (`feat/rewards-profile-cleanup`):** siehe §7.
-  4f. **Bugfix Bosch-Geräte fälschlich offline (`fix/bosch-unknown-quality`; am 2026-12-15 auf Auftrag des Nutzers nach grünem `test:ci` ohne Testinstanz-Durchklick nach `main` gemergt, `4d21391`; Pi-Rollout und Live-Check offen):**
+  4f. **Bugfix Bosch-Geräte fälschlich offline (`fix/bosch-unknown-quality`; am 2026-12-15 auf Auftrag des Nutzers nach grünem `test:ci` ohne Testinstanz-Durchklick nach `main` gemergt, `4d21391`; auf dem Pi ausgerollt (`c8ef407`), Live-Check der 4 Thermostate bestanden (`reachable: true` trotz `UNKNOWN`); Sichtprüfung der Batterieliste offen):**
      - Ursache: `communicationQuality: UNKNOWN` galt als nicht erreichbar, obwohl der Controller die Geräte als `AVAILABLE` meldete (live bestätigt an 4 Thermostaten).
      - Fix: siehe §4 „Offline-Geräte“.
      - Auf demselben Branch: Auch die Batterieliste führt jedes Gerät nur noch einmal.
