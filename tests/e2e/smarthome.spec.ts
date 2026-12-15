@@ -278,7 +278,9 @@ test('#38 iPhone: a replaced battery shows 100 % at once and can be undone', asy
     controllable: false,
     attributes: { batteryLevel: 5, batteryKey: 'hue:aa' },
   }) as SmartHomeEntity;
-  const data = { ...snapshot, smartHome: [...snapshot.smartHome, button] } as typeof snapshot;
+  // A second reading of the same device must not get a card of its own
+  const reading = { ...button, id: 'hue-sensor-5', name: 'SmartButton Flo 2' };
+  const data = { ...snapshot, smartHome: [...snapshot.smartHome, button, reading] } as typeof snapshot;
   await openSmartHome(page, data);
   const methods: string[] = [];
   await page.route('**/api/smarthome/hue-sensor-4/battery-replaced', (route) => {
@@ -291,6 +293,7 @@ test('#38 iPhone: a replaced battery shows 100 % at once and can be undone', asy
 
   await page.getByRole('tab', { name: 'Energie & Wartung' }).click();
   const main = page.getByRole('main');
+  await expect(main.getByText(/SmartButton Flo/)).toHaveCount(1);
   await main.getByRole('button', { name: 'Batterie gewechselt' }).click();
   await expect(main.getByText('100%')).toBeVisible();
   await expect(main.getByText(/Gewechselt am/)).toBeVisible();

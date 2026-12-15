@@ -50,8 +50,7 @@ import {
 } from '../smartHomeControls';
 import { climateState } from '../climate';
 import { readableDeviceName } from '@shared/deviceName';
-import { batteryPercent } from '@shared/battery';
-import { unreachableDevices } from '@shared/deviceHealth';
+import { deviceBatteries, unreachableDevices } from '@shared/deviceHealth';
 import { CamerasView } from './CamerasView';
 import { useI18n } from '../i18n';
 
@@ -285,40 +284,33 @@ export function SmartHomeView({
 
   // ── Maintenance Analysis ───────────────────────────────────────────────────
   const maintenanceData = useMemo(() => {
-    // One entry per physical device, not per reading
-    const offlineById = new Map(unreachableDevices(entities).map((e) => [e.id, e]));
+    type Bucket = {
+      room: string;
+      batteries: Array<{ entity: SmartHomeEntity; batteryPct: number; isLow: boolean }>;
+      unreachable: SmartHomeEntity[];
+    };
+    const byRoom = new Map<string, Bucket>();
+    const bucketOf = (entity: SmartHomeEntity): Bucket => {
+      const room = entity.room || (lang === 'de' ? 'Allgemein' : 'General');
+      const bucket = byRoom.get(room) ?? { room, batteries: [], unreachable: [] };
+      byRoom.set(room, bucket);
+      return bucket;
+    };
 
-    const byRoom = new Map<
-      string,
-      {
-        room: string;
-        batteries: Array<{ entity: SmartHomeEntity; batteryPct: number; isLow: boolean }>;
-        unreachable: SmartHomeEntity[];
-      }
-    >();
-
+    // Both lists hold one entry per physical device, not per reading
     let totalIssues = 0;
     let totalBatteryCount = 0;
     let totalOfflineCount = 0;
-    for (const e of entities) {
-      const batteryPct = batteryPercent(e);
-      const offline = offlineById.get(e.id);
-      const isLow = batteryPct !== null && batteryPct <= 30;
-      if (batteryPct === null && !offline) continue;
-
-      const room = e.room || (lang === 'de' ? 'Allgemein' : 'General');
-      const bucket = byRoom.get(room) ?? { room, batteries: [], unreachable: [] };
-      if (batteryPct !== null) {
-        bucket.batteries.push({ entity: e, batteryPct, isLow });
-        totalBatteryCount += 1;
-        if (isLow) totalIssues += 1;
-      }
-      if (offline) {
-        bucket.unreachable.push(offline);
-        totalOfflineCount += 1;
-        totalIssues += 1;
-      }
-      byRoom.set(room, bucket);
+    for (const { entity, batteryPct } of deviceBatteries(entities)) {
+      const isLow = batteryPct <= 30;
+      bucketOf(entity).batteries.push({ entity, batteryPct, isLow });
+      totalBatteryCount += 1;
+      if (isLow) totalIssues += 1;
+    }
+    for (const entity of unreachableDevices(entities)) {
+      bucketOf(entity).unreachable.push(entity);
+      totalOfflineCount += 1;
+      totalIssues += 1;
     }
 
     const rooms = Array.from(byRoom.values())
