@@ -86,7 +86,7 @@ export function ProfileGateModal({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="min-h-[36px] rounded-xl border border-slate-800 bg-slate-900 px-3 py-1 text-xs text-slate-400 hover:text-white"
+                  className="min-h-[44px] rounded-xl border border-slate-800 bg-slate-900 px-3 py-1 text-xs text-slate-400 hover:text-white"
                 >
                   {lang === 'de' ? 'Schließen' : 'Close'}
                 </button>
@@ -224,7 +224,7 @@ export function ProfileGateModal({
                     setError('');
                     setPwd('');
                   }}
-                  className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-300 hover:text-white"
+                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-300 hover:text-white"
                   aria-label={lang === 'de' ? 'Zurück' : 'Back'}
                 >
                   <ArrowLeft className="h-4 w-4" />

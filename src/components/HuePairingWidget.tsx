@@ -232,7 +232,7 @@ export function HuePairingWidget({
                 <div className="text-sm font-semibold text-amber-200">
                   Press the physical Link button on your Hue Bridge ({pairingIp})
                 </div>
-                <p className="mt-0.5 text-xs text-amber-100/80">
+                <p className="mt-0.5 text-xs text-amber-200/80">
                   {statusMsg || 'Listening for bridge authorization...'}
                 </p>
               </div>

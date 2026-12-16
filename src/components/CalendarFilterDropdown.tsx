@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
 import type { CalendarSource } from '@shared/types';
 import { useI18n } from '../i18n';
+import { placePopover } from '../popoverPlacement';
 
 interface CalendarFilterDropdownProps {
   sources: CalendarSource[];
@@ -19,23 +21,55 @@ export function CalendarFilterDropdown({
 }: CalendarFilterDropdownProps) {
   const { lang } = useI18n();
   const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const trigger = triggerRef.current;
+    const panel = panelRef.current;
+    if (!trigger || !panel) return;
+    const a = trigger.getBoundingClientRect();
+    setPos(
+      placePopover(
+        { left: a.left, right: a.right, top: a.top, bottom: a.bottom },
+        { width: panel.offsetWidth, height: panel.offsetHeight },
+        { width: window.innerWidth, height: window.innerHeight }
+      )
+    );
+  }, [open, sources.length]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setPos(null);
+      return;
+    }
     const onPointerDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
+      const target = e.target as Node;
+      if (triggerRef.current?.contains(target) || panelRef.current?.contains(target)) return;
+      setOpen(false);
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+    const onMove = (e: Event) => {
+      if (e.target instanceof Node && panelRef.current?.contains(e.target)) return;
+      setOpen(false);
     };
     document.addEventListener('mousedown', onPointerDown);
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', onMove);
+    window.addEventListener('scroll', onMove, true);
     return () => {
       document.removeEventListener('mousedown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', onMove);
+      window.removeEventListener('scroll', onMove, true);
     };
   }, [open]);
 
@@ -69,14 +103,84 @@ export function CalendarFilterDropdown({
       : 'All Calendars'
     : `${lang === 'de' ? 'Kalender' : 'Calendars'} (${activeSources.length}/${sources.length})`;
 
+  const dropdownPanel = (
+    <div
+      ref={panelRef}
+      role="listbox"
+      aria-multiselectable="true"
+      data-testid="calendar-filter-popover"
+      style={{
+        left: pos?.left ?? 0,
+        top: pos?.top ?? 0,
+        visibility: pos ? 'visible' : 'hidden',
+      }}
+      className={`fixed z-[60] w-64 max-w-[85vw] overflow-hidden ${rounded ? 'rounded-xl' : 'rounded-[2px]'} border border-slate-700 bg-slate-950 text-slate-100 shadow-xl`}
+    >
+      {/* Header with Select / Deselect All */}
+      <div className="flex items-center justify-between border-b border-slate-800 px-3 py-2 text-[11px]">
+        <span className="font-semibold text-slate-400">
+          {activeSources.length}/{sources.length} {lang === 'de' ? 'aktiv' : 'active'}
+        </span>
+        <button
+          type="button"
+          onClick={handleToggleAll}
+          className="font-semibold text-cyan-400 hover:text-cyan-300"
+        >
+          {allSelected
+            ? lang === 'de'
+              ? 'Abwählen'
+              : 'Deselect'
+            : lang === 'de'
+              ? 'Alle auswählen'
+              : 'Select all'}
+        </button>
+      </div>
+
+      {/* Touch-friendly 44px Checkbox Rows */}
+      <div className="max-h-64 divide-y divide-slate-800/50 overflow-y-auto py-1">
+        {sources.map((src) => {
+          const checked = isSourceActive(src.id);
+          return (
+            <button
+              key={src.id}
+              type="button"
+              role="option"
+              aria-selected={checked}
+              onClick={() => onToggleCalendar(src.id)}
+              className="flex min-h-[44px] w-full items-center gap-2.5 px-3 py-2 text-left text-xs transition hover:bg-slate-900"
+            >
+              <span
+                className={`flex h-4 w-4 shrink-0 items-center justify-center ${rounded ? 'rounded-xs' : 'rounded'} border transition ${
+                  checked
+                    ? 'border-cyan-400 bg-cyan-500 text-slate-950'
+                    : 'border-slate-600 bg-slate-900 text-transparent'
+                }`}
+              >
+                <Check className="h-3 w-3 stroke-[3]" />
+              </span>
+              <span
+                className="h-2.5 w-2.5 shrink-0 rounded-full"
+                style={{ backgroundColor: src.color }}
+              />
+              <span className={`min-w-0 flex-1 truncate ${checked ? 'font-medium text-white' : 'text-slate-400'}`}>
+                {src.name}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+
   return (
-    <div ref={rootRef} className="relative inline-block">
+    <div className="relative inline-block">
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="listbox"
         aria-expanded={open}
-        className={`inline-flex min-h-[34px] items-center gap-1.5 ${rounded ? 'rounded-lg' : 'rounded-[2px]'} border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:border-zinc-500`}
+        className={`inline-flex min-h-[44px] items-center gap-1.5 ${rounded ? 'rounded-lg' : 'rounded-[2px]'} border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-slate-200 transition hover:border-slate-500`}
       >
         {/* Active calendar color dots (max 4 dots to stay calm & compact) */}
         <span className="flex items-center -space-x-0.5">
@@ -92,67 +196,7 @@ export function CalendarFilterDropdown({
         <ChevronDown className={`h-3.5 w-3.5 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
 
-      {open && (
-        <div
-          role="listbox"
-          aria-multiselectable="true"
-          className={`absolute right-0 z-40 mt-1.5 w-64 max-w-[85vw] overflow-hidden ${rounded ? 'rounded-xl' : 'rounded-[2px]'} border border-zinc-700 bg-zinc-950 text-zinc-100 shadow-xl`}
-        >
-          {/* Header with Select / Deselect All */}
-          <div className="flex items-center justify-between border-b border-slate-800 px-3 py-2 text-[11px]">
-            <span className="font-semibold text-slate-400">
-              {activeSources.length}/{sources.length} {lang === 'de' ? 'aktiv' : 'active'}
-            </span>
-            <button
-              type="button"
-              onClick={handleToggleAll}
-              className="font-semibold text-cyan-400 hover:text-cyan-300"
-            >
-              {allSelected
-                ? lang === 'de'
-                  ? 'Abwählen'
-                  : 'Deselect'
-                : lang === 'de'
-                  ? 'Alle auswählen'
-                  : 'Select all'}
-            </button>
-          </div>
-
-          {/* Touch-friendly 44px Checkbox Rows */}
-          <div className="max-h-64 divide-y divide-slate-800/50 overflow-y-auto py-1">
-            {sources.map((src) => {
-              const checked = isSourceActive(src.id);
-              return (
-                <button
-                  key={src.id}
-                  type="button"
-                  role="option"
-                  aria-selected={checked}
-                  onClick={() => onToggleCalendar(src.id)}
-                  className="flex min-h-[44px] w-full items-center gap-2.5 px-3 py-2 text-left text-xs transition hover:bg-slate-900"
-                >
-                  <span
-                    className={`flex h-4 w-4 shrink-0 items-center justify-center ${rounded ? 'rounded-xs' : 'rounded'} border transition ${
-                      checked
-                        ? 'border-cyan-400 bg-cyan-500 text-slate-950'
-                        : 'border-slate-600 bg-slate-900 text-transparent'
-                    }`}
-                  >
-                    <Check className="h-3 w-3 stroke-[3]" />
-                  </span>
-                  <span
-                    className="h-2.5 w-2.5 shrink-0 rounded-full"
-                    style={{ backgroundColor: src.color }}
-                  />
-                  <span className={`min-w-0 flex-1 truncate ${checked ? 'font-medium text-white' : 'text-slate-400'}`}>
-                    {src.name}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
+      {open && (typeof document !== 'undefined' ? createPortal(dropdownPanel, document.body) : dropdownPanel)}
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { CARD_SURFACE_CLASS } from './Primitives';
 
 interface SwissSectionProps {
   title?: string;
@@ -13,7 +14,7 @@ interface SwissSectionProps {
 
 /**
  * Architectural Swiss Grid Section:
- * Sharp 1px zinc-800 border, flat zinc-900 surface, hairline header divider, zero drop-shadow.
+ * Sharp 1px slate-800 border, flat slate-900 surface, hairline header divider, zero drop-shadow.
  */
 export function SwissSection({
   title,
@@ -26,18 +27,18 @@ export function SwissSection({
   noPadding = false,
 }: SwissSectionProps) {
   return (
-    <section className={`rounded-2xl border border-zinc-800 bg-zinc-900 shadow-none ${className}`}>
+    <section className={`${CARD_SURFACE_CLASS} ${className}`}>
       {(title || action) && (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 px-5 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-5 py-3">
           <div className="flex min-w-0 items-center gap-2.5">
             {icon && <span className="shrink-0 text-amber-400">{icon}</span>}
             <div className="min-w-0">
               {title && (
-                <h2 className="text-xs font-medium tracking-wider text-zinc-200 uppercase">
+                <h2 className="text-xs font-medium tracking-wider text-slate-200 uppercase">
                   {title}
                 </h2>
               )}
-              {subtitle && <p className="mt-0.5 text-[11px] text-zinc-400">{subtitle}</p>}
+              {subtitle && <p className="mt-0.5 text-[11px] text-slate-400">{subtitle}</p>}
             </div>
           </div>
           {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
@@ -56,7 +57,7 @@ interface SwissBadgeProps {
 }
 
 const BADGE_TONES: Record<NonNullable<SwissBadgeProps['tone']>, string> = {
-  neutral: 'border-zinc-700 bg-zinc-950 text-zinc-300',
+  neutral: 'border-slate-700 bg-slate-950 text-slate-300',
   gold: 'border-amber-500/50 bg-amber-500/10 text-amber-400',
   neon: 'border-cyan-400/50 bg-cyan-400/10 text-cyan-400',
   emerald: 'border-emerald-400/50 bg-emerald-400/10 text-emerald-400',
@@ -67,7 +68,7 @@ const BADGE_TONES: Record<NonNullable<SwissBadgeProps['tone']>, string> = {
 export function SwissBadge({ children, tone = 'neutral', className = '' }: SwissBadgeProps) {
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-md borderpx-1.5 py-0.5 font-mono text-[10px] font-medium tracking-wider uppercase tabular-nums ${BADGE_TONES[tone]} ${className}`}
+      className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-medium tracking-wider uppercase tabular-nums ${BADGE_TONES[tone]} ${className}`}
     >
       {children}
     </span>
@@ -84,7 +85,7 @@ interface SwissMetricProps {
 }
 
 const METRIC_VALUE_TONE: Record<NonNullable<SwissMetricProps['accent']>, string> = {
-  default: 'text-zinc-100',
+  default: 'text-slate-100',
   gold: 'text-amber-400',
   neon: 'text-cyan-400',
   emerald: 'text-emerald-400',
@@ -102,13 +103,13 @@ export function SwissMetricCell({
   const inner = (
     <>
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[10px] font-medium tracking-wider text-zinc-400 uppercase">{label}</span>
-        {icon && <span className="text-zinc-500">{icon}</span>}
+        <span className="text-[10px] font-medium tracking-wider text-slate-400 uppercase">{label}</span>
+        {icon && <span className="text-slate-500">{icon}</span>}
       </div>
       <div className={`mt-2.5 font-mono text-2xl font-semibold tracking-tight tabular-nums ${METRIC_VALUE_TONE[accent]}`}>
         {value}
       </div>
-      {meta && <div className="mt-1 font-mono text-[11px] text-zinc-400 tabular-nums">{meta}</div>}
+      {meta && <div className="mt-1 font-mono text-[11px] text-slate-400 tabular-nums">{meta}</div>}
     </>
   );
 
@@ -117,12 +118,12 @@ export function SwissMetricCell({
       <button
         type="button"
         onClick={onClick}
-        className="flex flex-col justify-between bg-zinc-900 p-4 text-left transition-colors hover:bg-zinc-950 focus:outline-none focus-visible:-outline-offset-2 focus-visible:ring-1 focus-visible:ring-amber-400 focus-visible:ring-inset"
+        className="flex flex-col justify-between bg-slate-900 p-4 text-left transition-colors hover:bg-slate-950 focus:outline-none focus-visible:-outline-offset-2 focus-visible:ring-1 focus-visible:ring-amber-400 focus-visible:ring-inset"
       >
         {inner}
       </button>
     );
   }
 
-  return <div className="flex flex-col justify-between bg-zinc-900 p-4">{inner}</div>;
+  return <div className="flex flex-col justify-between bg-slate-900 p-4">{inner}</div>;
 }

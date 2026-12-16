@@ -144,7 +144,7 @@ export function ScenePopover({ scenes, selectedId, roomName, lang, onPick }: Pro
                   type="button"
                   onClick={() => close()}
                   aria-label={de ? 'Schließen' : 'Close'}
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-800 bg-slate-950 text-slate-300 hover:text-white"
+                  className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-lg border border-slate-800 bg-slate-950 text-slate-300 hover:text-white"
                 >
                   <X className="h-4 w-4" />
                 </button>

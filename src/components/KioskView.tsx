@@ -588,7 +588,7 @@ export function KioskView({
             <button
               type="button"
               onClick={() => setEditGridMode((v) => !v)}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition ${
+              className={`inline-flex min-h-[48px] items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition ${
                 editGridMode
                   ? 'border-amber-400 bg-amber-400/15 text-amber-300'
                   : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
@@ -600,7 +600,7 @@ export function KioskView({
             <button
               type="button"
               onClick={() => setShowCustomize(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-200 hover:bg-slate-800"
+              className="inline-flex min-h-[48px] items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-200 hover:bg-slate-800"
             >
               <SlidersHorizontal className="h-3.5 w-3.5 text-cyan-400" />
               <span>{lang === 'de' ? 'Widgets & Vorlagen' : 'Widgets & Presets'}</span>
@@ -617,7 +617,7 @@ export function KioskView({
                     ? 'Steuerleiste automatisch ausblenden'
                     : 'Auto-hide controls'
               }
-              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-300 hover:bg-slate-800"
+              className="inline-flex min-h-[48px] min-w-[48px] items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-300 hover:bg-slate-800"
             >
               {autoHideControls ? <EyeOff className="h-3.5 w-3.5" aria-hidden="true" /> : <Eye className="h-3.5 w-3.5" aria-hidden="true" />}
             </button>
@@ -633,14 +633,14 @@ export function KioskView({
                     ? 'Vollbild aktivieren'
                     : 'Enter fullscreen'
               }
-              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-300 hover:bg-slate-800"
+              className="inline-flex min-h-[48px] min-w-[48px] items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-300 hover:bg-slate-800"
             >
               {isFullscreen ? <Minimize className="h-3.5 w-3.5" aria-hidden="true" /> : <Maximize className="h-3.5 w-3.5" aria-hidden="true" />}
             </button>
             <button
               type="button"
               onClick={handleExit}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3.5 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25"
+              className="inline-flex min-h-[48px] items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3.5 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25"
             >
               <Minimize2 className="h-4 w-4" /> {t('kiosk.exit')}
             </button>
@@ -677,7 +677,7 @@ export function KioskView({
                       role="button"
                       tabIndex={0}
                       title={lang === 'de' ? 'Ziehen zum Verschieben' : 'Drag to reorder'}
-                      className="inline-flex min-h-[38px] cursor-grab items-center gap-1.5 rounded-xl px-2 py-1 font-mono text-[11px] font-semibold tracking-wider text-amber-300 uppercase select-none active:cursor-grabbing"
+                      className="inline-flex min-h-[48px] cursor-grab items-center gap-1.5 rounded-xl px-2 py-1 font-mono text-[11px] font-semibold tracking-wider text-amber-300 uppercase select-none active:cursor-grabbing"
                     >
                       <GripVertical className="h-4 w-4 shrink-0" />
                       <span>{getKioskModuleLabel(mod.id, lang)}</span>
@@ -689,7 +689,7 @@ export function KioskView({
                             key={sz}
                             type="button"
                             onClick={() => setModuleSize(mod.id, sz)}
-                            className={`min-h-[38px] min-w-[34px] px-2.5 py-1 font-semibold transition ${
+                            className={`min-h-[48px] min-w-[48px] px-2.5 py-1 font-semibold transition ${
                               modSize === sz ? 'bg-amber-400 text-slate-950' : 'text-slate-400 hover:text-white'
                             }`}
                           >
@@ -702,7 +702,7 @@ export function KioskView({
                         disabled={vIdx === 0}
                         onClick={() => moveVisibleModule(mod.id, -1)}
                         title={lang === 'de' ? 'Nach vorne' : 'Move earlier'}
-                        className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-slate-700 bg-slate-950 text-slate-300 transition active:scale-95 disabled:opacity-30"
+                        className="inline-flex min-h-[48px] min-w-[48px] items-center justify-center rounded-lg border border-slate-700 bg-slate-950 text-slate-300 transition active:scale-95 disabled:opacity-30"
                       >
                         <ArrowLeft className="h-4 w-4" />
                       </button>
@@ -711,7 +711,7 @@ export function KioskView({
                         disabled={vIdx === visibleModules.length - 1}
                         onClick={() => moveVisibleModule(mod.id, 1)}
                         title={lang === 'de' ? 'Nach hinten' : 'Move later'}
-                        className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-slate-700 bg-slate-950 text-slate-300 transition active:scale-95 disabled:opacity-30"
+                        className="inline-flex min-h-[48px] min-w-[48px] items-center justify-center rounded-lg border border-slate-700 bg-slate-950 text-slate-300 transition active:scale-95 disabled:opacity-30"
                       >
                         <ArrowRight className="h-4 w-4" />
                       </button>
@@ -719,7 +719,7 @@ export function KioskView({
                         type="button"
                         onClick={() => updateModule(mod.id, { visible: false })}
                         title={lang === 'de' ? 'Widget ausblenden' : 'Hide widget'}
-                        className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-slate-700 bg-slate-950 text-slate-400 transition hover:text-rose-400 active:scale-95"
+                        className="inline-flex min-h-[48px] min-w-[48px] items-center justify-center rounded-lg border border-slate-700 bg-slate-950 text-slate-400 transition hover:text-rose-400 active:scale-95"
                       >
                         <EyeOff className="h-4 w-4" />
                       </button>
@@ -762,7 +762,7 @@ export function KioskView({
                       <button
                         type="button"
                         onClick={() => void onRoomLights('ALL', 'off')}
-                        className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11px] font-semibold transition active:scale-95 ${
+                        className={`inline-flex min-h-[48px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11px] font-semibold transition active:scale-95 ${
                           totalOn > 0
                             ? 'border-rose-500/45 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25'
                             : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-rose-500/40 hover:text-rose-300'
@@ -823,7 +823,7 @@ export function KioskView({
                                     type="button"
                                     onClick={() => setDimmerRoom(isDimOpen ? null : rm.room)}
                                     title={lang === 'de' ? 'Schnell-Dimmer' : 'Quick dimmer'}
-                                    className={`rounded-xl border p-2.5 text-xs transition ${
+                                    className={`inline-flex min-h-[48px] min-w-[48px] items-center justify-center rounded-xl border p-2.5 text-xs transition ${
                                       isDimOpen
                                         ? 'border-cyan-500/50 bg-cyan-500/20 text-cyan-200'
                                         : 'border-slate-700 bg-slate-900 text-slate-300 hover:text-white'
@@ -836,9 +836,7 @@ export function KioskView({
                                   type="button"
                                   onClick={() => void onRoomLights(rm.room, anyOn ? 'off' : 'on')}
                                   aria-label={`${rm.room} ${anyOn ? 'off' : 'on'}`}
-                                  className={`flex items-center justify-center rounded-2xl border transition active:scale-95 ${
-                                    modSize === 'sm' ? 'h-9 w-9' : 'h-11 w-11'
-                                  } ${
+                                  className={`flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-2xl border transition active:scale-95 ${
                                     anyOn
                                       ? 'border-amber-400 bg-amber-500 text-slate-950 shadow-lg shadow-amber-500/20'
                                       : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-cyan-500/40'
@@ -886,7 +884,7 @@ export function KioskView({
                                         setRoomBrightnessDraft((prev) => ({ ...prev, [rm.room]: pct }));
                                         void onRoomLights(rm.room, 'on', pct);
                                       }}
-                                      className="flex-1 rounded-lg border border-slate-700 bg-slate-900 py-1 font-mono text-[10px] font-semibold text-slate-200 hover:border-amber-400/60"
+                                      className="min-h-[48px] flex-1 rounded-lg border border-slate-700 bg-slate-900 py-1 font-mono text-[10px] font-semibold text-slate-200 hover:border-amber-400/60"
                                     >
                                       {pct}%
                                     </button>
@@ -1027,7 +1025,7 @@ export function KioskView({
                                       value: Math.max(5, Math.round((target - 0.5) * 2) / 2),
                                     })
                                   }
-                                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-700 bg-slate-900 text-white hover:border-cyan-400 active:scale-95"
+                                  className="flex h-[48px] w-[48px] items-center justify-center rounded-xl border border-slate-700 bg-slate-900 text-white hover:border-cyan-400 active:scale-95"
                                 >
                                   <Minus className="h-4 w-4" />
                                 </button>
@@ -1042,7 +1040,7 @@ export function KioskView({
                                       value: Math.min(30, Math.round((target + 0.5) * 2) / 2),
                                     })
                                   }
-                                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-700 bg-slate-900 text-white hover:border-orange-400 active:scale-95"
+                                  className="flex h-[48px] w-[48px] items-center justify-center rounded-xl border border-slate-700 bg-slate-900 text-white hover:border-orange-400 active:scale-95"
                                 >
                                   <Plus className="h-4 w-4" />
                                 </button>
@@ -1380,7 +1378,7 @@ export function KioskView({
                         <button
                           type="button"
                           onClick={onOpenMediaFromKiosk}
-                          className="rounded-xl bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950"
+                          className="min-h-[48px] rounded-xl bg-cyan-500 px-3.5 py-2 text-xs font-semibold text-slate-950"
                         >
                           {lang === 'de' ? 'Starten' : 'Start'}
                         </button>
@@ -1405,7 +1403,7 @@ export function KioskView({
                             <button
                               type="button"
                               onClick={onMediaTogglePlay}
-                              className="flex h-9 w-9 items-center justify-center rounded-xl bg-cyan-500 text-slate-950"
+                              className="flex h-[48px] w-[48px] items-center justify-center rounded-xl bg-cyan-500 text-slate-950"
                             >
                               {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
                             </button>
@@ -1414,7 +1412,7 @@ export function KioskView({
                             <button
                               type="button"
                               onClick={onMediaStop}
-                              className="flex h-9 w-9 items-center justify-center rounded-xl border border-rose-500/35 bg-rose-500/10 text-rose-300"
+                              className="flex h-[48px] w-[48px] items-center justify-center rounded-xl border border-rose-500/35 bg-rose-500/10 text-rose-300"
                             >
                               <Square className="h-4 w-4" />
                             </button>
@@ -1436,7 +1434,7 @@ export function KioskView({
                                     ? 'Stummschalten'
                                     : 'Mute'
                               }
-                              className="text-slate-400 hover:text-white"
+                              className="inline-flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-800 hover:text-white"
                             >
                               {mediaPlayback?.muted ? <VolumeX className="h-4 w-4 text-rose-300" aria-hidden="true" /> : <Volume2 className="h-4 w-4" aria-hidden="true" />}
                             </button>
@@ -1580,7 +1578,7 @@ export function KioskView({
                 type="button"
                 onClick={() => setShowCustomize(false)}
                 aria-label={lang === 'de' ? 'Schließen' : 'Close'}
-                className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-800 hover:text-white"
+                className="inline-flex h-[48px] w-[48px] items-center justify-center rounded-xl text-slate-400 hover:bg-slate-800 hover:text-white"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -1608,7 +1606,7 @@ export function KioskView({
                         key={key}
                         type="button"
                         onClick={() => void onUpdateKioskLayout?.(preset.layout)}
-                        className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-cyan-500/50 hover:text-cyan-200"
+                        className="min-h-[48px] rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-cyan-500/50 hover:text-cyan-200"
                       >
                         {lang === 'de' ? preset.labelDe : preset.labelEn}
                       </button>
@@ -1644,7 +1642,7 @@ export function KioskView({
                               key={sz}
                               type="button"
                               onClick={() => setModuleSize(mod.id, sz)}
-                              className={`px-2 py-0.5 font-semibold transition ${
+                              className={`min-h-[48px] min-w-[48px] px-2 py-0.5 font-semibold transition ${
                                 modSize === sz ? 'bg-amber-400 text-slate-950' : 'text-slate-400 hover:text-white'
                               }`}
                             >
@@ -1656,7 +1654,7 @@ export function KioskView({
                           type="button"
                           disabled={idx === 0}
                           onClick={() => moveModule(idx, -1)}
-                          className="rounded-lg border border-slate-700 bg-slate-900 p-1 text-slate-300 disabled:opacity-30"
+                          className="inline-flex min-h-[48px] min-w-[48px] items-center justify-center rounded-lg border border-slate-700 bg-slate-900 p-1 text-slate-300 disabled:opacity-30"
                         >
                           <ArrowUp className="h-3.5 w-3.5" />
                         </button>
@@ -1664,7 +1662,7 @@ export function KioskView({
                           type="button"
                           disabled={idx === layout.length - 1}
                           onClick={() => moveModule(idx, 1)}
-                          className="rounded-lg border border-slate-700 bg-slate-900 p-1 text-slate-300 disabled:opacity-30"
+                          className="inline-flex min-h-[48px] min-w-[48px] items-center justify-center rounded-lg border border-slate-700 bg-slate-900 p-1 text-slate-300 disabled:opacity-30"
                         >
                           <ArrowDown className="h-3.5 w-3.5" />
                         </button>
@@ -1687,7 +1685,7 @@ export function KioskView({
                           key={rm.room}
                           type="button"
                           onClick={() => toggleHiddenRoom(rm.room)}
-                          className={`rounded-xl border px-3 py-1.5 text-xs font-medium ${
+                          className={`min-h-[48px] rounded-xl border px-3 py-1.5 text-xs font-medium ${
                             shown
                               ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
                               : 'border-slate-800 bg-slate-950 text-slate-500 line-through'

@@ -25,8 +25,8 @@ export const SHOPPING_CATEGORIES: Array<{
   { id: 'Pantry', labelDe: 'Vorrat & Trockenwaren', labelEn: 'Pantry', icon: '🍝', accent: 'text-yellow-400' },
   { id: 'Frozen', labelDe: 'Tiefkühl', labelEn: 'Frozen', icon: '🧊', accent: 'text-sky-400' },
   { id: 'Drinks', labelDe: 'Getränke', labelEn: 'Drinks', icon: '🥤', accent: 'text-indigo-400' },
-  { id: 'Household', labelDe: 'Haushalt & Drogerie', labelEn: 'Household', icon: '🧻', accent: 'text-zinc-300' },
-  { id: 'Other', labelDe: 'Sonstiges', labelEn: 'Other', icon: '📦', accent: 'text-zinc-400' },
+  { id: 'Household', labelDe: 'Haushalt & Drogerie', labelEn: 'Household', icon: '🧻', accent: 'text-slate-300' },
+  { id: 'Other', labelDe: 'Sonstiges', labelEn: 'Other', icon: '📦', accent: 'text-slate-400' },
 ];
 
 export const FOOD_CATALOG: FoodCatalogItem[] = [

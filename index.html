@@ -7,7 +7,7 @@
     <script>
       (function () {
         try {
-          var presets = ['default', 'kiosk_high_contrast', 'warm_family_soft', 'compact_dense'];
+          var presets = ['default', 'kiosk_high_contrast', 'warm_family_soft', 'compact_dense', 'daylight_pastel'];
           var modes = ['system', 'light', 'dark'];
           var p = localStorage.getItem('oh-design-preset');
           var m = localStorage.getItem('oh-color-mode');
@@ -22,6 +22,7 @@
           var root = document.documentElement;
           root.dataset.themePreset = preset;
           root.dataset.colorMode = resolved;
+          root.dataset.theme = resolved;
           root.classList.toggle('dark', resolved === 'dark');
           root.style.colorScheme = resolved;
         } catch (e) {}

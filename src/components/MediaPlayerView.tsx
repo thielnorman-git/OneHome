@@ -1838,7 +1838,7 @@ export function MediaPlayerView({
             type="button"
             onClick={() => void loadLibraries(true)}
             disabled={loadingLib}
-            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950 px-2.5 py-1 text-[11px] font-semibold text-slate-300 transition hover:border-cyan-500/40 hover:text-cyan-200 disabled:opacity-50"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950 px-2.5 py-1 text-[11px] font-semibold text-slate-300 transition hover:border-cyan-500/40 hover:text-cyan-200 disabled:opacity-50"
             title={t('action.refresh')}
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loadingLib ? 'animate-spin' : ''}`} />
@@ -2523,7 +2523,7 @@ export function MediaPlayerView({
                   <button
                     type="button"
                     onClick={() => setYoutubeShowVideo((v) => !v)}
-                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-slate-200 transition hover:border-cyan-500/40 hover:text-cyan-200"
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-slate-200 transition hover:border-cyan-500/40 hover:text-cyan-200"
                   >
                     {youtubeShowVideo ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                     <span>
@@ -2656,7 +2656,7 @@ export function MediaPlayerView({
                     setPlayerError(null);
                     setRightPanelTab(id === 'radio' ? 'presets' : 'library');
                   }}
-                  className={`inline-flex min-h-[40px] shrink-0 items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                  className={`inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
                     activeTab === id
                       ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-500/40'
                       : 'text-slate-400 hover:text-white'
@@ -2679,7 +2679,7 @@ export function MediaPlayerView({
                 <button
                   type="button"
                   onClick={() => setRightPanelTab('library')}
-                  className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-1 text-xs font-semibold ${
+                  className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-1 text-xs font-semibold ${
                     rightPanelTab === 'library' ? 'bg-slate-800 text-cyan-200' : 'text-slate-400 hover:text-white'
                   }`}
                 >
@@ -2689,7 +2689,7 @@ export function MediaPlayerView({
                 <button
                   type="button"
                   onClick={() => setRightPanelTab('presets')}
-                  className={`min-h-[36px] shrink-0 whitespace-nowrap rounded-xl px-2.5 py-1 text-xs font-semibold ${
+                  className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-xl px-2.5 py-1 text-xs font-semibold ${
                     rightPanelTab === 'presets' ? 'bg-slate-800 text-cyan-200' : 'text-slate-400 hover:text-white'
                   }`}
                 >
@@ -2709,7 +2709,7 @@ export function MediaPlayerView({
                 onChange={(e) => setSearchQuery(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && void handleSearch()}
                 placeholder={t('media.searchPlaceholder')}
-                className="min-h-[40px] w-full rounded-xl border border-slate-800 bg-slate-950 py-2 pr-8 pl-9 text-xs text-slate-100 placeholder-slate-500 focus:border-cyan-500/60 focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-slate-800 bg-slate-950 py-2 pr-8 pl-9 text-xs text-slate-100 placeholder-slate-500 focus:border-cyan-500/60 focus:outline-none"
               />
               {searchQuery && (
                 <button
@@ -2729,7 +2729,7 @@ export function MediaPlayerView({
               type="button"
               onClick={() => void handleSearch()}
               disabled={searching || !searchQuery.trim()}
-              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-cyan-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-cyan-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
             >
               {searching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
               <span>{searching ? t('media.searching') : t('media.search')}</span>

@@ -89,7 +89,7 @@ export function TaskRecipientDialog({ request, profiles, assigneeIds, onPick, on
   const canConfirm = withoutPoints || Boolean(selected);
 
   return (
-    <Modal label={title}>
+    <Modal label={title} onClose={onClose}>
       <div className="flex items-start justify-between gap-3 border-b border-slate-800 p-4">
         <div className="min-w-0">
           <h3 className="text-base font-bold text-white">{title}</h3>

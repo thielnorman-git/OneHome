@@ -61,7 +61,7 @@ export function MiniMonthCalendar({ selectedDate, events, onSelectDate }: MiniMo
           <button
             type="button"
             onClick={() => setViewMonth((m) => addMonths(m, -1))}
-            className="rounded-lg p-1 text-slate-400 transition hover:bg-slate-800 hover:text-white"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg p-1 text-slate-400 transition hover:bg-slate-800 hover:text-white"
             aria-label="Previous month"
           >
             <ChevronLeft className="h-3.5 w-3.5" />
@@ -69,7 +69,7 @@ export function MiniMonthCalendar({ selectedDate, events, onSelectDate }: MiniMo
           <button
             type="button"
             onClick={() => setViewMonth((m) => addMonths(m, 1))}
-            className="rounded-lg p-1 text-slate-400 transition hover:bg-slate-800 hover:text-white"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg p-1 text-slate-400 transition hover:bg-slate-800 hover:text-white"
             aria-label="Next month"
           >
             <ChevronRight className="h-3.5 w-3.5" />

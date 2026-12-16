@@ -32,6 +32,7 @@ import {
   seedDefaultFamilyTasksApi,
 } from '../api';
 import { useI18n } from '../i18n';
+import { Dialog } from './ui/Dialog';
 
 interface RewardsAdminViewProps {
   profiles: FamilyProfile[];
@@ -728,13 +729,13 @@ export function RewardsAdminView({
 
       {/* ── Delete confirmation (no backdrop close) ── */}
       {deletingReward && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-          <div
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="reward-delete-title"
-            className="w-full max-w-sm space-y-3 rounded-3xl border border-slate-700 bg-slate-900 p-5 shadow-2xl"
-          >
+        <Dialog
+          open={true}
+          onClose={() => setDeletingReward(null)}
+          role="alertdialog"
+          ariaLabelledBy="reward-delete-title"
+          panelClassName="w-full max-w-sm space-y-3 rounded-2xl border border-slate-700 bg-slate-900 p-5 shadow-2xl"
+        >
             <h3 id="reward-delete-title" className="text-sm font-bold text-white">
               {lang === 'de' ? 'Belohnung löschen?' : 'Delete reward?'}
             </h3>
@@ -764,14 +765,25 @@ export function RewardsAdminView({
                 {lang === 'de' ? 'Endgültig löschen' : 'Delete'}
               </button>
             </div>
-          </div>
-        </div>
+        </Dialog>
       )}
 
       {/* ── Reward Editor Modal (Backdrop Click-to-Close strictly disabled!) ── */}
       {editingReward && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-          <div className="max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-3xl border border-slate-700 bg-slate-900 p-5 shadow-2xl">
+        <Dialog
+          open={true}
+          onClose={() => setEditingReward(null)}
+          ariaLabel={
+            editingReward.id
+              ? lang === 'de'
+                ? 'Belohnung bearbeiten'
+                : 'Edit Reward'
+              : lang === 'de'
+                ? 'Neue Belohnung'
+                : 'New Reward'
+          }
+          panelClassName="max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-5 shadow-2xl"
+        >
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-white">
                 {editingReward.id
@@ -998,8 +1010,7 @@ export function RewardsAdminView({
                 {lang === 'de' ? 'Speichern' : 'Save'}
               </button>
             </div>
-          </div>
-        </div>
+        </Dialog>
       )}
     </div>
   );

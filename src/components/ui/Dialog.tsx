@@ -1,11 +1,18 @@
 import { useEffect, useRef, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 
 export interface DialogProps {
   open?: boolean;
   onClose?: () => void;
+  role?: 'dialog' | 'alertdialog';
   ariaLabel?: string;
   ariaLabelledBy?: string;
   disableEscape?: boolean;
+  /**
+   * Opt-in backdrop click dismissal ONLY for non-form overlays (e.g. lightboxes, quick launchers).
+   * Form and confirmation modals keep the default `false` per CLAUDE.md dialog-protection rule.
+   */
+  closeOnBackdrop?: boolean;
   backdropClassName?: string;
   panelClassName?: string;
   children: ReactNode;
@@ -21,21 +28,24 @@ const FOCUSABLE_SELECTOR = [
 ].join(',');
 
 /**
- * Reusable accessible modal dialog primitive for OneHome.
- * Provides role="dialog", aria-modal="true", Escape dismissal, focus trapping,
- * focus restoration on unmount, and responsive scroll protection.
- * Intentionally does NOT close on backdrop click per OneHome UX convention.
+ * Unified accessible portal modal dialog primitive for OneHome.
+ * Renders into document.body via createPortal so overflow:hidden containers and backdrop-filter
+ * cards never clip or trap it. Provides role="dialog"|"alertdialog", aria-modal="true", Escape
+ * dismissal, focus trapping, focus restoration on unmount, and backdrop click protection by default.
  */
 export function Dialog({
   open = true,
   onClose,
+  role = 'dialog',
   ariaLabel,
   ariaLabelledBy,
   disableEscape = false,
-  backdropClassName = 'fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm',
-  panelClassName = 'w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl',
+  closeOnBackdrop = false,
+  backdropClassName = 'fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm',
+  panelClassName = 'w-full max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl',
   children,
 }: DialogProps) {
+  const backdropRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
@@ -44,14 +54,20 @@ export function Dialog({
     previousFocusRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
-    // Move focus inside dialog if focus is currently outside
+    // Move focus inside dialog if focus is currently outside (preserves autoFocus inside panel)
     const panel = panelRef.current;
     if (panel && !panel.contains(document.activeElement)) {
       const firstFocusable = panel.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
       (firstFocusable ?? panel).focus();
     }
 
+    const isTopmostDialog = () => {
+      const dialogs = document.querySelectorAll('[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]');
+      return dialogs.length === 0 || dialogs[dialogs.length - 1] === backdropRef.current;
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
+      if (!isTopmostDialog()) return;
       if (e.key === 'Escape' && !disableEscape && onClose) {
         e.preventDefault();
         onClose();
@@ -89,17 +105,25 @@ export function Dialog({
 
   if (!open) return null;
 
-  return (
+  const content = (
     <div
+      ref={backdropRef}
       className={backdropClassName}
-      role="dialog"
+      role={role}
       aria-modal="true"
       aria-label={ariaLabelledBy ? undefined : ariaLabel}
       aria-labelledby={ariaLabelledBy}
+      onClick={(e) => {
+        if (closeOnBackdrop && onClose && e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
     >
       <div ref={panelRef} tabIndex={-1} className={`${panelClassName} focus:outline-none`}>
         {children}
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(content, document.body) : content;
 }

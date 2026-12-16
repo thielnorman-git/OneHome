@@ -41,6 +41,8 @@ import {
 } from '../api';
 import { useBringViewList } from '../useBringViewList';
 import { ShoppingSuggestions } from './ShoppingSuggestions';
+import { Dialog } from './ui/Dialog';
+import { SurfaceCard } from './ui/Primitives';
 import { atLocalNoon, getWeekDays, startOfIsoWeek, toLocalDateKey } from './calendar/calendarUtils';
 import { useI18n } from '../i18n';
 import { canEditDomain, canSuggestShopping, canViewOtherBringLists } from '@shared/profilePermissions';
@@ -148,7 +150,6 @@ export function ShoppingListView({
   onOpenEditRecipe,
 }: ShoppingListViewProps) {
   const { t, lang, locale } = useI18n();
-  const isSwiss = true;
 
   // Quick-add input + autocomplete
   const [newItemName, setNewItemName] = useState('');
@@ -780,7 +781,7 @@ export function ShoppingListView({
         viewList.select(e.target.value);
       }}
       aria-label={lang === 'de' ? 'Angezeigte Bring!-Liste' : 'Displayed Bring! list'}
-      className="min-h-[44px] max-w-full rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
+      className="min-h-[44px] max-w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
     >
       <option value="">
         {familyListName} ({lang === 'de' ? 'Familie' : 'household'})
@@ -795,25 +796,16 @@ export function ShoppingListView({
     </select>
   );
   const selectedCount = hub.shoppingList.filter((i) => selectedForBring.has(i.id)).length;
-  const cardShell = isSwiss
-    ? 'rounded-[2px] border border-zinc-800 bg-zinc-900 shadow-none'
-    : 'np-card rounded-3xl';
 
   return (
     <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
       {/* ── LEFT (7 COLS): ACTIVE SHOPPING LIST + BRING! 2-WAY SYNC ────────── */}
-      <section className={`${cardShell} space-y-4 p-5 xl:col-span-7`}>
+      <SurfaceCard className="space-y-4 p-5 xl:col-span-7">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <ShoppingCart className="h-5 w-5 text-emerald-400" />
             <h2 className="text-base font-semibold tracking-tight text-white">{t('meals.shopping.title')}</h2>
-            <span
-              className={`px-2 py-0.5 font-mono text-xs tabular-nums ${
-                isSwiss
-                  ? 'rounded-[2px] border border-zinc-800 bg-zinc-950 text-amber-400'
-                  : 'rounded-lg bg-slate-800 text-cyan-300'
-              }`}
-            >
+            <span className="rounded-md border border-slate-800 bg-slate-950 px-2 py-0.5 font-mono text-xs text-amber-400 tabular-nums">
               {openItems.length} {lang === 'de' ? 'offen' : 'open'}
             </span>
           </div>
@@ -842,28 +834,22 @@ export function ShoppingListView({
         />
 
         {/* Bring! 2-Way Sync Bar */}
-        <div
-          className={`border p-3.5 ${
-            isSwiss
-              ? 'rounded-[2px] border-emerald-400/30 bg-zinc-950'
-              : 'rounded-2xl border-emerald-500/25 bg-emerald-500/5'
-          }`}
-        >
+        <div className="rounded-xl border border-emerald-400/30 bg-slate-950 p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex min-w-0 items-center gap-2 text-xs">
               <span
                 className={`h-2 w-2 shrink-0 rounded-full ${
-                  bringConnected ? 'bg-emerald-400' : 'bg-zinc-600'
+                  bringConnected ? 'bg-emerald-400' : 'bg-slate-600'
                 }`}
               />
               <strong className="text-emerald-400">Bring!</strong>
               {bringConnected ? (
-                <span className="truncate text-zinc-300">
+                <span className="truncate text-slate-300">
                   {bring?.authProvider ? `${PROVIDER_LABELS[bring.authProvider]} · ` : ''}
                   {otherListName || bring?.listName || (lang === 'de' ? 'Verbunden' : 'Connected')}
                 </span>
               ) : (
-                <span className="text-zinc-400">
+                <span className="text-slate-400">
                   {lang === 'de' ? 'Apple ID, Google, Facebook oder E-Mail' : 'Apple ID, Google, Facebook or Email'}
                 </span>
               )}
@@ -875,11 +861,7 @@ export function ShoppingListView({
                 <button
                   type="button"
                   onClick={openBringAuthModal}
-                  className={`inline-flex items-center gap-1.5 border px-2.5 py-1.5 text-[11px] font-semibold transition ${
-                    isSwiss
-                      ? 'rounded-[2px] border-zinc-700 bg-zinc-900 text-zinc-200 hover:border-amber-400 hover:text-amber-300'
-                      : 'rounded-xl border-slate-700 bg-slate-900 text-slate-200 hover:text-white'
-                  }`}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:border-amber-400 hover:text-amber-300"
                 >
                   <Link2 className="h-3.5 w-3.5 text-amber-400" />
                   <span>
@@ -904,11 +886,7 @@ export function ShoppingListView({
                     type="button"
                     disabled={bringPulling}
                     onClick={() => void handlePullFromBring()}
-                    className={`inline-flex items-center gap-1 border px-2.5 py-1.5 text-[11px] font-semibold transition disabled:opacity-40 ${
-                      isSwiss
-                        ? 'rounded-[2px] border-cyan-400/40 bg-cyan-400/10 text-cyan-300 hover:bg-cyan-400/20'
-                        : 'rounded-xl border-cyan-500/35 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20'
-                    }`}
+                    className="inline-flex items-center gap-1 rounded-lg border border-cyan-400/40 bg-cyan-400/10 px-2.5 py-1.5 text-[11px] font-semibold text-cyan-300 transition hover:bg-cyan-400/20 disabled:opacity-40"
                   >
                     {bringPulling ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -923,11 +901,7 @@ export function ShoppingListView({
                     type="button"
                     disabled={(selectedCount === 0 && openItems.length === 0) || bringSyncing}
                     onClick={() => void handleSendToBring()}
-                    className={`inline-flex items-center gap-1 px-3 py-1.5 text-[11px] font-semibold transition disabled:opacity-40 ${
-                      isSwiss
-                        ? 'rounded-[2px] bg-emerald-400 text-zinc-950 hover:bg-emerald-300'
-                        : 'rounded-xl bg-emerald-500 text-slate-950 hover:bg-emerald-400'
-                    }`}
+                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-400 px-3 py-1.5 text-[11px] font-semibold text-slate-950 transition hover:bg-emerald-300 disabled:opacity-40"
                   >
                     {bringSyncing ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -960,14 +934,14 @@ export function ShoppingListView({
           )}
 
           {canPickList && viewList.error && (
-            <div role="alert" className="mt-2 rounded-[2px] bg-rose-500/15 px-2.5 py-1.5 text-[11px] text-rose-300">
+            <div role="alert" className="mt-2 rounded-lg bg-rose-500/15 px-2.5 py-1.5 text-[11px] text-rose-300">
               {viewList.error}
             </div>
           )}
 
           {bringStatus && (
             <div
-              className={`mt-2 rounded-[2px] px-2.5 py-1.5 text-[11px] ${
+              className={`mt-2 rounded-lg px-2.5 py-1.5 text-[11px] ${
                 bringStatus.ok ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'
               }`}
             >
@@ -999,11 +973,7 @@ export function ShoppingListView({
                   placeholder={
                     lang === 'de' ? 'Artikel tippen (z. B. Tomaten, Milch…)' : 'Type item (e.g. Tomatoes, Milk…)'
                   }
-                  className={`w-full border px-3 py-2 text-xs text-white focus:outline-none ${
-                    isSwiss
-                      ? 'rounded-[2px] border-zinc-800 bg-zinc-950 focus:border-amber-400'
-                      : 'rounded-xl border-slate-800 bg-slate-950 focus:border-cyan-500'
-                  }`}
+                  className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white focus:border-amber-400 focus:outline-none"
                 />
               </div>
               <input
@@ -1012,16 +982,12 @@ export function ShoppingListView({
                 onChange={(e) => setNewItemQty(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && void addShoppingItem()}
                 placeholder={t('meals.shopping.qty')}
-                className={`col-span-4 border px-2.5 py-2 text-xs text-white sm:col-span-2 ${
-                  isSwiss ? 'rounded-[2px] border-zinc-800 bg-zinc-950' : 'rounded-xl border-slate-800 bg-slate-950'
-                }`}
+                className="col-span-4 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-2 text-xs text-white sm:col-span-2"
               />
               <select
                 value={newItemCat}
                 onChange={(e) => setNewItemCat(e.target.value as ShoppingCategory | 'AUTO')}
-                className={`col-span-5 border px-2 py-2 text-xs text-zinc-200 sm:col-span-3 ${
-                  isSwiss ? 'rounded-[2px] border-zinc-800 bg-zinc-950' : 'rounded-xl border-slate-800 bg-slate-950'
-                }`}
+                className="col-span-5 rounded-lg border border-slate-800 bg-slate-950 px-2 py-2 text-xs text-slate-200 sm:col-span-3"
               >
                 <option value="AUTO">{lang === 'de' ? '✨ Auto-Gang' : '✨ Auto aisle'}</option>
                 {SHOPPING_CATEGORIES.map((c) => (
@@ -1033,11 +999,7 @@ export function ShoppingListView({
               <button
                 type="button"
                 onClick={() => void addShoppingItem()}
-                className={`col-span-3 inline-flex items-center justify-center gap-1 py-2 text-xs font-semibold sm:col-span-2 ${
-                  isSwiss
-                    ? 'rounded-[2px] bg-amber-400 text-zinc-950 hover:bg-amber-300'
-                    : 'rounded-xl bg-cyan-500 text-slate-950 hover:bg-cyan-400'
-                }`}
+                className="col-span-3 inline-flex items-center justify-center gap-1 rounded-lg bg-amber-400 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-300 sm:col-span-2"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">{t('action.add')}</span>
@@ -1047,7 +1009,7 @@ export function ShoppingListView({
             {/* Compact Package Size Variant Selector (shown only when matching a container product in catalog) */}
             {activePackageVariantOptions.length > 0 && (
               <div className="mt-1.5 flex items-center gap-2">
-                <span className="text-[10px] font-medium text-zinc-400">
+                <span className="text-[10px] font-medium text-slate-400">
                   {lang === 'de' ? 'Packungsgröße:' : 'Package size:'}
                 </span>
                 <select
@@ -1055,7 +1017,7 @@ export function ShoppingListView({
                   onChange={(e) => {
                     if (e.target.value) setNewItemQty(e.target.value);
                   }}
-                  className="rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-200"
+                  className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-slate-200"
                 >
                   <option value="">
                     {lang === 'de' ? 'Variante wählen oder frei eingeben…' : 'Pick variant or type freely…'}
@@ -1071,14 +1033,8 @@ export function ShoppingListView({
 
             {/* Autocomplete Dropdown */}
             {showSuggestions && autocompleteMatches.length > 0 && (
-              <div
-                className={`absolute right-0 left-0 z-20 mt-1 border p-1.5 shadow-xl ${
-                  isSwiss
-                    ? 'rounded-[2px] border-zinc-700 bg-zinc-950'
-                    : 'rounded-2xl border-slate-700 bg-slate-950'
-                }`}
-              >
-                <div className="px-2 py-1 text-[10px] font-medium tracking-wider text-zinc-500 uppercase">
+              <div className="absolute right-0 left-0 z-20 mt-1 rounded-xl border border-slate-700 bg-slate-950 p-1.5 shadow-xl">
+                <div className="px-2 py-1 text-[10px] font-medium tracking-wider text-slate-500 uppercase">
                   {lang === 'de' ? 'Katalog-Vorschläge' : 'Catalog Suggestions'}
                 </div>
                 {autocompleteMatches.map((item) => {
@@ -1091,16 +1047,16 @@ export function ShoppingListView({
                         e.preventDefault();
                         void addShoppingItem(item);
                       }}
-                      className="flex w-full items-center justify-between gap-2 rounded-[2px] px-2.5 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-900 hover:text-white"
+                      className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-900 hover:text-white"
                     >
                       <span className="flex items-center gap-2">
                         <span>{item.icon}</span>
                         <span className="font-medium">{lang === 'de' ? item.nameDe : item.nameEn}</span>
                         {item.defaultQty && (
-                          <span className="font-mono text-[10px] text-zinc-500">({item.defaultQty})</span>
+                          <span className="font-mono text-[10px] text-slate-500">({item.defaultQty})</span>
                         )}
                       </span>
-                      <span className="text-[10px] text-zinc-500">
+                      <span className="text-[10px] text-slate-500">
                         {catInfo ? (lang === 'de' ? catInfo.labelDe : catInfo.labelEn) : item.category}
                       </span>
                     </button>
@@ -1112,7 +1068,7 @@ export function ShoppingListView({
         )}
 
         {importFeedback && (
-          <div className="flex items-center justify-between rounded-[2px] border border-cyan-400/35 bg-cyan-400/10 px-3 py-2 text-xs text-cyan-300">
+          <div className="flex items-center justify-between rounded-xl border border-cyan-400/35 bg-cyan-400/10 px-3 py-2 text-xs text-cyan-300">
             <span>{importFeedback}</span>
             <button type="button" onClick={() => setImportFeedback(null)}>
               <X className="h-3.5 w-3.5" />
@@ -1123,7 +1079,7 @@ export function ShoppingListView({
         {/* Active Items Grouped by Supermarket Aisle */}
         <div className="space-y-4">
           {shownList.length === 0 ? (
-            <div className="rounded-[2px] border border-dashed border-zinc-800 p-8 text-center text-xs text-zinc-500">
+            <div className="rounded-xl border border-dashed border-slate-800 p-8 text-center text-xs text-slate-500">
               {viewList.loading
                 ? lang === 'de'
                   ? 'Bring!-Liste wird geladen…'
@@ -1139,11 +1095,11 @@ export function ShoppingListView({
                 if (items.length === 0) return null;
                 return (
                   <div key={cat.id} className="space-y-1.5">
-                    <div className="flex items-center justify-between border-b border-zinc-800/80 pb-1">
+                    <div className="flex items-center justify-between border-b border-slate-800/80 pb-1">
                       <span className={`text-[11px] font-semibold tracking-wider uppercase ${cat.accent}`}>
                         {cat.icon} {lang === 'de' ? cat.labelDe : cat.labelEn}
                       </span>
-                      <span className="font-mono text-[10px] text-zinc-500 tabular-nums">{items.length}</span>
+                      <span className="font-mono text-[10px] text-slate-500 tabular-nums">{items.length}</span>
                     </div>
                     <div className="space-y-1">
                       {items.map((item) => {
@@ -1153,14 +1109,10 @@ export function ShoppingListView({
                         return (
                           <div
                             key={item.id}
-                            className={`flex items-center justify-between gap-2 border px-3 py-2 transition ${
-                              isSwiss ? 'rounded-[2px]' : 'rounded-2xl'
-                            } ${
+                            className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 transition ${
                               isSelected
                                 ? 'border-emerald-400/45 bg-emerald-400/10'
-                                : isSwiss
-                                  ? 'border-zinc-800 bg-zinc-950/70'
-                                  : 'border-slate-800 bg-slate-950/70'
+                                : 'border-slate-800 bg-slate-950/70'
                             }`}
                           >
                             {isEditing ? (
@@ -1170,19 +1122,19 @@ export function ShoppingListView({
                                   value={editName}
                                   onChange={(e) => setEditName(e.target.value)}
                                   onKeyDown={(e) => e.key === 'Enter' && void saveEditItem()}
-                                  className="min-w-[120px] flex-1 rounded-[2px] border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-white"
+                                  className="min-w-[120px] flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white"
                                 />
                                 <input
                                   type="text"
                                   value={editQty}
                                   onChange={(e) => setEditQty(e.target.value)}
                                   placeholder={t('meals.shopping.qty')}
-                                  className="w-20 rounded-[2px] border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-white"
+                                  className="w-20 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white"
                                 />
                                 <select
                                   value={editCat}
                                   onChange={(e) => setEditCat(e.target.value as ShoppingCategory)}
-                                  className="rounded-[2px] border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-zinc-200"
+                                  className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-200"
                                 >
                                   {SHOPPING_CATEGORIES.map((c) => (
                                     <option key={c.id} value={c.id}>
@@ -1193,11 +1145,11 @@ export function ShoppingListView({
                                 <button
                                   type="button"
                                   onClick={() => void saveEditItem()}
-                                  className="rounded-[2px] bg-amber-400 px-2.5 py-1 text-xs font-semibold text-zinc-950"
+                                  className="rounded-lg bg-amber-400 px-2.5 py-1 text-xs font-semibold text-slate-950"
                                 >
                                   {t('action.save')}
                                 </button>
-                                <button type="button" onClick={() => setEditingItemId(null)} className="text-zinc-400">
+                                <button type="button" onClick={() => setEditingItemId(null)} className="text-slate-400">
                                   <X className="h-3.5 w-3.5" />
                                 </button>
                               </div>
@@ -1219,16 +1171,16 @@ export function ShoppingListView({
                                   onClick={() => void toggleItemChecked(item.id)}
                                   className="flex min-w-0 flex-1 items-center gap-2 text-left disabled:cursor-default"
                                 >
-                                  <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-zinc-600" />
+                                  <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-slate-600" />
                                   {match && <span className="text-sm">{match.icon}</span>}
-                                  <span className="truncate text-sm font-medium text-zinc-100">{item.name}</span>
+                                  <span className="truncate text-sm font-medium text-slate-100">{item.name}</span>
                                   {item.createdByName && (
-                                    <span className="shrink-0 text-[11px] text-zinc-500">
+                                    <span className="shrink-0 text-[11px] text-slate-500">
                                       · {item.createdByName}
                                     </span>
                                   )}
                                   {item.quantity && (
-                                    <span className="rounded-[2px] border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+                                    <span className="rounded-md border border-slate-800 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
                                       {item.quantity}
                                     </span>
                                   )}
@@ -1244,7 +1196,7 @@ export function ShoppingListView({
                                           setEditQty(item.quantity ?? '');
                                           setEditCat(item.category);
                                         }}
-                                        className="p-1 text-zinc-500 hover:text-amber-400"
+                                        className="p-1 text-slate-500 hover:text-amber-400"
                                       >
                                         <Edit3 className="h-3.5 w-3.5" />
                                       </button>
@@ -1252,7 +1204,7 @@ export function ShoppingListView({
                                     <button
                                       type="button"
                                       onClick={() => void deleteItem(item.id)}
-                                      className="p-1 text-zinc-500 hover:text-rose-400"
+                                      className="p-1 text-slate-500 hover:text-rose-400"
                                     >
                                       <Trash2 className="h-3.5 w-3.5" />
                                     </button>
@@ -1271,8 +1223,8 @@ export function ShoppingListView({
               {/* Checked / Completed Items */}
               {checkedItems.length > 0 && (
                 <div className="space-y-1.5 pt-2">
-                  <div className="flex items-center justify-between border-b border-zinc-800/80 pb-1">
-                    <span className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
+                  <div className="flex items-center justify-between border-b border-slate-800/80 pb-1">
+                    <span className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
                       ✓ {lang === 'de' ? 'Im Einkaufswagen / Erledigt' : 'Checked Off'} ({checkedItems.length})
                     </span>
                   </div>
@@ -1280,7 +1232,7 @@ export function ShoppingListView({
                     {checkedItems.map((item) => (
                       <div
                         key={item.id}
-                        className="flex items-center justify-between gap-2 rounded-[2px] border border-zinc-800/60 bg-zinc-950/35 px-3 py-1.5 opacity-60"
+                        className="flex items-center justify-between gap-2 rounded-xl border border-slate-800/60 bg-slate-950/35 px-3 py-1.5 opacity-60"
                       >
                         <button
                           type="button"
@@ -1288,19 +1240,19 @@ export function ShoppingListView({
                           onClick={() => void toggleItemChecked(item.id)}
                           className="flex min-w-0 flex-1 items-center gap-2 text-left disabled:cursor-default"
                         >
-                          <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-emerald-400 bg-emerald-400 text-zinc-950">
+                          <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-emerald-400 bg-emerald-400 text-slate-950">
                             <Check className="h-2.5 w-2.5" />
                           </span>
-                          <span className="truncate text-xs text-zinc-400 line-through">{item.name}</span>
+                          <span className="truncate text-xs text-slate-400 line-through">{item.name}</span>
                           {item.quantity && (
-                            <span className="font-mono text-[10px] text-zinc-500">{item.quantity}</span>
+                            <span className="font-mono text-[10px] text-slate-500">{item.quantity}</span>
                           )}
                         </button>
                         {canEdit && (
                           <button
                             type="button"
                             onClick={() => void deleteItem(item.id)}
-                            className="p-1 text-zinc-600 hover:text-rose-400"
+                            className="p-1 text-slate-600 hover:text-rose-400"
                           >
                             <Trash2 className="h-3 w-3" />
                           </button>
@@ -1321,7 +1273,7 @@ export function ShoppingListView({
                       <button
                         type="button"
                         onClick={() => void onSaveHub({ inventory: [] })}
-                        className="text-[10px] text-zinc-500 hover:text-rose-400"
+                        className="text-[10px] text-slate-500 hover:text-rose-400"
                       >
                         {lang === 'de' ? 'Leeren' : 'Clear'}
                       </button>
@@ -1361,19 +1313,19 @@ export function ShoppingListView({
             </>
           )}
         </div>
-      </section>
+      </SurfaceCard>
 
       {/* ── RIGHT (5 COLS): INTERACTIVE FOOD CATALOG + MEAL/RECIPE IMPORT ──── */}
-      <aside className={`${cardShell} flex flex-col overflow-hidden xl:col-span-5`}>
+      <SurfaceCard as="aside" className="flex flex-col overflow-hidden xl:col-span-5">
         {/* Sidebar Switcher */}
-        <div className="flex items-center border-b border-zinc-800 bg-zinc-950">
+        <div className="flex items-center border-b border-slate-800 bg-slate-950">
           <button
             type="button"
             onClick={() => setSideTab('catalog')}
-            className={`flex flex-1 items-center justify-center gap-1.5 border-r border-zinc-800 px-3 py-3 text-xs font-semibold transition ${
+            className={`flex flex-1 items-center justify-center gap-1.5 border-r border-slate-800 px-3 py-3 text-xs font-semibold transition ${
               sideTab === 'catalog'
-                ? 'border-b-2 border-b-amber-400 bg-zinc-900 text-amber-400'
-                : 'text-zinc-400 hover:text-zinc-200'
+                ? 'border-b-2 border-b-amber-400 bg-slate-900 text-amber-400'
+                : 'text-slate-400 hover:text-slate-200'
             }`}
           >
             <ShoppingBag className="h-3.5 w-3.5" />
@@ -1384,8 +1336,8 @@ export function ShoppingListView({
             onClick={() => setSideTab('sources')}
             className={`flex flex-1 items-center justify-center gap-1.5 px-3 py-3 text-xs font-semibold transition ${
               sideTab === 'sources'
-                ? 'border-b-2 border-b-amber-400 bg-zinc-900 text-amber-400'
-                : 'text-zinc-400 hover:text-zinc-200'
+                ? 'border-b-2 border-b-amber-400 bg-slate-900 text-amber-400'
+                : 'text-slate-400 hover:text-slate-200'
             }`}
           >
             <BookOpen className="h-3.5 w-3.5" />
@@ -1398,23 +1350,19 @@ export function ShoppingListView({
         {sideTab === 'catalog' ? (
           <div className="flex flex-1 flex-col gap-3 p-4">
             <div className="relative">
-              <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
               <input
                 type="text"
                 value={catalogSearch}
                 onChange={(e) => setCatalogSearch(e.target.value)}
                 placeholder={lang === 'de' ? 'Katalog durchsuchen (z. B. Käse, Obst, Zewa)…' : 'Search catalog…'}
-                className={`w-full border py-2 pr-8 pl-8 text-xs text-white focus:outline-none ${
-                  isSwiss
-                    ? 'rounded-[2px] border-zinc-800 bg-zinc-950 focus:border-amber-400'
-                    : 'rounded-xl border-slate-800 bg-slate-950 focus:border-cyan-500'
-                }`}
+                className="w-full rounded-lg border border-slate-800 bg-slate-950 py-2 pr-8 pl-8 text-xs text-white focus:border-amber-400 focus:outline-none"
               />
               {catalogSearch && (
                 <button
                   type="button"
                   onClick={() => setCatalogSearch('')}
-                  className="absolute top-1/2 right-2.5 -translate-y-1/2 text-zinc-500 hover:text-white"
+                  className="absolute top-1/2 right-2.5 -translate-y-1/2 text-slate-500 hover:text-white"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -1427,12 +1375,10 @@ export function ShoppingListView({
                 <button
                   type="button"
                   onClick={() => setCatalogCategory('POPULAR')}
-                  className={`inline-flex items-center gap-1 border px-2 py-1 text-[10px] font-semibold transition ${
-                    isSwiss ? 'rounded-[2px]' : 'rounded-lg'
-                  } ${
+                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-semibold transition ${
                     catalogCategory === 'POPULAR'
                       ? 'border-amber-400/60 bg-amber-400/15 text-amber-300'
-                      : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200'
+                      : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
                   }`}
                 >
                   <Sparkles className="h-2.5 w-2.5" />
@@ -1441,12 +1387,10 @@ export function ShoppingListView({
                 <button
                   type="button"
                   onClick={() => setCatalogCategory('ALL')}
-                  className={`border px-2 py-1 text-[10px] font-semibold transition ${
-                    isSwiss ? 'rounded-[2px]' : 'rounded-lg'
-                  } ${
+                  className={`rounded-md border px-2 py-1 text-[10px] font-semibold transition ${
                     catalogCategory === 'ALL'
                       ? 'border-amber-400/60 bg-amber-400/15 text-amber-300'
-                      : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200'
+                      : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
                   }`}
                 >
                   {lang === 'de' ? 'Alle' : 'All'}
@@ -1456,12 +1400,10 @@ export function ShoppingListView({
                     key={c.id}
                     type="button"
                     onClick={() => setCatalogCategory(c.id)}
-                    className={`border px-2 py-1 text-[10px] font-medium transition ${
-                      isSwiss ? 'rounded-[2px]' : 'rounded-lg'
-                    } ${
+                    className={`rounded-md border px-2 py-1 text-[10px] font-medium transition ${
                       catalogCategory === c.id
                         ? 'border-amber-400/60 bg-amber-400/15 text-amber-300'
-                        : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200'
+                        : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
                     }`}
                   >
                     {c.icon} {lang === 'de' ? c.labelDe.split(' ')[0] : c.labelEn.split(' ')[0]}
@@ -1489,18 +1431,12 @@ export function ShoppingListView({
                     key={item.id}
                     data-catalog-tile={item.id}
                     aria-disabled={(!canEdit && !canSuggest) || undefined}
-                    className={`group relative flex flex-col items-start justify-between border p-2.5 text-left transition ${
-                      isSwiss ? 'rounded-[2px]' : 'rounded-2xl'
-                    } ${
+                    className={`group relative flex flex-col items-start justify-between rounded-xl border p-2.5 text-left transition ${
                       onList
                         ? 'border-emerald-400/60 bg-emerald-400/15 text-emerald-200'
                         : !canEdit && !canSuggest
-                          ? isSwiss
-                            ? 'border-zinc-800 bg-zinc-950/80 text-zinc-400'
-                            : 'border-slate-800 bg-slate-950/70 text-slate-400'
-                          : isSwiss
-                            ? 'border-zinc-800 bg-zinc-950/80 text-zinc-200 hover:border-amber-400/50 hover:bg-zinc-950'
-                            : 'border-slate-800 bg-slate-950/70 text-slate-200 hover:border-cyan-500/40'
+                          ? 'border-slate-800 bg-slate-950/80 text-slate-400'
+                          : 'border-slate-800 bg-slate-950/80 text-slate-200 hover:border-amber-400/50 hover:bg-slate-950'
                     }`}
                   >
                     <button
@@ -1517,7 +1453,7 @@ export function ShoppingListView({
                         {onList ? (
                           <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
                         ) : canEdit ? (
-                          <Plus className="h-3 w-3 text-zinc-600 group-hover:text-amber-400" />
+                          <Plus className="h-3 w-3 text-slate-600 group-hover:text-amber-400" />
                         ) : canSuggest ? (
                           <Plus className="h-3.5 w-3.5 text-amber-400" />
                         ) : null}
@@ -1535,7 +1471,7 @@ export function ShoppingListView({
                           const res = await deleteProductCatalogEntryApi(learnedId);
                           if (res.ok && res.entries) setLearnedCatalog(res.entries);
                         }}
-                        className="absolute right-1.5 bottom-1.5 rounded p-1 text-zinc-500 opacity-75 transition hover:bg-rose-500/15 hover:text-rose-400 hover:opacity-100"
+                        className="absolute right-1.5 bottom-1.5 rounded-md p-1 text-slate-500 opacity-75 transition hover:bg-rose-500/15 hover:text-rose-400 hover:opacity-100"
                       >
                         <Trash2 className="h-3 w-3" />
                       </button>
@@ -1546,7 +1482,7 @@ export function ShoppingListView({
             </div>
 
             {filteredCatalog.length === 0 && (
-              <div className="py-8 text-center text-xs text-zinc-500">
+              <div className="py-8 text-center text-xs text-slate-500">
                 {lang === 'de' ? 'Kein passender Artikel im Katalog.' : 'No matching item in catalog.'}
               </div>
             )}
@@ -1560,7 +1496,7 @@ export function ShoppingListView({
                 <span>{lang === 'de' ? 'Aus dem Wochenplan' : 'From Weekly Meal Plan'}</span>
               </div>
               {weekMealSources.length === 0 ? (
-                <p className="text-xs text-zinc-500">
+                <p className="text-xs text-slate-500">
                   {lang === 'de'
                     ? 'Diese Woche sind noch keine Gerichte mit Zutaten geplant.'
                     : 'No meals with ingredients planned this week.'}
@@ -1570,7 +1506,7 @@ export function ShoppingListView({
                   {weekMealSources.map((day) => (
                     <div
                       key={day.key}
-                      className="flex items-center justify-between gap-2 rounded-[2px] border border-zinc-800 bg-zinc-950 px-3 py-2"
+                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950 px-3 py-2"
                     >
                       <button
                         type="button"
@@ -1579,10 +1515,10 @@ export function ShoppingListView({
                         className="min-w-0 flex-1 text-left disabled:cursor-default"
                       >
                         <div className="text-[11px] font-semibold text-amber-400">{day.dayLabel}</div>
-                        <div className="truncate text-xs text-zinc-200 hover:text-cyan-300">
+                        <div className="truncate text-xs text-slate-200 hover:text-cyan-300">
                           {day.mealLabel}
                         </div>
-                        <div className="font-mono text-[10px] text-zinc-500">
+                        <div className="font-mono text-[10px] text-slate-500">
                           {day.ingredients.length} {t('meals.ingredients')}
                         </div>
                       </button>
@@ -1592,7 +1528,7 @@ export function ShoppingListView({
                             type="button"
                             onClick={() => onOpenEditRecipe(day.recipe!)}
                             title={lang === 'de' ? 'Rezept bearbeiten' : 'Edit recipe'}
-                            className="rounded-[2px] border border-zinc-800 bg-zinc-900 p-1.5 text-zinc-400 hover:border-cyan-500/40 hover:text-cyan-300"
+                            className="rounded-lg border border-slate-800 bg-slate-900 p-1.5 text-slate-400 hover:border-cyan-500/40 hover:text-cyan-300"
                           >
                             <Edit3 className="h-3 w-3" />
                           </button>
@@ -1601,7 +1537,7 @@ export function ShoppingListView({
                           <button
                             type="button"
                             onClick={() => void addIngredientsBatch(day.ingredients, day.mealLabel)}
-                            className="rounded-[2px] border border-emerald-400/40 bg-emerald-400/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-400/20"
+                            className="rounded-lg border border-emerald-400/40 bg-emerald-400/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-400/20"
                           >
                             + {lang === 'de' ? 'Übernehmen' : 'Add'}
                           </button>
@@ -1614,13 +1550,13 @@ export function ShoppingListView({
             </div>
 
             {/* From Saved Recipe Book */}
-            <div className="space-y-2 border-t border-zinc-800 pt-3">
+            <div className="space-y-2 border-t border-slate-800 pt-3">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
                 <BookOpen className="h-3.5 w-3.5 text-cyan-400" />
                 <span>{lang === 'de' ? 'Aus dem Rezeptbuch' : 'From Recipe Book'}</span>
               </div>
               {savedRecipes.filter((r) => r.ingredients.length > 0).length === 0 ? (
-                <p className="text-xs text-zinc-500">
+                <p className="text-xs text-slate-500">
                   {lang === 'de' ? 'Noch keine gespeicherten Rezepte mit Zutaten.' : 'No saved recipes with ingredients.'}
                 </p>
               ) : (
@@ -1630,7 +1566,7 @@ export function ShoppingListView({
                     .map((rec, i) => (
                       <div
                         key={rec.id ?? `${rec.title}-${i}`}
-                        className="flex items-center justify-between gap-2 rounded-[2px] border border-zinc-800 bg-zinc-950 px-3 py-2"
+                        className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950 px-3 py-2"
                       >
                         <button
                           type="button"
@@ -1638,10 +1574,10 @@ export function ShoppingListView({
                           disabled={!onOpenEditRecipe}
                           className="min-w-0 flex-1 text-left disabled:cursor-default"
                         >
-                          <div className="truncate text-xs font-semibold text-zinc-100 hover:text-cyan-300">
+                          <div className="truncate text-xs font-semibold text-slate-100 hover:text-cyan-300">
                             {rec.title}
                           </div>
-                          <div className="font-mono text-[10px] text-zinc-500">
+                          <div className="font-mono text-[10px] text-slate-500">
                             {rec.ingredients.length} {t('meals.ingredients')}
                           </div>
                         </button>
@@ -1651,7 +1587,7 @@ export function ShoppingListView({
                               type="button"
                               onClick={() => onOpenEditRecipe(rec)}
                               title={lang === 'de' ? 'Rezept bearbeiten' : 'Edit recipe'}
-                              className="rounded-[2px] border border-zinc-800 bg-zinc-900 p-1.5 text-zinc-400 hover:border-cyan-500/40 hover:text-cyan-300"
+                              className="rounded-lg border border-slate-800 bg-slate-900 p-1.5 text-slate-400 hover:border-cyan-500/40 hover:text-cyan-300"
                             >
                               <Edit3 className="h-3 w-3" />
                             </button>
@@ -1660,7 +1596,7 @@ export function ShoppingListView({
                             <button
                               type="button"
                               onClick={() => void addIngredientsBatch(rec.ingredients, rec.title)}
-                              className="rounded-[2px] border border-cyan-400/40 bg-cyan-400/10 px-2.5 py-1 text-[11px] font-semibold text-cyan-300 hover:bg-cyan-400/20"
+                              className="rounded-lg border border-cyan-400/40 bg-cyan-400/10 px-2.5 py-1 text-[11px] font-semibold text-cyan-300 hover:bg-cyan-400/20"
                             >
                               + {lang === 'de' ? 'Zutaten' : 'Add'}
                             </button>
@@ -1673,12 +1609,12 @@ export function ShoppingListView({
             </div>
           </div>
         )}
-      </aside>
+      </SurfaceCard>
 
       {suggestNote && (
         <div
           role={suggestNote.ok ? 'status' : 'alert'}
-          className={`pointer-events-none fixed inset-x-3 bottom-24 z-50 mx-auto max-w-sm rounded-[2px] px-4 py-3 text-center text-sm font-semibold text-zinc-950 shadow-2xl ${
+          className={`pointer-events-none fixed inset-x-3 bottom-24 z-50 mx-auto max-w-sm rounded-xl px-4 py-3 text-center text-sm font-semibold text-slate-950 shadow-2xl ${
             suggestNote.ok ? 'bg-amber-400' : 'bg-rose-400'
           }`}
         >
@@ -1688,17 +1624,20 @@ export function ShoppingListView({
 
       {/* ── BRING! AUTH & LIST MODAL (Apple ID / Google / Facebook / Email) ── */}
       {showBringModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+        <Dialog
+          open={true}
+          onClose={() => setShowBringModal(false)}
+          ariaLabel={
+            !isAdmin
+              ? lang === 'de'
+                ? 'Bring!-Liste wählen'
+                : 'Choose Bring! list'
+              : lang === 'de'
+                ? 'Mit Bring! anmelden & verbinden'
+                : 'Sign in & Connect Bring!'
+          }
+          panelClassName="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-6"
         >
-          <div
-            className={`max-h-[90vh] w-full max-w-xl overflow-y-auto border p-6 ${
-              isSwiss
-                ? 'rounded-[2px] border-zinc-700 bg-zinc-900'
-                : 'rounded-3xl border-slate-700 bg-slate-900 shadow-2xl'
-            }`}
-            onClick={(e) => e.stopPropagation()}
-          >
             <div className="flex items-start justify-between gap-3">
               <div>
                 <div className="text-[10px] font-semibold tracking-wider text-emerald-400 uppercase">
@@ -1717,7 +1656,7 @@ export function ShoppingListView({
               <button
                 type="button"
                 onClick={() => setShowBringModal(false)}
-                className="p-1 text-zinc-400 hover:text-white"
+                className="p-1 text-slate-400 hover:text-white"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -1743,12 +1682,10 @@ export function ShoppingListView({
                       setAuthTab(p.id);
                       setBringModalMsg(null);
                     }}
-                    className={`flex items-center justify-center gap-1.5 border px-3 py-2 text-xs font-semibold transition ${
-                      isSwiss ? 'rounded-[2px]' : 'rounded-xl'
-                    } ${
+                    className={`flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition ${
                       active
                         ? 'border-emerald-400 bg-emerald-400/15 text-emerald-300'
-                        : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                        : 'border-slate-800 bg-slate-950 text-slate-400 hover:border-slate-700 hover:text-slate-200'
                     }`}
                   >
                     <span className="font-mono text-sm">{p.badge}</span>
@@ -1761,8 +1698,8 @@ export function ShoppingListView({
 
             {/* Social Login Guidance (Google / Apple / Facebook) + Collapsible Expert Web-Session Fallback */}
             {isAdmin && (authTab === 'apple' || authTab === 'google' || authTab === 'facebook') && (
-              <div className="mt-4 space-y-3 rounded-xl border border-zinc-800 bg-zinc-950 p-4">
-                <div className="space-y-2.5 text-xs leading-relaxed text-zinc-300">
+              <div className="mt-4 space-y-3 rounded-xl border border-slate-800 bg-slate-950 p-4">
+                <div className="space-y-2.5 text-xs leading-relaxed text-slate-300">
                   <p>
                     {lang === 'de'
                       ? 'Für Social-Logins (Google / Apple / Facebook) vergib einmalig in der Bring!-App oder auf web.getbring.com unter „Passwort vergessen / Passwort ändern“ ein eigenes Bring!-Passwort für deine E-Mail-Adresse und melde dich anschließend hier direkt im Tab „@ E-Mail“ an.'
@@ -1785,7 +1722,7 @@ export function ShoppingListView({
                         setShowExpertSession(false);
                         setBringModalMsg(null);
                       }}
-                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-emerald-400 px-3.5 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-300"
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-400 px-3.5 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-300"
                     >
                       <span>{lang === 'de' ? 'Zum Tab „@ E-Mail“ wechseln →' : 'Switch to "@ E-Mail" tab →'}</span>
                     </button>
@@ -1793,7 +1730,7 @@ export function ShoppingListView({
                       href="https://web.getbring.com"
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-200 transition hover:border-zinc-500 hover:text-white"
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500 hover:text-white"
                     >
                       <ExternalLink className="h-3.5 w-3.5" />
                       <span>web.getbring.com</span>
@@ -1802,11 +1739,11 @@ export function ShoppingListView({
                 </div>
 
                 {/* Collapsible Expert Fallback: Web-Session Import */}
-                <div className="border-t border-zinc-800/80 pt-3">
+                <div className="border-t border-slate-800/80 pt-3">
                   <button
                     type="button"
                     onClick={() => setShowExpertSession((v) => !v)}
-                    className="flex w-full items-center justify-between text-left text-[11px] font-semibold text-zinc-400 transition hover:text-zinc-200"
+                    className="flex w-full items-center justify-between text-left text-[11px] font-semibold text-slate-400 transition hover:text-slate-200"
                   >
                     <span>
                       {lang === 'de'
@@ -1817,7 +1754,7 @@ export function ShoppingListView({
                   </button>
 
                   {showExpertSession && (
-                    <div className="mt-3 space-y-2.5 text-[11px] leading-relaxed text-zinc-400">
+                    <div className="mt-3 space-y-2.5 text-[11px] leading-relaxed text-slate-400">
                       <p>
                         {lang === 'de'
                           ? `Direkt mit ${PROVIDER_LABELS[authTab]} auf web.getbring.com anmelden und das Session-JSON (inkl. refresh_token für automatische Erneuerung) einfügen:`
@@ -1828,7 +1765,7 @@ export function ShoppingListView({
                           href="https://web.getbring.com"
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-emerald-400/50 bg-emerald-400/15 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-400/25"
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-emerald-400/50 bg-emerald-400/15 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-400/25"
                         >
                           <ExternalLink className="h-3.5 w-3.5" />
                           <span>
@@ -1844,7 +1781,7 @@ export function ShoppingListView({
                             setCopiedSnippet(true);
                             setTimeout(() => setCopiedSnippet(false), 2000);
                           }}
-                          className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] text-zinc-300 hover:text-white"
+                          className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-300 hover:text-white"
                         >
                           <ClipboardCopy className="h-3 w-3" />
                           <span>
@@ -1858,7 +1795,7 @@ export function ShoppingListView({
                           </span>
                         </button>
                       </div>
-                      <p className="text-[10px] text-zinc-500">
+                      <p className="text-[10px] text-slate-500">
                         {lang === 'de'
                           ? 'Nach dem Login auf web.getbring.com: F12 → Konsole → Befehl einfügen & Enter → das kopierte JSON unten einfügen.'
                           : 'After signing in on web.getbring.com: F12 → Console → paste snippet & Enter → paste copied JSON below.'}
@@ -1874,7 +1811,7 @@ export function ShoppingListView({
               {!isAdmin ? null : authTab === 'email' ? (
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1 block text-[10px] font-medium tracking-wider text-zinc-400 uppercase">
+                    <label className="mb-1 block text-[10px] font-medium tracking-wider text-slate-400 uppercase">
                       Bring! E-Mail
                     </label>
                     <input
@@ -1882,11 +1819,11 @@ export function ShoppingListView({
                       value={loginEmail}
                       onChange={(e) => setLoginEmail(e.target.value)}
                       placeholder="name@example.com"
-                      className="min-h-[42px] w-full rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
+                      className="min-h-[44px] w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[10px] font-medium tracking-wider text-zinc-400 uppercase">
+                    <label className="mb-1 block text-[10px] font-medium tracking-wider text-slate-400 uppercase">
                       {lang === 'de' ? 'Bring! Passwort' : 'Bring! Password'}
                     </label>
                     <input
@@ -1895,13 +1832,13 @@ export function ShoppingListView({
                       onChange={(e) => setLoginPassword(e.target.value)}
                       onKeyDown={(e) => e.key === 'Enter' && void handleConnectBring()}
                       placeholder="••••••••••••"
-                      className="min-h-[42px] w-full rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
+                      className="min-h-[44px] w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
                     />
                   </div>
                 </div>
               ) : (authTab === 'token' || showExpertSession) ? (
                 <div className="space-y-2">
-                  <label className="block text-[10px] font-medium tracking-wider text-zinc-400 uppercase">
+                  <label className="block text-[10px] font-medium tracking-wider text-slate-400 uppercase">
                     {lang === 'de' ? 'Bring! Session JSON oder Bearer-Token' : 'Bring! Session JSON or Bearer Token'}
                   </label>
                   <textarea
@@ -1909,25 +1846,25 @@ export function ShoppingListView({
                     value={sessionPaste}
                     onChange={(e) => setSessionPaste(e.target.value)}
                     placeholder='{"access_token":"eyJ...","refresh_token":"...","uuid":"..."}'
-                    className="w-full rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 font-mono text-[11px] text-zinc-100 focus:border-emerald-400 focus:outline-none"
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-[11px] text-slate-100 focus:border-emerald-400 focus:outline-none"
                   />
                   <input
                     type="text"
                     value={manualUuid}
                     onChange={(e) => setManualUuid(e.target.value)}
                     placeholder={lang === 'de' ? 'User-UUID (optional, wird aus JWT erkannt)' : 'User UUID (optional)'}
-                    className="w-full rounded-[2px] border border-zinc-800 bg-zinc-950 px-3 py-1.5 font-mono text-[11px] text-zinc-300"
+                    className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-1.5 font-mono text-[11px] text-slate-300"
                   />
                 </div>
               ) : null}
 
               {canPickList && (
                 <div>
-                  <div className="mb-1 text-[10px] font-medium tracking-wider text-zinc-400 uppercase">
+                  <div className="mb-1 text-[10px] font-medium tracking-wider text-slate-400 uppercase">
                     {lang === 'de' ? 'Angezeigte Liste (nur für dich)' : 'Displayed list (only for you)'}
                   </div>
                   {listSelect}
-                  <p className="mt-1 text-[11px] text-zinc-500">
+                  <p className="mt-1 text-[11px] text-slate-500">
                     {lang === 'de'
                       ? 'Die Familienliste für alle legst du in den Admin-Einstellungen fest.'
                       : 'Set the household list for everyone in the admin settings.'}
@@ -1938,7 +1875,7 @@ export function ShoppingListView({
 
               {bringModalMsg && (
                 <div
-                  className={`rounded-[2px] px-3 py-2 text-xs ${
+                  className={`rounded-lg px-3 py-2 text-xs ${
                     bringModalMsg.ok ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'
                   }`}
                 >
@@ -1947,12 +1884,12 @@ export function ShoppingListView({
               )}
             </div>
 
-            <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800 pt-4">
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-4">
               {bringConnected && isAdmin ? (
                 <button
                   type="button"
                   onClick={() => void handleDisconnectBring()}
-                  className="inline-flex items-center gap-1.5 rounded-[2px] border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-300 hover:bg-rose-500/20"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-300 hover:bg-rose-500/20"
                 >
                   <LogOut className="h-3.5 w-3.5" />
                   <span>{lang === 'de' ? 'Trennen' : 'Disconnect'}</span>
@@ -1965,7 +1902,7 @@ export function ShoppingListView({
                 <button
                   type="button"
                   onClick={() => setShowBringModal(false)}
-                  className="rounded-[2px] border border-zinc-700 px-3.5 py-2 text-xs text-zinc-300"
+                  className="rounded-lg border border-slate-700 px-3.5 py-2 text-xs text-slate-300"
                 >
                   {lang === 'de' ? 'Schließen' : 'Close'}
                 </button>
@@ -1974,7 +1911,7 @@ export function ShoppingListView({
                   type="button"
                   disabled={bringConnecting}
                   onClick={() => void handleConnectBring()}
-                  className="inline-flex items-center gap-1.5 rounded-[2px] bg-emerald-400 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-300 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-400 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-300 disabled:opacity-50"
                 >
                   {bringConnecting ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1986,8 +1923,7 @@ export function ShoppingListView({
                 )}
               </div>
             </div>
-          </div>
-        </div>
+        </Dialog>
       )}
     </div>
   );

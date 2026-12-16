@@ -815,7 +815,7 @@ export function SmartHomeView({
                   setRoomSceneId((prev) => ({ ...prev, [room]: '' }));
                   setRoomPower(room, anyOn ? 'off' : 'on');
                 }}
-                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border transition ${
+                className={`flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-xl border transition ${
                   anyOn
                     ? 'border-amber-400/50 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
                     : 'border-slate-700 bg-slate-900 text-slate-400 hover:bg-slate-800'
@@ -858,7 +858,7 @@ export function SmartHomeView({
           type="button"
           aria-expanded={open}
           onClick={() => setOpenRooms((prev) => ({ ...prev, [key]: !prev[key] }))}
-          className="flex min-h-[36px] w-full items-center justify-between gap-2 text-xs font-medium text-slate-400 hover:text-white"
+          className="flex min-h-[44px] w-full items-center justify-between gap-2 text-xs font-medium text-slate-400 hover:text-white"
         >
           <span>
             {lamps.length > 0
@@ -1254,7 +1254,7 @@ export function SmartHomeView({
                 <button
                   type="button"
                   onClick={() => setRoomPower('ALL', 'off')}
-                  className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition active:scale-95 ${
+                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition active:scale-95 ${
                     summaryStats.lightsOn > 0
                       ? 'border-rose-500/45 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25'
                       : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-rose-500/40 hover:text-rose-200'
@@ -1267,7 +1267,7 @@ export function SmartHomeView({
                   <button
                     type="button"
                     onClick={() => setRoomPower('ALL', 'on')}
-                    className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/20"
+                    className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/20"
                   >
                     <Lightbulb className="h-3.5 w-3.5" />
                     <span>{lang === 'de' ? 'Alle an' : 'All on'}</span>
@@ -1690,7 +1690,7 @@ export function SmartHomeView({
                   <button
                     type="button"
                     onClick={() => setRoomPower('ALL', 'off')}
-                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-rose-500/45 bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/25 active:scale-95"
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-rose-500/45 bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/25 active:scale-95"
                   >
                     <Power className="h-3.5 w-3.5" />
                     <span>{lang === 'de' ? 'Alle Lampen ausschalten' : 'Turn off all lights'}</span>

@@ -636,7 +636,7 @@ export function GoogleCalendarDialog({
                 <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-400">
                   Color
                 </label>
-                <div className="flex h-[38px] items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-2">
+                <div className="flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-2">
                   {COLOR_PRESETS.map((c) => (
                     <button
                       key={c}

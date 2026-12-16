@@ -747,14 +747,14 @@ export function OverviewView({
   const renderWidgetEditBar = (id: OverviewWidgetId, idx: number, size: WidgetSize) =>
     customizeMode ? (
       <div
-        className="mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/50 bg-zinc-900 px-2.5 py-1.5 text-[11px]"
+        className="mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/50 bg-slate-900 px-2.5 py-1.5 text-[11px]"
       >
         <div
           {...getWidgetHandleProps(id)}
           role="button"
           tabIndex={0}
           title={lang === 'de' ? 'Ziehen zum Verschieben' : 'Drag to reorder'}
-          className="inline-flex min-h-[38px] cursor-grab items-center gap-1.5 rounded-lg px-2 py-1 font-mono text-[11px] font-semibold tracking-wider text-amber-400 uppercase select-none active:cursor-grabbing"
+          className="inline-flex min-h-[44px] cursor-grab items-center gap-1.5 rounded-lg px-2 py-1 font-mono text-[11px] font-semibold tracking-wider text-amber-400 uppercase select-none active:cursor-grabbing"
         >
           <GripVertical className="h-4 w-4 shrink-0" />
           <span>{WIDGET_META[id][lang]}</span>
@@ -762,7 +762,7 @@ export function OverviewView({
 
         <div className="flex items-center gap-1.5">
           {/* S / M / L Size Switcher */}
-          <div className="mr-1 flex overflow-hidden rounded-lg border border-zinc-700 bg-zinc-950 font-mono text-[11px]">
+          <div className="mr-1 flex overflow-hidden rounded-lg border border-slate-700 bg-slate-950 font-mono text-[11px]">
             {(
               [
                 { s: 'sm' as const, label: 'S', titleDe: 'Klein (Einfach)', titleEn: 'Small (Simple)' },
@@ -778,10 +778,10 @@ export function OverviewView({
                 data-widget-size-btn={`${id}-${opt.s}`}
                 title={lang === 'de' ? opt.titleDe : opt.titleEn}
                 onClick={() => setWidgetSize(id, opt.s)}
-                className={`min-h-[38px] min-w-[34px] border-r border-zinc-800 px-2.5 py-1 font-semibold transition last:border-r-0 ${
+                className={`min-h-[44px] min-w-[44px] border-r border-slate-800 px-2.5 py-1 font-semibold transition last:border-r-0 ${
                   size === opt.s
-                    ? 'bg-amber-400 text-zinc-950'
-                    : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100'
+                    ? 'bg-amber-400 text-slate-950'
+                    : 'text-slate-400 hover:bg-slate-900 hover:text-slate-100'
                 }`}
               >
                 {opt.label}
@@ -794,7 +794,7 @@ export function OverviewView({
             disabled={idx === 0}
             onClick={() => moveWidget(id, -1)}
             title={lang === 'de' ? 'Nach vorne' : 'Move earlier'}
-            className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-zinc-700 bg-zinc-950 text-zinc-300 transition hover:border-amber-400 hover:text-amber-400 active:scale-95 disabled:opacity-30"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-slate-700 bg-slate-950 text-slate-300 transition hover:border-amber-400 hover:text-amber-400 active:scale-95 disabled:opacity-30"
           >
             <ArrowLeft className="h-4 w-4" />
           </button>
@@ -803,7 +803,7 @@ export function OverviewView({
             disabled={idx === visibleOrderedIds.length - 1}
             onClick={() => moveWidget(id, 1)}
             title={lang === 'de' ? 'Nach hinten' : 'Move later'}
-            className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-zinc-700 bg-zinc-950 text-zinc-300 transition hover:border-amber-400 hover:text-amber-400 active:scale-95 disabled:opacity-30"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-slate-700 bg-slate-950 text-slate-300 transition hover:border-amber-400 hover:text-amber-400 active:scale-95 disabled:opacity-30"
           >
             <ArrowRight className="h-4 w-4" />
           </button>
@@ -812,7 +812,7 @@ export function OverviewView({
             disabled={visibleOrderedIds.length <= 1}
             onClick={() => toggleWidgetVisibility(id)}
             title={lang === 'de' ? 'Widget entfernen' : 'Remove widget'}
-            className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-zinc-700 bg-zinc-950 text-zinc-400 transition hover:border-rose-500 hover:text-rose-400 active:scale-95 disabled:opacity-30"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-slate-700 bg-slate-950 text-slate-400 transition hover:border-rose-500 hover:text-rose-400 active:scale-95 disabled:opacity-30"
           >
             <EyeOff className="h-4 w-4" />
           </button>
@@ -880,9 +880,9 @@ export function OverviewView({
             <button
               type="button"
               onClick={() => onNavigate('smarthome')}
-              className="rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 text-left hover:border-amber-400/50"
+              className="rounded-xl border border-slate-800 bg-slate-950 p-2.5 text-left hover:border-amber-400/50"
             >
-              <div className="text-[10px] text-zinc-500 uppercase">{t('hub.quickStats.lights')}</div>
+              <div className="text-[10px] text-slate-500 uppercase">{t('hub.quickStats.lights')}</div>
               <div className="mt-0.5 font-mono text-lg font-semibold text-amber-400 tabular-nums">
                 {stats.activeLights}
               </div>
@@ -890,29 +890,29 @@ export function OverviewView({
             <button
               type="button"
               onClick={() => onNavigate('calendars')}
-              className="rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 text-left hover:border-cyan-400/50"
+              className="rounded-xl border border-slate-800 bg-slate-950 p-2.5 text-left hover:border-cyan-400/50"
             >
-              <div className="text-[10px] text-zinc-500 uppercase">{t('hub.quickStats.events')}</div>
-              <div className="mt-0.5 font-mono text-lg font-semibold text-zinc-100 tabular-nums">
+              <div className="text-[10px] text-slate-500 uppercase">{t('hub.quickStats.events')}</div>
+              <div className="mt-0.5 font-mono text-lg font-semibold text-slate-100 tabular-nums">
                 {upcomingEventsAll.length}
               </div>
             </button>
             <button
               type="button"
               onClick={() => onNavigate('services')}
-              className="rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 text-left hover:border-cyan-400/50"
+              className="rounded-xl border border-slate-800 bg-slate-950 p-2.5 text-left hover:border-cyan-400/50"
             >
-              <div className="text-[10px] text-zinc-500 uppercase">{t('hub.quickStats.dashboards')}</div>
-              <div className="mt-0.5 font-mono text-lg font-semibold text-zinc-100 tabular-nums">
+              <div className="text-[10px] text-slate-500 uppercase">{t('hub.quickStats.dashboards')}</div>
+              <div className="mt-0.5 font-mono text-lg font-semibold text-slate-100 tabular-nums">
                 {visibleServices.length}
               </div>
             </button>
             <button
               type="button"
               onClick={() => (isAdmin ? onNavigate('devices') : onNavigate('todos'))}
-              className="rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 text-left hover:border-emerald-400/50"
+              className="rounded-xl border border-slate-800 bg-slate-950 p-2.5 text-left hover:border-emerald-400/50"
             >
-              <div className="text-[10px] text-zinc-500 uppercase">{t('hub.quickStats.devices')}</div>
+              <div className="text-[10px] text-slate-500 uppercase">{t('hub.quickStats.devices')}</div>
               <div className="mt-0.5 font-mono text-lg font-semibold text-emerald-400 tabular-nums">
                 {stats.onlineDevices}
               </div>
@@ -922,7 +922,7 @@ export function OverviewView({
       } else {
         content = (
           <div
-            className={`grid h-full gap-px overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-800 ${size === 'lg' ? 'grid-cols-2 lg:grid-cols-4' : 'grid-cols-2'}`}
+            className={`grid h-full gap-px overflow-hidden rounded-2xl border border-slate-800 bg-slate-800 ${size === 'lg' ? 'grid-cols-2 lg:grid-cols-4' : 'grid-cols-2'}`}
           >
             <SwissMetricCell
               label={t('hub.quickStats.lights')}
@@ -937,7 +937,7 @@ export function OverviewView({
               value={upcomingEventsAll.length}
               meta={`${nonUntisSources.length} ${t('nav.calendars')}`}
               accent="default"
-              icon={<Calendar className="h-4 w-4 text-zinc-400" />}
+              icon={<Calendar className="h-4 w-4 text-slate-400" />}
               onClick={() => onNavigate('calendars')}
             />
             <SwissMetricCell
@@ -945,7 +945,7 @@ export function OverviewView({
               value={visibleServices.length}
               meta={`${visibleServices.filter((s) => s.status !== 'down').length} online`}
               accent="default"
-              icon={<LayoutDashboard className="h-4 w-4 text-zinc-400" />}
+              icon={<LayoutDashboard className="h-4 w-4 text-slate-400" />}
               onClick={() => onNavigate('services')}
             />
             <SwissMetricCell
@@ -996,17 +996,17 @@ export function OverviewView({
         <div>
           {/* Active Household Integrations + Subtle "System & Bridges" Chip */}
           {size !== 'sm' && (systemTiles.length > 0 || technicalSummary.count > 0) && (
-            <div className="flex flex-wrap items-center gap-2 border-b border-zinc-800/80 bg-zinc-950/60 px-4 py-2.5 sm:px-5">
+            <div className="flex flex-wrap items-center gap-2 border-b border-slate-800/80 bg-slate-950/60 px-4 py-2.5 sm:px-5">
               {systemTiles.map((sys) => (
                 <button
                   key={sys.source}
                   type="button"
                   onClick={() => onOpenSmartHomeDrill({ kind: 'system', source: sys.source })}
-                  className="inline-flex items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-900/90 px-2.5 py-1 text-xs font-medium text-zinc-300 transition-colors hover:border-amber-400/50 hover:text-zinc-100"
+                  className="inline-flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/90 px-2.5 py-1 text-xs font-medium text-slate-300 transition-colors hover:border-amber-400/50 hover:text-slate-100"
                 >
                   <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
                   <span>{sys.label}</span>
-                  <span className="font-mono text-[10px] text-zinc-500 tabular-nums">{sys.count}</span>
+                  <span className="font-mono text-[10px] text-slate-500 tabular-nums">{sys.count}</span>
                 </button>
               ))}
               {technicalSummary.count > 0 && (
@@ -1014,11 +1014,11 @@ export function OverviewView({
                   type="button"
                   onClick={() => onOpenSmartHomeDrill({ kind: 'overview' })}
                   title={technicalSummary.rooms.join(', ')}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800/80 bg-zinc-950 px-2.5 py-1 text-xs font-medium text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800/80 bg-slate-950 px-2.5 py-1 text-xs font-medium text-slate-400 transition-colors hover:border-slate-700 hover:text-slate-200"
                 >
-                  <Router className="h-3 w-3 text-zinc-500" />
+                  <Router className="h-3 w-3 text-slate-500" />
                   <span>{lang === 'de' ? 'System & Bridges' : 'System & Bridges'}</span>
-                  <span className="font-mono text-[10px] text-zinc-500 tabular-nums">
+                  <span className="font-mono text-[10px] text-slate-500 tabular-nums">
                     {technicalSummary.count}
                   </span>
                 </button>
@@ -1027,7 +1027,7 @@ export function OverviewView({
           )}
 
           {roomTiles.length === 0 ? (
-            <p className="p-6 text-center text-xs text-zinc-500">{t('hub.rooms.empty')}</p>
+            <p className="p-6 text-center text-xs text-slate-500">{t('hub.rooms.empty')}</p>
           ) : (
             <div
               className={`grid gap-2.5 p-3.5 sm:p-4 ${
@@ -1055,8 +1055,8 @@ export function OverviewView({
                     key={tile.mergeKey}
                     className={`group flex items-center justify-between gap-2.5 rounded-xl border p-3.5 text-left transition ${
                       tile.active > 0
-                        ? 'border-amber-500/35 bg-zinc-950/90 hover:border-amber-400/55 hover:bg-zinc-900/90'
-                        : 'border-zinc-800/90 bg-zinc-900/70 hover:border-zinc-700 hover:bg-zinc-900'
+                        ? 'border-amber-500/35 bg-slate-950/90 hover:border-amber-400/55 hover:bg-slate-900/90'
+                        : 'border-slate-800/90 bg-slate-900/70 hover:border-slate-700 hover:bg-slate-900'
                     }`}
                   >
                     <button
@@ -1065,7 +1065,7 @@ export function OverviewView({
                       className="min-w-0 flex-1 space-y-2 text-left"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-xs font-semibold text-zinc-100">{tile.room}</span>
+                        <span className="truncate text-xs font-semibold text-slate-100">{tile.room}</span>
                         {tile.temp && (
                           <span className="shrink-0 font-mono text-[11px] font-medium text-cyan-400 tabular-nums">
                             {tile.temp}
@@ -1073,12 +1073,12 @@ export function OverviewView({
                         )}
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] tabular-nums">
-                        <span className="text-zinc-400">{deviceLabel}</span>
+                        <span className="text-slate-400">{deviceLabel}</span>
                         <span
                           className={`rounded-md border px-1.5 py-0.5 text-[9px] font-semibold ${
                             tile.active > 0
                               ? 'border-amber-500/35 bg-amber-500/15 text-amber-300'
-                              : 'border-zinc-800 bg-zinc-950/70 text-zinc-400'
+                              : 'border-slate-800 bg-slate-950/70 text-slate-400'
                           }`}
                         >
                           {tile.active > 0
@@ -1127,7 +1127,7 @@ export function OverviewView({
                         className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition disabled:opacity-50 ${
                           isLit
                             ? 'border-amber-400/50 bg-amber-500/20 text-amber-300 hover:bg-amber-500/30'
-                            : 'border-zinc-800 bg-zinc-950/80 text-zinc-500 hover:border-zinc-700 hover:text-zinc-200'
+                            : 'border-slate-800 bg-slate-950/80 text-slate-500 hover:border-slate-700 hover:text-slate-200'
                         }`}
                       >
                         <Lightbulb className={`h-3.5 w-3.5 ${isLit ? 'fill-amber-400/35' : ''}`} />
@@ -1141,9 +1141,9 @@ export function OverviewView({
 
           {/* Compact, Deduplicated & Room-Filterable Scenes Bar */}
           {size === 'lg' && dedupedScenes.length > 0 && (
-            <div className="space-y-2 border-t border-zinc-800/80 bg-zinc-950/60 px-4 py-3 sm:px-5">
+            <div className="space-y-2 border-t border-slate-800/80 bg-slate-950/60 px-4 py-3 sm:px-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">
+                <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
                   <Sparkles className="h-3 w-3 text-amber-400" /> {t('hub.scenes.title')}
                 </span>
                 {sceneRooms.length > 1 && (
@@ -1157,7 +1157,7 @@ export function OverviewView({
                       className={`rounded-lg border px-2 py-0.5 text-[10px] font-medium transition ${
                         sceneRoomFilter === 'all'
                           ? 'border-amber-400/50 bg-amber-500/15 text-amber-200'
-                          : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
+                          : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
                       }`}
                     >
                       {lang === 'de' ? 'Alle' : 'All'}
@@ -1173,7 +1173,7 @@ export function OverviewView({
                         className={`rounded-lg border px-2 py-0.5 text-[10px] font-medium transition ${
                           sceneRoomFilter === rm.key
                             ? 'border-amber-400/50 bg-amber-500/15 text-amber-200'
-                            : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
+                            : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
                         }`}
                       >
                         {rm.label}
@@ -1189,11 +1189,11 @@ export function OverviewView({
                     key={sc.id}
                     type="button"
                     onClick={() => onActivateScene(sc.id, sc.groupId)}
-                    className="rounded-lg border border-zinc-800 bg-zinc-900/90 px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition-colors hover:border-amber-400/60 hover:text-amber-200"
+                    className="rounded-lg border border-slate-800 bg-slate-900/90 px-2.5 py-1 text-[11px] font-medium text-slate-300 transition-colors hover:border-amber-400/60 hover:text-amber-200"
                   >
                     {sc.name}
                     {sceneRoomFilter === 'all' && sc.roomLabel ? (
-                      <span className="ml-1 text-zinc-500">· {sc.roomLabel}</span>
+                      <span className="ml-1 text-slate-500">· {sc.roomLabel}</span>
                     ) : null}
                   </button>
                 ))}
@@ -1201,7 +1201,7 @@ export function OverviewView({
                   <button
                     type="button"
                     onClick={() => setShowAllScenes((v) => !v)}
-                    className="rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-[11px] font-medium text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200"
+                    className="rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1 text-[11px] font-medium text-slate-400 transition-colors hover:border-slate-700 hover:text-slate-200"
                   >
                     {showAllScenes
                       ? lang === 'de'
@@ -1239,15 +1239,15 @@ export function OverviewView({
         <Calendar className="h-4 w-4" />,
         <div>
           {events.length === 0 ? (
-            <p className="p-6 text-center text-xs text-zinc-500">
+            <p className="p-6 text-center text-xs text-slate-500">
               {lang === 'de' ? 'Keine anstehenden Termine.' : 'No upcoming events.'}
             </p>
           ) : (
             <div
               className={
                 size === 'lg'
-                  ? 'grid grid-cols-1 gap-px bg-zinc-800 md:grid-cols-2'
-                  : 'divide-y divide-zinc-800'
+                  ? 'grid grid-cols-1 gap-px bg-slate-800 md:grid-cols-2'
+                  : 'divide-y divide-slate-800'
               }
             >
               {events.map((ev) => (
@@ -1255,21 +1255,21 @@ export function OverviewView({
                   key={ev.id}
                   type="button"
                   onClick={() => setSelectedEvent(ev)}
-                  className="flex w-full items-center justify-between gap-3 bg-zinc-900 px-5 py-3 text-left transition-colors focus-visible:-outline-offset-2 hover:bg-zinc-950"
+                  className="flex w-full items-center justify-between gap-3 bg-slate-900 px-5 py-3 text-left transition-colors focus-visible:-outline-offset-2 hover:bg-slate-950"
                 >
                   <div className="flex min-w-0 items-center gap-3">
                     <span className="h-6 w-0.5 shrink-0" style={{ backgroundColor: ev.color }} />
                     <div className="min-w-0">
-                      <div className="truncate text-xs font-medium text-zinc-100">{ev.title}</div>
+                      <div className="truncate text-xs font-medium text-slate-100">{ev.title}</div>
                       {size !== 'sm' && (
-                        <div className="truncate text-[11px] text-zinc-500">
+                        <div className="truncate text-[11px] text-slate-500">
                           {ev.sourceName}
                           {size === 'lg' && ev.location ? ` · ${ev.location}` : ''}
                         </div>
                       )}
                     </div>
                   </div>
-                  <div className="shrink-0 text-right font-mono text-[11px] text-zinc-400 tabular-nums">
+                  <div className="shrink-0 text-right font-mono text-[11px] text-slate-400 tabular-nums">
                     <div>
                       {new Date(ev.start).toLocaleDateString(locale, {
                         weekday: 'short',
@@ -1328,15 +1328,15 @@ export function OverviewView({
         <GraduationCap className="h-4 w-4 text-amber-400" />,
         <div>
           {items.length === 0 ? (
-            <p className="p-6 text-center text-xs text-zinc-500">
+            <p className="p-6 text-center text-xs text-slate-500">
               {lang === 'de' ? 'Keine aktiven WebUntis-Schulstunden.' : 'No active WebUntis lessons.'}
             </p>
           ) : (
             <div
               className={
                 size === 'lg'
-                  ? 'grid grid-cols-1 gap-px bg-zinc-800 md:grid-cols-2'
-                  : 'divide-y divide-zinc-800'
+                  ? 'grid grid-cols-1 gap-px bg-slate-800 md:grid-cols-2'
+                  : 'divide-y divide-slate-800'
               }
             >
               {items.map((ev) => {
@@ -1360,7 +1360,7 @@ export function OverviewView({
                           {ev.meta?.subject || ev.title}
                         </div>
                         {size !== 'sm' && (
-                          <div className="truncate text-[10px] text-zinc-500">
+                          <div className="truncate text-[10px] text-slate-500">
                             {ev.sourceName}
                             {ev.meta?.room ? ` · R ${ev.meta.room}` : ''}
                             {size === 'lg' && ev.meta?.teacher ? ` · ${ev.meta.teacher}` : ''}
@@ -1369,7 +1369,7 @@ export function OverviewView({
                       </div>
                     </div>
                     <div className="shrink-0 text-right font-mono text-[11px] tabular-nums">
-                      <span className={cancelled ? 'text-rose-400' : irregular ? 'text-amber-400' : 'text-zinc-300'}>
+                      <span className={cancelled ? 'text-rose-400' : irregular ? 'text-amber-400' : 'text-slate-300'}>
                         {new Date(ev.start).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}
                       </span>
                       {size === 'lg' && (cancelled || irregular) && (
@@ -1386,7 +1386,7 @@ export function OverviewView({
 
           {/* Extra details in lg: upcoming homeworks */}
           {size === 'lg' && openHomeworks.length > 0 && (
-            <div className="border-t border-zinc-800 bg-zinc-950/60 px-5 py-3">
+            <div className="border-t border-slate-800 bg-slate-950/60 px-5 py-3">
               <div className="mb-1.5 text-[10px] font-semibold tracking-wider text-amber-400 uppercase">
                 {lang === 'de' ? 'Offene Hausaufgaben' : 'Open Homework'} ({openHomeworks.length})
               </div>
@@ -1394,12 +1394,12 @@ export function OverviewView({
                 {openHomeworks.map((hw) => (
                   <div
                     key={hw.id}
-                    className="flex items-center justify-between gap-2 rounded-md border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-[11px]"
+                    className="flex items-center justify-between gap-2 rounded-md border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-[11px]"
                   >
-                    <span className="truncate text-zinc-200">
+                    <span className="truncate text-slate-200">
                       <strong className="text-amber-300">{hw.subject}:</strong> {hw.text}
                     </span>
-                    <span className="shrink-0 font-mono text-[10px] text-zinc-500">{hw.dueDate.slice(5)}</span>
+                    <span className="shrink-0 font-mono text-[10px] text-slate-500">{hw.dueDate.slice(5)}</span>
                   </div>
                 ))}
               </div>
@@ -1436,19 +1436,19 @@ export function OverviewView({
         lang === 'de' ? 'Essensplan heute' : 'Today’s Meals',
         <UtensilsCrossed className="h-4 w-4 text-amber-400" />,
         !todayMeal ? (
-          <p className="text-xs text-zinc-500">
+          <p className="text-xs text-slate-500">
             {lang === 'de' ? 'Heute noch nichts im Wochenplan eingetragen.' : 'No meals planned for today.'}
           </p>
         ) : size === 'sm' ? (
           <div className="space-y-1.5">
             {primaryMeal && (
               <div>
-                <div className="text-[10px] tracking-wider text-zinc-500 uppercase">{primaryMeal.label}</div>
-                <div className="text-sm font-semibold text-zinc-100">{primaryMeal.val}</div>
+                <div className="text-[10px] tracking-wider text-slate-500 uppercase">{primaryMeal.label}</div>
+                <div className="text-sm font-semibold text-slate-100">{primaryMeal.val}</div>
               </div>
             )}
             {mealEntries.filter((m) => m.val && m.slot !== primaryMeal?.slot).length > 0 && (
-              <div className="text-[11px] text-zinc-400">
+              <div className="text-[11px] text-slate-400">
                 {mealEntries
                   .filter((m) => m.val && m.slot !== primaryMeal?.slot)
                   .map((m) => `${m.label}: ${m.val}`)
@@ -1463,7 +1463,7 @@ export function OverviewView({
               return (
                 <div
                   key={m.slot}
-                  className="flex items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-950 p-3"
+                  className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-950 p-3"
                 >
                   {size === 'lg' && rec?.imageUrl && (
                     <img
@@ -1474,15 +1474,15 @@ export function OverviewView({
                     />
                   )}
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5 text-[10px] tracking-wider text-zinc-500 uppercase">
+                    <div className="flex items-center gap-1.5 text-[10px] tracking-wider text-slate-500 uppercase">
                       <span className={`h-1.5 w-1.5 rounded-full ${m.dot}`} />
                       <span>{m.label}</span>
                     </div>
-                    <div className={`mt-0.5 truncate text-xs font-semibold ${m.val ? 'text-zinc-100' : 'text-zinc-600'}`}>
+                    <div className={`mt-0.5 truncate text-xs font-semibold ${m.val ? 'text-slate-100' : 'text-slate-600'}`}>
                       {m.val || '—'}
                     </div>
                     {size === 'lg' && (rec?.prepTime || (rec?.ingredients.length ?? 0) > 0) && (
-                      <div className="mt-1 flex items-center gap-2 font-mono text-[10px] text-zinc-500">
+                      <div className="mt-1 flex items-center gap-2 font-mono text-[10px] text-slate-500">
                         {rec?.prepTime && (
                           <span className="inline-flex items-center gap-0.5">
                             <Clock className="h-2.5 w-2.5" /> {rec.prepTime}
@@ -1519,7 +1519,7 @@ export function OverviewView({
         lang === 'de' ? `Einkaufsliste (${openShoppingItems.length})` : `Shopping List (${openShoppingItems.length})`,
         <ShoppingCart className="h-4 w-4 text-emerald-400" />,
         items.length === 0 ? (
-          <p className="text-xs text-zinc-500">
+          <p className="text-xs text-slate-500">
             {lang === 'de' ? 'Keine offenen Artikel auf der Einkaufsliste.' : 'No open items on shopping list.'}
           </p>
         ) : size === 'lg' ? (
@@ -1528,15 +1528,15 @@ export function OverviewView({
               const catItems = items.filter((i) => i.category === cat.id);
               if (!catItems.length) return null;
               return (
-                <div key={cat.id} className="rounded-xl border border-zinc-800 bg-zinc-950 p-3">
+                <div key={cat.id} className="rounded-xl border border-slate-800 bg-slate-950 p-3">
                   <div className={`mb-1.5 text-[10px] font-semibold uppercase ${cat.accent}`}>
                     {cat.icon} {lang === 'de' ? cat.labelDe : cat.labelEn}
                   </div>
                   <div className="space-y-1">
                     {catItems.map((it) => (
-                      <div key={it.id} className="flex items-center justify-between gap-2 text-xs text-zinc-200">
+                      <div key={it.id} className="flex items-center justify-between gap-2 text-xs text-slate-200">
                         <span className="truncate">{it.name}</span>
-                        {it.quantity && <span className="font-mono text-[10px] text-zinc-500">{it.quantity}</span>}
+                        {it.quantity && <span className="font-mono text-[10px] text-slate-500">{it.quantity}</span>}
                       </div>
                     ))}
                   </div>
@@ -1551,14 +1551,14 @@ export function OverviewView({
               return (
                 <div
                   key={it.id}
-                  className="flex items-center justify-between gap-2 rounded-md border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs"
+                  className="flex items-center justify-between gap-2 rounded-md border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs"
                 >
-                  <span className="flex min-w-0 items-center gap-1.5 truncate text-zinc-200">
+                  <span className="flex min-w-0 items-center gap-1.5 truncate text-slate-200">
                     {match && <span>{match.icon}</span>}
                     <span className="truncate">{it.name}</span>
                   </span>
                   {it.quantity && (
-                    <span className="shrink-0 font-mono text-[10px] text-zinc-500">{it.quantity}</span>
+                    <span className="shrink-0 font-mono text-[10px] text-slate-500">{it.quantity}</span>
                   )}
                 </div>
               );
@@ -1587,32 +1587,32 @@ export function OverviewView({
         t('nav.todos'),
         <CheckSquare className="h-4 w-4 text-emerald-400" />,
         items.length === 0 ? (
-          <p className="p-6 text-center text-xs text-zinc-500">
+          <p className="p-6 text-center text-xs text-slate-500">
             {lang === 'de' ? 'Alle Aufgaben erledigt.' : 'All tasks done.'}
           </p>
         ) : (
           <div
             className={
               size === 'lg'
-                ? 'grid grid-cols-1 gap-px bg-zinc-800 md:grid-cols-2'
-                : 'divide-y divide-zinc-800'
+                ? 'grid grid-cols-1 gap-px bg-slate-800 md:grid-cols-2'
+                : 'divide-y divide-slate-800'
             }
           >
             {items.map((item) => (
               <div
                 key={item.id}
-                className="flex items-center justify-between gap-3 bg-zinc-900 px-5 py-2.5 transition-colors hover:bg-zinc-950"
+                className="flex items-center justify-between gap-3 bg-slate-900 px-5 py-2.5 transition-colors hover:bg-slate-950"
               >
                 <div className="flex min-w-0 items-center gap-2.5">
                   <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: item.listColor }} />
-                  <span className="truncate text-xs font-medium text-zinc-200">{item.title}</span>
+                  <span className="truncate text-xs font-medium text-slate-200">{item.title}</span>
                 </div>
                 {size !== 'sm' && (
                   <div className="flex shrink-0 items-center gap-2">
                     {size === 'lg' && item.dueDate && (
                       <span className="font-mono text-[10px] text-amber-400">{item.dueDate}</span>
                     )}
-                    <span className="font-mono text-[10px] text-zinc-500 uppercase">{item.listName}</span>
+                    <span className="font-mono text-[10px] text-slate-500 uppercase">{item.listName}</span>
                   </div>
                 )}
               </div>
@@ -1642,10 +1642,10 @@ export function OverviewView({
         t('hub.dashboards.title'),
         <LayoutDashboard className="h-4 w-4" />,
         items.length === 0 ? (
-          <p className="p-6 text-center text-xs text-zinc-500">{t('hub.dashboards.empty')}</p>
+          <p className="p-6 text-center text-xs text-slate-500">{t('hub.dashboards.empty')}</p>
         ) : (
           <div
-            className={`grid gap-px bg-zinc-800 ${
+            className={`grid gap-px bg-slate-800 ${
               size === 'sm'
                 ? 'grid-cols-1'
                 : size === 'md'
@@ -1656,7 +1656,7 @@ export function OverviewView({
             {items.map((svc) => (
               <div
                 key={svc.id}
-                className="flex flex-col justify-between gap-2.5 bg-zinc-900 p-3.5 transition-colors hover:bg-zinc-950"
+                className="flex flex-col justify-between gap-2.5 bg-slate-900 p-3.5 transition-colors hover:bg-slate-950"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-2">
@@ -1665,13 +1665,13 @@ export function OverviewView({
                         svc.status === 'down' ? 'bg-rose-500' : 'bg-emerald-400'
                       }`}
                     />
-                    <span className="truncate text-xs font-semibold text-zinc-100">{svc.name}</span>
+                    <span className="truncate text-xs font-semibold text-slate-100">{svc.name}</span>
                   </div>
                   {size !== 'sm' && <SwissBadge tone="neutral">{svc.kind.toUpperCase()}</SwissBadge>}
                 </div>
 
                 {size === 'lg' && (
-                  <div className="truncate font-mono text-[10px] text-zinc-500">{svc.url}</div>
+                  <div className="truncate font-mono text-[10px] text-slate-500">{svc.url}</div>
                 )}
 
                 <div className="flex items-center gap-1.5">
@@ -1679,7 +1679,7 @@ export function OverviewView({
                     <button
                       type="button"
                       onClick={() => onOpenInApp(svc.url, svc.name)}
-                      className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] font-medium text-zinc-200 transition-colors hover:border-amber-400 hover:text-amber-400"
+                      className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-slate-800 bg-slate-950 px-2 py-1 text-[11px] font-medium text-slate-200 transition-colors hover:border-amber-400 hover:text-amber-400"
                     >
                       {t('action.open')} <ExternalLink className="h-3 w-3" />
                     </button>
@@ -1688,7 +1688,7 @@ export function OverviewView({
                       href={svc.url}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] font-medium text-zinc-200 transition-colors hover:border-amber-400 hover:text-amber-400"
+                      className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-slate-800 bg-slate-950 px-2 py-1 text-[11px] font-medium text-slate-200 transition-colors hover:border-amber-400 hover:text-amber-400"
                     >
                       {t('action.open')} <ExternalLink className="h-3 w-3" />
                     </a>
@@ -1697,7 +1697,7 @@ export function OverviewView({
                     <button
                       type="button"
                       onClick={() => copyUrl(svc.id, svc.url)}
-                      className="rounded-lg border border-zinc-800 bg-zinc-950 p-1 text-zinc-400 hover:border-zinc-600 hover:text-zinc-100"
+                      className="rounded-lg border border-slate-800 bg-slate-950 p-1 text-slate-400 hover:border-slate-600 hover:text-slate-100"
                       title={lang === 'de' ? 'URL kopieren' : 'Copy URL'}
                     >
                       {copiedId === svc.id ? (
@@ -1764,7 +1764,7 @@ export function OverviewView({
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="mr-1 inline-flex items-center gap-1 text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">
+          <span className="mr-1 inline-flex items-center gap-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
             <LayoutGrid className="h-3.5 w-3.5 text-amber-400" />
             {lang === 'de' ? 'Layout-Vorlagen:' : 'Layout Presets:'}
           </span>
@@ -1774,7 +1774,7 @@ export function OverviewView({
                 key={key}
                 type="button"
                 onClick={() => void onUpdateOverviewLayout?.(preset.layout)}
-                className="min-h-[44px] rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1 text-xs font-medium text-zinc-200 transition hover:border-amber-400 hover:text-amber-300"
+                className="min-h-[44px] rounded-lg border border-slate-700 bg-slate-950 px-3 py-1 text-xs font-medium text-slate-200 transition hover:border-amber-400 hover:text-amber-300"
               >
                 {lang === 'de' ? preset.labelDe : preset.labelEn}
               </button>
@@ -1785,14 +1785,14 @@ export function OverviewView({
         <button
           type="button"
           onClick={() => void onUpdateOverviewLayout?.(LAYOUT_PRESETS.default.layout)}
-          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1 text-xs text-zinc-400 hover:border-zinc-600 hover:text-zinc-100"
+          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950 px-3 py-1 text-xs text-slate-400 hover:border-slate-600 hover:text-slate-100"
         >
           <RotateCcw className="h-3.5 w-3.5" /> {lang === 'de' ? 'Zurücksetzen' : 'Reset'}
         </button>
       </div>
 
-      <div className="space-y-2 border-t border-zinc-800 pt-3">
-        <div className="text-[11px] text-zinc-400">
+      <div className="space-y-2 border-t border-slate-800 pt-3">
+        <div className="text-[11px] text-slate-400">
           {lang === 'de'
             ? 'Widgets ein-/ausblenden (Wetter befindet sich in Card Tabs in der Kopfzeile):'
             : 'Show / hide widgets (weather lives in the Card Tabs header):'}
@@ -1809,13 +1809,13 @@ export function OverviewView({
                 className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border px-3 py-1 text-xs font-medium transition-colors ${
                   visible
                     ? 'border-amber-400/50 bg-amber-400/10 text-amber-300'
-                    : 'border-zinc-800 bg-zinc-950 text-zinc-500 hover:border-zinc-700 hover:text-zinc-300'
+                    : 'border-slate-800 bg-slate-950 text-slate-500 hover:border-slate-700 hover:text-slate-300'
                 }`}
               >
                 {visible ? <Eye className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
                 <span>{WIDGET_META[id][lang]}</span>
                 {visible && (
-                  <span className="rounded-md bg-zinc-950 px-1 font-mono text-[9px] text-zinc-400 uppercase">
+                  <span className="rounded-md bg-slate-950 px-1 font-mono text-[9px] text-slate-400 uppercase">
                     {sz}
                   </span>
                 )}
@@ -1848,7 +1848,7 @@ export function OverviewView({
                     setCustomizeMode((v) => !v);
                     toolbarDrawer?.close();
                   }}
-                  className="oh-shell-touch inline-flex w-full items-center justify-center gap-2 rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 text-xs font-semibold text-zinc-100 transition hover:border-amber-400"
+                  className="oh-shell-touch inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-3.5 text-xs font-semibold text-slate-100 transition hover:border-amber-400"
                 >
                   <SlidersHorizontal className="h-4 w-4" />
                   <span>
@@ -1893,8 +1893,8 @@ export function OverviewView({
 
       {/* Top Customize Toolbar (Standard-Shells & Auto; in card-tabs nur während aktiver Layout-Bearbeitung) */}
       {(!isCardTabs || customizeMode) && (
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-3">
-        <div className="flex items-center gap-2 text-xs text-zinc-400">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
+        <div className="flex items-center gap-2 text-xs text-slate-400">
           <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
           <span className="text-[11px] font-medium tracking-wider uppercase">
             {activeProfile
@@ -1907,7 +1907,7 @@ export function OverviewView({
                   ? 'Gast / Familie · Basis-Ansicht'
                   : 'Guest / Family · Public View'}
           </span>
-          <span className="font-mono text-[10px] text-zinc-600 tabular-nums">
+          <span className="font-mono text-[10px] text-slate-600 tabular-nums">
             · {visibleOrderedIds.length}/{allowedWidgetIds.length} {lang === 'de' ? 'Widgets' : 'widgets'}
           </span>
         </div>
@@ -1919,7 +1919,7 @@ export function OverviewView({
             className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
               customizeMode
                 ? 'border-amber-400 bg-amber-400/15 text-amber-400'
-                : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-700 hover:text-zinc-100'
+                : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-700 hover:text-slate-100'
             }`}
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -1940,12 +1940,12 @@ export function OverviewView({
       {/* Expanded Layout Editor: Presets + Add/Remove Widget Catalog */}
       {customizeMode && !effectiveModules.isGuest && (
         <div
-          className="space-y-4 rounded-2xl border border-amber-400/40 bg-zinc-900 p-4"
+          className="space-y-4 rounded-2xl border border-amber-400/40 bg-slate-900 p-4"
         >
           {/* Presets Row */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 inline-flex items-center gap-1 text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">
+              <span className="mr-1 inline-flex items-center gap-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
                 <LayoutGrid className="h-3.5 w-3.5 text-amber-400" />
                 {lang === 'de' ? 'Layout-Vorlagen:' : 'Layout Presets:'}
               </span>
@@ -1955,7 +1955,7 @@ export function OverviewView({
                     key={key}
                     type="button"
                     onClick={() => void onUpdateOverviewLayout?.(preset.layout)}
-                    className="rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:border-amber-400 hover:text-amber-300"
+                    className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] font-medium text-slate-200 transition hover:border-amber-400 hover:text-amber-300"
                   >
                     {lang === 'de' ? preset.labelDe : preset.labelEn}
                   </button>
@@ -1966,16 +1966,16 @@ export function OverviewView({
             <button
               type="button"
               onClick={() => void onUpdateOverviewLayout?.(LAYOUT_PRESETS.default.layout)}
-              className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-[11px] text-zinc-400 hover:border-zinc-600 hover:text-zinc-100"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1 text-[11px] text-slate-400 hover:border-slate-600 hover:text-slate-100"
             >
               <RotateCcw className="h-3 w-3" /> {lang === 'de' ? 'Zurücksetzen' : 'Reset'}
             </button>
           </div>
 
           {/* Add / Remove Widgets */}
-          <div className="space-y-2 border-t border-zinc-800 pt-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
-              <span className="font-medium text-zinc-200">
+          <div className="space-y-2 border-t border-slate-800 pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+              <span className="font-medium text-slate-200">
                 {lang === 'de'
                   ? 'Widgets hinzufügen / entfernen · Unten per Drag & Drop sortieren & Größe wählen (S = Einfach, M = Normal, L = Details):'
                   : 'Add / remove widgets · Reorder via drag & drop and pick size (S = Simple, M = Normal, L = Detailed):'}
@@ -1993,13 +1993,13 @@ export function OverviewView({
                     className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
                       visible
                         ? 'border-amber-400/50 bg-amber-400/10 text-amber-300'
-                        : 'border-zinc-800 bg-zinc-950 text-zinc-500 hover:border-zinc-700 hover:text-zinc-300'
+                        : 'border-slate-800 bg-slate-950 text-slate-500 hover:border-slate-700 hover:text-slate-300'
                     }`}
                   >
                     {visible ? <Eye className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
                     <span>{WIDGET_META[id][lang]}</span>
                     {visible && (
-                      <span className="rounded-md bg-zinc-950 px-1 font-mono text-[9px] text-zinc-400 uppercase">
+                      <span className="rounded-md bg-slate-950 px-1 font-mono text-[9px] text-slate-400 uppercase">
                         {sz}
                       </span>
                     )}
@@ -2090,7 +2090,7 @@ export function OverviewView({
       {/* Admin Network Bar (in card-tabs im Rechts-Drawer) */}
       {isAdmin && !isCardTabs && (
         <div
-          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-800 bg-zinc-900 px-5 py-3 text-xs text-zinc-400"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900 px-5 py-3 text-xs text-slate-400"
         >
           <span className="inline-flex items-center gap-2 font-mono text-[11px] tabular-nums">
             <Router className="h-3.5 w-3.5 text-amber-400" />

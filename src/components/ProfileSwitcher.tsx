@@ -109,7 +109,7 @@ function ProfileAvatarSwiss({
         )}
       </div>
       {profile.hasPin && size !== 'xs' && !showRing && (
-        <span className="absolute -right-0.5 -bottom-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full border border-zinc-900 bg-amber-500 text-zinc-950">
+        <span className="absolute -right-0.5 -bottom-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full border border-slate-900 bg-amber-500 text-slate-950">
           <Lock className="h-2 w-2" />
         </span>
       )}
@@ -182,14 +182,14 @@ function PinPadModalSwiss({ profile, reason, onSuccess, onCancel }: PinPadModalP
       onClose={onCancel}
       ariaLabelledBy="pinpad-modal-title"
       backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
-      panelClassName="w-full max-w-xs rounded-[2px] border border-zinc-700 bg-zinc-900 p-6 shadow-none"
+      panelClassName="w-full max-w-xs rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-none"
     >
-        <div className="flex items-start justify-between gap-2 border-b border-zinc-800 pb-4">
+        <div className="flex items-start justify-between gap-2 border-b border-slate-800 pb-4">
           <div className="flex items-center gap-3">
             <ProfileAvatar profile={profile} size="md" />
             <div>
-              <h3 id="pinpad-modal-title" className="text-sm font-semibold text-zinc-100">{profile.displayName || profile.name}</h3>
-              <p className="text-[11px] text-zinc-400">
+              <h3 id="pinpad-modal-title" className="text-sm font-semibold text-slate-100">{profile.displayName || profile.name}</h3>
+              <p className="text-[11px] text-slate-400">
                 {reason || (lang === 'de' ? '4-stelligen PIN eingeben' : 'Enter 4-digit PIN')}
               </p>
             </div>
@@ -198,7 +198,7 @@ function PinPadModalSwiss({ profile, reason, onSuccess, onCancel }: PinPadModalP
             type="button"
             onClick={onCancel}
             aria-label={lang === 'de' ? 'Schließen' : 'Close'}
-            className="rounded-[2px] border border-zinc-800 bg-zinc-950 p-1 text-zinc-400 hover:border-zinc-600 hover:text-zinc-100"
+            className="rounded-lg border border-slate-800 bg-slate-950 p-1 text-slate-400 hover:border-slate-600 hover:text-slate-100"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -209,10 +209,10 @@ function PinPadModalSwiss({ profile, reason, onSuccess, onCancel }: PinPadModalP
           {[0, 1, 2, 3].map((i) => (
             <div
               key={i}
-              className={`h-3 w-3 rounded-[2px] border transition-colors ${
+              className={`h-3 w-3 rounded-md border transition-colors ${
                 pin.length > i
                   ? 'border-amber-400 bg-amber-400'
-                  : 'border-zinc-700 bg-zinc-950'
+                  : 'border-slate-700 bg-slate-950'
               }`}
             />
           ))}
@@ -220,14 +220,14 @@ function PinPadModalSwiss({ profile, reason, onSuccess, onCancel }: PinPadModalP
 
         {error && <p role="alert" className="mb-3 text-center font-mono text-xs text-rose-400">{error}</p>}
 
-        <div className="grid grid-cols-3 gap-px border border-zinc-800 bg-zinc-800">
+        <div className="grid grid-cols-3 gap-px overflow-hidden rounded-xl border border-slate-800 bg-slate-800">
           {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
             <button
               key={d}
               type="button"
               disabled={checking}
               onClick={() => pushDigit(d)}
-              className="bg-zinc-950 py-3 font-mono text-base font-semibold text-zinc-100 transition-colors hover:bg-zinc-900 hover:text-amber-400"
+              className="bg-slate-950 py-3 font-mono text-base font-semibold text-slate-100 transition-colors hover:bg-slate-900 hover:text-amber-400"
             >
               {d}
             </button>
@@ -235,7 +235,7 @@ function PinPadModalSwiss({ profile, reason, onSuccess, onCancel }: PinPadModalP
           <button
             type="button"
             onClick={onCancel}
-            className="bg-zinc-950 py-3 text-xs font-medium text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
+            className="bg-slate-950 py-3 text-xs font-medium text-slate-400 hover:bg-slate-900 hover:text-slate-100"
           >
             {lang === 'de' ? 'Abbruch' : 'Cancel'}
           </button>
@@ -243,7 +243,7 @@ function PinPadModalSwiss({ profile, reason, onSuccess, onCancel }: PinPadModalP
             type="button"
             disabled={checking}
             onClick={() => pushDigit('0')}
-            className="bg-zinc-950 py-3 font-mono text-base font-semibold text-zinc-100 transition-colors hover:bg-zinc-900 hover:text-amber-400"
+            className="bg-slate-950 py-3 font-mono text-base font-semibold text-slate-100 transition-colors hover:bg-slate-900 hover:text-amber-400"
           >
             0
           </button>
@@ -252,7 +252,7 @@ function PinPadModalSwiss({ profile, reason, onSuccess, onCancel }: PinPadModalP
             disabled={checking || pin.length === 0}
             onClick={() => setPin((p) => p.slice(0, -1))}
             aria-label={lang === 'de' ? 'Letzte Ziffer löschen' : 'Delete last digit'}
-            className="flex items-center justify-center bg-zinc-950 py-3 text-zinc-300 hover:bg-zinc-900 disabled:opacity-40"
+            className="flex items-center justify-center bg-slate-950 py-3 text-slate-300 hover:bg-slate-900 disabled:opacity-40"
           >
             <Delete className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -345,7 +345,7 @@ function ProfileSwitcherSwiss({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="inline-flex items-center gap-2 rounded-[2px] border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-zinc-600 hover:text-zinc-100"
+        className="inline-flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-slate-600 hover:text-slate-100"
         style={activeProfile ? { borderColor: `${activeProfile.color}99` } : undefined}
       >
         {activeProfile ? (
@@ -355,31 +355,31 @@ function ProfileSwitcherSwiss({
           </>
         ) : isAdmin ? (
           <>
-            <span className="flex h-5 w-5 items-center justify-center rounded-[2px] border border-amber-500/50 bg-amber-500/15 text-amber-400">
+            <span className="flex h-5 w-5 items-center justify-center rounded-md border border-amber-500/50 bg-amber-500/15 text-amber-400">
               <Shield className="h-3 w-3" />
             </span>
             <span className="text-amber-300">{lang === 'de' ? 'Verwaltung' : 'Administration'}</span>
           </>
         ) : (
           <>
-            <span className="flex h-5 w-5 items-center justify-center rounded-[2px] border border-zinc-700 bg-zinc-950 text-zinc-400">
+            <span className="flex h-5 w-5 items-center justify-center rounded-md border border-slate-700 bg-slate-950 text-slate-400">
               <User className="h-3 w-3" />
             </span>
             <span>{lang === 'de' ? 'Gast / Familie' : 'Guest / Family'}</span>
           </>
         )}
-        <ChevronDown className="h-3.5 w-3.5 text-zinc-500" />
+        <ChevronDown className="h-3.5 w-3.5 text-slate-500" />
       </button>
 
       {open && (
         <>
           <div className="fixed inset-0 z-[990]" onClick={() => setOpen(false)} />
-          <div className="absolute right-0 z-[1000] mt-1.5 w-64 overflow-hidden rounded-[2px] border border-zinc-700 bg-zinc-900 shadow-2xl">
-            <div className="border-b border-zinc-800 px-3 py-2 text-[10px] font-medium tracking-wider text-zinc-500 uppercase">
+          <div className="absolute right-0 z-[1000] mt-1.5 w-64 overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
+            <div className="border-b border-slate-800 px-3 py-2 text-[10px] font-medium tracking-wider text-slate-500 uppercase">
               {lang === 'de' ? 'Profil wechseln' : 'Switch Profile'}
             </div>
 
-            <div className="max-h-64 divide-y divide-zinc-800/70 overflow-y-auto">
+            <div className="max-h-64 divide-y divide-slate-800/70 overflow-y-auto">
               {profiles.map((p) => {
                 const selected = activeProfile?.id === p.id;
                 return (
@@ -392,20 +392,20 @@ function ProfileSwitcherSwiss({
                     }}
                     className={`flex w-full items-center justify-between px-3 py-2 text-left text-xs transition-colors ${
                       selected
-                        ? 'border-l-2 border-l-amber-400 bg-zinc-950 text-zinc-100'
-                        : 'text-zinc-300 hover:bg-zinc-950/70'
+                        ? 'border-l-2 border-l-amber-400 bg-slate-950 text-slate-100'
+                        : 'text-slate-300 hover:bg-slate-950/70'
                     }`}
                   >
                     <span className="flex min-w-0 items-center gap-2.5">
                       <ProfileAvatar profile={p} size="sm" />
                       <span className="min-w-0">
                         <div className="truncate font-semibold">{p.displayName || p.name}</div>
-                        <div className="text-[10px] text-zinc-500">{getRoleLabel(p.role, lang)}</div>
+                        <div className="text-[10px] text-slate-500">{getRoleLabel(p.role, lang)}</div>
                       </span>
                     </span>
                     <span className="flex items-center gap-1">
                       {p.role === 'admin' && <Shield className="h-3 w-3 text-amber-400" />}
-                      {p.hasPin && <Lock className="h-3 w-3 text-zinc-500" />}
+                      {p.hasPin && <Lock className="h-3 w-3 text-slate-500" />}
                     </span>
                   </button>
                 );
@@ -422,11 +422,11 @@ function ProfileSwitcherSwiss({
                   className={`flex min-h-[44px] w-full items-center justify-between gap-2.5 px-3 py-2 text-left text-xs transition-colors ${
                     isAdmin && !activeProfile
                       ? 'bg-amber-500/15 font-semibold text-amber-300'
-                      : 'text-amber-300/90 hover:bg-zinc-900 hover:text-amber-200'
+                      : 'text-amber-300/90 hover:bg-slate-900 hover:text-amber-200'
                   }`}
                 >
                   <span className="flex items-center gap-2.5">
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[2px] border border-amber-500/40 bg-amber-500/15 text-amber-400">
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-amber-500/40 bg-amber-500/15 text-amber-400">
                       <Shield className="h-3.5 w-3.5" />
                     </span>
                     <span className="truncate font-medium">
@@ -443,7 +443,7 @@ function ProfileSwitcherSwiss({
             </div>
 
             {(onOpenMyProfile || (onLogout && (activeProfile || isAdmin))) && (
-              <div className="divide-y divide-zinc-800 border-t border-zinc-800 bg-zinc-950">
+              <div className="divide-y divide-slate-800 border-t border-slate-800 bg-slate-950">
                 {onOpenMyProfile && activeProfile && (
                   <button
                     type="button"
@@ -451,7 +451,7 @@ function ProfileSwitcherSwiss({
                       setOpen(false);
                       onOpenMyProfile();
                     }}
-                    className="flex min-h-[40px] w-full items-center justify-center gap-1.5 py-2.5 text-xs font-medium text-amber-400 transition-colors hover:bg-zinc-900"
+                    className="flex min-h-[44px] w-full items-center justify-center gap-1.5 py-2.5 text-xs font-medium text-amber-400 transition-colors hover:bg-slate-900"
                   >
                     <User className="h-3.5 w-3.5" />
                     <span>
@@ -468,7 +468,7 @@ function ProfileSwitcherSwiss({
                       setOpen(false);
                       onLogout();
                     }}
-                    className="flex min-h-[40px] w-full items-center justify-center gap-1.5 py-2.5 text-xs font-semibold text-rose-400 transition-colors hover:bg-rose-500/10 hover:text-rose-300"
+                    className="flex min-h-[44px] w-full items-center justify-center gap-1.5 py-2.5 text-xs font-semibold text-rose-400 transition-colors hover:bg-rose-500/10 hover:text-rose-300"
                   >
                     <LogOut className="h-3.5 w-3.5" />
                     <span>{lang === 'de' ? 'Abmelden' : 'Logout'}</span>

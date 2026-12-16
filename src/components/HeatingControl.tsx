@@ -17,7 +17,7 @@ export function HeatingControl({ entity, onAction }: HeatingControlProps) {
   const step = (delta: number) =>
     onAction(entity.id, { action: 'set_temperature', value: clampTemp(targetTemp + delta) });
   const stepClass =
-    'flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-slate-700 bg-slate-900 text-slate-200 transition hover:border-orange-500/50 active:scale-95';
+    'flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-full border border-slate-700 bg-slate-900 text-slate-200 transition hover:border-orange-500/50 active:scale-95';
   const modes = [
     { key: 'auto' as const, label: 'Auto', Icon: Sparkles, active: isAuto, color: 'border-cyan-500/50 bg-cyan-500/20 text-cyan-200' },
     { key: 'heat' as const, label: lang === 'de' ? 'Heizen' : 'Heat', Icon: Flame, active: isManualHeat, color: 'border-orange-500/50 bg-orange-500/20 text-orange-300' },

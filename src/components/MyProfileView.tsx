@@ -43,6 +43,7 @@ import { getRoleLabel, ProfileAvatar } from './ProfileSwitcher';
 import { lineBadgeStyle } from './TransitAlertsView';
 import { ProfileMediaCard } from './ProfileMediaCard';
 import { TaskFeedback } from './TaskFeedback';
+import { Dialog } from './ui/Dialog';
 
 interface MyProfileViewProps {
   profiles: FamilyProfile[];
@@ -605,7 +606,7 @@ export function MyProfileView({
                   type="button"
                   disabled={enforced}
                   onClick={() => togglePersonalModuleVisibility(mod)}
-                  className={`inline-flex min-h-[38px] items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                  className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
                     enforced
                       ? 'cursor-not-allowed border-slate-700/70 bg-slate-900/60 text-slate-400 opacity-75'
                       : isVisible
@@ -1299,7 +1300,7 @@ export function MyProfileView({
                     onClick={() => toggleTodoListAssignment(list.id)}
                     className={`flex w-full items-center justify-between rounded-xl border px-3.5 py-2.5 text-left text-xs transition ${
                       checked
-                        ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-100'
+                        ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
                         : 'border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700'
                     }`}
                   >
@@ -1351,13 +1352,21 @@ export function MyProfileView({
 
       {/* Consumer Authentication Provider Modal (Google, Apple-ID, Facebook — per user profile) */}
       {loginModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+        <Dialog
+          open={true}
+          onClose={() => setLoginModal(null)}
+          ariaLabel={
+            loginModal === 'spotify'
+              ? lang === 'de'
+                ? 'Bei Spotify anmelden'
+                : 'Sign in to Spotify'
+              : lang === 'de'
+                ? 'Bei YouTube anmelden'
+                : 'Sign in to YouTube'
+          }
+          backdropClassName="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          panelClassName="w-full max-w-sm rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl"
         >
-          <div
-            className="w-full max-w-sm rounded-3xl border border-slate-700 bg-slate-900 p-6 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
             <div className="mb-2 flex items-center justify-between">
               <h3 className="text-base font-bold text-white">
                 {loginModal === 'spotify'
@@ -1434,8 +1443,7 @@ export function MyProfileView({
                 {lang === 'de' ? 'Abbrechen' : 'Cancel'}
               </button>
             </div>
-          </div>
-        </div>
+        </Dialog>
       )}
     </div>
   );

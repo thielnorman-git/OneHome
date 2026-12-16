@@ -117,7 +117,7 @@ export function CleanupCenterCard({ onAfterPurge }: CleanupCenterCardProps) {
             type="button"
             onClick={() => void runAudit()}
             disabled={loading}
-            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>{lang === 'de' ? 'Prüfen' : 'Audit'}</span>
@@ -128,7 +128,7 @@ export function CleanupCenterCard({ onAfterPurge }: CleanupCenterCardProps) {
               type="button"
               onClick={() => setConfirmBulk(true)}
               disabled={purging}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-rose-500/45 bg-rose-500/15 px-3.5 py-1.5 text-xs font-semibold text-rose-200 hover:bg-rose-500/25 disabled:opacity-50"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-rose-500/45 bg-rose-500/15 px-3.5 py-1.5 text-xs font-semibold text-rose-200 hover:bg-rose-500/25 disabled:opacity-50"
             >
               <Trash2 className="h-3.5 w-3.5" />
               <span>
@@ -156,7 +156,7 @@ export function CleanupCenterCard({ onAfterPurge }: CleanupCenterCardProps) {
             <button
               type="button"
               onClick={() => setConfirmBulk(false)}
-              className="min-h-[34px] rounded-lg border border-slate-700 bg-slate-900 px-3 py-1 text-xs text-slate-300 hover:text-white"
+              className="min-h-[44px] rounded-lg border border-slate-700 bg-slate-900 px-3 py-1 text-xs text-slate-300 hover:text-white"
             >
               {lang === 'de' ? 'Abbrechen' : 'Cancel'}
             </button>
@@ -164,7 +164,7 @@ export function CleanupCenterCard({ onAfterPurge }: CleanupCenterCardProps) {
               type="button"
               onClick={() => void handleBulkPurge()}
               disabled={purging}
-              className="min-h-[34px] rounded-lg bg-rose-500 px-3 py-1 text-xs font-semibold text-white hover:bg-rose-400"
+              className="min-h-[44px] rounded-lg bg-rose-500 px-3 py-1 text-xs font-semibold text-white hover:bg-rose-400"
             >
               {lang === 'de' ? 'Ja, bereinigen' : 'Yes, clean up'}
             </button>
@@ -189,7 +189,7 @@ export function CleanupCenterCard({ onAfterPurge }: CleanupCenterCardProps) {
               setActiveCat(cat.id);
               setConfirmBulk(false);
             }}
-            className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+            className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
               activeCat === cat.id
                 ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
                 : 'border-slate-800 bg-slate-950/70 text-slate-400 hover:text-white'
@@ -242,7 +242,7 @@ export function CleanupCenterCard({ onAfterPurge }: CleanupCenterCardProps) {
                   type="button"
                   onClick={() => void handleDeleteOne(item.id)}
                   disabled={purging}
-                  className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/20 disabled:opacity-50"
+                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/20 disabled:opacity-50"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   <span>{lang === 'de' ? 'Löschen' : 'Delete'}</span>

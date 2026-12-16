@@ -26,7 +26,7 @@ export function ChestOpeningDialog({ reveal, onClose }: { reveal: ChestReveal; o
   const rarity = voucher?.rarity ? (RARITY_STYLES[voucher.rarity] ?? RARITY_STYLES.common) : null;
 
   return (
-    <Modal label={reveal.chestName} className="border-amber-500/40">
+    <Modal label={reveal.chestName} className="border-amber-500/40" onClose={onClose} disableEscape={reveal.opening}>
       <div className="space-y-3 overflow-x-hidden overflow-y-auto p-5 text-center">
         <TreasureChest open={!reveal.opening} accentColor={reveal.accentColor} prize={voucher?.icon || '🎉'} />
         {reveal.opening || !voucher ? (

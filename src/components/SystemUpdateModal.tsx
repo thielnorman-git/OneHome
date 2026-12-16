@@ -173,7 +173,7 @@ export function SystemUpdateModal({
             type="button"
             onClick={onClose}
             aria-label={lang === 'de' ? 'Schließen' : 'Close'}
-            className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-slate-400 transition hover:bg-slate-800/60 hover:text-white"
+            className="inline-flex h-[44px] w-[44px] items-center justify-center rounded-xl text-slate-400 transition hover:bg-slate-800/60 hover:text-white"
           >
             <X className="h-4 w-4" />
           </button>
@@ -234,7 +234,7 @@ export function SystemUpdateModal({
               )}
 
               {isAdmin && status?.executionMode === 'host_trigger' && !status.hostWatcherReady && (
-                <div className="space-y-2 rounded-2xl border border-cyan-500/35 bg-cyan-500/10 p-3.5 text-xs text-cyan-100">
+                <div className="space-y-2 rounded-2xl border border-cyan-500/35 bg-cyan-500/10 p-3.5 text-xs text-cyan-200">
                   <div>
                     {hostTriggerMsg ||
                       (lang === 'de'
@@ -338,7 +338,7 @@ export function SystemUpdateModal({
               type="button"
               disabled={loading}
               onClick={() => void checkUpdates()}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:text-white disabled:opacity-50"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:text-white disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>{lang === 'de' ? 'Prüfen' : 'Check'}</span>
@@ -348,7 +348,7 @@ export function SystemUpdateModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="min-h-[40px] rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-slate-300 transition hover:text-white"
+                className="min-h-[44px] rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-slate-300 transition hover:text-white"
               >
                 {lang === 'de' ? 'Schließen' : 'Close'}
               </button>
@@ -357,7 +357,7 @@ export function SystemUpdateModal({
                   type="button"
                   disabled={updating || loading}
                   onClick={() => void handleTriggerUpdate()}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-50"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-50"
                 >
                   <DownloadCloud className="h-3.5 w-3.5" />
                   <span>

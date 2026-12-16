@@ -3,6 +3,7 @@ import { ExternalLink, LayoutDashboard, Power, Search, Server, X } from 'lucide-
 import type { FamilyProfile, NetworkSnapshot, ProfileModuleKey } from '@shared/types';
 import { resolveEffectiveProfileModules, type EffectiveProfileModules } from '@shared/profilePermissions';
 import type { NavTab } from './OverviewView';
+import { Dialog } from './ui/Dialog';
 import { useI18n } from '../i18n';
 
 interface CommandPaletteProps {
@@ -45,19 +46,8 @@ export function CommandPalette({
   const [query, setQuery] = useState('');
 
   useEffect(() => {
-    if (!open) {
-      setQuery('');
-      return;
-    }
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+    if (!open) setQuery('');
+  }, [open]);
 
   const eff = useMemo(
     () => effectiveModules ?? resolveEffectiveProfileModules(activeProfile, isAdmin),
@@ -119,16 +109,13 @@ export function CommandPalette({
   if (!open) return null;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={lang === 'de' ? 'Befehlspalette' : 'Command Palette'}
-      className="fixed inset-0 z-50 flex items-start justify-center bg-slate-950/80 px-4 pt-20 backdrop-blur-sm"
+    <Dialog
+      open={open}
+      onClose={onClose}
+      ariaLabel={lang === 'de' ? 'Befehlspalette' : 'Command Palette'}
+      backdropClassName="fixed inset-0 z-[60] flex items-start justify-center bg-black/75 px-4 pt-20 backdrop-blur-sm"
+      panelClassName="w-full max-w-2xl overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl"
     >
-      <div
-        className="w-full max-w-2xl overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
         <div className="flex items-center border-b border-slate-800 px-4 py-3">
           <Search className="mr-3 h-4 w-4 text-cyan-400" aria-hidden="true" />
           <input
@@ -251,7 +238,6 @@ export function CommandPalette({
             ))}
           </div>
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }

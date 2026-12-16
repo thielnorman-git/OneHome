@@ -31,7 +31,7 @@ export function WeatherGlyph({
     return <Moon className={`${className} ${tone === 'swiss' ? 'text-amber-300' : 'text-indigo-300'}`} />;
   }
   if (!isDay && icon === 'partly_cloudy') {
-    return <CloudMoon className={`${className} ${tone === 'swiss' ? 'text-zinc-300' : 'text-indigo-200'}`} />;
+    return <CloudMoon className={`${className} ${tone === 'swiss' ? 'text-slate-300' : 'text-indigo-200'}`} />;
   }
   switch (icon) {
     case 'sun':
@@ -39,7 +39,7 @@ export function WeatherGlyph({
     case 'partly_cloudy':
       return <CloudSun className={`${className} ${tone === 'swiss' ? 'text-amber-400' : 'text-amber-300'}`} />;
     case 'fog':
-      return <CloudFog className={`${className} ${tone === 'swiss' ? 'text-zinc-400' : 'text-slate-300'}`} />;
+      return <CloudFog className={`${className} ${tone === 'swiss' ? 'text-slate-400' : 'text-slate-300'}`} />;
     case 'rain':
       return <CloudRain className={`${className} ${tone === 'swiss' ? 'text-cyan-400' : 'text-sky-400'}`} />;
     case 'snow':
@@ -47,7 +47,7 @@ export function WeatherGlyph({
     case 'storm':
       return <CloudLightning className={`${className} ${tone === 'swiss' ? 'text-amber-400' : 'text-violet-400'}`} />;
     default:
-      return <Cloud className={`${className} ${tone === 'swiss' ? 'text-zinc-300' : 'text-slate-300'}`} />;
+      return <Cloud className={`${className} ${tone === 'swiss' ? 'text-slate-300' : 'text-slate-300'}`} />;
   }
 }
 
@@ -59,7 +59,7 @@ export function getConditionLabel(
 }
 
 export function getUvMeta(uv: number | undefined, lang: AppLanguage): { label: string; colorClass: string } {
-  if (uv === undefined) return { label: '—', colorClass: 'text-zinc-400' };
+  if (uv === undefined) return { label: '—', colorClass: 'text-slate-400' };
   if (uv < 3) return { label: lang === 'de' ? 'Niedrig' : 'Low', colorClass: 'text-emerald-400' };
   if (uv < 6) return { label: lang === 'de' ? 'Mäßig' : 'Moderate', colorClass: 'text-amber-400' };
   if (uv < 8) return { label: lang === 'de' ? 'Hoch' : 'High', colorClass: 'text-orange-400' };
@@ -105,8 +105,8 @@ export function getAqiMeta(
     default:
       return {
         label: '—',
-        colorClass: 'text-zinc-400',
-        barClass: 'bg-zinc-600',
+        colorClass: 'text-slate-400',
+        barClass: 'bg-slate-600',
       };
   }
 }
@@ -117,7 +117,7 @@ export function getPollenMeta(
 ): { label: string; colorClass: string; pct: number } {
   const v = value ?? 0;
   if (v <= 0) {
-    return { label: lang === 'de' ? 'Keine' : 'None', colorClass: 'text-zinc-500', pct: 0 };
+    return { label: lang === 'de' ? 'Keine' : 'None', colorClass: 'text-slate-500', pct: 0 };
   }
   if (v < 15) {
     return { label: lang === 'de' ? 'Gering' : 'Low', colorClass: 'text-emerald-400', pct: 28 };
@@ -215,7 +215,7 @@ export function WeatherHourlyChart({
               x={padLeft - 5}
               y={y + 3}
               textAnchor="end"
-              className="fill-zinc-500 font-mono text-[9px]"
+              className="fill-slate-500 font-mono text-[9px]"
             >
               {val}°
             </text>
@@ -268,7 +268,7 @@ export function WeatherHourlyChart({
                   x={cx}
                   y={cy - 7}
                   textAnchor="middle"
-                  className="fill-zinc-200 font-mono text-[9.5px] font-semibold"
+                  className="fill-slate-200 font-mono text-[9.5px] font-semibold"
                 >
                   {h.temp}
                   {unitSymbol}
@@ -277,7 +277,7 @@ export function WeatherHourlyChart({
                   x={cx}
                   y={height - 6}
                   textAnchor="middle"
-                  className="fill-zinc-500 font-mono text-[9px]"
+                  className="fill-slate-500 font-mono text-[9px]"
                 >
                   {timeText}
                 </text>

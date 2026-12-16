@@ -1,4 +1,5 @@
 /* Layout-Shells (CLAUDE.md §8). Ruhige Papier-/Schiefer-Flächen, keine Neon-Verläufe oder Glas-Effekte. */
+@layer components {
 .oh-shell {
   --surface-rail: var(--oh-tabbar-bg);
   --surface-active: var(--oh-bg);
@@ -29,7 +30,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 12px;
+  padding: 6px max(12px, env(safe-area-inset-right)) 6px max(12px, env(safe-area-inset-left));
 }
 .oh-shell-title {
   display: flex;
@@ -274,7 +275,7 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 12px 0 16px 8px;
+  padding: max(12px, env(safe-area-inset-top)) 0 max(16px, env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left));
   /* Kein overflow: hidden, damit ::before und ::after nicht abgeschnitten werden. */
   position: relative;
   z-index: 2;
@@ -408,7 +409,7 @@
 .card-stage {
   background: var(--surface-active);
   border-radius: 24px 0 0 24px;
-  padding: 16px 24px 12px;
+  padding: max(16px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) 24px;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -420,39 +421,46 @@
 
 .shell-card-tabs[data-drawer="true"] .card-stage {
   border-radius: 0;
-  padding: max(10px, env(safe-area-inset-top)) 14px max(80px, env(safe-area-inset-bottom));
+  padding: max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(80px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
   overflow: visible;
   flex: 1;
 }
 
+/* Im Querformat (data-drawer="false") übernimmt genau EINE Ebene (#onehome-main) das Scrollen;
+   gepagete Ansichten (.oh-paged-view) erhalten overflow: hidden ohne äußere Scrollbar. */
 .shell-card-tabs .oh-shell-main--card {
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
+  overflow: hidden;
   padding: 10px 0 4px;
   background: transparent;
 }
 
-/* Im Kiosk-/Querformat-Modus erhält der Inhaltsbereich die exakte Resthöhe für <PagedGrid> ohne doppeltes Padding. */
 .shell-card-tabs[data-drawer="false"] .oh-shell-main--card > div {
+  display: flex;
+  flex-direction: column;
   flex: 1 1 0%;
   min-height: 0;
   height: 100%;
+  overflow: hidden;
 }
 
 .shell-card-tabs[data-drawer="false"] .oh-main-shell {
   max-width: none;
   width: 100%;
-  padding: 4px 0 0 !important;
+  padding: 4px 0 0;
   display: flex;
   flex-direction: column;
   flex: 1 1 0%;
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
+}
+
+.shell-card-tabs[data-drawer="false"] .oh-main-shell:has(> .oh-paged-view) {
+  overflow: hidden;
 }
 
 .shell-card-tabs[data-drawer="true"] .oh-shell-main--card {
@@ -462,6 +470,7 @@
 
 .shell-card-tabs[data-drawer="true"] .oh-main-shell {
   padding: 4px 0 0;
+  overflow: visible;
 }
 
 /* ── Kompakte Kopfleiste in CardTabsShell ── */
@@ -1535,12 +1544,6 @@
   min-height: 0;
 }
 
-.oh-paged-cell section > :last-child {
-  flex: 1 1 0%;
-  min-height: 0;
-  overflow-y: auto;
-}
-
 .oh-paged-controls {
   display: flex;
   flex-shrink: 0;
@@ -1591,4 +1594,12 @@
   .card-weather-pill {
     transition: none;
   }
+}
+}
+
+/* SwissSection-Body trägt die Tailwind-Utility overflow-hidden; innerhalb gepageter Zellen darf er sauber intern scrollen. */
+.oh-paged-cell section > :last-child {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
 }

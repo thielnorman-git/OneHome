@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Dialog } from './ui/Dialog';
 import {
   Activity,
   AlertTriangle,
@@ -330,7 +331,7 @@ export function CamerasView({
       )}
 
       {!ffmpegAvailable && cameras.length > 0 && (
-        <div className={`${radius.box} border border-amber-500/40 bg-amber-500/10 p-4 text-xs text-amber-100`}>
+        <div className={`${radius.box} border border-amber-500/40 bg-amber-500/10 p-4 text-xs text-amber-200`}>
           <div className="flex items-start gap-2.5">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
             <div className="space-y-2">
@@ -1001,13 +1002,13 @@ export function CamerasView({
 
       {/* Motion Screenshot Lightbox Modal */}
       {lightboxSnap && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4 backdrop-blur-sm"
+        <Dialog
+          open={true}
+          onClose={() => setLightboxSnap(null)}
+          ariaLabel={lightboxSnap.camName}
+          backdropClassName="fixed inset-0 z-[60] flex items-center justify-center bg-black/90 p-4 backdrop-blur-sm"
+          panelClassName={`flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden ${radius.dialog} border border-slate-700 bg-slate-950`}
         >
-          <div
-            className={`flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden ${radius.dialog} border border-slate-700 bg-slate-950`}
-            onClick={(e) => e.stopPropagation()}
-          >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-4 py-3">
               <div className="flex flex-wrap items-center gap-2 text-sm font-bold text-white">
                 <Activity className="h-4 w-4 text-emerald-400" />
@@ -1056,19 +1057,18 @@ export function CamerasView({
                 className="max-h-[80vh] w-full object-contain"
               />
             </div>
-          </div>
-        </div>
+        </Dialog>
       )}
 
       {/* Fullscreen Modal */}
       {fullscreenItem && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4 backdrop-blur-sm"
+        <Dialog
+          open={true}
+          onClose={() => setFullscreenCamId(null)}
+          ariaLabel={fullscreenItem.config.name}
+          backdropClassName="fixed inset-0 z-[60] flex items-center justify-center bg-black/90 p-4 backdrop-blur-sm"
+          panelClassName={`flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden ${radius.dialog} border border-slate-700 bg-slate-950`}
         >
-          <div
-            className={`flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden ${radius.dialog} border border-slate-700 bg-slate-950`}
-            onClick={(e) => e.stopPropagation()}
-          >
             <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
               <div className="flex items-center gap-2 text-sm font-bold text-white">
                 <Video className="h-4 w-4 text-cyan-400" />
@@ -1107,8 +1107,7 @@ export function CamerasView({
                 />
               )}
             </div>
-          </div>
-        </div>
+        </Dialog>
       )}
     </div>
   );

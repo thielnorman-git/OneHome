@@ -39,6 +39,7 @@ import { MiniMonthCalendar } from './calendar/MiniMonthCalendar';
 import { TimeGridView } from './calendar/TimeGridView';
 import { MonthGridView } from './calendar/MonthGridView';
 import { EventDetailModal } from './calendar/EventDetailModal';
+import { Dialog } from './ui/Dialog';
 import { useI18n } from '../i18n';
 import { ToolbarDrawerPortal, useToolbarDrawer } from '../context/ToolbarDrawerContext';
 
@@ -728,7 +729,7 @@ export function CalendarsView({
             <button
               type="button"
               onClick={() => stepPeriod(-1)}
-              className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
               aria-label="Previous period"
             >
               <ChevronLeft className="h-4 w-4" />
@@ -736,14 +737,14 @@ export function CalendarsView({
             <button
               type="button"
               onClick={jumpToday}
-              className="min-h-[36px] rounded-lg px-3 py-1 text-xs font-semibold text-slate-200 transition hover:bg-slate-800 hover:text-cyan-300"
+              className="min-h-[44px] rounded-lg px-3 py-1 text-xs font-semibold text-slate-200 transition hover:bg-slate-800 hover:text-cyan-300"
             >
               {lang === 'de' ? 'Heute' : 'Today'}
             </button>
             <button
               type="button"
               onClick={() => stepPeriod(1)}
-              className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
               aria-label={lang === 'de' ? 'Nächster Zeitraum' : 'Next period'}
             >
               <ChevronRight className="h-4 w-4" />
@@ -802,7 +803,7 @@ export function CalendarsView({
                   key={id}
                   type="button"
                   onClick={() => setLayout(id)}
-                  className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium transition ${
+                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium transition ${
                     layout === id
                       ? 'bg-slate-800 text-cyan-300 shadow-sm'
                       : 'text-slate-400 hover:text-slate-200'
@@ -819,7 +820,7 @@ export function CalendarsView({
             <button
               type="button"
               onClick={openNewEventModal}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-emerald-500/45 bg-emerald-500/15 px-3.5 py-1.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-emerald-500/45 bg-emerald-500/15 px-3.5 py-1.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>{lang === 'de' ? 'Neuer Termin' : 'New Event'}</span>
@@ -831,7 +832,7 @@ export function CalendarsView({
             type="button"
             onClick={handleSync}
             disabled={syncing}
-            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-60"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-60"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
             <span>
@@ -881,7 +882,7 @@ export function CalendarsView({
                       setGcalFormOpen(true);
                       setGcalError('');
                     }}
-                    className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border border-amber-400/50 bg-amber-500/20 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/30"
+                    className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-amber-400/50 bg-amber-500/20 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/30"
                   >
                     {lang === 'de' ? 'Google-Konto neu verbinden' : 'Reconnect Google Account'}
                   </button>
@@ -1274,11 +1275,14 @@ export function CalendarsView({
 
       {/* Create Google Calendar Event Modal (No Backdrop Close) */}
       {newEventOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-          <form
-            onSubmit={(e) => void handleCreateEvent(e)}
-            className="np-card w-full max-w-lg overflow-hidden rounded-3xl border border-slate-800 shadow-2xl"
-          >
+        <Dialog
+          open={true}
+          onClose={() => setNewEventOpen(false)}
+          ariaLabel={lang === 'de' ? 'Neuer Google-Kalender-Termin' : 'New Google Calendar Event'}
+          backdropClassName="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          panelClassName="np-card w-full max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl border border-slate-800 shadow-2xl"
+        >
+          <form onSubmit={(e) => void handleCreateEvent(e)}>
             <div className="flex items-center justify-between border-b border-slate-800/80 px-5 py-4">
               <div className="flex items-center gap-2.5">
                 <CalendarIcon className="h-5 w-5 text-cyan-400" />
@@ -1290,7 +1294,7 @@ export function CalendarsView({
                 type="button"
                 onClick={() => setNewEventOpen(false)}
                 aria-label={lang === 'de' ? 'Schließen' : 'Close'}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 transition hover:bg-slate-800/60 hover:text-white"
+                className="inline-flex h-[44px] w-[44px] items-center justify-center rounded-xl text-slate-400 transition hover:bg-slate-800/60 hover:text-white"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -1428,14 +1432,14 @@ export function CalendarsView({
               <button
                 type="button"
                 onClick={() => setNewEventOpen(false)}
-                className="min-h-[40px] rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-slate-300 transition hover:text-white"
+                className="min-h-[44px] rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-slate-300 transition hover:text-white"
               >
                 {lang === 'de' ? 'Abbrechen' : 'Cancel'}
               </button>
               <button
                 type="submit"
                 disabled={evSaving}
-                className="min-h-[40px] rounded-xl bg-cyan-500 px-4 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-50"
+                className="min-h-[44px] rounded-xl bg-cyan-500 px-4 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-50"
               >
                 {evSaving
                   ? lang === 'de'
@@ -1447,7 +1451,7 @@ export function CalendarsView({
               </button>
             </div>
           </form>
-        </div>
+        </Dialog>
       )}
 
       {/* Event Inspector Modal */}

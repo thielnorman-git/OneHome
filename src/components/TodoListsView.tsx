@@ -48,6 +48,7 @@ import { useI18n } from '../i18n';
 import { recentReview, TaskFeedback } from './TaskFeedback';
 import { Confetti } from './Confetti';
 import { ChestOpeningDialog, type ChestReveal } from './ChestOpeningDialog';
+import { Dialog } from './ui/Dialog';
 import { TaskRecipientDialog, type RecipientRequest } from './TaskRecipientDialog';
 import { RewardsAdminView } from './RewardsAdminView';
 import {
@@ -1244,7 +1245,7 @@ export function TodoListsView({
                     key={tab.id}
                     type="button"
                     onClick={() => setStatusFilter(tab.id)}
-                    className={`min-h-[36px] rounded-xl px-2.5 text-xs font-semibold transition ${
+                    className={`min-h-[44px] rounded-xl px-2.5 text-xs font-semibold transition ${
                       statusFilter === tab.id
                         ? 'bg-cyan-500/20 text-cyan-200'
                         : 'text-slate-400 hover:text-white'
@@ -1559,7 +1560,7 @@ export function TodoListsView({
                                             ? `${mName}: offen (klicken zum Abhaken)`
                                             : `${mName}: open (click to complete)`
                                     }
-                                    className={`inline-flex min-h-[36px] items-center gap-1 rounded-full border px-3 text-[11px] font-medium transition hover:brightness-110 ${pillCls}`}
+                                    className={`inline-flex min-h-[44px] items-center gap-1 rounded-full border px-3 text-[11px] font-medium transition hover:brightness-110 ${pillCls}`}
                                   >
                                     <span>{mark}</span>
                                     <span>{mName}</span>
@@ -1583,7 +1584,7 @@ export function TodoListsView({
                             <button
                               type="button"
                               onClick={() => openEditTaskModal(listId, item)}
-                              className="flex h-[44px] w-10 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-800 hover:text-white"
+                              className="flex h-[44px] w-[44px] items-center justify-center rounded-lg text-slate-400 hover:bg-slate-800 hover:text-white"
                               title={lang === 'de' ? 'Bearbeiten' : 'Edit'}
                             >
                               <Edit3 className="h-4 w-4" />
@@ -1591,7 +1592,7 @@ export function TodoListsView({
                             <button
                               type="button"
                               onClick={() => void handleDeleteTask(listId, item)}
-                              className="flex h-[44px] w-10 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-800 hover:text-rose-400"
+                              className="flex h-[44px] w-[44px] items-center justify-center rounded-lg text-slate-500 hover:bg-slate-800 hover:text-rose-400"
                               title={lang === 'de' ? 'Löschen' : 'Delete'}
                             >
                               <Trash2 className="h-4 w-4" />
@@ -1737,7 +1738,7 @@ export function TodoListsView({
                     </div>
                     {pool.length > 0 && (
                       <details className="text-[11px] text-slate-400">
-                        <summary className="flex min-h-[32px] cursor-pointer items-center hover:text-slate-200">
+                        <summary className="flex min-h-[44px] cursor-pointer items-center hover:text-slate-200">
                           {pool.length} {lang === 'de' ? 'mögliche Belohnungen' : 'possible rewards'}
                         </summary>
                         <ul className="space-y-1 pb-1">
@@ -1972,8 +1973,20 @@ export function TodoListsView({
 
       {/* ── Task Editor Modal (Backdrop Click-to-Close strictly disabled!) ── */}
       {taskModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-          <div className="max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-3xl border border-slate-700 bg-slate-900 p-5 shadow-2xl">
+        <Dialog
+          open={true}
+          onClose={() => setTaskModal(null)}
+          ariaLabel={
+            taskModal.id
+              ? lang === 'de'
+                ? 'Aufgabe bearbeiten'
+                : 'Edit Task'
+              : lang === 'de'
+                ? 'Neue Aufgabe'
+                : 'New Task'
+          }
+          panelClassName="max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-5 shadow-2xl"
+        >
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-white">
                 {taskModal.id
@@ -2143,7 +2156,7 @@ export function TodoListsView({
                             }}
                             className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition ${
                               selected
-                                ? 'border-cyan-500/60 bg-cyan-500/15 text-cyan-100'
+                                ? 'border-cyan-500/60 bg-cyan-500/15 text-cyan-200'
                                 : 'border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-700 hover:text-slate-200'
                             }`}
                           >
@@ -2171,7 +2184,7 @@ export function TodoListsView({
                             onClick={() => setTaskModal({ ...taskModal, assignmentMode: 'individual' })}
                             className={`rounded-xl border px-2.5 py-2 text-left transition ${
                               taskModal.assignmentMode === 'individual'
-                                ? 'border-cyan-500/60 bg-cyan-500/15 text-cyan-100'
+                                ? 'border-cyan-500/60 bg-cyan-500/15 text-cyan-200'
                                 : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
                             }`}
                           >
@@ -2189,7 +2202,7 @@ export function TodoListsView({
                             onClick={() => setTaskModal({ ...taskModal, assignmentMode: 'first_wins' })}
                             className={`rounded-xl border px-2.5 py-2 text-left transition ${
                               taskModal.assignmentMode === 'first_wins'
-                                ? 'border-amber-500/60 bg-amber-500/15 text-amber-100'
+                                ? 'border-amber-500/60 bg-amber-500/15 text-amber-200'
                                 : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
                             }`}
                           >
@@ -2320,8 +2333,7 @@ export function TodoListsView({
                 {lang === 'de' ? 'Speichern' : 'Save'}
               </button>
             </div>
-          </div>
-        </div>
+        </Dialog>
       )}
 
       {recipientRequest && isManager && (

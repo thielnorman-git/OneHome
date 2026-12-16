@@ -1,17 +1,16 @@
 @import "tailwindcss";
 
-/* â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ SWISS GRID STYLE TOKENS â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+/* ───────────────────────────── SWISS GRID STYLE TOKENS ───────────────────────────── */
+/* =====================================================================================
    OneHome Technical / Swiss Grid Design System
    - Deep calm Zinc/Neutral dark canvas (#09090b / #111113 / #18181b)
    - Disciplined Gold (amber-400 / amber-500) for active states, tabs & focus
    - Controlled Neon (cyan-400 / emerald-400) strictly for live telemetry & status
-   - Razor-sharp geometry (0â€“2px radius), 1px hairlines, zero soft drop-shadows
-   â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
-
+   - Razor-sharp geometry (0–2px radius), 1px hairlines, zero soft drop-shadows
+   ===================================================================================== */
 
 :root {
-  /* Remap slate tokens to pure calm Zinc/Neutral so legacy views stay unified */
+  /* Unified calm neutral scale (slate canonical, zinc mirrored identically) */
   --color-slate-950: #09090b;
   --color-slate-900: #111113;
   --color-slate-800: #27272a;
@@ -24,29 +23,74 @@
   --color-slate-100: #f4f4f5;
   --color-slate-50: #fafafa;
 
+  --color-zinc-950: #09090b;
+  --color-zinc-900: #111113;
+  --color-zinc-800: #27272a;
+  --color-zinc-700: #3f3f46;
+  --color-zinc-600: #52525b;
+  --color-zinc-500: #71717a;
+  --color-zinc-400: #a1a1aa;
+  --color-zinc-300: #d4d4d8;
+  --color-zinc-200: #e4e4e7;
+  --color-zinc-100: #f4f4f5;
+  --color-zinc-50: #fafafa;
+
+  /* Swiss Grid geometry tokens (0–2px sharp corners) */
+  --radius-xs: 1px;
+  --radius-sm: 2px;
+  --radius-md: 2px;
+  --radius-lg: 2px;
+  --radius-xl: 2px;
+  --radius-2xl: 2px;
+  --radius-3xl: 2px;
+  --radius-4xl: 2px;
+
+  /* Semantic surface, border, focus & control tokens */
   --oh-bg: #09090b;
   --oh-bg-gradient: none;
   --oh-text: #f4f4f5;
+  --oh-muted-dark-floor: #a1a1aa;
   --oh-card-bg: #111113;
   --oh-card-border: #27272a;
   --oh-card-border-width: 1px;
   --oh-card-shadow: none;
   --oh-card-blur: 0px;
+  --oh-card-backdrop: none;
   --oh-tile-bg: #141417;
   --oh-tile-border: #27272a;
   --oh-tile-hover: #f59e0b;
+  --oh-focus-ring: #f59e0b;
   --oh-header-bg: #09090b;
   --oh-tabbar-bg: #0c0c0e;
   --oh-scroll-track: #09090b;
   --oh-scroll-thumb: #27272a;
   --oh-scroll-thumb-hover: #52525b;
+  --oh-scroll-size: 6px;
+  --oh-scroll-radius: 0px;
   --oh-range-track: #27272a;
+  --oh-range-height: 4px;
+  --oh-range-radius: 0px;
   --oh-range-thumb-bg: #fafafa;
   --oh-range-thumb-border: #f59e0b;
+  --oh-range-thumb-hover-bg: #fbbf24;
+  --oh-range-thumb-w: 12px;
+  --oh-range-thumb-h: 16px;
+  --oh-range-thumb-radius: 1px;
+  --oh-range-thumb-shadow: none;
+  --oh-rail-hover-bg: rgba(148, 163, 184, 0.14);
+  --oh-rail-active-bg: #334155;
+  --oh-rail-active-fg: #ffffff;
+  --oh-rail-active-shadow: 0 6px 14px -6px rgba(15, 23, 42, 0.35);
+  --oh-fab-bg: linear-gradient(145deg, #2563eb 0%, #3b82f6 100%);
+  --oh-fab-fg: #ffffff;
+  --oh-fab-shadow: 0 8px 20px -6px rgba(37, 99, 235, 0.48);
+  --oh-fab-shadow-hover: 0 10px 24px -6px rgba(37, 99, 235, 0.58);
+  --oh-chest-lock-bg: #fde68a;
+  --oh-chest-glow: rgb(253 230 138 / 0.85);
   --oh-font-size: 15px;
 }
 
-/* â”€â”€ Global Light Mode (Swiss Paper Grid) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ── Global Light Mode (Swiss Paper Grid) ─────────────────────────────────── */
 :root[data-color-mode="light"] {
   --color-slate-950: #f4f4f5;
   --color-slate-900: #ffffff;
@@ -94,6 +138,7 @@
   --oh-tile-bg: #fafafa;
   --oh-tile-border: #e4e4e7;
   --oh-tile-hover: #b45309;
+  --oh-focus-ring: #b45309;
   --oh-header-bg: #ffffff;
   --oh-tabbar-bg: #fafafa;
   --oh-scroll-track: #e4e4e7;
@@ -102,6 +147,7 @@
   --oh-range-track: #d4d4d8;
   --oh-range-thumb-bg: #09090b;
   --oh-range-thumb-border: #b45309;
+  --oh-range-thumb-hover-bg: #b45309;
 }
 
 :root[data-color-mode="light"] .text-white {
@@ -126,7 +172,7 @@
   background-color: rgba(9, 9, 11, 0.45);
 }
 
-/* â”€â”€ PRESET 2: Kiosk High-Contrast â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ── PRESET 2: Kiosk High-Contrast ─────────────────────────────────────────── */
 :root[data-theme-preset="kiosk_high_contrast"] {
   --oh-font-size: 16.5px;
   --oh-card-border-width: 1px;
@@ -140,11 +186,12 @@
   --oh-tile-bg: #111113;
   --oh-tile-border: #3f3f46;
   --oh-tile-hover: #fbbf24;
+  --oh-focus-ring: #fbbf24;
   --oh-header-bg: #000000;
   --oh-tabbar-bg: #09090b;
 }
 
-/* â”€â”€ PRESET 3: Warm Gold Obsidian â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ── PRESET 3: Warm Gold Obsidian ─────────────────────────────────────────── */
 :root[data-theme-preset="warm_family_soft"][data-color-mode="dark"] {
   --oh-bg: #0c0a09;
   --oh-text: #fafaf9;
@@ -157,348 +204,17 @@
   --oh-tabbar-bg: #110f0d;
 }
 
-/* â”€â”€ PRESET 4: Compact Dense â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ── PRESET 4: Compact Dense ──────────────────────────────────────────────── */
 :root[data-theme-preset="compact_dense"] {
   --oh-font-size: 13.75px;
 }
 
-/* â”€â”€ Base Styling â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-@layer base {
-  html {
-    font-size: var(--oh-font-size, 16px);
-    overflow-x: clip;
-  }
-
-  body {
-    font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    background-color: var(--oh-bg);
-    background-image: var(--oh-bg-gradient);
-    background-attachment: fixed;
-    color: var(--oh-text);
-    overflow-x: clip;
-    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
-    transition: background-color 0.15s ease, color 0.15s ease;
-  }
-
-  code, pre, .font-mono {
-    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  }
-}
-
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
-}
-
-.oh-header {
-  background-color: var(--oh-header-bg);
-}
-
-.oh-tabbar {
-  background-color: var(--oh-tabbar-bg);
-}
-
-.np-card {
-  background: var(--oh-card-bg);
-  border: var(--oh-card-border-width, 1px) solid var(--oh-card-border);
-  box-shadow: var(--oh-card-shadow);
-  backdrop-filter: blur(var(--oh-card-blur, 14px));
-}
-
-.np-bento-tile {
-  background: var(--oh-tile-bg);
-  border: var(--oh-card-border-width, 1px) solid var(--oh-tile-border);
-  transition: border-color 0.18s ease, transform 0.18s ease, background-color 0.18s ease;
-}
-
-.np-bento-tile:hover {
-  border-color: var(--oh-tile-hover);
-  transform: translateY(-1px);
-}
-
-input[type="range"] {
-  -webkit-appearance: none;
-  appearance: none;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--oh-range-track);
-}
-
-input[type="range"]:focus-visible,
-button:focus-visible,
-a:focus-visible,
-[role="button"]:focus-visible,
-[role="slider"]:focus-visible,
-[role="tab"]:focus-visible {
-  outline: 2px solid #f59e0b;
-  outline-offset: 2px;
-}
-
-/* Improve WCAG AA legibility of overly dim muted text on dark surfaces */
-:root[data-color-mode="dark"] .text-zinc-600,
-:root[data-color-mode="dark"] .text-slate-600 {
-  color: #a1a1aa;
-}
-
-input[type="range"]::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 16px;
-  height: 16px;
-  border-radius: 999px;
-  background: var(--oh-range-thumb-bg);
-  border: 2px solid var(--oh-range-thumb-border);
-  box-shadow: 0 0 10px rgba(34, 211, 238, 0.35);
-  cursor: pointer;
-  transition: transform 0.12s ease;
-}
-
-input[type="range"]::-webkit-slider-thumb:hover {
-  transform: scale(1.12);
-}
-
-::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
-}
-::-webkit-scrollbar-track {
-  background: var(--oh-scroll-track);
-}
-::-webkit-scrollbar-thumb {
-  background: var(--oh-scroll-thumb);
-  border-radius: 999px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: var(--oh-scroll-thumb-hover);
-}
-
-/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
-   SWISS GRID geometry overrides (runtime-switchable, scoped to non-classic style)
-   - radii collapse to 0â€“2px, drop shadows are removed, structural 1px borders remain
-   â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
-:root {
-  --radius-xs: 1px;
-  --radius-sm: 2px;
-  --radius-md: 2px;
-  --radius-lg: 2px;
-  --radius-xl: 2px;
-  --radius-2xl: 2px;
-  --radius-3xl: 2px;
-  --radius-4xl: 2px;
-}
-
-:root [class*="shadow-"] {
-  --tw-shadow: 0 0 #0000 !important;
-  --tw-inset-shadow: 0 0 #0000 !important;
-}
-
-:root body {
-  background-image: none;
-  -webkit-font-smoothing: antialiased;
-}
-
-:root .np-card {
-  border-radius: 2px;
-  box-shadow: none;
-  backdrop-filter: none;
-}
-
-:root .np-bento-tile {
-  border-radius: 2px;
-}
-
-:root .np-bento-tile:hover {
-  transform: none;
-}
-
-:root input[type="range"] {
-  height: 4px;
-  border-radius: 0;
-}
-
-:root input[type="range"]::-webkit-slider-thumb {
-  width: 12px;
-  height: 16px;
-  border-radius: 1px;
-  box-shadow: none;
-}
-
-:root input[type="range"]::-webkit-slider-thumb:hover {
-  background: #fbbf24;
-  transform: none;
-}
-
-:root ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-:root ::-webkit-scrollbar-thumb {
-  border-radius: 0;
-}
-
-/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
-   RESPONSIVE LAYOUT SYSTEM â€” 3 Breakpoints (iPhone, Tablet/iPad, 15.4" Monitor)
-   â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
-
-/* Safe-area support for iOS notch & Home Indicator */
-body {
-  padding-left: env(safe-area-inset-left);
-  padding-right: env(safe-area-inset-right);
-  padding-bottom: env(safe-area-inset-bottom);
-}
-
-/* Single-line scrollable tab strip component. Lives in the components layer so that display
-   utilities such as `hidden` / `md:flex` on the same element still win (unlayered CSS would not). */
-@layer components {
-  .oh-tab-strip {
-    display: flex;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-    gap: 0.375rem;
-  }
-  .oh-tab-strip::-webkit-scrollbar {
-    display: none;
-  }
-}
-
-/* Avoid visual clutter from nested frame-in-frame boxes */
-.np-card .np-card {
-  box-shadow: none;
-  background-image: none;
-}
-
-/* â”€â”€ 1. iPhone (< 768px): strict single-column, 44x44px touch targets, compact padding â”€â”€ */
-@media (max-width: 767px) {
-  .oh-main-shell {
-    padding: 0.75rem;
-  }
-
-  .oh-bento-grid {
-    grid-template-columns: minmax(0, 1fr) !important;
-  }
-
-  .np-card {
-    padding: 0.875rem;
-  }
-
-  [role="tablist"],
-  .oh-tab-strip {
-    flex-wrap: nowrap !important;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-  }
-  [role="tablist"]::-webkit-scrollbar {
-    display: none;
-  }
-
-  [role="tablist"] > button,
-  .oh-tab-strip > button {
-    flex-shrink: 0;
-    min-height: 44px;
-    min-width: 44px;
-  }
-
-  header button,
-  nav button {
-    min-height: 44px;
-    min-width: 44px;
-  }
-}
-
-/* Touch ergonomics (iPad / Tablet / Wall Kiosk): guarantee >=44x44px touch targets */
-@media (pointer: coarse) {
-  header button,
-  nav button,
-  [role="tablist"] > button,
-  [role="dialog"] button {
-    min-height: 44px;
-    min-width: 44px;
-  }
-}
-
-/* â”€â”€ 2. Tablet / iPad (768px â€“ 1199px): 2-column landscape / 1â€“2 portrait, touch-ready â”€â”€ */
-@media (min-width: 768px) and (max-width: 1199px) {
-  .oh-main-shell {
-    padding: 1.25rem;
-  }
-
-  .oh-bento-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  [role="tablist"] > button,
-  .oh-tab-strip > button {
-    min-height: 42px;
-  }
-}
-
-/* â”€â”€ 3. 15.4" Monitor (>= 1200px): calm 2- to 3-column bento rhythm, zero nested clutter â”€â”€ */
-@media (min-width: 1200px) {
-  .oh-main-shell {
-    max-width: 1520px;
-    margin-inline: auto;
-    width: 100%;
-    padding: 1.5rem;
-  }
-
-  .oh-bento-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .oh-media-split {
-    display: grid;
-    grid-template-columns: minmax(0, 38%) minmax(0, 62%);
-    align-items: start;
-  }
-}
-
-/* Smooth horizontal favorites quick-start strip */
-.oh-fav-strip {
-  -webkit-overflow-scrolling: touch;
-  scrollbar-width: none;
-}
-.oh-fav-strip::-webkit-scrollbar {
-  display: none;
-}
-
-/* â”€â”€ Mobile & Tablet Hamburger Navigation (< 1200px) vs Direct Desktop Navigation (>= 1200px) â”€â”€ */
-.oh-header {
-  padding-top: env(safe-area-inset-top);
-}
-
-.oh-mobile-trigger {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 44px;
-  min-height: 44px;
-}
-
-@media (max-width: 1199px) {
-  .oh-desktop-nav {
-    display: none !important;
-  }
-}
-
-@media (min-width: 1200px) {
-  .oh-mobile-trigger {
-    display: none !important;
-  }
-  .oh-mobile-drawer-root {
-    display: none !important;
-  }
-}
-
-/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
-   PRESET 5: DAYLIGHT PASTEL FAMILY ("Tageslicht Pastell" â€” Light & Dark)
+/* =====================================================================================
+   PRESET 5: DAYLIGHT PASTEL FAMILY ("Tageslicht Pastell" — Light & Dark)
    - Friendly rounded geometry preserved in BOTH Light and Dark modes
-   - Sun/Moon/Auto toggles between Light Pastel & Dark Pastel without ever switching to Swiss
-   - Tuned for 15.6" wall displays (1280pxâ€“1920px), iPad & iPhone safe areas
-   â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
-:root[data-theme-preset="daylight_pastel"],
+   - Sun/Moon/Auto toggles between Light Pastel & Dark Pastel without switching to Swiss
+   - Tuned for 15.6" wall displays (1280px–1920px), iPad & iPhone safe areas
+   ===================================================================================== */
 :root[data-theme-preset="daylight_pastel"] {
   --radius-xs: 0.375rem;
   --radius-sm: 0.5rem;
@@ -510,28 +226,19 @@ body {
   --radius-4xl: 1.75rem;
   --oh-card-border-width: 1px;
   --oh-card-blur: 12px;
+  --oh-card-backdrop: blur(var(--oh-card-blur));
+  --oh-scroll-size: 7px;
+  --oh-scroll-radius: 999px;
+  --oh-range-height: 6px;
+  --oh-range-radius: 999px;
+  --oh-range-thumb-w: 16px;
+  --oh-range-thumb-h: 16px;
+  --oh-range-thumb-radius: 999px;
+  --oh-range-thumb-shadow: 0 0 10px rgba(34, 211, 238, 0.35);
   --oh-font-size: 15.5px;
 }
 
-:root[data-theme-preset="daylight_pastel"] body {
-  background-image: var(--oh-bg-gradient);
-}
-
-:root[data-theme-preset="daylight_pastel"] .np-card {
-  border-radius: 1.25rem;
-  background: var(--oh-card-bg);
-  border: 1px solid var(--oh-card-border);
-  box-shadow: var(--oh-card-shadow);
-}
-
-:root[data-theme-preset="daylight_pastel"] .np-bento-tile {
-  border-radius: 1rem;
-  background: var(--oh-tile-bg);
-  border: 1px solid var(--oh-tile-border);
-}
-
-/* â”€â”€ Pastel Dark Variant (when colorMode resolves to dark) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-:root[data-theme-preset="daylight_pastel"][data-color-mode="dark"],
+/* ── Pastel Dark Variant (when colorMode resolves to dark) ────────────────── */
 :root[data-theme-preset="daylight_pastel"][data-color-mode="dark"] {
   --color-slate-950: #0f141e;
   --color-slate-900: #171e2c;
@@ -584,6 +291,7 @@ body {
   --oh-tile-bg: #1c2536;
   --oh-tile-border: rgba(148, 163, 184, 0.14);
   --oh-tile-hover: rgba(125, 211, 252, 0.45);
+  --oh-focus-ring: #7dd3fc;
   --oh-header-bg: rgba(20, 27, 40, 0.92);
   --oh-tabbar-bg: #141b28;
   --oh-scroll-track: #0f141e;
@@ -592,21 +300,14 @@ body {
   --oh-range-track: #263145;
   --oh-range-thumb-bg: #f8fafc;
   --oh-range-thumb-border: #7dd3fc;
+  --oh-range-thumb-hover-bg: #7dd3fc;
+  --oh-rail-active-bg: #334155;
+  --oh-rail-active-fg: #f8fafc;
+  --oh-rail-active-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.35), 0 6px 14px -6px rgba(2, 6, 23, 0.55);
 }
 
-/* â”€â”€ Pastel Light Variant (when colorMode resolves to light) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-:root[data-theme-preset="daylight_pastel"][data-color-mode="light"],
+/* ── Pastel Light Variant (when colorMode resolves to light) ──────────────── */
 :root[data-theme-preset="daylight_pastel"][data-color-mode="light"] {
-  /* Restore friendly rounded geometry even when Swiss UI style is selected */
-  --radius-xs: 0.375rem;
-  --radius-sm: 0.5rem;
-  --radius-md: 0.75rem;
-  --radius-lg: 0.875rem;
-  --radius-xl: 1rem;
-  --radius-2xl: 1.25rem;
-  --radius-3xl: 1.5rem;
-  --radius-4xl: 1.75rem;
-
   /* Light neutral scale (slate & zinc) */
   --color-slate-950: #f4f6f9;
   --color-slate-900: #ffffff;
@@ -692,6 +393,7 @@ body {
   --oh-tile-bg: #fafbfd;
   --oh-tile-border: #e7ebf2;
   --oh-tile-hover: #93c5fd;
+  --oh-focus-ring: #2563eb;
   --oh-header-bg: rgba(255, 255, 255, 0.94);
   --oh-tabbar-bg: #ffffff;
   --oh-scroll-track: #eef2f7;
@@ -700,24 +402,8 @@ body {
   --oh-range-track: #dbe3ee;
   --oh-range-thumb-bg: #ffffff;
   --oh-range-thumb-border: #3b82f6;
+  --oh-range-thumb-hover-bg: #2563eb;
   --oh-font-size: 15.5px;
-}
-
-:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] body {
-  background-image: var(--oh-bg-gradient);
-}
-
-:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .np-card {
-  border-radius: 1.25rem;
-  background: var(--oh-card-bg);
-  border: 1px solid var(--oh-card-border);
-  box-shadow: var(--oh-card-shadow);
-}
-
-:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .np-bento-tile {
-  border-radius: 1rem;
-  background: var(--oh-tile-bg);
-  border: 1px solid var(--oh-tile-border);
 }
 
 :root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .text-white {
@@ -726,7 +412,7 @@ body {
 
 :root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .oh-avatar-badge,
 :root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .oh-daylight-fab {
-  color: #ffffff !important;
+  color: var(--oh-fab-fg) !important;
 }
 
 :root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .bg-cyan-500,
@@ -736,72 +422,491 @@ body {
   color: #0f172a;
 }
 
-:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .bg-black\/70,
-:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .bg-black\/75,
 :root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .bg-black\/60,
 :root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .bg-black\/65,
-:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .bg-slate-950\/80 {
+:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .bg-black\/70,
+:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .bg-black\/75,
+:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .bg-black\/80,
+:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .bg-black\/90 {
   background-color: rgba(15, 23, 42, 0.38);
 }
 
-/* Daylight Pastel Left Icon Rail (adapts cleanly to Light Pastel & Dark Pastel) */
-.oh-daylight-rail {
-  background-color: var(--oh-tabbar-bg, #ffffff);
-  border-right: 1px solid var(--oh-card-border, #e5e9f0);
-  box-shadow: 2px 0 16px -12px rgba(15, 23, 42, 0.14);
+/* ── Base Styling ──────────────────────────────────────────────────────────── */
+@layer base {
+  html {
+    font-size: var(--oh-font-size, 16px);
+    overflow-x: clip;
+  }
+
+  body {
+    font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background-color: var(--oh-bg);
+    background-image: var(--oh-bg-gradient);
+    background-attachment: fixed;
+    color: var(--oh-text);
+    overflow-x: clip;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+    transition: background-color 0.15s ease, color 0.15s ease;
+  }
+
+  code, pre, .font-mono {
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    height: var(--oh-range-height);
+    border-radius: var(--oh-range-radius);
+    background: var(--oh-range-track);
+  }
+
+  input[type="range"]:focus-visible,
+  button:focus-visible,
+  a:focus-visible,
+  [role="button"]:focus-visible,
+  [role="slider"]:focus-visible,
+  [role="tab"]:focus-visible {
+    outline: 2px solid var(--oh-focus-ring);
+    outline-offset: 2px;
+  }
+
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: var(--oh-range-thumb-w);
+    height: var(--oh-range-thumb-h);
+    border-radius: var(--oh-range-thumb-radius);
+    background: var(--oh-range-thumb-bg);
+    border: 2px solid var(--oh-range-thumb-border);
+    box-shadow: var(--oh-range-thumb-shadow);
+    cursor: pointer;
+    transition: transform 0.12s ease, background-color 0.12s ease;
+  }
+
+  input[type="range"]::-webkit-slider-thumb:hover {
+    background: var(--oh-range-thumb-hover-bg);
+  }
+
+  :root[data-theme-preset="daylight_pastel"] input[type="range"]::-webkit-slider-thumb:hover {
+    transform: scale(1.12);
+  }
+
+  ::-webkit-scrollbar {
+    width: var(--oh-scroll-size);
+    height: var(--oh-scroll-size);
+  }
+  ::-webkit-scrollbar-track {
+    background: var(--oh-scroll-track);
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--oh-scroll-thumb);
+    border-radius: var(--oh-scroll-radius);
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--oh-scroll-thumb-hover);
+  }
 }
 
-.oh-daylight-rail-item {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 0.25rem;
-  width: 100%;
-  min-height: 56px;
-  padding: 0.45rem 0.25rem;
-  border-radius: 0.95rem;
-  color: var(--color-slate-400, #475569);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.15;
-  text-align: center;
-  transition: background-color 0.16s ease, color 0.16s ease, transform 0.14s ease;
+/* Swiss Grid: drop Tailwind box shadows on standard surfaces, while preserving Daylight Pastel & modal elevation */
+:root:not([data-theme-preset="daylight_pastel"]) [class*="shadow-"]:not([role="dialog"]):not([role="dialog"] *) {
+  --tw-shadow: 0 0 #0000;
+  --tw-inset-shadow: 0 0 #0000;
 }
 
-.oh-daylight-rail-item:hover {
-  background-color: rgba(148, 163, 184, 0.14);
-  color: var(--oh-text, #0f172a);
+/* Improve WCAG AA legibility of overly dim muted text on dark surfaces */
+:root[data-color-mode="dark"] .text-zinc-600,
+:root[data-color-mode="dark"] .text-slate-600 {
+  color: var(--oh-muted-dark-floor);
 }
 
-.oh-daylight-rail-item[aria-selected="true"] {
-  background-color: #334155;
-  color: #ffffff !important;
-  box-shadow: 0 6px 14px -6px rgba(15, 23, 42, 0.35);
+/* =====================================================================================
+   SHARED COMPONENTS & RESPONSIVE LAYOUT SYSTEM (@layer components)
+   - Safe-area insets live on outer shell/header containers (not body) so 100dvh shells
+     never overflow or double-pad on iOS.
+   ===================================================================================== */
+@layer components {
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .oh-header {
+    background-color: var(--oh-header-bg);
+    padding-top: env(safe-area-inset-top);
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+
+  .oh-tabbar {
+    background-color: var(--oh-tabbar-bg);
+  }
+
+  /* Single canonical card primitive: radius, surface, border & elevation follow preset tokens */
+  .np-card {
+    border-radius: var(--radius-2xl);
+    background: var(--oh-card-bg);
+    border: var(--oh-card-border-width, 1px) solid var(--oh-card-border);
+    box-shadow: var(--oh-card-shadow);
+    backdrop-filter: var(--oh-card-backdrop, none);
+  }
+
+  /* Avoid visual clutter from nested frame-in-frame boxes */
+  .np-card .np-card {
+    box-shadow: none;
+    background-image: none;
+  }
+
+  /* Single-line scrollable tab strip component */
+  .oh-tab-strip {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 0.375rem;
+  }
+  .oh-tab-strip::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* Smooth horizontal favorites quick-start strip */
+  .oh-fav-strip {
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .oh-fav-strip::-webkit-scrollbar {
+    display: none;
+  }
+
+  .oh-mobile-trigger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  /* ── 1. iPhone (< 768px): compact padding & touch targets ── */
+  @media (max-width: 767px) {
+    .oh-main-shell {
+      padding-top: 0.75rem;
+      padding-right: max(0.75rem, env(safe-area-inset-right));
+      padding-bottom: 0.75rem;
+      padding-left: max(0.75rem, env(safe-area-inset-left));
+    }
+
+    .np-card {
+      padding: 0.875rem;
+    }
+
+    [role="tablist"],
+    .oh-tab-strip {
+      flex-wrap: nowrap !important;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: none;
+    }
+    [role="tablist"]::-webkit-scrollbar {
+      display: none;
+    }
+
+    [role="tablist"] > button,
+    .oh-tab-strip > button {
+      flex-shrink: 0;
+      min-height: 44px;
+      min-width: 44px;
+    }
+
+    header button,
+    nav button {
+      min-height: 44px;
+      min-width: 44px;
+    }
+  }
+
+  /* Touch ergonomics (iPad / Tablet / Wall Kiosk): guarantee >=44x44px touch targets */
+  @media (pointer: coarse) {
+    header button,
+    nav button,
+    [role="tablist"] > button,
+    [role="dialog"] button {
+      min-height: 44px;
+      min-width: 44px;
+    }
+  }
+
+  /* ── 2. Tablet / iPad (768px – 1199px) ── */
+  @media (min-width: 768px) and (max-width: 1199px) {
+    .oh-main-shell {
+      padding-top: 1.25rem;
+      padding-right: max(1.25rem, env(safe-area-inset-right));
+      padding-bottom: 1.25rem;
+      padding-left: max(1.25rem, env(safe-area-inset-left));
+    }
+
+    [role="tablist"] > button,
+    .oh-tab-strip > button {
+      min-height: 42px;
+    }
+  }
+
+  /* ── 3. 15.4" Monitor (>= 1200px) ── */
+  @media (min-width: 1200px) {
+    .oh-main-shell {
+      max-width: 1520px;
+      margin-inline: auto;
+      width: 100%;
+      padding: 1.5rem;
+    }
+
+    .oh-media-split {
+      display: grid;
+      grid-template-columns: minmax(0, 38%) minmax(0, 62%);
+      align-items: start;
+    }
+  }
+
+  /* Daylight Pastel Left Icon Rail (adapts cleanly to Light Pastel & Dark Pastel) */
+  .oh-daylight-rail {
+    background-color: var(--oh-tabbar-bg, #ffffff);
+    border-right: 1px solid var(--oh-card-border, #e5e9f0);
+    box-shadow: 2px 0 16px -12px rgba(15, 23, 42, 0.14);
+  }
+
+  .oh-daylight-rail-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.25rem;
+    width: 100%;
+    min-height: 56px;
+    padding: 0.45rem 0.25rem;
+    border-radius: 0.95rem;
+    color: var(--color-slate-400, #475569);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.15;
+    text-align: center;
+    transition: background-color 0.16s ease, color 0.16s ease, transform 0.14s ease;
+  }
+
+  .oh-daylight-rail-item:hover {
+    background-color: var(--oh-rail-hover-bg);
+    color: var(--oh-text);
+  }
+
+  .oh-daylight-rail-item[aria-selected="true"] {
+    background-color: var(--oh-rail-active-bg);
+    color: var(--oh-rail-active-fg) !important;
+    box-shadow: var(--oh-rail-active-shadow);
+  }
+
+  .oh-daylight-rail-item[aria-selected="true"] svg {
+    color: var(--oh-rail-active-fg);
+  }
+
+  .oh-daylight-fab {
+    width: 48px;
+    height: 48px;
+    border-radius: 9999px;
+    background: var(--oh-fab-bg);
+    color: var(--oh-fab-fg);
+    box-shadow: var(--oh-fab-shadow);
+    transition: transform 0.16s ease, box-shadow 0.16s ease;
+  }
+
+  .oh-daylight-fab:hover {
+    transform: translateY(-1px) scale(1.03);
+    box-shadow: var(--oh-fab-shadow-hover);
+  }
+
+  /* 15.6" Wall Display Typography & Layout (1280px–1920px landscape) */
+  @media (min-width: 1280px) {
+    :root[data-theme-preset="daylight_pastel"] {
+      --oh-font-size: 16px;
+    }
+
+    :root[data-theme-preset="daylight_pastel"] .oh-main-shell {
+      max-width: 1680px;
+      padding: 1.5rem 1.75rem;
+    }
+
+    :root[data-theme-preset="daylight_pastel"] h1,
+    :root[data-theme-preset="daylight_pastel"] h2 {
+      letter-spacing: -0.015em;
+    }
+  }
+
+  @media (min-width: 1536px) {
+    :root[data-theme-preset="daylight_pastel"] {
+      --oh-font-size: 16.5px;
+    }
+  }
+
+  /* Kiosk Mode Shell — adapts seamlessly to Dark & Daylight Pastel presets + safe areas */
+  .oh-kiosk-shell {
+    min-height: 100vh;
+    min-height: 100dvh;
+    background-color: var(--oh-bg);
+    background-image: var(--oh-bg-gradient);
+    color: var(--oh-text);
+    padding-top: max(1.25rem, env(safe-area-inset-top));
+    padding-right: max(1.25rem, env(safe-area-inset-right));
+    padding-bottom: max(1.5rem, env(safe-area-inset-bottom));
+    padding-left: max(1.25rem, env(safe-area-inset-left));
+  }
+
+  :root[data-theme-preset="daylight_pastel"] .oh-kiosk-shell {
+    --oh-font-size: 16.5px;
+  }
+
+  @media (max-width: 767px) {
+    .oh-kiosk-shell {
+      padding-top: max(0.875rem, env(safe-area-inset-top));
+      padding-right: max(0.875rem, env(safe-area-inset-right));
+      padding-bottom: max(1.25rem, env(safe-area-inset-bottom));
+      padding-left: max(0.875rem, env(safe-area-inset-left));
+    }
+  }
+
+  /* ── Subtle Per-Profile Background Photo Layers (Dark & Daylight Pastel) ── */
+  .oh-profile-bg-wrap {
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
+  }
+
+  .oh-profile-bg-img {
+    position: absolute;
+    inset: 0;
+    z-index: -2;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center;
+    pointer-events: none;
+    user-select: none;
+  }
+
+  .oh-profile-bg-scrim {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: linear-gradient(
+      125deg,
+      rgba(9, 13, 22, 0.84) 0%,
+      rgba(15, 23, 42, 0.72) 55%,
+      rgba(9, 13, 22, 0.86) 100%
+    );
+    backdrop-filter: blur(2px);
+  }
+
+  :root[data-color-mode="light"] .oh-profile-bg-scrim {
+    background: linear-gradient(
+      125deg,
+      rgba(255, 255, 255, 0.86) 0%,
+      rgba(248, 250, 252, 0.74) 55%,
+      rgba(255, 255, 255, 0.88) 100%
+    );
+    backdrop-filter: blur(2px);
+  }
+
+  /* ── Celebration: confetti rain and opening treasure chest ── */
+  .oh-confetti {
+    position: fixed;
+    inset: 0;
+    z-index: 70;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .oh-confetti span {
+    position: absolute;
+    top: -20px;
+    animation-name: oh-confetti-fall;
+    animation-timing-function: cubic-bezier(0.3, 0.4, 0.7, 1);
+    animation-fill-mode: both;
+  }
+
+  .oh-chest {
+    position: relative;
+    width: 11rem;
+    height: 10rem;
+    margin: 0 auto;
+  }
+  .oh-chest-base,
+  .oh-chest-lid {
+    position: absolute;
+    left: 0.5rem;
+    right: 0.5rem;
+    border: 3px solid rgb(0 0 0 / 0.35);
+    background-color: var(--chest);
+    background-image: repeating-linear-gradient(90deg, transparent 0 1.6rem, rgb(0 0 0 / 0.22) 1.6rem 2rem);
+  }
+  .oh-chest-base {
+    z-index: 2;
+    bottom: 0;
+    height: 4.5rem;
+    border-radius: 0 0 0.75rem 0.75rem;
+  }
+  .oh-chest-lid {
+    bottom: 4.5rem;
+    height: 2.75rem;
+    border-radius: 2.5rem 2.5rem 0 0;
+    transition: transform 0.6s cubic-bezier(0.3, 1.5, 0.5, 1), filter 0.4s ease;
+  }
+  .oh-chest-lock {
+    position: absolute;
+    top: -0.6rem;
+    left: 50%;
+    width: 1.5rem;
+    height: 1.75rem;
+    margin-left: -0.75rem;
+    border: 3px solid rgb(0 0 0 / 0.35);
+    border-radius: 0.3rem;
+    background: var(--oh-chest-lock-bg);
+  }
+  .oh-chest-glow {
+    position: absolute;
+    inset: 0 0 3rem;
+    background: radial-gradient(closest-side, var(--oh-chest-glow), transparent);
+    opacity: 0;
+    transition: opacity 0.5s ease 0.15s;
+  }
+  .oh-chest-prize {
+    position: absolute;
+    z-index: 1;
+    bottom: 3rem;
+    left: 0;
+    right: 0;
+    font-size: 3rem;
+    line-height: 1;
+    text-align: center;
+    opacity: 0;
+    transition: transform 0.6s cubic-bezier(0.3, 1.4, 0.5, 1) 0.2s, opacity 0.3s ease 0.2s;
+  }
+  .oh-chest[data-state='closed'] { animation: oh-chest-shake 0.5s ease-in-out infinite; }
+  .oh-chest[data-state='open'] .oh-chest-lid { transform: translateY(-2.75rem) rotate(-9deg); filter: brightness(0.75); }
+  .oh-chest[data-state='open'] .oh-chest-glow { opacity: 1; }
+  .oh-chest[data-state='open'] .oh-chest-prize { opacity: 1; transform: translateY(-2.75rem); }
 }
 
-:root[data-theme-preset="daylight_pastel"][data-color-mode="dark"] .oh-daylight-rail-item[aria-selected="true"] {
-  background-color: #334155;
-  color: #f8fafc !important;
-  box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.35), 0 6px 14px -6px rgba(2, 6, 23, 0.55);
+/* ── Mobile & Tablet Hamburger Navigation (< 1200px) vs Direct Desktop Navigation (>= 1200px) ── */
+@media (max-width: 1199px) {
+  .oh-desktop-nav {
+    display: none !important;
+  }
 }
 
-.oh-daylight-rail-item[aria-selected="true"] svg {
-  color: #ffffff;
-}
-
-.oh-daylight-fab {
-  width: 48px;
-  height: 48px;
-  border-radius: 9999px;
-  background: linear-gradient(145deg, #2563eb 0%, #3b82f6 100%);
-  box-shadow: 0 8px 20px -6px rgba(37, 99, 235, 0.48);
-  transition: transform 0.16s ease, box-shadow 0.16s ease;
-}
-
-.oh-daylight-fab:hover {
-  transform: translateY(-1px) scale(1.03);
-  box-shadow: 0 10px 24px -6px rgba(37, 99, 235, 0.58);
+@media (min-width: 1200px) {
+  .oh-mobile-trigger {
+    display: none !important;
+  }
+  .oh-mobile-drawer-root {
+    display: none !important;
+  }
 }
 
 /* Hide mobile trigger on tablet+ when Daylight Pastel left rail is shown */
@@ -811,113 +916,6 @@ body {
   }
 }
 
-/* 15.6" Wall Display Typography & Touch Ergonomics (1280pxâ€“1920px landscape) */
-@media (min-width: 1280px) {
-  :root[data-theme-preset="daylight_pastel"] {
-    --oh-font-size: 16px;
-  }
-
-  :root[data-theme-preset="daylight_pastel"] .oh-main-shell {
-    max-width: 1680px;
-    padding: 1.5rem 1.75rem;
-  }
-
-  :root[data-theme-preset="daylight_pastel"] h1,
-  :root[data-theme-preset="daylight_pastel"] h2 {
-    letter-spacing: -0.015em;
-  }
-}
-
-@media (min-width: 1536px) {
-  :root[data-theme-preset="daylight_pastel"] {
-    --oh-font-size: 16.5px;
-  }
-}
-
-/* Kiosk Mode Shell â€” adapts seamlessly to Dark & Daylight Pastel presets + safe areas */
-.oh-kiosk-shell {
-  min-height: 100vh;
-  min-height: 100dvh;
-  background-color: var(--oh-bg);
-  background-image: var(--oh-bg-gradient);
-  color: var(--oh-text);
-  padding-top: max(1.25rem, env(safe-area-inset-top));
-  padding-right: max(1.25rem, env(safe-area-inset-right));
-  padding-bottom: max(1.5rem, env(safe-area-inset-bottom));
-  padding-left: max(1.25rem, env(safe-area-inset-left));
-}
-
-:root[data-theme-preset="daylight_pastel"] .oh-kiosk-shell {
-  --oh-font-size: 16.5px;
-}
-
-@media (max-width: 767px) {
-  .oh-kiosk-shell {
-    padding-top: max(0.875rem, env(safe-area-inset-top));
-    padding-right: max(0.875rem, env(safe-area-inset-right));
-    padding-bottom: max(1.25rem, env(safe-area-inset-bottom));
-    padding-left: max(0.875rem, env(safe-area-inset-left));
-  }
-}
-
-/* â”€â”€ Subtle Per-Profile Background Photo Layers (Dark & Daylight Pastel) â”€â”€â”€â”€ */
-.oh-profile-bg-wrap {
-  position: relative;
-  overflow: hidden;
-  isolation: isolate;
-}
-
-.oh-profile-bg-img {
-  position: absolute;
-  inset: 0;
-  z-index: -2;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: center;
-  pointer-events: none;
-  user-select: none;
-}
-
-.oh-profile-bg-scrim {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background: linear-gradient(
-    125deg,
-    rgba(9, 13, 22, 0.84) 0%,
-    rgba(15, 23, 42, 0.72) 55%,
-    rgba(9, 13, 22, 0.86) 100%
-  );
-  backdrop-filter: blur(2px);
-}
-
-:root[data-color-mode="light"] .oh-profile-bg-scrim {
-  background: linear-gradient(
-    125deg,
-    rgba(255, 255, 255, 0.86) 0%,
-    rgba(248, 250, 252, 0.74) 55%,
-    rgba(255, 255, 255, 0.88) 100%
-  );
-  backdrop-filter: blur(2px);
-}
-
-/* -- Celebration: confetti rain and opening treasure chest --------------------------------------- */
-.oh-confetti {
-  position: fixed;
-  inset: 0;
-  z-index: 70;
-  overflow: hidden;
-  pointer-events: none;
-}
-.oh-confetti span {
-  position: absolute;
-  top: -20px;
-  animation-name: oh-confetti-fall;
-  animation-timing-function: cubic-bezier(0.3, 0.4, 0.7, 1);
-  animation-fill-mode: both;
-}
 @keyframes oh-confetti-fall {
   85% { opacity: 1; }
   100% {
@@ -926,72 +924,12 @@ body {
   }
 }
 
-.oh-chest {
-  position: relative;
-  width: 11rem;
-  height: 10rem;
-  margin: 0 auto;
-}
-.oh-chest-base,
-.oh-chest-lid {
-  position: absolute;
-  left: 0.5rem;
-  right: 0.5rem;
-  border: 3px solid rgb(0 0 0 / 0.35);
-  background-color: var(--chest);
-  background-image: repeating-linear-gradient(90deg, transparent 0 1.6rem, rgb(0 0 0 / 0.22) 1.6rem 2rem);
-}
-.oh-chest-base {
-  z-index: 2;
-  bottom: 0;
-  height: 4.5rem;
-  border-radius: 0 0 0.75rem 0.75rem;
-}
-.oh-chest-lid {
-  bottom: 4.5rem;
-  height: 2.75rem;
-  border-radius: 2.5rem 2.5rem 0 0;
-  transition: transform 0.6s cubic-bezier(0.3, 1.5, 0.5, 1), filter 0.4s ease;
-}
-.oh-chest-lock {
-  position: absolute;
-  top: -0.6rem;
-  left: 50%;
-  width: 1.5rem;
-  height: 1.75rem;
-  margin-left: -0.75rem;
-  border: 3px solid rgb(0 0 0 / 0.35);
-  border-radius: 0.3rem;
-  background: #fde68a;
-}
-.oh-chest-glow {
-  position: absolute;
-  inset: 0 0 3rem;
-  background: radial-gradient(closest-side, rgb(253 230 138 / 0.85), transparent);
-  opacity: 0;
-  transition: opacity 0.5s ease 0.15s;
-}
-.oh-chest-prize {
-  position: absolute;
-  z-index: 1;
-  bottom: 3rem;
-  left: 0;
-  right: 0;
-  font-size: 3rem;
-  line-height: 1;
-  text-align: center;
-  opacity: 0;
-  transition: transform 0.6s cubic-bezier(0.3, 1.4, 0.5, 1) 0.2s, opacity 0.3s ease 0.2s;
-}
-.oh-chest[data-state='closed'] { animation: oh-chest-shake 0.5s ease-in-out infinite; }
-.oh-chest[data-state='open'] .oh-chest-lid { transform: translateY(-2.75rem) rotate(-9deg); filter: brightness(0.75); }
-.oh-chest[data-state='open'] .oh-chest-glow { opacity: 1; }
-.oh-chest[data-state='open'] .oh-chest-prize { opacity: 1; transform: translateY(-2.75rem); }
 @keyframes oh-chest-shake {
   0%, 100% { transform: rotate(0deg); }
   25% { transform: rotate(-4deg); }
   75% { transform: rotate(4deg); }
 }
+
 @media (prefers-reduced-motion: reduce) {
   .oh-chest[data-state='closed'] { animation: none; }
   .oh-chest-lid,

@@ -40,6 +40,7 @@ import {
   createGoogleCalendarSourceApi,
   deleteGoogleCalendarSourceApi,
 } from '../api';
+import { Dialog } from './ui/Dialog';
 import {
   createFamilyProfileApi,
   deleteFamilyProfileApi,
@@ -768,7 +769,7 @@ export function FamilyProfilesView({
               const admin = profiles.find((p) => p.role === 'admin');
               if (admin) onRequestSelectProfile(admin.id);
             }}
-            className="rounded-xl border border-amber-400/40 bg-amber-500/20 px-3 py-1 font-semibold text-amber-100 hover:bg-amber-500/30"
+            className="rounded-xl border border-amber-400/40 bg-amber-500/20 px-3 py-1 font-semibold text-amber-200 hover:bg-amber-500/30"
           >
             {lang === 'de' ? 'Zu Admin wechseln' : 'Switch to Admin'}
           </button>
@@ -869,7 +870,7 @@ export function FamilyProfilesView({
                         tabIndex={0}
                         aria-label={lang === 'de' ? `${profile.displayName || profile.name} ziehen zum Sortieren` : `Drag ${profile.displayName || profile.name} to reorder`}
                         title={lang === 'de' ? 'Ziehen zum Sortieren' : 'Drag to reorder'}
-                        className="inline-flex h-8 w-8 cursor-grab items-center justify-center rounded-lg border border-slate-800 bg-slate-900/90 text-slate-400 hover:border-amber-400/50 hover:text-amber-300 active:cursor-grabbing"
+                        className="inline-flex h-[44px] w-[44px] cursor-grab items-center justify-center rounded-lg border border-slate-800 bg-slate-900/90 text-slate-400 hover:border-amber-400/50 hover:text-amber-300 active:cursor-grabbing"
                       >
                         <GripVertical className="h-3.5 w-3.5" />
                       </span>
@@ -879,7 +880,7 @@ export function FamilyProfilesView({
                         onClick={() => moveProfileByDelta(idx, -1)}
                         aria-label={lang === 'de' ? `${profile.displayName || profile.name} nach links verschieben` : `Move ${profile.displayName || profile.name} left`}
                         title={lang === 'de' ? 'Nach links (weiter vorne in der Leiste)' : 'Move left (earlier in bar)'}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-800 bg-slate-900/90 text-slate-300 hover:border-cyan-500/40 hover:text-cyan-300 disabled:cursor-not-allowed disabled:opacity-30"
+                        className="inline-flex h-[44px] w-[44px] items-center justify-center rounded-lg border border-slate-800 bg-slate-900/90 text-slate-300 hover:border-cyan-500/40 hover:text-cyan-300 disabled:cursor-not-allowed disabled:opacity-30"
                       >
                         <ArrowLeft className="h-3.5 w-3.5" />
                       </button>
@@ -889,7 +890,7 @@ export function FamilyProfilesView({
                         onClick={() => moveProfileByDelta(idx, 1)}
                         aria-label={lang === 'de' ? `${profile.displayName || profile.name} nach rechts verschieben` : `Move ${profile.displayName || profile.name} right`}
                         title={lang === 'de' ? 'Nach rechts (weiter hinten in der Leiste)' : 'Move right (later in bar)'}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-800 bg-slate-900/90 text-slate-300 hover:border-cyan-500/40 hover:text-cyan-300 disabled:cursor-not-allowed disabled:opacity-30"
+                        className="inline-flex h-[44px] w-[44px] items-center justify-center rounded-lg border border-slate-800 bg-slate-900/90 text-slate-300 hover:border-cyan-500/40 hover:text-cyan-300 disabled:cursor-not-allowed disabled:opacity-30"
                       >
                         <ArrowRight className="h-3.5 w-3.5" />
                       </button>
@@ -1042,13 +1043,20 @@ export function FamilyProfilesView({
 
       {/* Create / Edit Profile Modal */}
       {form && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+        <Dialog
+          open={true}
+          onClose={() => setForm(null)}
+          ariaLabel={
+            form.id
+              ? lang === 'de'
+                ? 'Familienprofil bearbeiten'
+                : 'Edit Family Profile'
+              : lang === 'de'
+                ? 'Neues Familienprofil anlegen'
+                : 'Create Family Profile'
+          }
+          panelClassName="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl"
         >
-          <div
-            className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-slate-700 bg-slate-900 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
             {/* Modal Header */}
             <div className="flex items-center justify-between border-b border-slate-800 px-6 py-4">
               <div className="flex items-center gap-3">
@@ -1209,7 +1217,7 @@ export function FamilyProfilesView({
                             size="lg"
                           />
                           <div className="flex flex-wrap items-center gap-2">
-                            <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-500/25">
+                            <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-500/25">
                               <ImagePlus className="h-3.5 w-3.5" />
                               <span>{lang === 'de' ? 'Profilfoto hochladen' : 'Upload Photo'}</span>
                               <input
@@ -1275,7 +1283,7 @@ export function FamilyProfilesView({
                                   );
                                   if (res.profiles) onProfilesChanged(res.profiles);
                                 }}
-                                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-1.5 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/20"
+                                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-1.5 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/20"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
                                 <span>{lang === 'de' ? 'Foto entfernen' : 'Remove Photo'}</span>
@@ -1381,7 +1389,7 @@ export function FamilyProfilesView({
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">
-                          <label className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-500/25">
+                          <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-500/25">
                             <ImagePlus className="h-3.5 w-3.5" />
                             <span>{lang === 'de' ? 'Foto hochladen' : 'Upload Photo'}</span>
                             <input
@@ -1448,7 +1456,7 @@ export function FamilyProfilesView({
                                 );
                                 if (res.profiles) onProfilesChanged(res.profiles);
                               }}
-                              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-1.5 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/20"
+                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-1.5 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/20"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                               <span>{lang === 'de' ? 'Foto entfernen' : 'Remove Photo'}</span>
@@ -2309,8 +2317,7 @@ export function FamilyProfilesView({
                     : 'Save Profile'}
               </button>
             </div>
-          </div>
-        </div>
+        </Dialog>
       )}
     </div>
   );

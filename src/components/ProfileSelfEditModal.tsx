@@ -97,7 +97,7 @@ export function ProfileSelfEditModal({
             type="button"
             onClick={onClose}
             aria-label={lang === 'de' ? 'Schließen' : 'Close'}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 transition hover:bg-slate-800/60 hover:text-white"
+            className="inline-flex h-[44px] w-[44px] items-center justify-center rounded-xl text-slate-400 transition hover:bg-slate-800/60 hover:text-white"
           >
             <X className="h-4 w-4" />
           </button>

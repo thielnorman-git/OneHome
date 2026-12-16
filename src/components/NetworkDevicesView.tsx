@@ -360,7 +360,7 @@ export function NetworkDevicesView({
             <button
               type="button"
               onClick={() => setShowAddForm((v) => !v)}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-cyan-500 px-3 py-2 text-xs font-semibold text-slate-950 transition hover:bg-cyan-400"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-cyan-500 px-3 py-2 text-xs font-semibold text-slate-950 transition hover:bg-cyan-400"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>{lang === 'de' ? 'Gerät hinzufügen' : 'Add Device'}</span>
@@ -370,7 +370,7 @@ export function NetworkDevicesView({
               <button
                 type="button"
                 onClick={() => setConfirmCleanup(true)}
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/25"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/25"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 <span>
@@ -384,7 +384,7 @@ export function NetworkDevicesView({
               <button
                 type="button"
                 onClick={() => void handleUnignoreAll()}
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-2 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-2 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25"
                 title={
                   lang === 'de'
                     ? 'Dauerhaft ignorierte Geräte wieder für den LAN-Scan freigeben'
@@ -485,7 +485,7 @@ export function NetworkDevicesView({
                 type="button"
                 onClick={() => void handleAddManualDevice()}
                 disabled={submittingManual || !manualName.trim() || !manualIp.trim()}
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-cyan-500 px-4 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-cyan-500 px-4 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
               >
                 <Check className="h-3.5 w-3.5" />
                 <span>{lang === 'de' ? 'Speichern' : 'Save'}</span>

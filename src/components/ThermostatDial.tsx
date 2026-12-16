@@ -224,7 +224,7 @@ export function ThermostatDial({ entity, onAction, onCommit }: ThermostatDialPro
           type="button"
           onClick={() => stepTemp(-0.5)}
           aria-label={lang === 'de' ? 'Temperatur um 0,5 Grad senken' : 'Decrease temperature by 0.5 degrees'}
-          className="flex h-11 w-11 items-center justify-center rounded-full border border-slate-700 bg-slate-900 text-slate-200 shadow transition hover:border-cyan-500/50 hover:bg-slate-800 active:scale-95"
+          className="flex h-[44px] w-[44px] items-center justify-center rounded-full border border-slate-700 bg-slate-900 text-slate-200 shadow transition hover:border-cyan-500/50 hover:bg-slate-800 active:scale-95"
           title="-0.5°C"
         >
           <Minus className="h-4 w-4" aria-hidden="true" />
@@ -234,7 +234,7 @@ export function ThermostatDial({ entity, onAction, onCommit }: ThermostatDialPro
           type="button"
           onClick={() => stepTemp(0.5)}
           aria-label={lang === 'de' ? 'Temperatur um 0,5 Grad erhöhen' : 'Increase temperature by 0.5 degrees'}
-          className="flex h-11 w-11 items-center justify-center rounded-full border border-slate-700 bg-slate-900 text-slate-200 shadow transition hover:border-orange-500/50 hover:bg-slate-800 active:scale-95"
+          className="flex h-[44px] w-[44px] items-center justify-center rounded-full border border-slate-700 bg-slate-900 text-slate-200 shadow transition hover:border-orange-500/50 hover:bg-slate-800 active:scale-95"
           title="+0.5°C"
         >
           <Plus className="h-4 w-4" aria-hidden="true" />

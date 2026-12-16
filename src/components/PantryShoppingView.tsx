@@ -114,7 +114,7 @@ export function PantryShoppingView({
               role="tab"
               aria-selected={subTab === 'shopping'}
               onClick={() => selectSubTab('shopping')}
-              className={`inline-flex min-h-[40px] items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition ${
+              className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition ${
                 subTab === 'shopping'
                   ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-500/40'
                   : 'text-slate-400 hover:text-slate-100'
@@ -136,7 +136,7 @@ export function PantryShoppingView({
               role="tab"
               aria-selected={subTab === 'inventory'}
               onClick={() => selectSubTab('inventory')}
-              className={`inline-flex min-h-[40px] items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition ${
+              className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition ${
                 subTab === 'inventory'
                   ? 'bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-500/40'
                   : 'text-slate-400 hover:text-slate-100'

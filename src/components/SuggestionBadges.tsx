@@ -14,7 +14,7 @@ export function SuggestionCountBadge({ count, className = '' }: { count: number;
     <span
       data-suggestion-badge
       title={label}
-      className={`inline-flex min-w-[18px] items-center justify-center rounded-full bg-amber-400 px-1.5 py-0.5 font-mono text-[10px] leading-none font-bold text-zinc-950 tabular-nums ${className}`}
+      className={`inline-flex min-w-[18px] items-center justify-center rounded-full bg-amber-400 px-1.5 py-0.5 font-mono text-[10px] leading-none font-bold text-slate-950 tabular-nums ${className}`}
     >
       <span aria-hidden="true">{count}</span>
       <span className="sr-only">{label}</span>

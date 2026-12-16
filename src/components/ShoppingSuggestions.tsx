@@ -11,9 +11,10 @@ import {
   type ShoppingSuggestionsResponse,
 } from '../api';
 import { useI18n } from '../i18n';
+import { INPUT_SURFACE_CLASS } from './ui/Primitives';
 
 const REFRESH_MS = 30_000;
-const INPUT = 'min-h-[44px] rounded-[2px] border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white';
+const INPUT = `${INPUT_SURFACE_CLASS} border-slate-700`;
 
 interface Props {
   activeProfile?: FamilyProfile | null;
@@ -128,7 +129,7 @@ export function ShoppingSuggestions({ activeProfile, isAdmin, onShoppingSynced }
   if (!enabled || (reviewer && !suggestions.length && !error)) return null;
 
   return (
-    <div data-shopping-suggestions className="space-y-2 rounded-[2px] border border-amber-400/50 bg-amber-400/10 p-3.5">
+    <div data-shopping-suggestions className="space-y-2 rounded-xl border border-amber-400/50 bg-amber-400/10 p-3.5">
       <div className="flex items-center gap-2 text-xs font-semibold text-amber-300">
         <Lightbulb className="h-4 w-4" />
         <span>
@@ -165,7 +166,7 @@ export function ShoppingSuggestions({ activeProfile, isAdmin, onShoppingSynced }
             type="button"
             disabled={!name.trim() || busy}
             onClick={() => void suggest()}
-            className="min-h-[44px] rounded-[2px] bg-amber-400 px-3.5 text-xs font-semibold text-zinc-950 disabled:opacity-40"
+            className="min-h-[44px] rounded-lg bg-amber-400 px-3.5 text-xs font-semibold text-slate-950 disabled:opacity-40"
           >
             {de ? 'Vorschlagen' : 'Suggest'}
           </button>
@@ -184,7 +185,7 @@ export function ShoppingSuggestions({ activeProfile, isAdmin, onShoppingSynced }
           <div
             key={s.id}
             data-suggestion={s.name}
-            className="flex flex-wrap items-center gap-2 rounded-[2px] border border-dashed border-amber-400/40 bg-zinc-950/70 px-3 py-2"
+            className="flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-amber-400/40 bg-slate-950/70 px-3 py-2"
           >
             {reviewer ? (
               <>
@@ -205,7 +206,7 @@ export function ShoppingSuggestions({ activeProfile, isAdmin, onShoppingSynced }
                   placeholder={de ? 'Menge' : 'Quantity'}
                   className={`${INPUT} w-24`}
                 />
-                <span className="text-[11px] text-zinc-400">
+                <span className="text-[11px] text-slate-400">
                   {s.profileName} · {when}
                 </span>
                 <div className="ml-auto flex gap-1.5">
@@ -213,7 +214,7 @@ export function ShoppingSuggestions({ activeProfile, isAdmin, onShoppingSynced }
                     type="button"
                     disabled={busy || !draft.name.trim()}
                     onClick={() => void approve(s)}
-                    className="inline-flex min-h-[44px] items-center gap-1 rounded-[2px] bg-emerald-400 px-3 text-xs font-semibold text-zinc-950 disabled:opacity-40"
+                    className="inline-flex min-h-[44px] items-center gap-1 rounded-lg bg-emerald-400 px-3 text-xs font-semibold text-slate-950 disabled:opacity-40"
                   >
                     <Check className="h-3.5 w-3.5" />
                     {de ? 'Freigeben' : 'Approve'}
@@ -222,7 +223,7 @@ export function ShoppingSuggestions({ activeProfile, isAdmin, onShoppingSynced }
                     type="button"
                     disabled={busy}
                     onClick={() => void act(() => deleteShoppingSuggestionApi(s.id))}
-                    className="inline-flex min-h-[44px] items-center gap-1 rounded-[2px] border border-rose-500/40 px-3 text-xs font-medium text-rose-300 disabled:opacity-40"
+                    className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-rose-500/40 px-3 text-xs font-medium text-rose-300 disabled:opacity-40"
                   >
                     <X className="h-3.5 w-3.5" />
                     {de ? 'Ablehnen' : 'Reject'}
@@ -231,20 +232,20 @@ export function ShoppingSuggestions({ activeProfile, isAdmin, onShoppingSynced }
               </>
             ) : (
               <>
-                <span className="rounded-[2px] bg-amber-400/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300 uppercase">
+                <span className="rounded-md bg-amber-400/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300 uppercase">
                   {de ? 'Vorschlag' : 'Suggestion'}
                 </span>
-                <span className="min-w-0 flex-1 truncate text-sm text-zinc-100">
+                <span className="min-w-0 flex-1 truncate text-sm text-slate-100">
                   {s.name}
-                  {s.quantity && <span className="ml-1.5 text-xs text-zinc-400">({s.quantity})</span>}
+                  {s.quantity && <span className="ml-1.5 text-xs text-slate-400">({s.quantity})</span>}
                 </span>
-                <span className="text-[11px] text-zinc-500">{when}</span>
+                <span className="text-[11px] text-slate-500">{when}</span>
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() => void act(() => deleteShoppingSuggestionApi(s.id))}
                   aria-label={de ? `Vorschlag „${s.name}“ zurückziehen` : `Withdraw suggestion "${s.name}"`}
-                  className="flex min-h-[44px] min-w-[44px] items-center justify-center text-zinc-500 hover:text-rose-400"
+                  className="flex min-h-[44px] min-w-[44px] items-center justify-center text-slate-500 hover:text-rose-400"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -256,25 +257,25 @@ export function ShoppingSuggestions({ activeProfile, isAdmin, onShoppingSynced }
 
       {decisions.length > 0 && (
         <div className="space-y-1.5 border-t border-amber-400/30 pt-2">
-          <div className="text-[11px] font-semibold text-zinc-300">{de ? 'Entschieden' : 'Decided'}</div>
+          <div className="text-[11px] font-semibold text-slate-300">{de ? 'Entschieden' : 'Decided'}</div>
           {decisions.map((d) => (
             <div
               key={d.id}
               data-decision={d.name}
-              className="flex flex-wrap items-center gap-2 rounded-[2px] border border-zinc-800 bg-zinc-950/70 px-3 py-2"
+              className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2"
             >
               <span
-                className={`rounded-[2px] px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
                   d.status === 'approved' ? 'bg-emerald-400/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'
                 }`}
               >
                 {d.status === 'approved' ? (de ? 'Genehmigt' : 'Approved') : de ? 'Abgelehnt' : 'Rejected'}
               </span>
-              <span className="min-w-0 flex-1 truncate text-sm text-zinc-100">
+              <span className="min-w-0 flex-1 truncate text-sm text-slate-100">
                 {d.name}
-                {d.listedAs && <span className="ml-1.5 text-xs text-zinc-400">→ {d.listedAs}</span>}
+                {d.listedAs && <span className="ml-1.5 text-xs text-slate-400">→ {d.listedAs}</span>}
               </span>
-              <span className="text-[11px] text-zinc-500">
+              <span className="text-[11px] text-slate-500">
                 {d.byName} ·{' '}
                 {new Date(d.at).toLocaleDateString(de ? 'de-DE' : 'en-GB', { day: '2-digit', month: '2-digit' })}
               </span>
@@ -284,7 +285,7 @@ export function ShoppingSuggestions({ activeProfile, isAdmin, onShoppingSynced }
       )}
 
       {error && (
-        <div role="alert" className="rounded-[2px] bg-rose-500/15 px-2.5 py-1.5 text-[11px] text-rose-300">
+        <div role="alert" className="rounded-lg bg-rose-500/15 px-2.5 py-1.5 text-[11px] text-rose-300">
           {error}
         </div>
       )}
