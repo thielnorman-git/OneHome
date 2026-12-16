@@ -40,6 +40,7 @@ import { TimeGridView } from './calendar/TimeGridView';
 import { MonthGridView } from './calendar/MonthGridView';
 import { EventDetailModal } from './calendar/EventDetailModal';
 import { useI18n } from '../i18n';
+import { ToolbarDrawerPortal, useToolbarDrawer } from '../context/ToolbarDrawerContext';
 
 interface CalendarsViewProps {
   events: CalendarEvent[];
@@ -70,6 +71,8 @@ export function CalendarsView({
   onProfilesChanged,
 }: CalendarsViewProps) {
   const { lang } = useI18n();
+  const toolbarDrawer = useToolbarDrawer();
+  const isCardTabs = Boolean(toolbarDrawer?.isCardTabs);
   const [gcalFormOpen, setGcalFormOpen] = useState(false);
   const [gcalName, setGcalName] = useState('');
   const [gcalIdOrUrl, setGcalIdOrUrl] = useState('');
@@ -367,98 +370,185 @@ export function CalendarsView({
     ? sources.find((s) => s.id === inspectedEvent.sourceId)
     : undefined;
 
-  return (
-    <div className="space-y-5">
-      {/* Instance Switcher Bar: All Calendars + Separate View Button per Calendar Instance */}
-      <div className="np-card flex flex-wrap items-center justify-between gap-2.5 rounded-2xl p-3">
-        <div className="flex flex-wrap items-center gap-2">
-          {canManageCalendars && (
+  const activeCalendarFilterCount =
+    (searchQuery.trim() ? 1 : 0) +
+    (selectedInstanceId !== 'ALL' ? 1 : 0) +
+    (visibleCalendarIds && visibleCalendarIds.length > 0 && visibleCalendarIds.length < sources.length ? 1 : 0);
+
+  const calendarSourceControls = (
+    <div className="flex flex-wrap items-center gap-2">
+      {canManageCalendars && (
+        <button
+          type="button"
+          onClick={() => {
+            setGcalFormOpen((v) => !v);
+            setGcalError('');
+            toolbarDrawer?.close();
+          }}
+          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-500/20"
+        >
+          <span>+ {lang === 'de' ? 'Google-Kalender' : 'Google Calendar'}</span>
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={() => setSelectedInstanceId('ALL')}
+        className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+          selectedInstanceId === 'ALL'
+            ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200 shadow-[0_0_16px_rgba(6,182,212,0.15)]'
+            : 'border-slate-800 bg-slate-950/70 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+        }`}
+      >
+        <Layers className="h-3.5 w-3.5 text-cyan-400" />
+        <span>{lang === 'de' ? 'Alle Kalender' : 'All Calendars'}</span>
+      </button>
+
+      {sources.map((src) => {
+        const active = selectedInstanceId === src.id;
+        const visibleInMulti = isSourceVisibleInMulti(src.id);
+        const count = sourceCountMap.get(src.id) ?? src.eventCount ?? 0;
+        return (
+          <div
+            key={src.id}
+            className={`inline-flex min-h-[44px] items-center rounded-xl border text-xs font-medium transition ${
+              active
+                ? 'border-cyan-500/50 bg-slate-800/90 text-white shadow-sm'
+                : visibleInMulti
+                  ? 'border-slate-800 bg-slate-950/70 text-slate-300 hover:border-slate-700'
+                  : 'border-slate-800/50 bg-slate-950/30 text-slate-500 opacity-55 hover:opacity-80'
+            }`}
+            style={active ? { borderColor: `${src.color}88`, backgroundColor: `${src.color}18` } : undefined}
+          >
+            {/* Quick visibility checkbox toggle for multi-calendar view */}
             <button
               type="button"
               onClick={() => {
-                setGcalFormOpen((v) => !v);
-                setGcalError('');
+                if (selectedInstanceId !== 'ALL') setSelectedInstanceId('ALL');
+                toggleSource(src.id);
               }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-500/20"
+              title={visibleInMulti ? `Hide ${src.name} in Multi-Calendar view` : `Show ${src.name} in Multi-Calendar view`}
+              className="flex min-h-[44px] items-center justify-center py-1.5 pr-1 pl-2.5"
             >
-              <span>+ {lang === 'de' ? 'Google-Kalender' : 'Google Calendar'}</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setSelectedInstanceId('ALL')}
-            className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
-              selectedInstanceId === 'ALL'
-                ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200 shadow-[0_0_16px_rgba(6,182,212,0.15)]'
-                : 'border-slate-800 bg-slate-950/70 text-slate-400 hover:border-slate-700 hover:text-slate-200'
-            }`}
-          >
-            <Layers className="h-3.5 w-3.5 text-cyan-400" />
-            <span>{lang === 'de' ? 'Alle Kalender' : 'All Calendars'}</span>
-          </button>
-
-          {sources.map((src) => {
-            const active = selectedInstanceId === src.id;
-            const visibleInMulti = isSourceVisibleInMulti(src.id);
-            const count = sourceCountMap.get(src.id) ?? src.eventCount ?? 0;
-            return (
-              <div
-                key={src.id}
-                className={`inline-flex items-center rounded-xl border text-xs font-medium transition ${
-                  active
-                    ? 'border-cyan-500/50 bg-slate-800/90 text-white shadow-sm'
-                    : visibleInMulti
-                      ? 'border-slate-800 bg-slate-950/70 text-slate-300 hover:border-slate-700'
-                      : 'border-slate-800/50 bg-slate-950/30 text-slate-500 opacity-55 hover:opacity-80'
-                }`}
-                style={active ? { borderColor: `${src.color}88`, backgroundColor: `${src.color}18` } : undefined}
+              <span
+                className="flex h-3.5 w-3.5 items-center justify-center rounded border transition"
+                style={{
+                  backgroundColor: visibleInMulti ? src.color : 'transparent',
+                  borderColor: src.color,
+                }}
               >
-                {/* Quick visibility checkbox toggle for multi-calendar view */}
+                {visibleInMulti && <span className="h-1.5 w-1.5 rounded-full bg-slate-950" />}
+              </span>
+            </button>
+            {/* Click name to focus single calendar instance */}
+            <button
+              type="button"
+              onClick={() => setSelectedInstanceId(active ? 'ALL' : src.id)}
+              className="inline-flex min-h-[44px] items-center gap-1.5 py-1.5 pr-2.5 pl-1"
+              title={active ? 'Back to All Calendars' : `Focus only ${src.name}`}
+            >
+              {src.type === 'webuntis' ? (
+                <GraduationCap className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+              ) : (
+                <CalendarIcon className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
+              )}
+              <span className="max-w-[160px] truncate">{src.name}</span>
+              {src.createdByName && (
+                <span className="text-[10px] text-slate-400">· {src.createdByName}</span>
+              )}
+              <span className="rounded-md bg-slate-900/90 px-1.5 py-0.5 font-mono text-[10px] text-slate-300 tabular-nums">
+                {count}
+              </span>
+              {src.error && <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-400" />}
+            </button>
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  return (
+    <div className="space-y-4">
+      {/* In card-tabs: sekundäre Filter-, Such-, Sync- & Verwaltungsaktionen im Rechts-Drawer */}
+      {isCardTabs && (
+        <ToolbarDrawerPortal
+          title={lang === 'de' ? 'Kalender & Filter' : 'Calendars & Filters'}
+          badgeCount={activeCalendarFilterCount}
+        >
+          <div className="oh-toolbar-drawer-section">
+            <div className="oh-toolbar-drawer-label">{lang === 'de' ? 'Suche' : 'Search'}</div>
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={lang === 'de' ? 'Termine, Fächer, Räume suchen…' : 'Search events, subjects, rooms…'}
+                data-testid="drawer-calendar-search"
+                className="min-h-[44px] w-full rounded-xl border border-slate-800 bg-slate-950 py-1.5 pr-8 pl-8 text-xs text-slate-100 placeholder-slate-500 focus:border-cyan-500/50 focus:outline-none"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute top-1/2 right-2 -translate-y-1/2 text-slate-500 hover:text-slate-200"
+                  aria-label={lang === 'de' ? 'Suche löschen' : 'Clear search'}
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="oh-toolbar-drawer-section">
+            <div className="oh-toolbar-drawer-label">{lang === 'de' ? 'Aktionen' : 'Actions'}</div>
+            <div className="flex flex-col gap-2">
+              {writableGoogleSources.length > 0 && (
                 <button
                   type="button"
                   onClick={() => {
-                    if (selectedInstanceId !== 'ALL') setSelectedInstanceId('ALL');
-                    toggleSource(src.id);
+                    toolbarDrawer?.close();
+                    openNewEventModal();
                   }}
-                  title={visibleInMulti ? `Hide ${src.name} in Multi-Calendar view` : `Show ${src.name} in Multi-Calendar view`}
-                  className="flex items-center justify-center py-1.5 pr-1 pl-2.5"
+                  className="oh-shell-touch inline-flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-500/45 bg-emerald-500/15 px-3.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
                 >
-                  <span
-                    className="flex h-3.5 w-3.5 items-center justify-center rounded border transition"
-                    style={{
-                      backgroundColor: visibleInMulti ? src.color : 'transparent',
-                      borderColor: src.color,
-                    }}
-                  >
-                    {visibleInMulti && <span className="h-1.5 w-1.5 rounded-full bg-slate-950" />}
-                  </span>
+                  <Plus className="h-4 w-4" />
+                  <span>{lang === 'de' ? 'Neuer Termin' : 'New Event'}</span>
                 </button>
-                {/* Click name to focus single calendar instance */}
-                <button
-                  type="button"
-                  onClick={() => setSelectedInstanceId(active ? 'ALL' : src.id)}
-                  className="inline-flex items-center gap-1.5 py-1.5 pr-2.5 pl-1"
-                  title={active ? 'Back to All Calendars' : `Focus only ${src.name}`}
-                >
-                  {src.type === 'webuntis' ? (
-                    <GraduationCap className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-                  ) : (
-                    <CalendarIcon className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
-                  )}
-                  <span className="max-w-[160px] truncate">{src.name}</span>
-                  {src.createdByName && (
-                    <span className="text-[10px] text-slate-400">· {src.createdByName}</span>
-                  )}
-                  <span className="rounded-md bg-slate-900/90 px-1.5 py-0.5 font-mono text-[10px] text-slate-300 tabular-nums">
-                    {count}
-                  </span>
-                  {src.error && <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-400" />}
-                </button>
-              </div>
-            );
-          })}
+              )}
+              <button
+                type="button"
+                onClick={handleSync}
+                disabled={syncing}
+                data-testid="drawer-calendar-sync"
+                className="oh-shell-touch inline-flex w-full items-center justify-center gap-2 rounded-xl bg-cyan-500 px-3.5 text-xs font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-60"
+              >
+                <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
+                <span>
+                  {syncing
+                    ? lang === 'de'
+                      ? 'Synchronisiere…'
+                      : 'Syncing…'
+                    : lang === 'de'
+                      ? 'Kalender synchronisieren'
+                      : 'Sync Calendars'}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <div className="oh-toolbar-drawer-section">
+            <div className="oh-toolbar-drawer-label">{lang === 'de' ? 'Kalenderquellen' : 'Calendar Sources'}</div>
+            {calendarSourceControls}
+          </div>
+        </ToolbarDrawerPortal>
+      )}
+
+      {/* Instance Switcher Bar (nur außerhalb card-tabs; in card-tabs im Rechts-Drawer) */}
+      {!isCardTabs && (
+        <div className="np-card flex flex-wrap items-center justify-between gap-2.5 rounded-2xl p-3">
+          {calendarSourceControls}
         </div>
-      </div>
+      )}
 
       {/* Quick Google Calendar Creation & Profile Assignment Form */}
       {canManageCalendars && gcalFormOpen && (
@@ -668,9 +758,10 @@ export function CalendarsView({
           </div>
         </div>
 
-        {/* Right: Search, View Modes, Actions */}
+        {/* Right: Search, View Modes, Actions (in card-tabs liegen Suche/Sync/Neu im Rechts-Drawer) */}
         <div className="flex flex-wrap items-center gap-2">
           {/* Search */}
+          {!isCardTabs && (
           <div className="relative flex-1 sm:w-56 sm:flex-initial">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
             <input
@@ -691,6 +782,7 @@ export function CalendarsView({
               </button>
             )}
           </div>
+          )}
 
           {/* Layout Switcher */}
           <div className="flex rounded-xl border border-slate-800 bg-slate-950 p-0.5 text-xs">
@@ -723,7 +815,7 @@ export function CalendarsView({
             })}
           </div>
 
-          {writableGoogleSources.length > 0 && (
+          {!isCardTabs && writableGoogleSources.length > 0 && (
             <button
               type="button"
               onClick={openNewEventModal}
@@ -734,6 +826,7 @@ export function CalendarsView({
             </button>
           )}
 
+          {!isCardTabs && (
           <button
             type="button"
             onClick={handleSync}
@@ -751,6 +844,7 @@ export function CalendarsView({
                   : 'Sync'}
             </span>
           </button>
+          )}
         </div>
       </div>
 

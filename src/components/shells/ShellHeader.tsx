@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react';
-import { CloudSun, Menu, Settings } from 'lucide-react';
+import { CloudSun, Menu, Settings, SlidersHorizontal } from 'lucide-react';
 import { WeatherGlyph, getConditionLabel } from '../weatherUtils';
 import type { ShellProps } from './shellTypes';
 
@@ -13,6 +13,11 @@ type HeaderProps = Pick<
     onOpenMenu: () => void;
     /** Öffnet das Wetter-Overlay (in CardTabsShell). */
     onOpenWeather?: () => void;
+    /** Öffnet das Rechts-Drawer für Filter & sekundäre Toolbars (in CardTabsShell). */
+    onOpenToolbar?: () => void;
+    toolbarOpen?: boolean;
+    toolbarBadgeCount?: number;
+    toolbarHasContent?: boolean;
     /** Zusätzliche Navigation (z. B. Tabs) unter oder neben der Kopfzeile. */
     children?: React.ReactNode;
   };
@@ -28,6 +33,10 @@ export function CardTabsHeader({
   onOpenProfile,
   onOpenSettings,
   onOpenWeather,
+  onOpenToolbar,
+  toolbarOpen = false,
+  toolbarBadgeCount = 0,
+  toolbarHasContent = false,
   profiles,
   onSelectProfile,
   showMenuButton,
@@ -135,6 +144,26 @@ export function CardTabsHeader({
             className="oh-shell-touch oh-shell-avatar"
           >
             {initial}
+          </button>
+        )}
+
+        {onOpenToolbar && (
+          <button
+            type="button"
+            onClick={onOpenToolbar}
+            aria-label={lang === 'de' ? 'Filter & Ansicht öffnen' : 'Open filters & view'}
+            aria-haspopup="dialog"
+            aria-expanded={toolbarOpen}
+            data-testid="shell-toolbar-trigger"
+            data-has-controls={toolbarHasContent ? 'true' : 'false'}
+            className="oh-shell-touch card-icon-btn card-toolbar-btn"
+          >
+            <SlidersHorizontal className="h-5 w-5" />
+            {toolbarBadgeCount > 0 ? (
+              <span className="card-toolbar-badge" data-testid="shell-toolbar-badge">
+                {toolbarBadgeCount > 99 ? '99+' : toolbarBadgeCount}
+              </span>
+            ) : null}
           </button>
         )}
 

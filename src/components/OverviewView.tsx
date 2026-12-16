@@ -51,6 +51,9 @@ import { toLocalDateKey } from './calendar/calendarUtils';
 import { SHOPPING_CATEGORIES, findCatalogMatch } from '../data/foodCatalog';
 import { useI18n } from '../i18n';
 import { usePointerReorder } from '../hooks/usePointerReorder';
+import { useLayoutConfig } from '../context/LayoutConfigContext';
+import { ToolbarDrawerPortal, useToolbarDrawer } from '../context/ToolbarDrawerContext';
+import { PagedGrid } from './shells/PagedGrid';
 
 export type NavTab =
   | 'overview'
@@ -98,6 +101,21 @@ const ALL_WIDGET_IDS: OverviewWidgetId[] = [
   'todos',
   'dashboards',
   'cameras',
+];
+
+/** Standard-Reihenfolge im card-tabs-Modus: Termine, Stundenplan & Aufgaben rücken auf die frei gewordene Wetter-Fläche. */
+const CARD_TABS_DEFAULT_ORDER: OverviewWidgetId[] = [
+  'calendars',
+  'timetables',
+  'todos',
+  'rooms',
+  'transit',
+  'stats',
+  'meals',
+  'shopping',
+  'dashboards',
+  'cameras',
+  'weather',
 ];
 
 const DEFAULT_HIDDEN_WIDGETS: OverviewWidgetId[] = ['meals', 'shopping', 'cameras'];
@@ -348,6 +366,9 @@ export function OverviewView({
   onOpenInApp,
 }: OverviewViewProps) {
   const { t, locale, lang } = useI18n();
+  const { drawer: layoutDrawer } = useLayoutConfig();
+  const toolbarDrawer = useToolbarDrawer();
+  const isCardTabs = Boolean(toolbarDrawer?.isCardTabs);
   const { stats, smartHome, hueScenes = [], services, calendarEvents, calendarSources, webUntisData = [] } = snapshot;
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -361,13 +382,14 @@ export function OverviewView({
   const todayKey = toLocalDateKey(new Date());
 
   const orderedIds = useMemo<OverviewWidgetId[]>(() => {
-    const base = overviewLayout?.order?.length ? overviewLayout.order : ALL_WIDGET_IDS;
+    const defaultOrder = isCardTabs ? CARD_TABS_DEFAULT_ORDER : ALL_WIDGET_IDS;
+    const base = overviewLayout?.order?.length ? overviewLayout.order : defaultOrder;
     const valid = base.filter((id): id is OverviewWidgetId => ALL_WIDGET_IDS.includes(id as OverviewWidgetId));
-    for (const def of ALL_WIDGET_IDS) {
+    for (const def of defaultOrder) {
       if (!valid.includes(def)) valid.push(def);
     }
     return valid;
-  }, [overviewLayout?.order]);
+  }, [overviewLayout?.order, isCardTabs]);
 
   const hiddenSet = useMemo(() => {
     // If user never saved any layout yet, start with clean defaults (meals/shopping/cameras opt-in)
@@ -399,7 +421,8 @@ export function OverviewView({
 
   const isWidgetAllowed = (id: OverviewWidgetId): boolean => {
     const v = effectiveModules.visible;
-    if (id === 'weather') return true;
+    // In card-tabs lebt das Wetter kompakt in der Kopfzeile (+ WeatherOverlay); große Startseiten-Kachel ausblenden.
+    if (id === 'weather') return !isCardTabs;
     if (id === 'stats') return !effectiveModules.isGuest;
     if (id === 'transit') return v.transit;
     if (id === 'rooms') return v.smarthome;
@@ -415,7 +438,7 @@ export function OverviewView({
 
   const allowedWidgetIds = useMemo(
     () => ALL_WIDGET_IDS.filter((id) => isWidgetAllowed(id)),
-    [effectiveModules]
+    [effectiveModules, isCardTabs]
   );
 
   const visibleOrderedIds = useMemo(
@@ -424,7 +447,7 @@ export function OverviewView({
         if (!isWidgetAllowed(id)) return false;
         return !hiddenSet.has(id);
       }),
-    [orderedIds, hiddenSet, effectiveModules]
+    [orderedIds, hiddenSet, effectiveModules, isCardTabs]
   );
 
   const saveLayout = (order: OverviewWidgetId[], hidden: OverviewWidgetId[], sizes: Record<string, WidgetSize>) => {
@@ -817,17 +840,19 @@ export function OverviewView({
   );
 
   // ── Adaptive Widget Renderer (sm = Simple, md = Normal, lg = Detailed) ─────
-  const renderWidget = (id: OverviewWidgetId, idx: number) => {
+  const renderWidget = (id: OverviewWidgetId, idx: number, paged = false) => {
     const size = sizesMap[id] ?? DEFAULT_WIDGET_SIZES[id];
     const isDraggingThis = draggingWidgetId === id;
     const isOverThis = overWidgetId === id;
-    const wrapClass = `${colSpanClass(size)} flex flex-col ${
-      isDraggingThis
-        ? 'opacity-65 scale-[0.99] ring-2 ring-amber-400/70 rounded-2xl'
-        : isOverThis
-          ? 'ring-2 ring-cyan-400/80 rounded-2xl'
-          : ''
-    }`;
+    const wrapClass = paged
+      ? 'flex h-full min-h-0 flex-col overflow-hidden'
+      : `${colSpanClass(size)} flex flex-col ${
+          isDraggingThis
+            ? 'opacity-65 scale-[0.99] ring-2 ring-amber-400/70 rounded-2xl'
+            : isOverThis
+              ? 'ring-2 ring-cyan-400/80 rounded-2xl'
+              : ''
+        }`;
     const dragProps = customizeMode ? getWidgetItemProps(id) : {};
 
     let content: React.ReactNode = null;
@@ -1728,14 +1753,146 @@ export function OverviewView({
         className={`${wrapClass} ${customizeMode ? 'transition-all' : ''}`}
       >
         {renderWidgetEditBar(id, idx, size)}
-        <div className="flex-1">{content}</div>
+        <div className={paged ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'flex-1'}>{content}</div>
       </div>
     );
   };
 
+  const isPagedOverview = isCardTabs && !layoutDrawer && !customizeMode;
+
+  const layoutPresetsBlock = (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="mr-1 inline-flex items-center gap-1 text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">
+            <LayoutGrid className="h-3.5 w-3.5 text-amber-400" />
+            {lang === 'de' ? 'Layout-Vorlagen:' : 'Layout Presets:'}
+          </span>
+          {(Object.entries(LAYOUT_PRESETS) as Array<[keyof typeof LAYOUT_PRESETS, (typeof LAYOUT_PRESETS)['default']]>).map(
+            ([key, preset]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => void onUpdateOverviewLayout?.(preset.layout)}
+                className="min-h-[44px] rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1 text-xs font-medium text-zinc-200 transition hover:border-amber-400 hover:text-amber-300"
+              >
+                {lang === 'de' ? preset.labelDe : preset.labelEn}
+              </button>
+            )
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => void onUpdateOverviewLayout?.(LAYOUT_PRESETS.default.layout)}
+          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1 text-xs text-zinc-400 hover:border-zinc-600 hover:text-zinc-100"
+        >
+          <RotateCcw className="h-3.5 w-3.5" /> {lang === 'de' ? 'Zurücksetzen' : 'Reset'}
+        </button>
+      </div>
+
+      <div className="space-y-2 border-t border-zinc-800 pt-3">
+        <div className="text-[11px] text-zinc-400">
+          {lang === 'de'
+            ? 'Widgets ein-/ausblenden (Wetter befindet sich in Card Tabs in der Kopfzeile):'
+            : 'Show / hide widgets (weather lives in the Card Tabs header):'}
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {allowedWidgetIds.map((id) => {
+            const visible = !hiddenSet.has(id);
+            const sz = sizesMap[id] ?? DEFAULT_WIDGET_SIZES[id];
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => toggleWidgetVisibility(id)}
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border px-3 py-1 text-xs font-medium transition-colors ${
+                  visible
+                    ? 'border-amber-400/50 bg-amber-400/10 text-amber-300'
+                    : 'border-zinc-800 bg-zinc-950 text-zinc-500 hover:border-zinc-700 hover:text-zinc-300'
+                }`}
+              >
+                {visible ? <Eye className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+                <span>{WIDGET_META[id][lang]}</span>
+                {visible && (
+                  <span className="rounded-md bg-zinc-950 px-1 font-mono text-[9px] text-zinc-400 uppercase">
+                    {sz}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+
   return (
-    <div className="space-y-5">
-      {/* Top Customize Toolbar */}
+    <div className={isPagedOverview ? 'oh-paged-view' : 'space-y-5'}>
+      {/* In card-tabs wandern Layout-Anpassung, Widget-Filter & Admin-Netzwerkstatus in das Rechts-Drawer ("View First"). */}
+      {isCardTabs && (
+        <ToolbarDrawerPortal
+          title={lang === 'de' ? 'Startseite & Widgets' : 'Home & Widgets'}
+          badgeCount={customizeMode ? 1 : 0}
+        >
+          {!effectiveModules.isGuest && (
+            <>
+              <div className="oh-toolbar-drawer-section">
+                <div className="oh-toolbar-drawer-label">
+                  {lang === 'de' ? 'Ansicht anpassen' : 'Customize View'}
+                </div>
+                <button
+                  type="button"
+                  data-testid="drawer-overview-customize"
+                  onClick={() => {
+                    setCustomizeMode((v) => !v);
+                    toolbarDrawer?.close();
+                  }}
+                  className="oh-shell-touch inline-flex w-full items-center justify-center gap-2 rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 text-xs font-semibold text-zinc-100 transition hover:border-amber-400"
+                >
+                  <SlidersHorizontal className="h-4 w-4" />
+                  <span>
+                    {customizeMode
+                      ? lang === 'de'
+                        ? 'Layout-Bearbeitung beenden'
+                        : 'Finish Layout Editing'
+                      : lang === 'de'
+                        ? 'Reihenfolge & Größen bearbeiten'
+                        : 'Edit Order & Sizes'}
+                  </span>
+                </button>
+              </div>
+              <div className="oh-toolbar-drawer-section">{layoutPresetsBlock}</div>
+            </>
+          )}
+          {isAdmin && (
+            <div className="oh-toolbar-drawer-section">
+              <div className="oh-toolbar-drawer-label">
+                {lang === 'de' ? 'Netzwerk & Geräte' : 'Network & Devices'}
+              </div>
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
+                  <Router className="h-3.5 w-3.5 text-amber-400" />
+                  {stats.onlineDevices}/{stats.totalDevices} · {stats.avgLatencyMs} ms
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    toolbarDrawer?.close();
+                    onNavigate('devices');
+                  }}
+                  className="min-h-[44px] rounded-lg px-2.5 font-mono text-xs font-medium text-amber-400 hover:underline"
+                >
+                  {t('nav.devices')} →
+                </button>
+              </div>
+            </div>
+          )}
+        </ToolbarDrawerPortal>
+      )}
+
+      {/* Top Customize Toolbar (Standard-Shells & Auto; in card-tabs nur während aktiver Layout-Bearbeitung) */}
+      {(!isCardTabs || customizeMode) && (
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-3">
         <div className="flex items-center gap-2 text-xs text-zinc-400">
           <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
@@ -1778,6 +1935,7 @@ export function OverviewView({
           </button>
         )}
       </div>
+      )}
 
       {/* Expanded Layout Editor: Presets + Add/Remove Widget Catalog */}
       {customizeMode && !effectiveModules.isGuest && (
@@ -1853,8 +2011,8 @@ export function OverviewView({
         </div>
       )}
 
-      {/* Tablet Segment Tab Bar (768px-1199px, replaces vertical dashboard scrolling; desktop starts at 75rem = 1200px like the header nav) */}
-      {!customizeMode && visibleOrderedIds.length > 1 && (
+      {/* Tablet Segment Tab Bar (nur außerhalb card-tabs; card-tabs nutzt PagedGrid/Drawer) */}
+      {!isCardTabs && !customizeMode && visibleOrderedIds.length > 1 && (
         <div
           role="tablist"
           aria-label={lang === 'de' ? 'Dashboard-Bereiche' : 'Dashboard Sections'}
@@ -1884,33 +2042,53 @@ export function OverviewView({
         </div>
       )}
 
-      {/* 12-Column Responsive Adaptive Widget Grid (Tablet shows active segment tab cleanly without vertical scrolling) */}
-      <div className="grid grid-cols-1 gap-5 md:grid-cols-12">
-        {visibleOrderedIds.map((id, idx) => {
-          const activeTabletId =
-            tabletTabId && visibleOrderedIds.includes(tabletTabId)
-              ? tabletTabId
-              : visibleOrderedIds[0];
-          const hiddenOnTablet = !customizeMode && id !== activeTabletId;
-          return (
-            <div
-              key={id}
-              className={
-                hiddenOnTablet
-                  ? 'contents md:hidden min-[75rem]:contents'
-                  : !customizeMode
-                    ? 'contents md:col-span-12 md:block min-[75rem]:contents'
-                    : 'contents'
-              }
-            >
-              {renderWidget(id, idx)}
-            </div>
-          );
-        })}
-      </div>
+      {/* In card-tabs Querformat: <PagedGrid> gegen halb abgeschnittene Karten; sonst 12-Spalten-Raster */}
+      {isPagedOverview ? (
+        <PagedGrid
+          items={visibleOrderedIds}
+          getKey={(id) => id}
+          renderItem={(id, idx) => renderWidget(id, idx, true)}
+          enabled={true}
+          minItemWidth={440}
+          itemHeight={280}
+          gap={16}
+          minColumns={1}
+          maxColumns={3}
+          fallbackPerPage={4}
+          fallbackColumns={2}
+          resetKey={`${activeProfile?.id ?? 'guest'}-${visibleOrderedIds.join(',')}`}
+          lang={lang === 'de' ? 'de' : 'en'}
+          ariaLabel={lang === 'de' ? 'Übersichtskarten' : 'Overview widgets'}
+          testId="overview-paged-grid"
+        />
+      ) : (
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-12">
+          {visibleOrderedIds.map((id, idx) => {
+            const activeTabletId =
+              tabletTabId && visibleOrderedIds.includes(tabletTabId)
+                ? tabletTabId
+                : visibleOrderedIds[0];
+            const hiddenOnTablet = !isCardTabs && !customizeMode && id !== activeTabletId;
+            return (
+              <div
+                key={id}
+                className={
+                  hiddenOnTablet
+                    ? 'contents md:hidden min-[75rem]:contents'
+                    : !isCardTabs && !customizeMode
+                      ? 'contents md:col-span-12 md:block min-[75rem]:contents'
+                      : 'contents'
+                }
+              >
+                {renderWidget(id, idx)}
+              </div>
+            );
+          })}
+        </div>
+      )}
 
-      {/* Admin Network Bar */}
-      {isAdmin && (
+      {/* Admin Network Bar (in card-tabs im Rechts-Drawer) */}
+      {isAdmin && !isCardTabs && (
         <div
           className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-800 bg-zinc-900 px-5 py-3 text-xs text-zinc-400"
         >

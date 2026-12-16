@@ -207,9 +207,100 @@ test('card-tabs: Familien-Avatare mit Badge für offene Aufgaben, aktives Profil
     await expect(overlay).toHaveCount(0);
   });
 
-  test('bento-top: Navigation oben, kein Hamburger auf dem Desktop', async ({ page }) => {
-    await open(page, { width: 1440, height: 900 }, { shell: 'bento-top', mode: 'manual' });
+  test('card-tabs: große Wetter-Kachel auf Startseite ausgeblendet, PagedGrid blättert ohne abgeschnittene Karten', async ({ page }) => {
+    await open(
+      page,
+      { width: 1366, height: 768 },
+      { shell: 'card-tabs', mode: 'manual', colorMode: 'light', preset: 'daylight_pastel' },
+      auditWeather()
+    );
+
+    // Große Wetter-Kachel ist in card-tabs ausgeblendet (Wetter liegt in der Kopfzeilen-Pill)
+    await expect(page.getByTestId('shell-weather')).toBeVisible();
+    await expect(page.locator('[data-widget-id="weather"]')).toHaveCount(0);
+
+    // PagedGrid ist im Querformat aktiv, keine Karte ragt unten über den Viewport hinaus
+    const grid = page.getByTestId('overview-paged-grid');
+    await expect(grid).toBeVisible();
+    await expect(grid).toHaveAttribute('data-paged', 'true');
+    await expect(grid).toHaveAttribute('data-page', '1');
+
+    const fit = await page.evaluate(() => {
+      const vp = document.querySelector('[data-testid="overview-paged-grid-viewport"]') as HTMLElement;
+      const vpRect = vp.getBoundingClientRect();
+      const cells = Array.from(document.querySelectorAll('[data-testid="overview-paged-grid-item"]')) as HTMLElement[];
+      const maxBottom = Math.max(...cells.map((c) => c.getBoundingClientRect().bottom));
+      return {
+        count: cells.length,
+        overflowBottom: Math.round(maxBottom - vpRect.bottom),
+        docOverflow: document.documentElement.scrollHeight - window.innerHeight,
+      };
+    });
+    expect(fit.count).toBeGreaterThan(0);
+    expect(fit.overflowBottom).toBeLessThanOrEqual(2);
+    expect(fit.docOverflow).toBeLessThanOrEqual(1);
+
+    // Blättern auf Seite 2 und zurück; Tab-Wechsel setzt Seite auf 1 zurück
+    const controls = page.getByTestId('paged-controls');
+    await expect(controls).toBeVisible();
+    const prevBtn = page.getByTestId('paged-prev');
+    const nextBtn = page.getByTestId('paged-next');
+    expect((await nextBtn.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await expect(page.getByTestId('paged-indicator')).toContainText(/^1 \/ /);
+    await nextBtn.click();
+    await expect(grid).toHaveAttribute('data-page', '2');
+    await expect(page.getByTestId('paged-indicator')).toContainText(/^2 \/ /);
+
+    // Tab-Wechsel & zurück setzt Paging sauber auf Seite 1 zurück
+    await page.getByTestId('shell-nav-calendars').click();
+    await page.getByTestId('shell-nav-overview').click();
+    await expect(page.getByTestId('overview-paged-grid')).toHaveAttribute('data-page', '1');
+    await expect(prevBtn).toBeDisabled();
+  });
+
+  test('card-tabs: Rechts-Drawer für Toolbars öffnet per Trigger und schließt per X, Escape und Backdrop', async ({ page }) => {
+    await open(
+      page,
+      { width: 1366, height: 768 },
+      { shell: 'card-tabs', mode: 'manual', colorMode: 'light', preset: 'daylight_pastel' },
+      auditWeather()
+    );
+
+    const trigger = page.getByTestId('shell-toolbar-trigger');
+    const drawer = page.getByTestId('shell-toolbar-drawer');
+    await expect(trigger).toBeVisible();
+    expect((await trigger.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await expect(drawer).toHaveAttribute('data-open', 'false');
+
+    // Startseite: Layout-/Widget-Steuerung liegt im Rechts-Drawer
+    await trigger.click();
+    await expect(drawer).toHaveAttribute('data-open', 'true');
+    await expect(page.getByTestId('drawer-overview-customize')).toBeVisible();
+
+    // Schließen per X-Button
+    await page.getByTestId('toolbar-drawer-close').click();
+    await expect(drawer).toHaveAttribute('data-open', 'false');
+
+    // Schließen per Escape
+    await trigger.click();
+    await expect(drawer).toHaveAttribute('data-open', 'true');
+    await page.keyboard.press('Escape');
+    await expect(drawer).toHaveAttribute('data-open', 'false');
+
+    // Kalender-Tab: Suche & Sync sind ins Rechts-Drawer ausgelagert; Schließen per Backdrop-Klick
+    await page.getByTestId('shell-nav-calendars').click();
+    await trigger.click();
+    await expect(drawer).toHaveAttribute('data-open', 'true');
+    await expect(page.getByTestId('drawer-calendar-search')).toBeVisible();
+    await expect(page.getByTestId('drawer-calendar-sync')).toBeVisible();
+    await page.getByTestId('toolbar-drawer-backdrop').click({ position: { x: 20, y: 20 } });
+    await expect(drawer).toHaveAttribute('data-open', 'false');
+  });
+
+  test('bento-top: Navigation oben, Wetter-Kachel sichtbar, kein Hamburger auf dem Desktop', async ({ page }) => {
+    await open(page, { width: 1440, height: 900 }, { shell: 'bento-top', mode: 'manual' }, auditWeather());
     await expect(page.locator('[data-shell="bento-top"]')).toBeVisible();
+    await expect(page.locator('[data-widget-id="weather"]')).toHaveCount(1);
     await expect(page.getByTestId('shell-topbar')).toBeVisible();
     await expect(page.getByTestId('shell-hamburger')).toHaveCount(0);
     await page.getByTestId('shell-nav-calendars').click();

@@ -1,8 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Home, Plus } from 'lucide-react';
 import type { LayoutShell } from '../../layoutConfig';
+import {
+  ToolbarDrawerContext,
+  type ToolbarDrawerContextValue,
+  type ToolbarDrawerMeta,
+} from '../../context/ToolbarDrawerContext';
 import NavDrawer from './NavDrawer';
 import ShellHeader, { CardTabsHeader } from './ShellHeader';
+import ToolbarDrawer from './ToolbarDrawer';
 import WeatherOverlay from './WeatherOverlay';
 import type { ShellNavItem, ShellProps } from './shellTypes';
 
@@ -97,97 +103,144 @@ function NavList({ items, activeId, onSelect, variant, lang }: NavListProps) {
 
 /** Karteikarten-Navigation links; aktiver Tab geht kantenlos in die Hauptfläche über. */
 function CardTabsShell(props: ShellProps) {
-  const { drawer, items, activeId, onSelect, lang, children, onOpenQuickAction, deviceClass, weather } = props;
+  const { drawer, items, activeId, onSelect, lang, children, onOpenQuickAction, onOpenSettings, deviceClass, weather } = props;
   const [open, setOpen] = useDrawerState(drawer);
   const [weatherOpen, setWeatherOpen] = useState(false);
+  const [toolbarOpen, setToolbarOpen] = useState(false);
+  const [portalTarget, setPortalTarget] = useState<HTMLDivElement | null>(null);
+  const [toolbarMeta, setToolbarMeta] = useState<ToolbarDrawerMeta>({});
+  const [hasViewToolbar, setHasViewToolbar] = useState(false);
   const mainRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     mainRef.current?.scrollTo({ top: 0 });
+    mainRef.current?.querySelector('#onehome-main')?.scrollTo({ top: 0 });
+    setToolbarOpen(false);
   }, [activeId]);
 
+  const registerMeta = useCallback((meta: ToolbarDrawerMeta) => {
+    setToolbarMeta(meta);
+    setHasViewToolbar(true);
+    return () => {
+      setHasViewToolbar(false);
+      setToolbarMeta({});
+    };
+  }, []);
+
+  const closeToolbar = useCallback(() => setToolbarOpen(false), []);
+
+  const toolbarCtx = useMemo<ToolbarDrawerContextValue>(
+    () => ({
+      isCardTabs: true,
+      open: toolbarOpen,
+      setOpen: setToolbarOpen,
+      close: closeToolbar,
+      portalTarget,
+      meta: toolbarMeta,
+      hasViewToolbar,
+      registerMeta,
+    }),
+    [toolbarOpen, closeToolbar, portalTarget, toolbarMeta, hasViewToolbar, registerMeta]
+  );
+
   return (
-    <div
-      className="oh-shell oh-shell--card-tabs shell-card-tabs"
-      data-shell="card-tabs"
-      data-device-class={deviceClass}
-      data-drawer={drawer ? 'true' : 'false'}
-    >
-      {!drawer && (
-        <aside className="card-rail" data-testid="shell-rail">
-          <div className="card-rail-top">
-            <div className="card-rail-brand" aria-hidden="true">
-              <span className="card-rail-mark">
-                <Home className="h-4 w-4" />
-              </span>
+    <ToolbarDrawerContext.Provider value={toolbarCtx}>
+      <div
+        className="oh-shell oh-shell--card-tabs shell-card-tabs"
+        data-shell="card-tabs"
+        data-device-class={deviceClass}
+        data-drawer={drawer ? 'true' : 'false'}
+      >
+        {!drawer && (
+          <aside className="card-rail" data-testid="shell-rail">
+            <div className="card-rail-top">
+              <div className="card-rail-brand" aria-hidden="true">
+                <span className="card-rail-mark">
+                  <Home className="h-4 w-4" />
+                </span>
+              </div>
+              <nav
+                role="tablist"
+                aria-orientation="vertical"
+                aria-label={lang === 'de' ? 'Hauptnavigation' : 'Main navigation'}
+                className="card-rail-tabs"
+              >
+                <NavList items={items} activeId={activeId} onSelect={onSelect} variant="tabs" lang={lang} />
+              </nav>
             </div>
-            <nav
-              role="tablist"
-              aria-orientation="vertical"
-              aria-label={lang === 'de' ? 'Hauptnavigation' : 'Main navigation'}
-              className="card-rail-tabs"
-            >
-              <NavList items={items} activeId={activeId} onSelect={onSelect} variant="tabs" lang={lang} />
-            </nav>
-          </div>
-          <div className="card-rail-footer">
-            <button
-              type="button"
-              onClick={onOpenQuickAction}
-              aria-label={lang === 'de' ? 'Schnellaktion öffnen' : 'Open quick action'}
-              title={lang === 'de' ? 'Schnellaktion' : 'Quick action'}
-              data-testid="shell-fab"
-              className="card-fab"
-            >
-              <Plus className="h-5 w-5" />
-            </button>
-          </div>
-        </aside>
-      )}
+            <div className="card-rail-footer">
+              <button
+                type="button"
+                onClick={onOpenQuickAction}
+                aria-label={lang === 'de' ? 'Schnellaktion öffnen' : 'Open quick action'}
+                title={lang === 'de' ? 'Schnellaktion' : 'Quick action'}
+                data-testid="shell-fab"
+                className="card-fab"
+              >
+                <Plus className="h-5 w-5" />
+              </button>
+            </div>
+          </aside>
+        )}
 
-      <div className="card-stage">
-        <CardTabsHeader
-          {...props}
-          showMenuButton={drawer}
-          onOpenMenu={() => setOpen(true)}
-          onOpenWeather={() => setWeatherOpen(true)}
-        />
-        <main ref={mainRef} className="oh-shell-main oh-shell-main--card" data-testid="shell-main">
-          {children}
-        </main>
-      </div>
+        <div className="card-stage">
+          <CardTabsHeader
+            {...props}
+            showMenuButton={drawer}
+            onOpenMenu={() => setOpen(true)}
+            onOpenWeather={() => setWeatherOpen(true)}
+            onOpenToolbar={() => setToolbarOpen(true)}
+            toolbarOpen={toolbarOpen}
+            toolbarBadgeCount={toolbarMeta.badgeCount ?? 0}
+            toolbarHasContent={hasViewToolbar}
+          />
+          <main ref={mainRef} className="oh-shell-main oh-shell-main--card" data-testid="shell-main">
+            {children}
+          </main>
+        </div>
 
-      {drawer && (
-        <button
-          type="button"
-          onClick={onOpenQuickAction}
-          aria-label={lang === 'de' ? 'Schnellaktion öffnen' : 'Open quick action'}
-          title={lang === 'de' ? 'Schnellaktion' : 'Quick action'}
-          data-testid="shell-fab"
-          className="card-fab card-fab--floating"
-        >
-          <Plus className="h-5 w-5" />
-        </button>
-      )}
+        {drawer && (
+          <button
+            type="button"
+            onClick={onOpenQuickAction}
+            aria-label={lang === 'de' ? 'Schnellaktion öffnen' : 'Open quick action'}
+            title={lang === 'de' ? 'Schnellaktion' : 'Quick action'}
+            data-testid="shell-fab"
+            className="card-fab card-fab--floating"
+          >
+            <Plus className="h-5 w-5" />
+          </button>
+        )}
 
-      {drawer && (
-        <NavDrawer
-          open={open}
-          items={items}
-          activeId={activeId}
+        {drawer && (
+          <NavDrawer
+            open={open}
+            items={items}
+            activeId={activeId}
+            lang={lang}
+            onSelect={onSelect}
+            onClose={() => setOpen(false)}
+          />
+        )}
+
+        <ToolbarDrawer
+          open={toolbarOpen}
+          title={toolbarMeta.title}
+          hasViewToolbar={hasViewToolbar}
           lang={lang}
-          onSelect={onSelect}
-          onClose={() => setOpen(false)}
+          onClose={closeToolbar}
+          onOpenSettings={onOpenSettings}
+          onPortalTarget={setPortalTarget}
         />
-      )}
 
-      <WeatherOverlay
-        open={weatherOpen}
-        weather={weather ?? null}
-        lang={lang}
-        onClose={() => setWeatherOpen(false)}
-      />
-    </div>
+        <WeatherOverlay
+          open={weatherOpen}
+          weather={weather ?? null}
+          lang={lang}
+          onClose={() => setWeatherOpen(false)}
+        />
+      </div>
+    </ToolbarDrawerContext.Provider>
   );
 }
 

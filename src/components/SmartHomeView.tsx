@@ -57,6 +57,9 @@ import { CamerasView } from './CamerasView';
 import { ScenePopover } from './ScenePopover';
 import { resolveRooms } from '@shared/roomName';
 import { useI18n } from '../i18n';
+import { useLayoutConfig } from '../context/LayoutConfigContext';
+import { ToolbarDrawerPortal, useToolbarDrawer } from '../context/ToolbarDrawerContext';
+import { PagedGrid } from './shells/PagedGrid';
 
 export type SmartHomeDrillView =
   | { kind: 'overview' }
@@ -164,6 +167,9 @@ export function SmartHomeView({
   onBatteryReplaced,
 }: SmartHomeViewProps) {
   const { lang } = useI18n();
+  const { drawer: layoutDrawer } = useLayoutConfig();
+  const toolbarDrawer = useToolbarDrawer();
+  const isCardTabs = Boolean(toolbarDrawer?.isCardTabs);
   // What is shown: the server snapshot with the changes that are still on their way
   const [controls] = useState(() => createControlStore());
   const controlVersion = useSyncExternalStore(controls.subscribe, controls.getVersion);
@@ -1058,8 +1064,80 @@ export function SmartHomeView({
             ? 'devices'
             : 'rooms';
 
+  const isPagedSmartHomeRooms = isCardTabs && !layoutDrawer && drill.kind === 'overview' && roomTiles.length > 0;
+
   return (
-    <div className="space-y-3">
+    <div className={isPagedSmartHomeRooms ? 'oh-paged-view' : 'space-y-3'}>
+      {/* In card-tabs wandern globale Licht-Aktionen & Verbundene Systeme in das Rechts-Drawer */}
+      {isCardTabs && (
+        <ToolbarDrawerPortal title={lang === 'de' ? 'Smart Home & Systeme' : 'Smart Home & Systems'}>
+          {summaryStats.totalLights > 0 && (
+            <div className="oh-toolbar-drawer-section">
+              <div className="oh-toolbar-drawer-label">{lang === 'de' ? 'Schnellaktionen' : 'Quick Actions'}</div>
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRoomPower('ALL', 'off');
+                    toolbarDrawer?.close();
+                  }}
+                  className="oh-shell-touch inline-flex w-full items-center justify-center gap-2 rounded-xl border border-rose-500/45 bg-rose-500/15 px-3 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/25"
+                >
+                  <Power className="h-4 w-4" />
+                  <span>{lang === 'de' ? 'Alle Lampen ausschalten' : 'Turn off all lights'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRoomPower('ALL', 'on');
+                    toolbarDrawer?.close();
+                  }}
+                  className="oh-shell-touch inline-flex w-full items-center justify-center gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/20"
+                >
+                  <Lightbulb className="h-4 w-4" />
+                  <span>{lang === 'de' ? 'Alle Lampen einschalten' : 'Turn on all lights'}</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {systemGroups.length > 0 && (
+            <div className="oh-toolbar-drawer-section">
+              <div className="oh-toolbar-drawer-label">{lang === 'de' ? 'Verbundene Systeme' : 'Connected Systems'}</div>
+              <div className="flex flex-wrap gap-2">
+                {systemGroups.map(([source, list]) => (
+                  <button
+                    key={source}
+                    type="button"
+                    onClick={() => {
+                      setSelectedDomain('ALL');
+                      setSelectedSource(source);
+                      setOnlyControllable(false);
+                      setSearch('');
+                      setDrill({ kind: 'system', source });
+                      toolbarDrawer?.close();
+                    }}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-cyan-500/40 hover:text-white"
+                  >
+                    {source === 'hue' ? (
+                      <Lightbulb className="h-3.5 w-3.5 text-amber-400" />
+                    ) : source === 'bosch' ? (
+                      <Flame className="h-3.5 w-3.5 text-orange-400" />
+                    ) : (
+                      <Cpu className="h-3.5 w-3.5 text-cyan-400" />
+                    )}
+                    <span>{SYSTEM_LABELS[source] ?? source}</span>
+                    <span className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-slate-400 tabular-nums">
+                      {list.length}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </ToolbarDrawerPortal>
+      )}
+
       {/* ── UNIFIED PERSISTENT HEADER: 4 Clean Sub-Tabs + Compact Live Status Strip ── */}
       <div className="np-card rounded-2xl p-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1224,7 +1302,7 @@ export function SmartHomeView({
 
       {/* ── VIEW 1: ROOMS OVERVIEW (Clean, calm, room-first layout) ───────────── */}
       {drill.kind === 'overview' && (
-        <div className="space-y-6">
+        <div className={isPagedSmartHomeRooms ? 'oh-paged-view' : 'space-y-6'}>
           {!hasHueLights && isAdmin && (
             <div className="np-card rounded-2xl p-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1275,8 +1353,23 @@ export function SmartHomeView({
                 : 'No Smart Home devices connected yet. Configure Philips Hue, Bosch Smart Home, or Home Assistant in the Admin Center.'}
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-              {roomTiles.map((rt) => {
+            <PagedGrid
+              items={roomTiles}
+              getKey={(rt) => rt.room}
+              enabled={isPagedSmartHomeRooms}
+              minItemWidth={340}
+              itemHeight={230}
+              gap={12}
+              minColumns={1}
+              maxColumns={3}
+              fallbackPerPage={6}
+              fallbackColumns={3}
+              fallbackGridClassName="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3"
+              resetKey={drill.kind}
+              lang={lang === 'de' ? 'de' : 'en'}
+              ariaLabel={lang === 'de' ? 'Smart-Home-Räume' : 'Smart home rooms'}
+              testId="smarthome-paged-grid"
+              renderItem={(rt) => {
                 const anyLightOn = rt.lightsOnCount > 0;
                 const others = entities.filter(
                   (e) =>
@@ -1287,12 +1380,11 @@ export function SmartHomeView({
                 );
                 return (
                   <div
-                    key={rt.room}
-                    className={`np-card flex min-w-0 flex-col rounded-2xl p-3 ${
+                    className={`np-card flex h-full min-w-0 flex-col rounded-2xl p-3 ${
                       anyLightOn ? 'border-amber-500/35 bg-amber-500/[0.03]' : ''
                     }`}
                   >
-                    <div className="flex flex-1 flex-col" data-testid="room-card-body">
+                    <div className="flex flex-1 flex-col overflow-y-auto" data-testid="room-card-body">
                       <div className="flex min-h-[44px] items-center justify-between gap-2">
                         <div className="flex min-w-0 items-center gap-2.5">
                           <div
@@ -1350,12 +1442,12 @@ export function SmartHomeView({
                     </div>
                   </div>
                 );
-              })}
-            </div>
+              }}
+            />
           )}
 
-          {/* Compact Connected Systems Bar (calm chips instead of giant duplicate cards) */}
-          {systemGroups.length > 0 && (
+          {/* Compact Connected Systems Bar (in card-tabs im Rechts-Drawer) */}
+          {systemGroups.length > 0 && !isCardTabs && (
             <div className="flex flex-wrap items-center gap-2 pt-1">
               <span className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
                 {lang === 'de' ? 'Verbundene Systeme:' : 'Connected Systems:'}
