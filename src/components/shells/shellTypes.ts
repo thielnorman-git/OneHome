@@ -1,11 +1,14 @@
 import type { ComponentType, ReactNode } from 'react';
+import type { WeatherForecastData } from '@shared/types';
 import type { DeviceClass } from '../../layoutConfig';
 
-/** Familienmitglied in der Kopfzeile. avatar rendert die App (Foto/Initialen/Fortschrittsring). */
+/** Familienmitglied in der Kopfzeile. `avatar` rendert die App (Foto/Initialen/Fortschrittsring). */
 export interface ShellProfile {
   id: string;
   name: string;
   avatar: ReactNode;
+  /** Profilfarbe für den ruhigen Avatar-Ring in CardTabsShell. */
+  color?: string;
   /** Offene zugewiesene Aufgaben (Badge entfällt bei 0). */
   openTasks: number;
   active: boolean;
@@ -26,6 +29,7 @@ export interface ShellProps {
   /** Titel der aktiven Ansicht. */
   title: string;
   clock: string;
+  weather?: WeatherForecastData | null;
   weatherLabel?: string;
   profileName: string;
   /** Hamburger-Drawer statt fester Navigation (schmale Viewports, Hochformat). */

@@ -1,9 +1,48 @@
-import { useEffect, useState } from 'react';
-import { Plus } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Home, Plus } from 'lucide-react';
 import type { LayoutShell } from '../../layoutConfig';
 import NavDrawer from './NavDrawer';
-import ShellHeader from './ShellHeader';
+import ShellHeader, { CardTabsHeader } from './ShellHeader';
+import WeatherOverlay from './WeatherOverlay';
 import type { ShellNavItem, ShellProps } from './shellTypes';
+
+/** Kurze, ellipsenfreie Beschriftungen für die 84-px-Karteikartenleiste; volle Namen bleiben im Tooltip & Drawer. */
+function railTabLabel(item: ShellNavItem, lang: 'de' | 'en'): string {
+  if (lang === 'de') {
+    switch (item.id) {
+      case 'smarthome':
+        return 'Smart Home';
+      case 'timetables':
+        return 'Stundenplan';
+      case 'meals':
+        return 'Essen';
+      case 'shopping':
+        return 'Einkauf';
+      case 'media':
+        return 'Media';
+      case 'services':
+        return 'Dienste';
+      default:
+        return item.label;
+    }
+  }
+  switch (item.id) {
+    case 'smarthome':
+      return 'Home';
+    case 'timetables':
+      return 'School';
+    case 'meals':
+      return 'Meals';
+    case 'shopping':
+      return 'Shopping';
+    case 'media':
+      return 'Media';
+    case 'services':
+      return 'Services';
+    default:
+      return item.label;
+  }
+}
 
 function useDrawerState(drawer: boolean) {
   const [open, setOpen] = useState(false);
@@ -18,28 +57,37 @@ interface NavListProps {
   activeId: string;
   onSelect: (id: string) => void;
   variant: 'tabs' | 'bar' | 'list';
+  lang: 'de' | 'en';
 }
 
-function NavList({ items, activeId, onSelect, variant }: NavListProps) {
+function NavList({ items, activeId, onSelect, variant, lang }: NavListProps) {
   return (
     <>
       {items.map((item) => {
         const Icon = item.icon;
         const active = item.id === activeId;
+        const tabClass = variant === 'tabs' ? `card-tab${active ? ' is-active' : ''}` : `oh-shell-navitem--${variant}`;
+        const displayLabel = variant === 'tabs' ? railTabLabel(item, lang) : item.label;
         return (
           <button
             key={item.id}
             type="button"
             role="tab"
             aria-selected={active}
+            aria-label={item.label}
+            title={item.label}
             data-testid={`shell-nav-${item.id}`}
             onClick={() => onSelect(item.id)}
-            className={`oh-shell-navitem oh-shell-touch oh-shell-navitem--${variant}`}
+            className={`oh-shell-navitem oh-shell-touch ${tabClass}`}
             data-active={active ? 'true' : 'false'}
           >
-            <Icon className="h-5 w-5 shrink-0" />
-            <span className={variant === 'tabs' ? 'oh-shell-navlabel' : 'truncate'}>{item.label}</span>
-            {item.badge ? <span className="oh-shell-badge">{item.badge}</span> : null}
+            <Icon className={variant === 'tabs' ? 'card-tab-icon' : 'h-5 w-5 shrink-0'} />
+            <span className={variant === 'tabs' ? 'card-tab-label' : 'truncate'}>{displayLabel}</span>
+            {item.badge ? (
+              <span className={variant === 'tabs' ? 'oh-shell-badge card-tab-badge' : 'oh-shell-badge'}>
+                {item.badge}
+              </span>
+            ) : null}
           </button>
         );
       })}
@@ -47,41 +95,98 @@ function NavList({ items, activeId, onSelect, variant }: NavListProps) {
   );
 }
 
-/** Karteikarten-Navigation links; aktiver Tab geht nahtlos in die Hauptfläche über. */
+/** Karteikarten-Navigation links; aktiver Tab geht kantenlos in die Hauptfläche über. */
 function CardTabsShell(props: ShellProps) {
-  const { drawer, items, activeId, onSelect, lang, children, onOpenQuickAction, deviceClass } = props;
+  const { drawer, items, activeId, onSelect, lang, children, onOpenQuickAction, deviceClass, weather } = props;
   const [open, setOpen] = useDrawerState(drawer);
+  const [weatherOpen, setWeatherOpen] = useState(false);
+  const mainRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    mainRef.current?.scrollTo({ top: 0 });
+  }, [activeId]);
+
   return (
-    <div className="oh-shell oh-shell--card-tabs" data-shell="card-tabs" data-device-class={deviceClass}>
+    <div
+      className="oh-shell oh-shell--card-tabs shell-card-tabs"
+      data-shell="card-tabs"
+      data-device-class={deviceClass}
+      data-drawer={drawer ? 'true' : 'false'}
+    >
       {!drawer && (
-        <nav
-          role="tablist"
-          aria-orientation="vertical"
-          aria-label={lang === 'de' ? 'Hauptnavigation' : 'Main navigation'}
-          className="oh-shell-rail"
-          data-testid="shell-rail"
-        >
-          <NavList items={items} activeId={activeId} onSelect={onSelect} variant="tabs" />
-        </nav>
+        <aside className="card-rail" data-testid="shell-rail">
+          <div className="card-rail-top">
+            <div className="card-rail-brand" aria-hidden="true">
+              <span className="card-rail-mark">
+                <Home className="h-4 w-4" />
+              </span>
+            </div>
+            <nav
+              role="tablist"
+              aria-orientation="vertical"
+              aria-label={lang === 'de' ? 'Hauptnavigation' : 'Main navigation'}
+              className="card-rail-tabs"
+            >
+              <NavList items={items} activeId={activeId} onSelect={onSelect} variant="tabs" lang={lang} />
+            </nav>
+          </div>
+          <div className="card-rail-footer">
+            <button
+              type="button"
+              onClick={onOpenQuickAction}
+              aria-label={lang === 'de' ? 'Schnellaktion öffnen' : 'Open quick action'}
+              title={lang === 'de' ? 'Schnellaktion' : 'Quick action'}
+              data-testid="shell-fab"
+              className="card-fab"
+            >
+              <Plus className="h-5 w-5" />
+            </button>
+          </div>
+        </aside>
       )}
-      <div className="oh-shell-body">
-        <ShellHeader {...props} showMenuButton={drawer} onOpenMenu={() => setOpen(true)} />
-        <main className="oh-shell-main oh-shell-main--card" data-testid="shell-main">
+
+      <div className="card-stage">
+        <CardTabsHeader
+          {...props}
+          showMenuButton={drawer}
+          onOpenMenu={() => setOpen(true)}
+          onOpenWeather={() => setWeatherOpen(true)}
+        />
+        <main ref={mainRef} className="oh-shell-main oh-shell-main--card" data-testid="shell-main">
           {children}
         </main>
       </div>
-      <button
-        type="button"
-        onClick={onOpenQuickAction}
-        aria-label={lang === 'de' ? 'Schnellaktion öffnen' : 'Open quick action'}
-        data-testid="shell-fab"
-        className="oh-shell-fab"
-      >
-        <Plus className="h-6 w-6" />
-      </button>
+
       {drawer && (
-        <NavDrawer open={open} items={items} activeId={activeId} lang={lang} onSelect={onSelect} onClose={() => setOpen(false)} />
+        <button
+          type="button"
+          onClick={onOpenQuickAction}
+          aria-label={lang === 'de' ? 'Schnellaktion öffnen' : 'Open quick action'}
+          title={lang === 'de' ? 'Schnellaktion' : 'Quick action'}
+          data-testid="shell-fab"
+          className="card-fab card-fab--floating"
+        >
+          <Plus className="h-5 w-5" />
+        </button>
       )}
+
+      {drawer && (
+        <NavDrawer
+          open={open}
+          items={items}
+          activeId={activeId}
+          lang={lang}
+          onSelect={onSelect}
+          onClose={() => setOpen(false)}
+        />
+      )}
+
+      <WeatherOverlay
+        open={weatherOpen}
+        weather={weather ?? null}
+        lang={lang}
+        onClose={() => setWeatherOpen(false)}
+      />
     </div>
   );
 }
@@ -100,7 +205,7 @@ function BentoTopShell(props: ShellProps) {
             className="oh-shell-topbar"
             data-testid="shell-topbar"
           >
-            <NavList items={items} activeId={activeId} onSelect={onSelect} variant="bar" />
+            <NavList items={items} activeId={activeId} onSelect={onSelect} variant="bar" lang={lang} />
           </nav>
         )}
       </ShellHeader>
@@ -130,7 +235,7 @@ function ClassicSidebarShell(props: ShellProps) {
             className="oh-shell-sidebar"
             data-testid="shell-sidebar"
           >
-            <NavList items={items} activeId={activeId} onSelect={onSelect} variant="list" />
+            <NavList items={items} activeId={activeId} onSelect={onSelect} variant="list" lang={lang} />
           </nav>
         )}
         <main className="oh-shell-main" data-testid="shell-main">

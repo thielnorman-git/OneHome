@@ -1,4 +1,4 @@
-/* Layout-Shells (CLAUDE.md §8). Farben nur über bestehende Theme-Tokens, Radien nur über --radius-*. */
+/* Layout-Shells (CLAUDE.md §8). Ruhige Papier-/Schiefer-Flächen, keine Neon-Verläufe oder Glas-Effekte. */
 .oh-shell {
   --surface-rail: var(--oh-tabbar-bg);
   --surface-active: var(--oh-bg);
@@ -16,7 +16,7 @@
   min-height: var(--oh-shell-touch);
 }
 
-/* ── Kopfzeile ── */
+/* ── Kopfzeile (bento-top & sidebar-classic) ── */
 .oh-shell-header {
   position: sticky;
   top: 0;
@@ -91,7 +91,7 @@
   border-radius: 9999px;
 }
 
-/* ── Navigationseinträge ── */
+/* ── Navigationseinträge (allgemein) ── */
 .oh-shell-navitem {
   position: relative;
   display: flex;
@@ -100,7 +100,7 @@
   border: 0;
   background: transparent;
   color: inherit;
-  opacity: 0.75;
+  opacity: 0.78;
   cursor: pointer;
   text-align: left;
 }
@@ -140,7 +140,7 @@
 .oh-shell-drawer-backdrop {
   position: absolute;
   inset: 0;
-  background: rgb(0 0 0 / 0.55);
+  background: rgb(15 23 42 / 0.45);
 }
 .oh-shell-drawer-panel {
   position: absolute;
@@ -150,8 +150,8 @@
   max-width: 85vw;
   flex-direction: column;
   background: var(--surface-rail);
-  color: var(--oh-text);
-  border-right: 1px solid var(--oh-card-border);
+  color: var(--text-primary, var(--oh-text));
+  border-right: 1px solid var(--surface-border, var(--oh-card-border));
   padding-top: env(safe-area-inset-top);
   padding-bottom: env(safe-area-inset-bottom);
   transform: translateX(-100%);
@@ -164,23 +164,30 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--oh-card-border);
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--surface-border, var(--oh-card-border));
 }
 .oh-shell-drawer-nav {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   overflow-y: auto;
-  padding: 8px;
+  padding: 10px 8px;
 }
 .oh-shell-drawer-nav .oh-shell-navitem {
-  border-radius: var(--radius-lg, 8px);
+  border-radius: 12px;
   padding: 0 12px;
+  color: var(--text-muted, inherit);
+  opacity: 1;
+}
+.oh-shell-drawer-nav .oh-shell-navitem:hover {
+  background: var(--surface-pill, var(--oh-tile-bg));
+  color: var(--text-primary, inherit);
 }
 .oh-shell-drawer-nav .oh-shell-navitem[data-active="true"] {
   background: var(--surface-active);
+  color: var(--text-primary, inherit);
 }
 
 /* ── Hauptfläche ── */
@@ -190,84 +197,1017 @@
   background: var(--surface-active);
 }
 
-/* ── card-tabs: 100dvh, kein Seiten-Scroll ── */
-.oh-shell--card-tabs {
-  display: flex;
+/* ═══════════════════════════════════════════════════════════════════════════
+   CARD-TABS SHELL: Papier-Hell (paper-light) & Schiefer-Dunkel (slate-dark)
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* Schiefer-Dunkel (Swiss / slate-dark, Standard bei data-color-mode="dark") */
+.shell-card-tabs,
+.oh-weather-overlay {
+  --surface-rail: #181c24;
+  --surface-active: #222733;
+  --surface-card: #29303e;
+  --surface-card-subtle: #1e232e;
+  --surface-pill: #2c3342;
+  --surface-pill-hover: #353e50;
+  --surface-border: rgba(226, 232, 240, 0.1);
+  --text-primary: #eef1f6;
+  --text-muted: #98a2b3;
+  --accent-today: #d96b38;
+  --accent-today-fg: #ffffff;
+  --accent-highlight: rgba(148, 163, 184, 0.16);
+  --accent-fab-bg: #eef1f6;
+  --accent-fab-fg: #181c24;
+  --oh-bg: var(--surface-active);
+  --oh-bg-gradient: none;
+  --oh-header-bg: var(--surface-active);
+  --oh-tabbar-bg: var(--surface-rail);
+  --oh-text: var(--text-primary);
+}
+
+/* Papier-Hell (Tageslicht Pastell / paper-light, bei data-color-mode="light") */
+:root[data-color-mode="light"] .shell-card-tabs,
+:root[data-color-mode="light"] .oh-weather-overlay {
+  --surface-rail: #d8dadf;
+  --surface-active: #eef0f4;
+  --surface-card: #f8f9fb;
+  --surface-card-subtle: #e5e8ee;
+  --surface-pill: #e1e4eb;
+  --surface-pill-hover: #d5d9e2;
+  --surface-border: rgba(28, 34, 46, 0.09);
+  --text-primary: #1c222e;
+  --text-muted: #5a6374;
+  --accent-today: #c75320;
+  --accent-today-fg: #ffffff;
+  --accent-highlight: rgba(71, 118, 178, 0.14);
+  --accent-fab-bg: #2c3545;
+  --accent-fab-fg: #ffffff;
+  --oh-bg: var(--surface-active);
+  --oh-bg-gradient: none;
+  --oh-header-bg: var(--surface-active);
+  --oh-tabbar-bg: var(--surface-rail);
+  --oh-text: var(--text-primary);
+}
+
+/* Äußerer Rahmen (dunkleres Papier / Schiefer) */
+.shell-card-tabs {
+  display: grid;
+  grid-template-columns: 84px 1fr;
   height: 100dvh;
   overflow: hidden;
-}
-.oh-shell-rail {
-  display: flex;
-  width: 96px;
-  flex-shrink: 0;
-  flex-direction: column;
-  gap: 18px;
-  overflow-y: auto;
   background: var(--surface-rail);
-  padding: 16px 0 96px 8px;
+  background-image: none;
+  color: var(--text-primary);
 }
-.oh-shell-body {
+
+/* Auf schmalen Viewports / Hochformat (< 1024 px): Drawer-Modus mit erlaubtem vertikalem Scroll */
+.shell-card-tabs[data-drawer="true"] {
   display: flex;
-  min-width: 0;
-  flex: 1;
   flex-direction: column;
+  height: auto;
+  min-height: 100dvh;
+  overflow: visible;
+  background: var(--surface-active);
 }
-.oh-shell--card-tabs .oh-shell-main {
-  overflow-y: auto;
-  padding: 12px;
-}
-.oh-shell-navitem--tabs {
+
+.card-rail {
+  display: flex;
   flex-direction: column;
+  justify-content: space-between;
+  padding: 12px 0 16px 8px;
+  /* Kein overflow: hidden, damit ::before und ::after nicht abgeschnitten werden. */
+  position: relative;
+  z-index: 2;
+}
+
+.card-rail-top {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  gap: 10px;
+}
+
+.card-rail-brand {
+  display: flex;
+  align-items: center;
   justify-content: center;
-  gap: 2px;
-  padding: 8px 4px;
-  font-size: 11px;
-  text-align: center;
-  border-radius: var(--radius-xl, 12px) 0 0 var(--radius-xl, 12px);
+  padding-right: 8px;
 }
-.oh-shell-navlabel {
+
+.card-rail-mark {
+  display: inline-flex;
+  width: 36px;
+  height: 36px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 11px;
+  background: var(--surface-pill);
+  color: var(--text-primary);
+  border: 1px solid var(--surface-border);
+}
+
+.card-rail-tabs {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+.card-rail-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-right: 8px;
+  margin-top: 4px;
+}
+
+.card-tab {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  min-height: 48px;
+  height: clamp(48px, 7.2dvh, 62px);
+  padding: 4px 6px 4px 4px;
+  border: 0;
+  border-radius: 16px 0 0 16px;
+  color: var(--text-muted);
+  background: transparent;
+  opacity: 1;
+  text-align: center;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.card-tab:hover {
+  background: color-mix(in srgb, var(--surface-active) 55%, transparent);
+  color: var(--text-primary);
+}
+
+.card-tab.is-active {
+  z-index: 3;
+  background: var(--surface-active);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.card-tab.is-active:hover {
+  background: var(--surface-active);
+}
+
+.card-tab.is-active::before,
+.card-tab.is-active::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  width: 16px;
+  height: 16px;
+  pointer-events: none;
+}
+.card-tab.is-active::before {
+  top: -16px;
+  background: radial-gradient(circle at 0 0, transparent 16px, var(--surface-active) 16.5px);
+}
+.card-tab.is-active::after {
+  bottom: -16px;
+  background: radial-gradient(circle at 0 100%, transparent 16px, var(--surface-active) 16.5px);
+}
+
+.card-tab-icon {
+  width: 19px;
+  height: 19px;
+  flex-shrink: 0;
+}
+
+.card-tab-label {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 10px;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
 }
-.oh-shell-navitem--tabs[data-active="true"] {
-  background: var(--surface-active);
-}
-/* Konkave Ecken: der aktive Tab läuft oben und unten in die Hauptfläche aus. */
-.oh-shell-navitem--tabs[data-active="true"]::before,
-.oh-shell-navitem--tabs[data-active="true"]::after {
-  content: "";
+
+.card-tab-badge {
   position: absolute;
-  right: 0;
-  width: var(--oh-shell-corner);
-  height: var(--oh-shell-corner);
-  pointer-events: none;
+  top: 4px;
+  right: 6px;
+  margin-left: 0;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  font-size: 10px;
+  line-height: 17px;
+  background: var(--accent-today);
+  color: var(--accent-today-fg);
 }
-.oh-shell-navitem--tabs[data-active="true"]::before {
-  top: calc(-1 * var(--oh-shell-corner));
-  background: radial-gradient(circle at 0 0, transparent var(--oh-shell-corner), var(--surface-active) calc(var(--oh-shell-corner) + 0.5px));
+
+/* Hauptfläche der Karteikarte */
+.card-stage {
+  background: var(--surface-active);
+  border-radius: 24px 0 0 24px;
+  padding: 18px 24px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+  z-index: 1;
 }
-.oh-shell-navitem--tabs[data-active="true"]::after {
-  bottom: calc(-1 * var(--oh-shell-corner));
-  background: radial-gradient(circle at 0 100%, transparent var(--oh-shell-corner), var(--surface-active) calc(var(--oh-shell-corner) + 0.5px));
+
+.shell-card-tabs[data-drawer="true"] .card-stage {
+  border-radius: 0;
+  padding: max(10px, env(safe-area-inset-top)) 14px max(80px, env(safe-area-inset-bottom));
+  overflow: visible;
+  flex: 1;
 }
-.oh-shell-fab {
-  position: fixed;
-  left: max(20px, env(safe-area-inset-left));
-  bottom: max(20px, env(safe-area-inset-bottom));
-  z-index: 35;
+
+.shell-card-tabs .oh-shell-main--card {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 10px 0 4px;
+  background: transparent;
+}
+
+.shell-card-tabs[data-drawer="true"] .oh-shell-main--card {
+  overflow: visible;
+  padding: 10px 0 0;
+}
+
+/* ── Kompakte Kopfleiste in CardTabsShell ── */
+.card-header {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--surface-border);
+}
+
+.card-header-left {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 12px;
+}
+
+.card-header-right {
+  display: flex;
+  flex-shrink: 0;
+  max-width: 100%;
+  align-items: center;
+  gap: 10px;
+}
+
+.card-clock {
+  flex-shrink: 0;
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.card-weather-pill {
   display: inline-flex;
-  width: 56px;
-  height: 56px;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 7px;
+  min-height: var(--oh-shell-touch);
+  padding: 0 13px;
+  border: 1px solid var(--surface-border);
+  border-radius: 9999px;
+  background: var(--surface-pill);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.card-weather-pill:hover {
+  background: var(--surface-pill-hover);
+}
+
+.card-weather-pill--static {
+  cursor: default;
+}
+
+.card-weather-temp {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.card-weather-status {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.card-identity {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.card-profile-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  color: var(--text-primary);
+}
+
+.card-view-tag {
+  flex-shrink: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 9999px;
+  background: var(--surface-pill);
+  color: var(--text-muted);
+  padding: 3px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.card-icon-btn {
+  display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: center;
   border: 0;
   border-radius: 9999px;
-  background: var(--oh-tile-hover);
-  color: var(--oh-bg);
-  box-shadow: 0 6px 18px rgb(0 0 0 / 0.35);
+  background: transparent;
+  color: var(--text-muted);
   cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.card-icon-btn:hover {
+  background: var(--surface-pill);
+  color: var(--text-primary);
+}
+
+/* ── Familien-Avatare im Header (CardTabsShell) ── */
+.card-profiles {
+  display: flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 9px 2px 2px;
+  scrollbar-width: none;
+}
+
+.card-profiles::-webkit-scrollbar {
+  display: none;
+}
+
+.card-profile-btn {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: var(--oh-shell-touch);
+  height: var(--oh-shell-touch);
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  cursor: pointer;
+  opacity: 0.86;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+.card-profile-btn:hover {
+  opacity: 1;
+}
+
+.card-profile-ring {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border-radius: 9999px;
+  border: 2.5px solid color-mix(in srgb, var(--profile-accent, #64748b) 72%, transparent);
+  background: var(--surface-active);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.card-profile-btn[data-active="true"] {
+  opacity: 1;
+}
+
+/* Ruhige horizontale Aktiv-Markierung über dem gewählten Profil */
+.card-profile-btn[data-active="true"]::before {
+  content: "";
+  position: absolute;
+  top: -7px;
+  left: 50%;
+  width: 16px;
+  height: 3.5px;
+  transform: translateX(-50%);
+  border-radius: 9999px;
+  background: var(--profile-accent, var(--text-primary));
+}
+
+.card-profile-btn[data-active="true"] .card-profile-ring {
+  border-color: var(--profile-accent, var(--text-primary));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--profile-accent, var(--text-primary)) 22%, transparent);
+}
+
+.card-profile-badge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 9999px;
+  border: 2px solid var(--surface-active);
+  background: var(--surface-card);
+  color: var(--text-primary);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Ruhiger Floating-+-Button unten links ── */
+.card-fab {
+  display: inline-flex;
+  width: 48px;
+  height: 48px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--surface-border);
+  border-radius: 9999px;
+  background: var(--accent-fab-bg);
+  color: var(--accent-fab-fg);
+  box-shadow: 0 4px 12px rgb(15 23 42 / 0.18);
+  cursor: pointer;
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+
+.card-fab:hover {
+  transform: translateY(-1px);
+}
+
+.card-fab:active {
+  transform: scale(0.97);
+}
+
+.card-fab--floating {
+  position: fixed;
+  left: max(16px, env(safe-area-inset-left));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  z-index: 35;
+  width: 52px;
+  height: 52px;
+}
+
+/* ── Schmale Viewports (< 1024 px / Mobil) ── */
+@media (max-width: 1023px) {
+  .card-header {
+    flex-wrap: wrap;
+    gap: 8px 10px;
+    padding-bottom: 10px;
+  }
+  .card-header-left {
+    gap: 8px;
+  }
+  .card-clock {
+    font-size: 21px;
+  }
+  .card-profile-title {
+    font-size: 17px;
+  }
+  .card-weather-pill {
+    padding: 0 10px;
+  }
+}
+
+@media (max-width: 639px) {
+  .card-weather-status {
+    display: none;
+  }
+  .card-view-tag {
+    display: none;
+  }
+  .card-header-left {
+    flex: 1 1 100%;
+  }
+  .card-header-right {
+    width: 100%;
+    justify-content: space-between;
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   ZENTRIERTES WETTER-OVERLAY (Paper-Light & Slate-Dark)
+   ═══════════════════════════════════════════════════════════════════════════ */
+.oh-weather-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  color: var(--text-primary);
+}
+
+.oh-weather-overlay-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgb(15 23 42 / 0.42);
+}
+
+.oh-weather-overlay-panel {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  width: min(820px, 100%);
+  max-height: calc(100dvh - 32px);
+  border-radius: 24px;
+  border: 1px solid var(--surface-border);
+  background: var(--surface-active);
+  color: var(--text-primary);
+  box-shadow: 0 24px 56px rgb(15 23 42 / 0.28);
+  overflow: hidden;
+}
+
+.oh-weather-overlay-head {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px 10px;
+}
+
+.oh-weather-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 9999px;
+  background: var(--surface-pill);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.oh-weather-close-btn:hover {
+  background: var(--surface-pill-hover);
+}
+
+.oh-weather-overlay-heading {
+  text-align: center;
+  min-width: 0;
+}
+
+.oh-weather-overlay-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--text-primary);
+}
+
+.oh-weather-overlay-location {
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.oh-weather-head-spacer {
+  width: 44px;
+  flex-shrink: 0;
+}
+
+.oh-weather-overlay-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.oh-weather-hero-card {
+  border-radius: 20px;
+  border: 1px solid var(--surface-border);
+  background: var(--surface-card);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.oh-weather-date-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.oh-weather-day-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 8px;
+  background: var(--accent-today);
+  color: var(--accent-today-fg);
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.oh-weather-hero-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.35fr);
+  gap: 18px;
+  align-items: center;
+}
+
+.oh-weather-current {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+}
+
+.oh-weather-current-main {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.oh-weather-temp-big {
+  font-size: 46px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+.oh-weather-condition {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.oh-weather-submeta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 12px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.oh-weather-hourly {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.oh-weather-hourly-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) 22px 42px 54px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  padding: 7px 11px;
+  border-radius: 12px;
+  font-size: 13px;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.oh-weather-hourly-row.is-current {
+  background: var(--accent-highlight);
+  font-weight: 600;
+}
+
+.oh-weather-hourly-time {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.oh-weather-hourly-period {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.oh-weather-hourly-clock {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.oh-weather-hourly-temp {
+  font-weight: 600;
+  text-align: right;
+}
+
+.oh-weather-hourly-rain {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.oh-weather-hourly-feels {
+  text-align: right;
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.oh-weather-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.oh-weather-metric-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  border-radius: 16px;
+  background: var(--surface-card-subtle);
+  border: 1px solid var(--surface-border);
+  padding: 12px 13px;
+}
+
+.oh-weather-metric-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.oh-weather-metric-big {
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.oh-weather-metric-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.oh-weather-metric-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.oh-weather-metric-foot strong {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.oh-weather-compass-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 82px;
+}
+
+.oh-weather-compass {
+  width: 82px;
+  height: 82px;
+  color: var(--text-primary);
+}
+
+.oh-weather-compass-dir {
+  fill: var(--text-muted);
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.oh-weather-compass-dir.is-north {
+  fill: var(--accent-today);
+}
+
+.oh-weather-compass-reading {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+}
+
+.oh-weather-compass-val {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.oh-weather-compass-unit {
+  font-size: 9.5px;
+  color: var(--text-muted);
+}
+
+.oh-weather-section-label {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-muted);
+  padding: 0 4px 6px;
+}
+
+.oh-weather-daily-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.oh-weather-day-card {
+  border-radius: 16px;
+  border: 1px solid var(--surface-border);
+  background: var(--surface-card);
+  overflow: hidden;
+}
+
+.oh-weather-day-btn {
+  display: grid;
+  grid-template-columns: 112px minmax(96px, 1.1fr) 28px 64px minmax(88px, 0.9fr) 20px;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.oh-weather-day-btn:hover {
+  background: var(--surface-card-subtle);
+}
+
+.oh-weather-day-date {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.oh-weather-day-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 7px;
+  background: var(--surface-pill);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.oh-weather-day-month {
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+.oh-weather-day-temps {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.oh-weather-day-max {
+  width: 28px;
+  font-weight: 600;
+  text-align: right;
+}
+
+.oh-weather-day-min {
+  width: 28px;
+  color: var(--text-muted);
+}
+
+.oh-weather-day-bar {
+  flex: 1;
+  height: 5px;
+  border-radius: 9999px;
+  background: var(--surface-pill);
+  overflow: hidden;
+}
+
+.oh-weather-day-bar-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background: var(--accent-today);
+  opacity: 0.8;
+}
+
+.oh-weather-day-rain,
+.oh-weather-day-wind {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.oh-weather-day-chevron {
+  color: var(--text-muted);
+  display: inline-flex;
+  justify-content: flex-end;
+}
+
+.oh-weather-day-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  padding: 0 14px 12px;
+  font-size: 12px;
+  color: var(--text-muted);
+  border-top: 1px solid var(--surface-border);
+  padding-top: 10px;
+}
+
+@media (max-width: 767px) {
+  .oh-weather-hero-grid {
+    grid-template-columns: 1fr;
+  }
+  .oh-weather-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .oh-weather-hourly-row {
+    grid-template-columns: minmax(0, 1.1fr) 20px 38px 50px;
+  }
+  .oh-weather-hourly-feels {
+    display: none;
+  }
+  .oh-weather-day-btn {
+    grid-template-columns: 94px minmax(72px, 1fr) 24px 52px 18px;
+    gap: 6px;
+    padding: 10px 12px;
+  }
+  .oh-weather-day-wind {
+    display: none;
+  }
 }
 
 /* ── bento-top ── */
@@ -330,18 +1270,7 @@
   padding: 16px;
 }
 
-@media (max-width: 1023px) {
-  .oh-shell--card-tabs .oh-shell-main {
-    padding: 8px;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .oh-shell-drawer-root,
-  .oh-shell-drawer-panel {
-    transition: none;
-  }
-}
-/* ── Familien-Avatare in der Kopfzeile (card-tabs) ── */
+/* ── Familien-Avatare Fallback (andere Shells) ── */
 .oh-shell-profiles {
   display: flex;
   max-width: 100%;
@@ -378,4 +1307,15 @@
   padding: 0 4px;
   font-size: 10px;
   line-height: 18px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .oh-shell-drawer-root,
+  .oh-shell-drawer-panel,
+  .card-tab,
+  .card-fab,
+  .card-profile-btn,
+  .card-weather-pill {
+    transition: none;
+  }
 }

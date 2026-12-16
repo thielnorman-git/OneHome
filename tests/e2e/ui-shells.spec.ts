@@ -5,6 +5,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
 import { createTestProfilesFixture, createTestSettingsFixture } from '../helpers/fixtures.js';
+import { auditWeather } from '../helpers/viewportAuditData.js';
 
 const task = (id: string, assigned: string[], done = false) => ({
   id,
@@ -25,16 +26,27 @@ function profilesWithList() {
   return fixture;
 }
 
-async function open(page: Page, size: { width: number; height: number }, prefs?: { shell: string; mode: string }) {
+async function open(
+  page: Page,
+  size: { width: number; height: number },
+  prefs?: { shell: string; mode: string; colorMode?: 'light' | 'dark'; preset?: string },
+  weatherPayload: unknown = null
+) {
   await page.setViewportSize(size);
   if (prefs) {
     await page.addInitScript((p) => {
       localStorage.setItem('oh-ui-shell', p.shell);
       localStorage.setItem('oh-ui-shell-mode', p.mode);
+      if (p.colorMode) localStorage.setItem('oh-color-mode', p.colorMode);
+      if (p.preset) localStorage.setItem('oh-design-preset', p.preset);
     }, prefs);
   }
   await page.route('**/api/weather**', (r) =>
-    r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, weather: null }) })
+    r.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ ok: true, weather: weatherPayload }),
+    })
   );
   await page.goto(srv.baseUrl, { waitUntil: 'domcontentloaded' });
   const gate = page.getByRole('dialog', { name: /Profil auswählen|Select profile/i });
@@ -143,6 +155,56 @@ test('card-tabs: Familien-Avatare mit Badge für offene Aufgaben, aktives Profil
     await open(page, { width: 390, height: 844 }, { shell: 'card-tabs', mode: 'manual' });
     await expect(page.getByTestId('shell-profiles')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
+  });
+
+  test('card-tabs: Wetter-Pill öffnet zentriertes Wetter-Overlay, schließt per X, Escape und Klick außerhalb', async ({ page }) => {
+    await open(
+      page,
+      { width: 1366, height: 768 },
+      { shell: 'card-tabs', mode: 'manual', colorMode: 'light', preset: 'daylight_pastel' },
+      auditWeather()
+    );
+
+    const railGeom = await page.evaluate(() => {
+      const rail = document.querySelector('[data-testid="shell-rail"]') as HTMLElement;
+      const tabs = Array.from(document.querySelectorAll('.card-tab')) as HTMLElement[];
+      const style = getComputedStyle(rail);
+      const lastBottom = tabs.length ? tabs[tabs.length - 1].getBoundingClientRect().bottom : 0;
+      return {
+        overflow: style.overflow,
+        railHeight: rail.getBoundingClientRect().height,
+        lastBottom,
+        tabCount: tabs.length,
+        activeHasClass: Boolean(document.querySelector('.card-tab.is-active')),
+      };
+    });
+    expect(railGeom.overflow).not.toBe('hidden');
+    expect(railGeom.activeHasClass).toBe(true);
+    expect(railGeom.lastBottom).toBeLessThanOrEqual(768);
+
+    const pill = page.getByTestId('shell-weather');
+    await expect(pill).toBeVisible();
+    await expect(pill).toContainText('12°');
+
+    await pill.click();
+    const overlay = page.getByTestId('weather-overlay');
+    await expect(overlay).toBeVisible();
+    await expect(page.getByTestId('weather-overlay-hourly')).toBeVisible();
+    await expect(page.getByTestId('weather-overlay-metrics')).toBeVisible();
+    await expect(page.getByTestId('weather-overlay-daily')).toBeVisible();
+
+    await page.getByTestId('weather-overlay-close').click();
+    await expect(overlay).toHaveCount(0);
+
+    await pill.click();
+    await expect(overlay).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(overlay).toHaveCount(0);
+
+    await pill.click();
+    await expect(overlay).toBeVisible();
+    await page.getByTestId('weather-overlay-backdrop').click({ position: { x: 20, y: 20 } });
+    await expect(overlay).toHaveCount(0);
   });
 
   test('bento-top: Navigation oben, kein Hamburger auf dem Desktop', async ({ page }) => {

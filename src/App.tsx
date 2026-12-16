@@ -1764,11 +1764,12 @@ export default function App() {
     id: prof.id,
     name: prof.displayName || prof.name,
     avatar: <ProfileAvatar profile={prof} size="md" />,
+    color: prof.color,
     openTasks: countProfileTasks(prof, hub.todoLists).open,
     active: activeProfile?.id === prof.id,
   }));
   const shellWeatherLabel = weather
-    ? `°`
+    ? `${Math.round(weather.current.temp)}°`
     : undefined;
   const mainContent = (
           <div className="flex min-w-0 flex-1 flex-col">
@@ -2164,6 +2165,7 @@ export default function App() {
             onSelect={handleShellSelect}
             title={activeTitle}
             clock={daylightClock}
+            weather={weather}
             weatherLabel={shellWeatherLabel}
             profileName={activeProfile?.displayName || (lang === 'de' ? 'Familie' : 'Family')}
             drawer={layoutDrawer}
