@@ -1,6 +1,5 @@
 import type { CSSProperties } from 'react';
 import { CloudSun, Menu, Settings } from 'lucide-react';
-import { OneHomeMark } from '../ui/OneHomeLogo';
 import { WeatherGlyph, getConditionLabel } from '../weatherUtils';
 import type { ShellProps } from './shellTypes';
 
@@ -13,11 +12,9 @@ type HeaderProps = Pick<
   | 'profileName'
   | 'lang'
   | 'onOpenProfile'
-  | 'onOpenUpdateModal'
-  | 'updateAvailable'
 > &
   Partial<Pick<ShellProps, 'profiles' | 'onSelectProfile'>> & {
-    /** Zeigt den Hamburger-Knopf + OneHome-Logo im Header (schmale Viewports). */
+    /** Zeigt den Hamburger-Knopf im Header (schmale Viewports); das Logo erscheint dort nur im NavDrawer. */
     showMenuButton: boolean;
     onOpenMenu: () => void;
     /** Öffnet das Wetter-Overlay. */
@@ -38,8 +35,6 @@ export function CardTabsHeader({
   profileName,
   lang,
   onOpenProfile,
-  onOpenUpdateModal,
-  updateAvailable = false,
   onOpenWeather,
   onOpenToolbar,
   toolbarOpen = false,
@@ -58,42 +53,15 @@ export function CardTabsHeader({
     <header className="card-header" data-testid="shell-header">
       <div className="card-header-left">
         {showMenuButton && (
-          <>
-            <button
-              type="button"
-              onClick={onOpenMenu}
-              aria-label={lang === 'de' ? 'Menü öffnen' : 'Open navigation menu'}
-              data-testid="shell-hamburger"
-              className="oh-shell-touch card-icon-btn"
-            >
-              <Menu className="h-5 w-5" />
-            </button>
-            <button
-              type="button"
-              onClick={onOpenUpdateModal}
-              aria-label={
-                lang === 'de'
-                  ? 'OneHome · Version & Update prüfen'
-                  : 'OneHome · Check version & updates'
-              }
-              title={
-                lang === 'de'
-                  ? 'OneHome · Version & GitHub-Update prüfen'
-                  : 'OneHome · Version & GitHub Update Check'
-              }
-              data-testid="shell-brand-update"
-              className="card-rail-brand-btn shrink-0"
-            >
-              <OneHomeMark className="h-7 w-7" />
-              {updateAvailable && (
-                <span
-                  className="oh-update-dot"
-                  data-testid="update-available-badge"
-                  aria-label={lang === 'de' ? 'Update verfügbar' : 'Update available'}
-                />
-              )}
-            </button>
-          </>
+          <button
+            type="button"
+            onClick={onOpenMenu}
+            aria-label={lang === 'de' ? 'Menü öffnen' : 'Open navigation menu'}
+            data-testid="shell-hamburger"
+            className="oh-shell-touch card-icon-btn"
+          >
+            <Menu className="h-5 w-5" />
+          </button>
         )}
 
         <span className="card-clock" data-testid="shell-clock">

@@ -21,7 +21,10 @@ let srv: IsolatedServer;
 
 function profilesWithList() {
   const fixture = createTestProfilesFixture();
-  for (const p of fixture.profiles as Array<Record<string, unknown>>) p.assignedTodoListIds = ['list-1'];
+  for (const p of fixture.profiles as Array<Record<string, unknown>>) {
+    p.assignedTodoListIds = ['list-1'];
+    if (p.id === 'profile-kid') p.assignedTimetableIds = ['wu-test-1'];
+  }
   return fixture;
 }
 
@@ -283,7 +286,7 @@ test.describe.serial('3×2×3 Designs, Card Board & Bildschirmschoner (E2E)', ()
     await expect(page.getByTestId('classic-topbar')).toBeVisible();
   });
 
-  test('Card Board auf dem iPhone & iPad Hochformat: Hamburger-Drawer ohne horizontales Scrollen', async ({ page }) => {
+  test('Card Board auf dem iPhone & iPad Hochformat: Hamburger-Drawer ohne horizontales Scrollen & Logo nur im Menü', async ({ page }) => {
     await open(page, { width: 390, height: 844 }, { preset: 'card_board', nav: 'left', colorMode: 'light' });
     await expect(page.getByTestId('shell-rail')).toHaveCount(0);
     const burger = page.getByTestId('shell-hamburger');
@@ -291,14 +294,20 @@ test.describe.serial('3×2×3 Designs, Card Board & Bildschirmschoner (E2E)', ()
     expect((await burger.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
 
+    // Logo darf auf der Hauptfläche (Header) NICHT gerendert/sichtbar sein, sondern nur im Hamburger-Drawer
+    await expect(page.getByTestId('shell-header').getByTestId('shell-brand-update')).toHaveCount(0);
+    await expect(page.getByTestId('shell-header').locator('.card-rail-brand-btn')).toHaveCount(0);
+
     await burger.click();
     await expect(page.getByTestId('shell-drawer')).toHaveAttribute('data-open', 'true');
+    await expect(page.getByTestId('shell-drawer').getByTestId('shell-brand-update')).toBeVisible();
     await page.getByTestId('shell-drawer').getByTestId('shell-nav-calendars').click();
     await expect(page.getByTestId('shell-drawer')).toHaveAttribute('data-open', 'false');
 
     await page.setViewportSize({ width: 820, height: 1180 });
     await expect(page.getByTestId('shell-hamburger')).toBeVisible();
     await expect(page.getByTestId('shell-rail')).toHaveCount(0);
+    await expect(page.getByTestId('shell-header').getByTestId('shell-brand-update')).toHaveCount(0);
   });
 
   test('Paket B: Kalender 2×4-Wochenkarten, Profile-Spaltenansicht, Datumsformat & Essensplan 2×4 ohne Scrollen (1366×768)', async ({ page }) => {
@@ -374,5 +383,202 @@ test.describe.serial('3×2×3 Designs, Card Board & Bildschirmschoner (E2E)', ()
     await expect(page.getByTestId('drawer-meals-week')).toBeVisible();
     await expect(page.getByTestId('drawer-meals-month')).toBeVisible();
     await page.keyboard.press('Escape');
+  });
+
+  test('Bildschirmschoner-Kiosk: ruhiger Listen-Stil strikt für HEUTE, Stundenplan-Highlights, Feiertage/Geburtstage & freie Oberhälfte', async ({ page }) => {
+    const now = new Date();
+    const localIso = (d: Date, hour: number, min = 0) =>
+      new Date(d.getFullYear(), d.getMonth(), d.getDate(), hour, min, 0, 0).toISOString();
+    const localKey = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    const todayKey = localKey(now);
+    const tomorrowKey = localKey(tomorrow);
+
+    const mockSnapshot = {
+      timestamp: now.toISOString(),
+      subnet: '192.168.1.0/24',
+      devices: [],
+      services: [],
+      smartHome: [],
+      hueScenes: [],
+      automations: [],
+      history: [],
+      calendarSources: [
+        { id: 'cal-family-test', name: 'Familie', type: 'google_ics', enabled: true, color: '#2563eb' },
+        { id: 'cal-holidays', name: 'Feiertage in Deutschland', type: 'google_ics', enabled: true, color: '#10b981' },
+        { id: 'cal-birthdays', name: 'Geburtstage', type: 'google_oauth', enabled: true, color: '#ec4899' },
+        { id: 'wu-test-1', name: 'Stundenplan Lina', type: 'webuntis', enabled: true, color: '#10b981' },
+      ],
+      calendarEvents: [
+        {
+          id: 'kiosk-holiday-today',
+          sourceId: 'cal-holidays',
+          sourceName: 'Feiertage in Deutschland',
+          sourceType: 'google_ics',
+          title: 'Tag der offenen Tür (Feiertag)',
+          start: todayKey,
+          end: tomorrowKey,
+          allDay: true,
+          color: '#10b981',
+        },
+        {
+          id: 'kiosk-birthday-today',
+          sourceId: 'cal-birthdays',
+          sourceName: 'Geburtstage',
+          sourceType: 'google_oauth',
+          title: 'Oma Hilde',
+          start: todayKey,
+          end: tomorrowKey,
+          allDay: true,
+          color: '#ec4899',
+        },
+        {
+          id: 'kiosk-today-1',
+          sourceId: 'cal-family-test',
+          sourceName: 'Familie',
+          sourceType: 'google_ics',
+          title: 'Zahnarzt heute',
+          start: localIso(now, 15, 0),
+          end: localIso(now, 16, 0),
+          color: '#2563eb',
+        },
+        {
+          id: 'kiosk-tomorrow-allday',
+          sourceId: 'cal-family-test',
+          sourceName: 'Familie',
+          sourceType: 'google_ics',
+          title: 'Wandertag morgen',
+          start: tomorrowKey,
+          end: localKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 2)),
+          allDay: true,
+          color: '#06b6d4',
+        },
+        {
+          id: 'kiosk-tomorrow-timed',
+          sourceId: 'cal-family-test',
+          sourceName: 'Familie',
+          sourceType: 'google_ics',
+          title: 'Elternabend morgen',
+          start: localIso(tomorrow, 18, 30),
+          end: localIso(tomorrow, 20, 0),
+          color: '#f59e0b',
+        },
+        {
+          id: 'wu-lesson-1',
+          sourceId: 'wu-test-1',
+          sourceName: 'Stundenplan Lina',
+          sourceType: 'webuntis',
+          title: 'Mathe',
+          start: localIso(now, 8, 0),
+          end: localIso(now, 8, 45),
+          color: '#10b981',
+          meta: {
+            entryType: 'lesson',
+            subject: 'Mathe',
+            code: 'irregular',
+            room: 'B204',
+            originalRoom: 'A101',
+            teacher: 'MUE',
+            originalTeacher: 'SCH',
+            substText: 'Vertretung im Nebengebäude',
+          },
+        },
+      ],
+      webUntisData: [
+        {
+          sourceId: 'wu-test-1',
+          sourceName: 'Stundenplan Lina',
+          syncedAt: now.toISOString(),
+          rangeStart: todayKey,
+          rangeEnd: tomorrowKey,
+          homeworks: [],
+          exams: [],
+          messages: [
+            {
+              id: 'kiosk-msg-1',
+              sourceId: 'wu-test-1',
+              sourceName: 'Stundenplan Lina',
+              date: todayKey,
+              targetDates: [],
+              subject: 'Turnhalle gesperrt',
+              body: 'Bitte Hallenschuhe für die Ausweichhalle mitbringen.',
+              sender: 'Sekretariat',
+              unread: true,
+            },
+          ],
+          absences: [],
+          classbookEntries: [],
+          capabilities: { homeworks: 'ok', exams: 'ok', messages: 'ok', absences: 'ok', classbook: 'ok' },
+        },
+      ],
+      stats: { totalDevices: 0, onlineDevices: 0, servicesUp: 0, smartHomeCount: 0, lightsOn: 0 },
+    };
+
+    await page.route('**/api/snapshot', (r) => r.fulfill({ json: mockSnapshot }));
+    await page.route('**/api/events', (r) =>
+      r.fulfill({
+        contentType: 'text/event-stream',
+        body: `retry: 600000\nevent: snapshot\ndata: ${JSON.stringify(mockSnapshot)}\n\n`,
+      })
+    );
+
+    await open(page, { width: 1366, height: 768 }, { preset: 'card_board', nav: 'left', colorMode: 'light' }, auditWeather());
+    await page.getByTestId('shell-toolbar-trigger').click();
+    await page.getByTestId('toolbar-drawer-kiosk').click();
+
+    const screensaver = page.getByTestId('screensaver-kiosk');
+    await expect(screensaver).toBeVisible();
+
+    // Keine großen Kasten-Blöcke oben im Bildschirmschoner
+    await expect(page.getByTestId('screensaver-school-area')).toHaveCount(0);
+
+    // Strikt nur HEUTIGE Familientermine (keine Termine von morgen, keine Feiertage/Geburtstage)
+    const eventItems = page.getByTestId('screensaver-event-item');
+    await expect(eventItems).toHaveCount(1);
+    await expect(eventItems.nth(0)).toContainText('Heute');
+    await expect(eventItems.nth(0)).toContainText('Zahnarzt heute');
+    await expect(page.getByTestId('screensaver-events')).not.toContainText('Wandertag morgen');
+    await expect(page.getByTestId('screensaver-events')).not.toContainText('Elternabend morgen');
+    await expect(page.getByTestId('screensaver-events')).not.toContainText('Oma Hilde');
+
+    // Kompaktes heutiges Stundenplan-Highlight in der ruhigen Liste links unten
+    const schoolItem = page.getByTestId('screensaver-school-item');
+    await expect(schoolItem).toHaveCount(1);
+    await expect(schoolItem.first()).toContainText('Mathe');
+    await expect(schoolItem.first()).toContainText('B204');
+    await expect(schoolItem.first()).toContainText('A101');
+    await expect(schoolItem.first()).toContainText('MUE');
+    await expect(schoolItem.first()).toContainText('Vertretung im Nebengebäude');
+
+    // Kompakter heutiger Tageshinweis in der ruhigen Liste links unten
+    const msgItem = page.getByTestId('screensaver-message');
+    await expect(msgItem).toHaveCount(1);
+    await expect(msgItem.first()).toContainText('Turnhalle gesperrt');
+
+    // Feiertage & Geburtstage separat dezent nahe dem Datum unten rechts
+    const specialDays = page.getByTestId('screensaver-special-day');
+    await expect(specialDays).toHaveCount(2);
+    await expect(page.getByTestId('screensaver-special-days')).toContainText('Tag der offenen Tür');
+    await expect(page.getByTestId('screensaver-special-days')).toContainText('Oma Hilde');
+
+    // Große Fläche oben bleibt frei & keine Überlappung mit Wetter/Uhrzeit/Datum rechts unten
+    const layoutCheck = await page.evaluate(() => {
+      const clock = document.querySelector('.oh-screensaver-clock-block')!.getBoundingClientRect();
+      const events = document.querySelector('[data-testid="screensaver-events"]')!.getBoundingClientRect();
+      const intersects = (a: DOMRect, b: DOMRect) =>
+        a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+      return {
+        eventsTop: Math.round(events.top),
+        eventsHitClock: intersects(events, clock),
+      };
+    });
+    expect(layoutCheck.eventsTop).toBeGreaterThan(250);
+    expect(layoutCheck.eventsHitClock).toBe(false);
+
+    // Passwortfreier Exit direkt in den Profilwechsel
+    await screensaver.click();
+    await expect(screensaver).toHaveCount(0);
+    await expect(page.getByRole('dialog', { name: /Profil auswählen|Select profile/i })).toBeVisible();
   });
 });

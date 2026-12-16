@@ -1,4 +1,5 @@
 import type {
+  FamilyProfile,
   WebUntisClassServiceItem,
   WebUntisExemptionItem,
   WebUntisHolidayItem,
@@ -6,6 +7,33 @@ import type {
   WebUntisNewsItem,
   WebUntisSourceExtras,
 } from '@shared/types';
+
+export function getSubjectRailColor(subject?: string): string {
+  const s = (subject ?? '').toLowerCase();
+  if (/^ma|mathe/.test(s)) return '#38bdf8';
+  if (/^de|deutsch/.test(s)) return '#818cf8';
+  if (/^en|engl/.test(s)) return '#60a5fa';
+  if (/^bio|^ch|^ph|^nawi|^natur|chemie|physik/.test(s)) return '#34d399';
+  if (/^sp|sport|schwimm/.test(s)) return '#a3e635';
+  if (/^ku|^mu|kunst|musik|darst/.test(s)) return '#f472b6';
+  if (/^ge|^ek|^geo|^pw|^pol|^eth|^rel|gesch|erdk|ethik/.test(s)) return '#2dd4bf';
+  if (/^inf|^it|^wat|technik|werk/.test(s)) return '#a78bfa';
+  if (/^fr|^es|^la|franz|span|latein/.test(s)) return '#fb923c';
+  return '#64748b';
+}
+
+export function findProfileForUntisSource(
+  sourceId: string,
+  profiles: FamilyProfile[]
+): FamilyProfile | null {
+  return (
+    profiles.find(
+      (p) => p.role === 'member' && (p.assignedTimetableIds ?? []).includes(sourceId)
+    ) ??
+    profiles.find((p) => (p.assignedTimetableIds ?? []).includes(sourceId)) ??
+    null
+  );
+}
 
 export interface HolidayCountdownInfo {
   holiday: WebUntisHolidayItem;

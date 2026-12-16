@@ -1603,8 +1603,13 @@ export function OverviewView({
                 key={item.id}
                 className="flex items-center justify-between gap-3 bg-slate-900 px-5 py-2.5 transition-colors hover:bg-slate-950"
               >
-                <div className="flex min-w-0 items-center gap-2.5">
+                <div className="flex min-w-0 items-center gap-2">
                   <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: item.listColor }} />
+                  {item.origin?.kind === 'webuntis-homework' && (
+                    <span className="shrink-0 rounded-md border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                      WebUntis{item.origin.subject ? ` · ${item.origin.subject}` : ''}
+                    </span>
+                  )}
                   <span className="truncate text-xs font-medium text-slate-200">{item.title}</span>
                 </div>
                 {size !== 'sm' && (

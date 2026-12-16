@@ -1408,15 +1408,25 @@
   justify-content: space-between;
   gap: 32px;
   width: 100%;
+  min-height: 0;
   padding: max(28px, env(safe-area-inset-top)) max(40px, env(safe-area-inset-right)) max(32px, env(safe-area-inset-bottom)) max(40px, env(safe-area-inset-left));
 }
 
 .oh-screensaver-events {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  max-width: min(520px, 52vw);
+  gap: 14px;
+  max-width: min(560px, 56vw);
+  max-height: min(56dvh, 520px);
+  overflow-y: auto;
   min-width: 0;
+  flex: 1 1 auto;
+  padding-right: 4px;
+  scrollbar-width: none;
+}
+
+.oh-screensaver-events::-webkit-scrollbar {
+  display: none;
 }
 
 .oh-screensaver-event {
@@ -1424,12 +1434,33 @@
   align-items: center;
   gap: 12px;
   min-width: 0;
+  flex-shrink: 0;
+}
+
+.oh-screensaver-event.is-past {
+  opacity: 0.72;
+}
+
+.oh-screensaver-event.is-cancelled {
+  opacity: 0.84;
+}
+
+.oh-screensaver-fallback-avatar {
+  display: inline-flex;
+  height: 40px;
+  width: 40px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
 }
 
 .oh-screensaver-bar {
   width: 4px;
   align-self: stretch;
-  min-height: 46px;
+  min-height: 44px;
   border-radius: 9999px;
   flex-shrink: 0;
 }
@@ -1443,9 +1474,57 @@
 }
 
 .oh-screensaver-event-date {
-  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
   font-weight: 500;
-  color: rgba(255, 255, 255, 0.84);
+  color: rgba(255, 255, 255, 0.86);
+}
+
+.oh-screensaver-day-tag {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.2);
+  padding: 1px 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #ffffff;
+  text-shadow: none;
+}
+
+.oh-screensaver-status-tag {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 6px;
+  padding: 1px 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  text-shadow: none;
+}
+
+.oh-screensaver-status-tag.is-warn {
+  background: rgba(245, 158, 11, 0.3);
+  color: #fde68a;
+}
+
+.oh-screensaver-status-tag.is-danger {
+  background: rgba(244, 63, 94, 0.32);
+  color: #fecdd3;
+}
+
+.oh-screensaver-status-tag.is-exam {
+  background: rgba(217, 70, 239, 0.3);
+  color: #f5d0fe;
+}
+
+.oh-screensaver-event-title.is-struck {
+  text-decoration: line-through;
+  color: #fda4af;
 }
 
 .oh-screensaver-event-title {
@@ -1506,6 +1585,48 @@
   color: rgba(255, 255, 255, 0.92);
 }
 
+.oh-screensaver-specials {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: min(460px, 42vw);
+}
+
+.oh-screensaver-special-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(10, 15, 26, 0.6);
+  padding: 4px 11px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #ffffff;
+  text-shadow: none;
+}
+
+.oh-screensaver-special-pill.is-birthday {
+  border-color: rgba(244, 114, 182, 0.42);
+  background: rgba(131, 24, 67, 0.52);
+  color: #fbcfe8;
+}
+
+.oh-screensaver-special-pill.is-holiday {
+  border-color: rgba(52, 211, 153, 0.4);
+  background: rgba(6, 78, 59, 0.52);
+  color: #a7f3d0;
+}
+
+.oh-screensaver-special-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .oh-screensaver-hint {
   margin-top: 10px;
   font-size: 12px;
@@ -1516,15 +1637,20 @@
   .oh-screensaver-content {
     flex-direction: column-reverse;
     align-items: stretch;
-    gap: 24px;
+    gap: 20px;
     padding: 20px 20px max(24px, env(safe-area-inset-bottom));
   }
   .oh-screensaver-events {
     max-width: 100%;
+    max-height: 48dvh;
   }
   .oh-screensaver-clock-block {
     align-items: flex-start;
     text-align: left;
+  }
+  .oh-screensaver-specials {
+    justify-content: flex-start;
+    max-width: 100%;
   }
 }
 

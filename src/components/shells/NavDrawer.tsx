@@ -67,15 +67,22 @@ export default function NavDrawer({
         <div className="oh-shell-drawer-head">
           <button
             type="button"
+            data-testid="shell-brand-update"
             onClick={() => {
               onClose();
               onOpenUpdateModal?.();
             }}
             className="inline-flex min-h-[44px] items-center gap-2.5 text-left"
           >
-            <span className="card-rail-brand-btn relative !h-10 !w-10">
+            <span className="card-rail-brand-btn relative">
               <OneHomeMark className="h-6 w-6" />
-              {updateAvailable && <span className="oh-update-dot" aria-hidden="true" />}
+              {updateAvailable && (
+                <span
+                  className="oh-update-dot"
+                  data-testid="update-available-badge"
+                  aria-label={lang === 'de' ? 'Update verfügbar' : 'Update available'}
+                />
+              )}
             </span>
             <OneHomeWordmark className="oh-shell-brand text-base" />
           </button>

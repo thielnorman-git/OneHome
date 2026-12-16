@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
-import { CalendarDays } from 'lucide-react';
-import type { CalendarEvent, FamilyProfile, WeatherForecastData } from '@shared/types';
+import { Cake, CalendarDays, Mail, Megaphone, Sparkles } from 'lucide-react';
+import type { CalendarEvent, FamilyProfile, NetworkSnapshot, WeatherForecastData } from '@shared/types';
+import { useKioskDay } from '../hooks/useKioskDay';
+import type { KioskLesson } from '../kioskDay';
 import { ProfileAvatar } from './ProfileSwitcher';
 import { WeatherGlyph } from './weatherUtils';
 
 export interface ScreensaverKioskViewProps {
   open: boolean;
-  events: CalendarEvent[];
+  snapshot: NetworkSnapshot | null;
   profiles: FamilyProfile[];
   activeProfile: FamilyProfile | null;
   weather: WeatherForecastData | null;
@@ -29,16 +31,54 @@ function formatEventTimeRange(ev: CalendarEvent, locale: string, lang: 'de' | 'e
   return fmt(start);
 }
 
+function formatLessonTimeRange(lesson: KioskLesson, locale: string): string {
+  const start = new Date(lesson.start);
+  const end = new Date(lesson.end);
+  if (Number.isNaN(start.getTime())) return '';
+  const fmt = (d: Date) => d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
+  if (!Number.isNaN(end.getTime()) && end.getTime() > start.getTime()) {
+    return `${fmt(start)}–${fmt(end)}`;
+  }
+  return fmt(start);
+}
+
+function formatDateKeyLabel(dateKey: string, locale: string): string {
+  const parts = dateKey.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return dateKey;
+  const d = new Date(parts[0], parts[1] - 1, parts[2], 12, 0, 0);
+  return d.toLocaleDateString(locale, {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+  });
+}
+
+function lessonStatusLabel(lesson: KioskLesson, lang: 'de' | 'en'): string | null {
+  if (lesson.status === 'cancelled') return lang === 'de' ? 'Entfall' : 'Cancelled';
+  if (lesson.isExam) return lang === 'de' ? 'Prüfung' : 'Exam';
+  if (lesson.status === 'substitution') return lang === 'de' ? 'Vertretung' : 'Sub';
+  if (lesson.status === 'room_change') return lang === 'de' ? 'Raumwechsel' : 'Room change';
+  return null;
+}
+
+function lessonAccentColor(lesson: KioskLesson): string {
+  if (lesson.status === 'cancelled') return '#f43f5e';
+  if (lesson.isExam) return '#e879f9';
+  return '#f59e0b';
+}
+
 /**
- * Vollflächiger Bildschirmschoner-Kioskmodus (Kioskmode.jpeg):
- * - Hintergrundbild mit dezenter Abdunklung
- * - Links unten: anstehende Termine mit rundem Personen-Avatar, Datum, Titel und Zeitfenster
- * - Rechts unten: Wetter-Icon + Temperatur, große Uhrzeit und ausgeschriebenes Datum
+ * Ruhiger, vollflächiger Bildschirmschoner-Kioskmodus (Kioskmode.jpeg):
+ * - Große freie Fläche oben/mittig für das Hintergrundbild mit dezenter Abdunklung
+ * - Links unten: ausschließlich HEUTIGE Einträge im einheitlichen Listen-Stil (Avatar + Farbbalken):
+ *   alle regulären Familientermine (ohne Feiertage/Geburtstage) + kompakte Stundenplan-Highlights
+ *   (Vertretung, Raumwechsel, Entfall, Prüfung) & heutige Schulhinweise
+ * - Rechts unten: Wetter, große Uhrzeit, Datum und dezente Feiertags-/Geburtstags-Pills
  * - Tippen oder Taste beendet sofort ohne Passwort und öffnet den Profilwechsel.
  */
 export function ScreensaverKioskView({
   open,
-  events,
+  snapshot,
   profiles,
   activeProfile,
   weather,
@@ -49,6 +89,7 @@ export function ScreensaverKioskView({
   const [now, setNow] = useState(() => new Date());
   const [imgError, setImgError] = useState(false);
 
+  const kioskDay = useKioskDay(snapshot, profiles);
   const effectiveBg = (backgroundUrl?.trim() || activeProfile?.backgroundImageUrl?.trim() || '').trim();
 
   useEffect(() => {
@@ -74,17 +115,11 @@ export function ScreensaverKioskView({
 
   const locale = lang === 'de' ? 'de-DE' : 'en-GB';
 
-  const upcomingEvents = useMemo(() => {
-    const nowMs = now.getTime();
-    return [...events]
-      .filter((ev) => {
-        const endMs = new Date(ev.end || ev.start).getTime();
-        const startMs = new Date(ev.start).getTime();
-        return !Number.isNaN(startMs) && (Number.isNaN(endMs) ? startMs >= nowMs - 3_600_000 : endMs >= nowMs);
-      })
-      .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime())
-      .slice(0, 4);
-  }, [events, now]);
+  const profileById = useMemo(() => {
+    const map = new Map<string, FamilyProfile>();
+    for (const p of profiles) map.set(p.id, p);
+    return map;
+  }, [profiles]);
 
   const findProfileForEvent = (ev: CalendarEvent): FamilyProfile | null => {
     if (ev.sourceId) {
@@ -101,6 +136,20 @@ export function ScreensaverKioskView({
     return activeProfile ?? profiles[0] ?? null;
   };
 
+  // Kompakte heutige Stundenplan-Highlights (Änderungen & Prüfungen) je Kind
+  const schoolHighlights = useMemo(() => {
+    const items: Array<{ profile: FamilyProfile; lesson: KioskLesson }> = [];
+    for (const child of kioskDay.children) {
+      for (const lesson of child.lessons) {
+        if (lesson.status !== 'regular' || lesson.isExam) {
+          items.push({ profile: child.profile, lesson });
+        }
+      }
+    }
+    items.sort((a, b) => Date.parse(a.lesson.start) - Date.parse(b.lesson.start));
+    return items;
+  }, [kioskDay.children]);
+
   if (!open) return null;
 
   const clockStr = now.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
@@ -109,6 +158,10 @@ export function ScreensaverKioskView({
     day: 'numeric',
     month: 'long',
   });
+
+  const todayDateFormatted = formatDateKeyLabel(kioskDay.date, locale);
+  const todayWord = lang === 'de' ? 'Heute' : 'Today';
+  const visibleMessages = kioskDay.messages.slice(0, 3);
 
   return (
     <div
@@ -136,35 +189,134 @@ export function ScreensaverKioskView({
       )}
       <div className="oh-screensaver-scrim" aria-hidden="true" />
 
+      {/* Ruhiger unterer Bereich: links tagesaktuelle Liste (HEUTE), rechts Wetter + Uhrzeit + Datum + Feiertage/Geburtstage */}
       <div className="oh-screensaver-content">
         <div className="oh-screensaver-events" data-testid="screensaver-events">
-          {upcomingEvents.map((ev) => {
+          {/* 1. Alle heutigen regulären Familientermine (ohne Feiertage/Geburtstage, keine Folgetage) */}
+          {kioskDay.appointments.map((ev) => {
             const prof = findProfileForEvent(ev);
-            const startDate = new Date(ev.start);
-            const evDateLabel = Number.isNaN(startDate.getTime())
-              ? ''
-              : startDate.toLocaleDateString(locale, {
-                  weekday: 'long',
-                  day: 'numeric',
-                  month: 'long',
-                });
             const accent = ev.color || prof?.color || '#38bdf8';
+            const isPastToday =
+              !ev.allDay &&
+              !Number.isNaN(new Date(ev.end || ev.start).getTime()) &&
+              new Date(ev.end || ev.start).getTime() < now.getTime();
+
             return (
-              <div key={ev.id} className="oh-screensaver-event" data-testid="screensaver-event-item">
+              <div
+                key={`appt-${ev.id}`}
+                data-testid="screensaver-event-item"
+                data-kind="appointment"
+                data-day="today"
+                className={`oh-screensaver-event ${isPastToday ? 'is-past' : ''}`}
+              >
                 {prof ? (
                   <ProfileAvatar profile={prof} size="md" />
                 ) : (
-                  <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/15 text-white">
+                  <span className="oh-screensaver-fallback-avatar" aria-hidden="true">
                     <CalendarDays className="h-5 w-5" />
                   </span>
                 )}
                 <span className="oh-screensaver-bar" style={{ backgroundColor: accent }} aria-hidden="true" />
                 <div className="oh-screensaver-event-body">
-                  {evDateLabel && <span className="oh-screensaver-event-date">{evDateLabel}</span>}
+                  <span className="oh-screensaver-event-date">
+                    <span className="oh-screensaver-day-tag">{todayWord}</span>
+                    <span>{todayDateFormatted}</span>
+                  </span>
                   <span className="oh-screensaver-event-title">{ev.title}</span>
                   <span className="oh-screensaver-event-time">
                     {formatEventTimeRange(ev, locale, lang)}
+                    {ev.location ? ` · ${ev.location}` : ''}
                   </span>
+                </div>
+              </div>
+            );
+          })}
+
+          {/* 2. Kompakte heutige Stundenplan-Highlights / Änderungen (Vertretung, Raumwechsel, Entfall, Prüfung) */}
+          {schoolHighlights.map(({ profile, lesson }) => {
+            const badge = lessonStatusLabel(lesson, lang);
+            const accent = lessonAccentColor(lesson);
+            const isCancelled = lesson.status === 'cancelled';
+            const roomDetail =
+              lesson.room || lesson.originalRoom
+                ? `${lesson.room ?? ''}${lesson.originalRoom ? ` (statt ${lesson.originalRoom})` : ''}`.trim()
+                : '';
+            const teacherDetail =
+              lesson.teacher || lesson.originalTeacher
+                ? `${lesson.teacher ?? ''}${lesson.originalTeacher ? ` (statt ${lesson.originalTeacher})` : ''}`.trim()
+                : '';
+            const detailParts = [
+              formatLessonTimeRange(lesson, locale),
+              roomDetail ? `${lang === 'de' ? 'Raum' : 'Room'} ${roomDetail}` : '',
+              teacherDetail,
+              lesson.note ?? '',
+            ].filter(Boolean);
+
+            return (
+              <div
+                key={`school-${profile.id}-${lesson.id}`}
+                data-testid="screensaver-school-item"
+                data-profile-id={profile.id}
+                data-status={lesson.status}
+                className={`oh-screensaver-event ${isCancelled ? 'is-cancelled' : ''}`}
+              >
+                <ProfileAvatar profile={profile} size="md" />
+                <span className="oh-screensaver-bar" style={{ backgroundColor: accent }} aria-hidden="true" />
+                <div className="oh-screensaver-event-body">
+                  <span className="oh-screensaver-event-date">
+                    {badge && (
+                      <span
+                        className={`oh-screensaver-status-tag ${
+                          isCancelled ? 'is-danger' : lesson.isExam ? 'is-exam' : 'is-warn'
+                        }`}
+                      >
+                        {badge}
+                      </span>
+                    )}
+                    <span>{profile.displayName || profile.name}</span>
+                  </span>
+                  <span className={`oh-screensaver-event-title ${isCancelled ? 'is-struck' : ''}`}>
+                    {lesson.subject}
+                  </span>
+                  <span className="oh-screensaver-event-time">{detailParts.join(' · ')}</span>
+                </div>
+              </div>
+            );
+          })}
+
+          {/* 3. Kompakte heutige Schulmitteilungen / Tageshinweise */}
+          {visibleMessages.map((msg) => {
+            const targetNames = msg.profileIds
+              .map((id) => profileById.get(id))
+              .filter((p): p is FamilyProfile => Boolean(p))
+              .map((p) => p.displayName || p.name);
+            const kindLabel =
+              msg.kind === 'system'
+                ? lang === 'de'
+                  ? 'Schule'
+                  : 'School'
+                : msg.kind === 'news'
+                  ? lang === 'de'
+                    ? 'Hinweis'
+                    : 'Notice'
+                  : lang === 'de'
+                    ? 'Mitteilung'
+                    : 'Message';
+            const metaText = [msg.sender, targetNames.join(', ')].filter(Boolean).join(' · ');
+
+            return (
+              <div key={`msg-${msg.id}`} data-testid="screensaver-message" className="oh-screensaver-event">
+                <span className="oh-screensaver-fallback-avatar" aria-hidden="true">
+                  {msg.kind === 'message' ? <Mail className="h-5 w-5" /> : <Megaphone className="h-5 w-5" />}
+                </span>
+                <span className="oh-screensaver-bar" style={{ backgroundColor: '#f59e0b' }} aria-hidden="true" />
+                <div className="oh-screensaver-event-body">
+                  <span className="oh-screensaver-event-date">
+                    <span className="oh-screensaver-status-tag is-warn">{kindLabel}</span>
+                    {metaText && <span>{metaText}</span>}
+                  </span>
+                  <span className="oh-screensaver-event-title">{msg.title || msg.body}</span>
+                  {msg.title && msg.body && <span className="oh-screensaver-event-time">{msg.body}</span>}
                 </div>
               </div>
             );
@@ -191,6 +343,27 @@ export function ScreensaverKioskView({
           <span className="oh-screensaver-date" data-testid="screensaver-date">
             {dateStr}
           </span>
+          {kioskDay.specialDays.length > 0 && (
+            <div className="oh-screensaver-specials" data-testid="screensaver-special-days">
+              {kioskDay.specialDays.map((sp) => (
+                <span
+                  key={sp.id}
+                  data-testid="screensaver-special-day"
+                  data-kind={sp.kind}
+                  className={`oh-screensaver-special-pill ${
+                    sp.kind === 'birthday' ? 'is-birthday' : 'is-holiday'
+                  }`}
+                >
+                  {sp.kind === 'birthday' ? (
+                    <Cake className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  )}
+                  <span className="oh-screensaver-special-title">{sp.title}</span>
+                </span>
+              ))}
+            </div>
+          )}
           <span className="oh-screensaver-hint">
             {lang === 'de' ? 'Tippen zum Profilwechsel' : 'Tap to switch profile'}
           </span>

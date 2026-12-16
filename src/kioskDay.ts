@@ -1,6 +1,7 @@
 /**
- * Today's data for the screensaver kiosk: appointments, the children's timetables and the school's
- * messages. Pure selector over the snapshot, so it shows only what the current session received.
+ * Today's (and tomorrow's appointments) data for the screensaver kiosk: appointments, the
+ * children's timetables and the school's messages. Pure selector over the snapshot, so it shows
+ * only what the current session received.
  */
 import type { CalendarEvent, CalendarSource, FamilyProfile, WebUntisSourceExtras } from '@shared/types';
 
@@ -26,7 +27,7 @@ export interface KioskLesson {
 export interface KioskChildDay {
   profile: FamilyProfile;
   sourceIds: string[];
-  /** Sorted by start; empty on a free day */
+  /** Sorted by start; empty when no lessons are scheduled */
   lessons: KioskLesson[];
   /** True if any lesson is not `regular` */
   hasChanges: boolean;
@@ -44,11 +45,40 @@ export interface KioskMessage {
   profileIds: string[];
 }
 
-export interface KioskDay {
+export type KioskAppointmentDay = 'today' | 'tomorrow';
+
+export type KioskSpecialDayKind = 'holiday' | 'birthday';
+
+export interface KioskSpecialDay {
+  id: string;
+  kind: KioskSpecialDayKind;
+  title: string;
+  sourceId: string;
+  sourceName?: string;
+}
+
+export interface KioskAppointment {
+  /** Stable per-day key so multi-day events can appear on both today and tomorrow */
+  key: string;
+  day: KioskAppointmentDay;
   /** Local YYYY-MM-DD */
   date: string;
-  /** Today's events of all calendars except WebUntis; all-day first, then by start */
+  event: CalendarEvent;
+}
+
+export interface KioskDay {
+  /** Local YYYY-MM-DD (today) */
+  date: string;
+  /** Local YYYY-MM-DD (tomorrow) */
+  tomorrowDate: string;
+  /** Today's regular events of all visible calendars (excluding WebUntis, holidays & birthdays); all-day first, then by start */
   appointments: CalendarEvent[];
+  /** Tomorrow's regular events of all visible calendars (excluding WebUntis, holidays & birthdays); all-day first, then by start */
+  tomorrowAppointments: CalendarEvent[];
+  /** All regular appointments for today followed by tomorrow, tagged by day */
+  upcomingAppointments: KioskAppointment[];
+  /** Today's holidays and birthdays, separated from regular appointments */
+  specialDays: KioskSpecialDay[];
   children: KioskChildDay[];
   messages: KioskMessage[];
 }
@@ -61,6 +91,34 @@ export interface KioskDayInput {
   now: Date;
 }
 
+const DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const BIRTHDAY_CALENDAR_RE = /geburtstag|birthdays?|#contacts@group\.v\.calendar\.google\.com/i;
+const HOLIDAY_CALENDAR_RE = /feiertag|holidays?|schulferien|#holiday@group\.v\.calendar\.google\.com/i;
+const BIRTHDAY_EVENT_RE = /\bgeburtstag\b|\bbirthday\b|🎂/i;
+const HOLIDAY_EVENT_RE = /\bfeiertag\b|\bpublic holiday\b|\bbank holiday\b/i;
+
+/**
+ * Classifies calendar entries that represent a public holiday or birthday (by calendar name/ID/URL
+ * or all-day event wording) so they can be shown separately from regular family appointments.
+ */
+export function classifySpecialDay(
+  event: CalendarEvent,
+  source?: CalendarSource
+): KioskSpecialDayKind | null {
+  const sourceHaystack = [source?.name, source?.googleCalendarId, source?.url, event.sourceName]
+    .filter(Boolean)
+    .join(' ');
+  if (BIRTHDAY_CALENDAR_RE.test(sourceHaystack)) return 'birthday';
+  if (HOLIDAY_CALENDAR_RE.test(sourceHaystack)) return 'holiday';
+
+  if (event.allDay) {
+    const eventHaystack = [event.title, event.description].filter(Boolean).join(' ');
+    if (BIRTHDAY_EVENT_RE.test(eventHaystack)) return 'birthday';
+    if (HOLIDAY_EVENT_RE.test(eventHaystack)) return 'holiday';
+  }
+  return null;
+}
+
 export function localDateKey(date: Date): string {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, '0');
@@ -68,12 +126,45 @@ export function localDateKey(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
+/**
+ * Parses event timestamps without UTC drift for date-only strings (`YYYY-MM-DD`).
+ * Full ISO timestamps are parsed via `Date.parse`.
+ */
+export function parseEventTimestamp(raw: string): number {
+  const trimmed = raw.trim();
+  const match = DATE_ONLY_RE.exec(trimmed);
+  if (match) {
+    return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 0, 0, 0, 0).getTime();
+  }
+  return new Date(trimmed).getTime();
+}
+
 function isOnDay(event: CalendarEvent, dayStart: number, nextDay: number): boolean {
-  const start = new Date(event.start).getTime();
+  const start = parseEventTimestamp(event.start);
   if (Number.isNaN(start) || start >= nextDay) return false;
-  const end = new Date(event.end || event.start).getTime();
-  // An end at midnight (all-day events) does not reach into the following day
+  const parsedEnd = event.end ? parseEventTimestamp(event.end) : start;
+  const end = Number.isNaN(parsedEnd) ? start : parsedEnd;
+  // An end at exact midnight (exclusive all-day end) does not reach into the following day
   return start >= dayStart || end > dayStart;
+}
+
+function compareDayEvents(a: CalendarEvent, b: CalendarEvent): number {
+  return (
+    Number(Boolean(b.allDay)) - Number(Boolean(a.allDay)) ||
+    parseEventTimestamp(a.start) - parseEventTimestamp(b.start) ||
+    a.title.localeCompare(b.title)
+  );
+}
+
+function dedupeById(events: CalendarEvent[]): CalendarEvent[] {
+  const seen = new Set<string>();
+  const out: CalendarEvent[] = [];
+  for (const ev of events) {
+    if (seen.has(ev.id)) continue;
+    seen.add(ev.id);
+    out.push(ev);
+  }
+  return out;
 }
 
 function toLesson(event: CalendarEvent): KioskLesson {
@@ -98,16 +189,72 @@ function toLesson(event: CalendarEvent): KioskLesson {
 }
 
 export function selectKioskDay({ events, webUntisData, calendarSources, profiles, now }: KioskDayInput): KioskDay {
-  const date = localDateKey(now);
-  const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const nextDay = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
+  const todayDateObj = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const tomorrowDateObj = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const dayAfterDateObj = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 2);
 
-  const enabled = calendarSources.filter((s) => s.enabled);
-  const untisIds = new Set(enabled.filter((s) => s.type === 'webuntis').map((s) => s.id));
+  const date = localDateKey(todayDateObj);
+  const tomorrowDate = localDateKey(tomorrowDateObj);
+  const dayStart = todayDateObj.getTime();
+  const nextDay = tomorrowDateObj.getTime();
+  const dayAfterTomorrow = dayAfterDateObj.getTime();
 
-  const todays = events
-    .filter((e) => isOnDay(e, dayStart, nextDay))
-    .sort((a, b) => Number(Boolean(b.allDay)) - Number(Boolean(a.allDay)) || Date.parse(a.start) - Date.parse(b.start));
+  const visibleSources = calendarSources.filter((s) => s.enabled && s.visible !== false && !s.hidden);
+  const sourceById = new Map(calendarSources.map((s) => [s.id, s]));
+  const hiddenOrDisabledIds = new Set(
+    calendarSources.filter((s) => !s.enabled || s.visible === false || s.hidden).map((s) => s.id)
+  );
+  const untisIds = new Set(visibleSources.filter((s) => s.type === 'webuntis').map((s) => s.id));
+  const allUntisIds = new Set(calendarSources.filter((s) => s.type === 'webuntis').map((s) => s.id));
+
+  const isVisibleCalendarEvent = (e: CalendarEvent) =>
+    e.sourceType !== 'webuntis' && !allUntisIds.has(e.sourceId) && !hiddenOrDisabledIds.has(e.sourceId);
+
+  const todays = events.filter((e) => isOnDay(e, dayStart, nextDay)).sort(compareDayEvents);
+  const todaysNonUntis = dedupeById(todays.filter(isVisibleCalendarEvent));
+  const tomorrowsNonUntis = dedupeById(
+    events.filter((e) => isVisibleCalendarEvent(e) && isOnDay(e, nextDay, dayAfterTomorrow)).sort(compareDayEvents)
+  );
+
+  const specialDayMap = new Map<string, KioskSpecialDay>();
+  const appointments: CalendarEvent[] = [];
+  for (const ev of todaysNonUntis) {
+    const specialKind = classifySpecialDay(ev, sourceById.get(ev.sourceId));
+    if (specialKind) {
+      const dedupeKey = `${specialKind}|${ev.title.trim().toLowerCase()}`;
+      if (!specialDayMap.has(dedupeKey)) {
+        specialDayMap.set(dedupeKey, {
+          id: ev.id,
+          kind: specialKind,
+          title: ev.title,
+          sourceId: ev.sourceId,
+          sourceName: ev.sourceName,
+        });
+      }
+    } else {
+      appointments.push(ev);
+    }
+  }
+
+  const tomorrowAppointments = tomorrowsNonUntis.filter(
+    (ev) => !classifySpecialDay(ev, sourceById.get(ev.sourceId))
+  );
+  const specialDays = [...specialDayMap.values()];
+
+  const upcomingAppointments: KioskAppointment[] = [
+    ...appointments.map((event) => ({
+      key: `${date}::${event.id}`,
+      day: 'today' as const,
+      date,
+      event,
+    })),
+    ...tomorrowAppointments.map((event) => ({
+      key: `${tomorrowDate}::${event.id}`,
+      day: 'tomorrow' as const,
+      date: tomorrowDate,
+      event,
+    })),
+  ];
 
   const children: KioskChildDay[] = profiles.flatMap((profile) => {
     if (profile.role !== 'member') return [];
@@ -161,7 +308,11 @@ export function selectKioskDay({ events, webUntisData, calendarSources, profiles
 
   return {
     date,
-    appointments: todays.filter((e) => e.sourceType !== 'webuntis'),
+    tomorrowDate,
+    appointments,
+    tomorrowAppointments,
+    upcomingAppointments,
+    specialDays,
     children,
     messages: [...messages.values()],
   };

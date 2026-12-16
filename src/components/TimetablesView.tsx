@@ -1,33 +1,33 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
-  AlertTriangle,
   Award,
-  BookOpen,
   Calendar as CalendarIcon,
+  CalendarDays,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ClipboardList,
   Clock,
-  Coffee,
   Copy,
   Download,
   Globe,
   GraduationCap,
-  History,
   Info,
+  Layers,
+  LayoutGrid,
   Mail,
-  MapPin,
   Megaphone,
   Palmtree,
-  Radio,
   RefreshCw,
+  Search,
   Send,
   ShieldAlert,
-  User,
   UserCheck,
-  XCircle,
+  Users,
+  X,
 } from 'lucide-react';
 import type {
   CalendarEvent,
@@ -46,43 +46,48 @@ import {
   formatTimeShort,
   getIsoWeekNumber,
   getWeekDays,
+  matchesCalendarSearch,
   startOfIsoWeek,
   toLocalDateKey,
 } from './calendar/calendarUtils';
 import { EventDetailModal } from './calendar/EventDetailModal';
 import { SchoolRankingCard } from './webuntis/SchoolRankingCard';
-import { extractHolidayInfo, extractSchoolExtras, findHolidayForDay } from './webuntis/webUntisHelpers';
+import { extractHolidayInfo, extractSchoolExtras, findProfileForUntisSource } from './webuntis/webUntisHelpers';
+import { TimetableWeekMatrixGrid } from './webuntis/TimetableWeekMatrixGrid';
+import { TimetableProfileColumnsView } from './webuntis/TimetableProfileColumnsView';
+import { TimetableDayView } from './webuntis/TimetableDayView';
 import { SwissBadge, SwissMetricCell, SwissSection } from './ui/SwissLayout';
 import { useI18n } from '../i18n';
 import { compareNewestFirst, isExamDone } from '../schoolEntries';
-import { formatClock, placeTimeline } from '../timetableTimeline';
+import { ToolbarDrawerPortal, useToolbarDrawer } from '../context/ToolbarDrawerContext';
+import { useLayoutConfig } from '../context/LayoutConfigContext';
+import { placePopover } from '../popoverPlacement';
 
 interface TimetablesViewProps {
   events: CalendarEvent[];
   sources: CalendarSource[];
   webUntisData?: WebUntisSourceExtras[];
+  profiles?: FamilyProfile[];
   activeProfile?: FamilyProfile | null;
   onSyncCalendars: () => Promise<void>;
 }
 
 type SchoolSubTab = 'timetable' | 'exams_hw' | 'messages' | 'classbook';
+type TimetableLayoutMode = 'week_matrix' | 'profiles' | 'day';
+
+type SearchHit =
+  | { kind: 'lesson'; id: string; title: string; subtitle: string; color: string; event: CalendarEvent }
+  | { kind: 'exam'; id: string; title: string; subtitle: string; color: string; date: string }
+  | { kind: 'homework'; id: string; title: string; subtitle: string; color: string; date: string }
+  | { kind: 'message'; id: string; title: string; subtitle: string; color: string; date: string };
 
 const DEFAULT_UNTIS_WEB_URL = 'http://192.168.1.145/untis';
 
-/** Subtle 2px left rail color for subject differentiation in Swiss Grid dark mode */
-function getSubjectRailColor(subject?: string): string {
-  const s = (subject ?? '').toLowerCase();
-  if (/^ma|mathe/.test(s)) return '#38bdf8';
-  if (/^de|deutsch/.test(s)) return '#818cf8';
-  if (/^en|engl/.test(s)) return '#60a5fa';
-  if (/^bio|^ch|^ph|^nawi|^natur|chemie|physik/.test(s)) return '#34d399';
-  if (/^sp|sport|schwimm/.test(s)) return '#a3e635';
-  if (/^ku|^mu|kunst|musik|darst/.test(s)) return '#f472b6';
-  if (/^ge|^ek|^geo|^pw|^pol|^eth|^rel|gesch|erdk|ethik/.test(s)) return '#2dd4bf';
-  if (/^inf|^it|^wat|technik|werk/.test(s)) return '#a78bfa';
-  if (/^fr|^es|^la|franz|span|latein/.test(s)) return '#fb923c';
-  return '#52525b';
-}
+const TIMETABLE_VIEW_MODES: Array<{ id: TimetableLayoutMode; icon: typeof LayoutGrid }> = [
+  { id: 'week_matrix', icon: LayoutGrid },
+  { id: 'profiles', icon: Users },
+  { id: 'day', icon: CalendarIcon },
+];
 
 function formatShortDeDate(dateStr: string, locale: string): string {
   const parts = dateStr.split('-').map(Number);
@@ -98,17 +103,26 @@ function formatFullDeDate(dateStr: string, locale: string): string {
   return d.toLocaleDateString(locale, { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
 }
 
-function TimetablesViewSwiss({
+export function TimetablesView({
   events,
   sources,
   webUntisData = [],
+  profiles = [],
   activeProfile,
   onSyncCalendars,
 }: TimetablesViewProps) {
   const { lang, locale } = useI18n();
+  const { drawer: layoutDrawer } = useLayoutConfig();
+  const toolbarDrawer = useToolbarDrawer();
+  const isCardTabs = Boolean(toolbarDrawer?.isCardTabs);
+  const isCardBoardFullHeight = isCardTabs && !layoutDrawer;
+
   const [anchorDate, setAnchorDate] = useState<Date>(() => atLocalNoon(new Date()));
-  const [selectedSourceId, setSelectedSourceId] = useState<string>('ALL');
+  const [layout, setLayout] = useState<TimetableLayoutMode>('week_matrix');
+  /** `null` = alle freigeschalteten Stundenpläne; Array = gezielte Auswahl (1..N Pläne) */
+  const [selectedSourceIds, setSelectedSourceIds] = useState<string[] | null>(null);
   const [subTab, setSubTab] = useState<SchoolSubTab>('timetable');
+  const [searchQuery, setSearchQuery] = useState('');
   const [syncing, setSyncing] = useState(false);
   const [inspectedEvent, setInspectedEvent] = useState<CalendarEvent | null>(null);
   const [showLiveFrame, setShowLiveFrame] = useState(false);
@@ -119,13 +133,200 @@ function TimetablesViewSwiss({
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [showAbsences, setShowAbsences] = useState(false);
 
+  // Portal dropdowns & popovers (Ansicht, Stundenplan-Auswahl, Suche, Fehlzeiten)
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const [viewMenuPos, setViewMenuPos] = useState<{ left: number; top: number } | null>(null);
+  const viewTriggerRef = useRef<HTMLButtonElement>(null);
+  const viewPanelRef = useRef<HTMLDivElement>(null);
+
+  const [sourceMenuOpen, setSourceMenuOpen] = useState(false);
+  const [sourceMenuPos, setSourceMenuPos] = useState<{ left: number; top: number } | null>(null);
+  const sourceTriggerRef = useRef<HTMLButtonElement>(null);
+  const sourcePanelRef = useRef<HTMLDivElement>(null);
+
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchPos, setSearchPos] = useState<{ left: number; top: number } | null>(null);
+  const searchTriggerRef = useRef<HTMLButtonElement>(null);
+  const searchPanelRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const [absencesPos, setAbsencesPos] = useState<{ left: number; top: number } | null>(null);
+  const absencesTriggerRef = useRef<HTMLButtonElement>(null);
+  const absencesPanelRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
-    const t = setInterval(() => setNowMs(Date.now()), 60000);
-    return () => clearInterval(t);
+    const t = window.setInterval(() => setNowMs(Date.now()), 60_000);
+    return () => window.clearInterval(t);
   }, []);
 
+  // Portal positioning: View dropdown
+  useLayoutEffect(() => {
+    if (!viewMenuOpen) return;
+    const trigger = viewTriggerRef.current;
+    const panel = viewPanelRef.current;
+    if (!trigger || !panel) return;
+    const a = trigger.getBoundingClientRect();
+    setViewMenuPos(
+      placePopover(
+        { left: a.left, right: a.right, top: a.top, bottom: a.bottom },
+        { width: panel.offsetWidth, height: panel.offsetHeight },
+        { width: window.innerWidth, height: window.innerHeight }
+      )
+    );
+  }, [viewMenuOpen]);
+
+  useEffect(() => {
+    if (!viewMenuOpen) {
+      setViewMenuPos(null);
+      return;
+    }
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (viewTriggerRef.current?.contains(target) || viewPanelRef.current?.contains(target)) return;
+      setViewMenuOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setViewMenuOpen(false);
+        viewTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [viewMenuOpen]);
+
+  // Portal positioning: Timetable source selector dropdown
+  useLayoutEffect(() => {
+    if (!sourceMenuOpen) return;
+    const trigger = sourceTriggerRef.current;
+    const panel = sourcePanelRef.current;
+    if (!trigger || !panel) return;
+    const a = trigger.getBoundingClientRect();
+    setSourceMenuPos(
+      placePopover(
+        { left: a.left, right: a.right, top: a.top, bottom: a.bottom },
+        { width: panel.offsetWidth, height: panel.offsetHeight },
+        { width: window.innerWidth, height: window.innerHeight }
+      )
+    );
+  }, [sourceMenuOpen]);
+
+  useEffect(() => {
+    if (!sourceMenuOpen) {
+      setSourceMenuPos(null);
+      return;
+    }
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (sourceTriggerRef.current?.contains(target) || sourcePanelRef.current?.contains(target)) return;
+      setSourceMenuOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setSourceMenuOpen(false);
+        sourceTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [sourceMenuOpen]);
+
+  // Portal positioning: Search popover
+  useLayoutEffect(() => {
+    if (!searchOpen) return;
+    const trigger = searchTriggerRef.current;
+    const panel = searchPanelRef.current;
+    if (!trigger || !panel) return;
+    const a = trigger.getBoundingClientRect();
+    setSearchPos(
+      placePopover(
+        { left: a.left, right: a.right, top: a.top, bottom: a.bottom },
+        { width: panel.offsetWidth, height: panel.offsetHeight },
+        { width: window.innerWidth, height: window.innerHeight }
+      )
+    );
+  }, [searchOpen, searchQuery]);
+
+  useEffect(() => {
+    if (!searchOpen) {
+      setSearchPos(null);
+      return;
+    }
+    const raf = window.requestAnimationFrame(() => searchInputRef.current?.focus());
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (searchTriggerRef.current?.contains(target) || searchPanelRef.current?.contains(target)) return;
+      setSearchOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setSearchOpen(false);
+        searchTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [searchOpen]);
+
+  // Portal positioning: Absences / Ranking popover
+  useLayoutEffect(() => {
+    if (!showAbsences) return;
+    const trigger = absencesTriggerRef.current;
+    const panel = absencesPanelRef.current;
+    if (!trigger || !panel) return;
+    const a = trigger.getBoundingClientRect();
+    setAbsencesPos(
+      placePopover(
+        { left: a.left, right: a.right, top: a.top, bottom: a.bottom },
+        { width: panel.offsetWidth, height: panel.offsetHeight },
+        { width: window.innerWidth, height: window.innerHeight }
+      )
+    );
+  }, [showAbsences]);
+
+  useEffect(() => {
+    if (!showAbsences) {
+      setAbsencesPos(null);
+      return;
+    }
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (absencesTriggerRef.current?.contains(target) || absencesPanelRef.current?.contains(target)) return;
+      setShowAbsences(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setShowAbsences(false);
+        absencesTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [showAbsences]);
+
   const untisSources = useMemo(
-    () => sources.filter((s) => s.type === 'webuntis' && s.enabled),
+    () => sources.filter((s) => s.type === 'webuntis' && s.enabled && s.visible !== false && !s.hidden),
     [sources]
   );
   const assignedIds = useMemo(
@@ -135,36 +336,110 @@ function TimetablesViewSwiss({
 
   const untisIdsKey = untisSources.map((s) => s.id).join(',');
 
+  // Profilwechsel / Quellen-Änderung sauber synchronisieren
   useEffect(() => {
     if (assignedIds.length === 1) {
-      setSelectedSourceId(assignedIds[0]);
-    } else if (assignedIds.length > 1) {
-      setSelectedSourceId('PROFILE');
-    } else if (untisSources.length === 1) {
-      setSelectedSourceId(untisSources[0].id);
-    } else if (untisSources.length > 1) {
-      const stillValid =
-        selectedSourceId !== 'ALL' &&
-        selectedSourceId !== 'PROFILE' &&
-        untisSources.some((s) => s.id === selectedSourceId);
-      if (!stillValid) {
-        setSelectedSourceId(untisSources[0].id);
-      }
+      setSelectedSourceIds([assignedIds[0]]);
+    } else if (assignedIds.length > 1 && assignedIds.length < untisSources.length) {
+      setSelectedSourceIds(assignedIds);
     } else {
-      setSelectedSourceId('ALL');
+      setSelectedSourceIds(null);
     }
   }, [activeProfile?.id, assignedIds.join(','), untisIdsKey]);
 
-  const activeSourceIds = useMemo(() => {
-    if (selectedSourceId === 'ALL') return new Set(untisSources.map((s) => s.id));
-    if (selectedSourceId === 'PROFILE') return new Set(assignedIds);
-    return new Set([selectedSourceId]);
-  }, [selectedSourceId, untisSources, assignedIds]);
+  const effectiveSelectedIds = useMemo(() => {
+    if (selectedSourceIds === null) return untisSources.map((s) => s.id);
+    const valid = selectedSourceIds.filter((id) => untisSources.some((s) => s.id === id));
+    return valid.length > 0 ? valid : untisSources.map((s) => s.id);
+  }, [selectedSourceIds, untisSources]);
 
-  const untisEvents = useMemo(
+  const activeSourceIds = useMemo(() => new Set(effectiveSelectedIds), [effectiveSelectedIds]);
+
+  const activeSources = useMemo(
+    () => untisSources.filter((s) => activeSourceIds.has(s.id)),
+    [untisSources, activeSourceIds]
+  );
+
+  const isAllSourcesSelected =
+    untisSources.length > 0 && activeSources.length === untisSources.length;
+
+  const selectAllSources = () => setSelectedSourceIds(null);
+
+  const focusSingleSource = (sourceId: string) => {
+    setSelectedSourceIds((prev) => {
+      if (prev && prev.length === 1 && prev[0] === sourceId && untisSources.length > 1) {
+        return null;
+      }
+      return [sourceId];
+    });
+  };
+
+  const toggleSourceInSelection = (sourceId: string) => {
+    const allIds = untisSources.map((s) => s.id);
+    if (allIds.length <= 1) return;
+    setSelectedSourceIds((prev) => {
+      const current = new Set(prev ?? allIds);
+      if (current.has(sourceId)) {
+        if (current.size <= 1) return prev; // Mindestens ein Plan bleibt aktiv
+        current.delete(sourceId);
+      } else {
+        current.add(sourceId);
+      }
+      return current.size === allIds.length ? null : allIds.filter((id) => current.has(id));
+    });
+  };
+
+  const sourceDisplayName = (src: CalendarSource): string => {
+    const prof = findProfileForUntisSource(src.id, profiles);
+    return (
+      prof?.displayName ||
+      prof?.name ||
+      src.name.replace(/^webuntis\s+/i, '').replace(/^stundenplan\s+/i, '').trim() ||
+      src.name
+    );
+  };
+
+  const sourceSelectorTriggerLabel = useMemo(() => {
+    if (untisSources.length === 0) return lang === 'de' ? 'Kein Plan' : 'No timetable';
+    if (untisSources.length === 1) return sourceDisplayName(untisSources[0]);
+    if (isAllSourcesSelected) {
+      return lang === 'de' ? `Alle Pläne (${untisSources.length})` : `All (${untisSources.length})`;
+    }
+    if (activeSources.length === 1) return sourceDisplayName(activeSources[0]);
+    return activeSources.map(sourceDisplayName).join(', ');
+  }, [untisSources, isAllSourcesSelected, activeSources, lang, profiles]);
+
+  // Zuordnung WebUntis-Quelle -> Profilnamen für Suche
+  const sourceProfileNamesMap = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const prof of profiles) {
+      const names = [prof.name, prof.displayName].filter((n): n is string => Boolean(n && n.trim()));
+      for (const srcId of prof.assignedTimetableIds ?? []) {
+        const existing = map.get(srcId) ?? [];
+        existing.push(...names);
+        map.set(srcId, existing);
+      }
+    }
+    return map;
+  }, [profiles]);
+
+  const allSourceEvents = useMemo(
     () => events.filter((ev) => ev.sourceType === 'webuntis' && activeSourceIds.has(ev.sourceId)),
     [events, activeSourceIds]
   );
+
+  const untisEvents = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return allSourceEvents;
+    return allSourceEvents.filter((ev) => {
+      if (matchesCalendarSearch(ev, q, sourceProfileNamesMap.get(ev.sourceId) ?? [])) return true;
+      const extraText = [ev.meta?.originalRoom, ev.meta?.originalTeacher, ev.meta?.substText, ev.meta?.info]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return extraText.includes(q);
+    });
+  }, [allSourceEvents, searchQuery, sourceProfileNamesMap]);
 
   const filteredExtras = useMemo(
     () => webUntisData.filter((d) => activeSourceIds.has(d.sourceId)),
@@ -174,10 +449,10 @@ function TimetablesViewSwiss({
   const weekStart = useMemo(() => startOfIsoWeek(anchorDate), [anchorDate]);
   const fullWeekDays = useMemo(() => getWeekDays(weekStart), [weekStart]);
   const schoolDays = useMemo(() => fullWeekDays.slice(0, 5), [fullWeekDays]);
-  const weekStartKey = toLocalDateKey(fullWeekDays[0]);
-  const weekEndKey = toLocalDateKey(fullWeekDays[6]);
+  const weekStartKey = toLocalDateKey(schoolDays[0]);
+  const weekEndKey = toLocalDateKey(schoolDays[4]);
   const kwNumber = getIsoWeekNumber(weekStart);
-  const todayKey = toLocalDateKey(new Date());
+  const todayKey = toLocalDateKey(new Date(nowMs));
 
   const isInActiveWeek = (dateStr: string) => dateStr >= weekStartKey && dateStr <= weekEndKey;
 
@@ -232,104 +507,6 @@ function TimetablesViewSwiss({
     [allClassbook, weekStartKey, weekEndKey]
   );
 
-  const { timeSlots, eventsByDaySlot, allDayByDay, daySummaryByKey, weekStats } = useMemo(() => {
-    const dayKeys = new Set(schoolDays.map((d) => toLocalDateKey(d)));
-    const weekEvs = untisEvents.filter((ev) => dayKeys.has(toLocalDateKey(new Date(ev.start))));
-
-    const timedEvs: CalendarEvent[] = [];
-    const allDayMap = new Map<string, CalendarEvent[]>();
-    const daySummary = new Map<string, { cancelled: number; subst: number; exams: number }>();
-
-    let regularCount = 0;
-    let cancelledCount = 0;
-    let substCount = 0;
-    let examEventsCount = 0;
-
-    for (const ev of weekEvs) {
-      const dk = toLocalDateKey(new Date(ev.start));
-      const ds = daySummary.get(dk) ?? { cancelled: 0, subst: 0, exams: 0 };
-
-      if (ev.meta?.code === 'cancelled') {
-        cancelledCount += 1;
-        ds.cancelled += 1;
-      } else if (ev.meta?.entryType === 'exam') {
-        examEventsCount += 1;
-        ds.exams += 1;
-      } else if (ev.meta?.code === 'irregular') {
-        substCount += 1;
-        ds.subst += 1;
-      } else {
-        regularCount += 1;
-      }
-      daySummary.set(dk, ds);
-
-      if (ev.allDay) {
-        const arr = allDayMap.get(dk) ?? [];
-        arr.push(ev);
-        allDayMap.set(dk, arr);
-      } else {
-        timedEvs.push(ev);
-      }
-    }
-
-    const slotSet = new Map<
-      string,
-      { key: string; startLabel: string; endLabel: string; startMin: number; endMin: number }
-    >();
-    for (const ev of timedEvs) {
-      const s = new Date(ev.start);
-      const e = new Date(ev.end);
-      const startLabel = formatTimeShort(s);
-      const endLabel = formatTimeShort(e);
-      const key = `${startLabel}-${endLabel}`;
-      if (!slotSet.has(key)) {
-        slotSet.set(key, {
-          key,
-          startLabel,
-          endLabel,
-          startMin: s.getHours() * 60 + s.getMinutes(),
-          endMin: e.getHours() * 60 + e.getMinutes(),
-        });
-      }
-    }
-
-    const slots =
-      slotSet.size > 0
-        ? Array.from(slotSet.values()).sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin)
-        : [
-            { key: '08:00-08:45', startLabel: '08:00', endLabel: '08:45', startMin: 480, endMin: 525 },
-            { key: '08:50-09:35', startLabel: '08:50', endLabel: '09:35', startMin: 530, endMin: 575 },
-            { key: '09:55-10:40', startLabel: '09:55', endLabel: '10:40', startMin: 595, endMin: 640 },
-            { key: '10:45-11:30', startLabel: '10:45', endLabel: '11:30', startMin: 645, endMin: 690 },
-            { key: '11:50-12:35', startLabel: '11:50', endLabel: '12:35', startMin: 710, endMin: 755 },
-            { key: '12:40-13:25', startLabel: '12:40', endLabel: '13:25', startMin: 760, endMin: 805 },
-          ];
-
-    const grid = new Map<string, CalendarEvent[]>();
-    for (const ev of timedEvs) {
-      const dKey = toLocalDateKey(new Date(ev.start));
-      const sKey = `${formatTimeShort(new Date(ev.start))}-${formatTimeShort(new Date(ev.end))}`;
-      const cellKey = `${dKey}__${sKey}`;
-      const arr = grid.get(cellKey) ?? [];
-      arr.push(ev);
-      grid.set(cellKey, arr);
-    }
-
-    return {
-      timeSlots: slots,
-      eventsByDaySlot: grid,
-      allDayByDay: allDayMap,
-      daySummaryByKey: daySummary,
-      weekStats: {
-        total: weekEvs.length,
-        regular: regularCount,
-        cancelled: cancelledCount,
-        subst: substCount,
-        exams: Math.max(examEventsCount, weekExams.length),
-      },
-    };
-  }, [schoolDays, untisEvents, weekExams.length]);
-
   const { allHolidays, nextHoliday } = useMemo(
     () => extractHolidayInfo(filteredExtras, todayKey),
     [filteredExtras, todayKey]
@@ -342,21 +519,11 @@ function TimetablesViewSwiss({
     newsOfDay,
     systemMessage,
     className: activeClassName,
-    classTeachers,
-    latestImportTime,
   } = useMemo(() => extractSchoolExtras(filteredExtras), [filteredExtras]);
 
   const weekSentMessages = useMemo(
     () => allSentMessages.filter((m) => isInActiveWeek(m.date)),
     [allSentMessages, weekStartKey, weekEndKey]
-  );
-
-  const weekOwnDuties = useMemo(
-    () =>
-      allClassServices.filter(
-        (s) => s.isOwnStudent && s.startDate <= weekEndKey && s.endDate >= weekStartKey
-      ),
-    [allClassServices, weekStartKey, weekEndKey]
   );
 
   const visibleClassServices = useMemo(
@@ -375,18 +542,6 @@ function TimetablesViewSwiss({
     [allExemptions, scopeFilter, weekStartKey, weekEndKey]
   );
 
-  const hasBannerRow = useMemo(() => {
-    for (const day of schoolDays) {
-      const dk = toLocalDateKey(day);
-      if ((allDayByDay.get(dk)?.length ?? 0) > 0) return true;
-      if (weekHomeworks.some((h) => h.dueDate === dk)) return true;
-      if (weekAbsences.some((a) => a.startDate <= dk && a.endDate >= dk)) return true;
-      if (weekClassbook.some((c) => c.date === dk)) return true;
-      if (weekOwnDuties.some((d) => d.startDate <= dk && d.endDate >= dk)) return true;
-    }
-    return false;
-  }, [schoolDays, allDayByDay, weekHomeworks, weekAbsences, weekClassbook, weekOwnDuties]);
-
   const capabilities = useMemo(() => {
     const check = (key: keyof WebUntisSourceExtras['capabilities']) => {
       if (filteredExtras.length === 0) return 'unknown' as const;
@@ -403,20 +558,92 @@ function TimetablesViewSwiss({
     };
   }, [filteredExtras]);
 
-  const historyRangeLabel = useMemo(() => {
-    if (filteredExtras.length === 0) return null;
-    const starts = filteredExtras.map((x) => x.rangeStart).filter(Boolean).sort();
-    const ends = filteredExtras.map((x) => x.rangeEnd).filter(Boolean).sort();
-    if (starts.length === 0 || ends.length === 0) return null;
-    return `${formatShortDeDate(starts[0], locale)} – ${formatShortDeDate(ends[ends.length - 1], locale)}`;
-  }, [filteredExtras, locale]);
+  // Kombinierte Suchtrefferliste (Stunden + Prüfungen + Hausaufgaben + Mitteilungen)
+  const searchHits = useMemo<SearchHit[]>(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    const hits: SearchHit[] = [];
 
-  const exportSourceId =
-    selectedSourceId !== 'ALL' && selectedSourceId !== 'PROFILE' ? selectedSourceId : 'all';
+    const upcomingLessons = untisEvents
+      .filter((ev) => new Date(ev.end || ev.start).getTime() >= nowMs - 86_400_000)
+      .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime());
+    const pastLessons = untisEvents
+      .filter((ev) => new Date(ev.end || ev.start).getTime() < nowMs - 86_400_000)
+      .sort((a, b) => new Date(b.start).getTime() - new Date(a.start).getTime());
+
+    for (const ev of [...upcomingLessons, ...pastLessons].slice(0, 6)) {
+      const start = new Date(ev.start);
+      const dateText = start.toLocaleDateString(locale, { weekday: 'short', day: '2-digit', month: 'short' });
+      const timeText = ev.allDay ? (lang === 'de' ? 'Ganztägig' : 'All day') : formatTimeShort(start);
+      const parts = [dateText, timeText, ev.meta?.room, ev.meta?.teacher, ev.sourceName].filter(Boolean);
+      hits.push({
+        kind: 'lesson',
+        id: `lesson-${ev.id}`,
+        title: ev.meta?.subject || ev.title,
+        subtitle: parts.join(' · '),
+        color: ev.meta?.code === 'cancelled' ? '#e11d48' : ev.color || '#f59e0b',
+        event: ev,
+      });
+    }
+
+    for (const ex of allExams) {
+      const hay = [ex.subject, ex.examType, ex.name, ex.text, ex.sourceName, ...ex.teachers, ...ex.rooms]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      if (!hay.includes(q)) continue;
+      hits.push({
+        kind: 'exam',
+        id: `exam-${ex.id}`,
+        title: `${ex.examType || (lang === 'de' ? 'Prüfung' : 'Exam')}: ${ex.subject}`,
+        subtitle: `${formatShortDeDate(ex.examDate, locale)}${ex.name ? ` · ${ex.name}` : ''}`,
+        color: '#d946ef',
+        date: ex.examDate,
+      });
+    }
+
+    for (const hw of allHomeworks) {
+      const hay = [hw.subject, hw.text, hw.remark, hw.sourceName, ...hw.teachers]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      if (!hay.includes(q)) continue;
+      hits.push({
+        kind: 'homework',
+        id: `hw-${hw.id}`,
+        title: `HA ${hw.subject}: ${hw.text}`,
+        subtitle: `${lang === 'de' ? 'Fällig' : 'Due'} ${formatShortDeDate(hw.dueDate, locale)}`,
+        color: '#10b981',
+        date: hw.dueDate,
+      });
+    }
+
+    for (const m of allMessages) {
+      const hay = [m.subject, m.body, m.sender, m.sourceName].filter(Boolean).join(' ').toLowerCase();
+      if (!hay.includes(q)) continue;
+      hits.push({
+        kind: 'message',
+        id: `msg-${m.id}`,
+        title: m.subject,
+        subtitle: `${formatShortDeDate(m.date, locale)}${m.sender ? ` · ${m.sender}` : ''}`,
+        color: '#06b6d4',
+        date: m.date,
+      });
+    }
+
+    return hits;
+  }, [searchQuery, untisEvents, allExams, allHomeworks, allMessages, nowMs, locale, lang]);
+
+  const weekEventCount = useMemo(() => {
+    const keys = new Set(schoolDays.map((d) => toLocalDateKey(d)));
+    return untisEvents.filter((ev) => keys.has(toLocalDateKey(ev.start))).length;
+  }, [untisEvents, schoolDays]);
+
+  const exportSourceId = activeSources.length === 1 ? activeSources[0].id : 'all';
   const icsRelativeUrl = `/api/webuntis/${encodeURIComponent(exportSourceId)}/export.ics`;
 
   const liveFrameUrl = useMemo(() => {
-    const single = untisSources.find((s) => s.id === selectedSourceId) ?? untisSources[0];
+    const single = activeSources[0] ?? untisSources[0];
     if (single?.url) {
       const base = /^https?:\/\//i.test(single.url)
         ? single.url.replace(/\/+$/, '')
@@ -424,7 +651,7 @@ function TimetablesViewSwiss({
       return single.school ? `${base}/WebUntis/?school=${encodeURIComponent(single.school)}` : base;
     }
     return DEFAULT_UNTIS_WEB_URL;
-  }, [untisSources, selectedSourceId]);
+  }, [activeSources, untisSources]);
 
   const handleSync = async () => {
     setSyncing(true);
@@ -440,49 +667,91 @@ function TimetablesViewSwiss({
     try {
       await navigator.clipboard.writeText(fullUrl);
       setCopiedIcs(true);
-      setTimeout(() => setCopiedIcs(false), 2200);
+      window.setTimeout(() => setCopiedIcs(false), 2200);
     } catch {
       window.open(fullUrl, '_blank');
     }
   };
 
-  const unreadMessagesCount = allMessages.filter((m) => m.unread).length;
-  const openWeekHwCount = weekHomeworks.filter((h) => !h.completed).length;
+  const stepPeriod = (dir: -1 | 1) => {
+    if (layout === 'day' || layout === 'profiles') {
+      setAnchorDate((d) => addDays(d, dir));
+    } else {
+      setAnchorDate((d) => addDays(d, dir * 7));
+    }
+  };
+
+  const jumpToday = () => {
+    setAnchorDate(atLocalNoon(new Date()));
+  };
+
+  const modeLabel = (id: TimetableLayoutMode): string => {
+    if (lang === 'de') {
+      switch (id) {
+        case 'week_matrix':
+          return 'Woche Mo–Fr';
+        case 'profiles':
+          return 'Schüler / Profile';
+        case 'day':
+          return 'Tag';
+      }
+    }
+    switch (id) {
+      case 'week_matrix':
+        return 'Week Mon–Fri';
+      case 'profiles':
+        return 'Students / Profiles';
+      case 'day':
+        return 'Day';
+    }
+  };
+
+  const kwPills = useMemo(() => {
+    const baseMonday = startOfIsoWeek(anchorDate);
+    return [0, 1, 2].map((offset) => {
+      const d = addDays(baseMonday, offset * 7);
+      return { date: d, kw: getIsoWeekNumber(d), active: offset === 0 };
+    });
+  }, [anchorDate]);
+
+  const dayPills = useMemo(() => {
+    return [0, 1].map((offset) => {
+      const d = addDays(anchorDate, offset);
+      return {
+        date: d,
+        label: d.toLocaleDateString(locale, { weekday: 'short', day: 'numeric', month: 'short' }),
+        active: offset === 0,
+      };
+    });
+  }, [anchorDate, locale]);
+
+  const periodTitle = useMemo(() => {
+    if (layout === 'day' || layout === 'profiles') {
+      return anchorDate.toLocaleDateString(locale, {
+        weekday: 'long',
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+      });
+    }
+    const start = schoolDays[0];
+    const end = schoolDays[4];
+    const sameMonth = start.getMonth() === end.getMonth() && start.getFullYear() === end.getFullYear();
+    if (sameMonth) {
+      const endFull = end.toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' });
+      return lang === 'de' ? `${start.getDate()}. – ${endFull}` : `${start.getDate()} – ${endFull}`;
+    }
+    const startStr = start.toLocaleDateString(locale, { day: 'numeric', month: 'short' });
+    const endStr = end.toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' });
+    return `${startStr} – ${endStr}`;
+  }, [layout, anchorDate, schoolDays, locale, lang]);
+
+  const hasActiveSearch = searchQuery.trim().length > 0;
+  const absenceLateCount = allAbsences.filter((a) => a.isLate).length;
   const lateCount = (scopeFilter === 'week' ? weekAbsences : allAbsences).filter((a) => a.isLate).length;
   const unexcusedCount = (scopeFilter === 'week' ? weekAbsences : allAbsences).filter(
     (a) => a.isExcused === false
   ).length;
-
-  const absenceLateCount = allAbsences.filter((a) => a.isLate).length;
-  const nowDate = new Date(nowMs);
-  const nowMinOfDay = nowDate.getHours() * 60 + nowDate.getMinutes();
-  const todayColumnIdx = schoolDays.findIndex((d) => toLocalDateKey(d) === toLocalDateKey(nowDate));
-  const timeline = todayColumnIdx >= 0 ? placeTimeline(timeSlots, nowMinOfDay) : null;
-  const renderTimeline = (slotIndex: number, area: 'slot' | 'break') => {
-    if (!timeline || timeline.slotIndex !== slotIndex || timeline.area !== area) return null;
-    return (
-      <div
-        data-testid="time-ticker"
-        data-time={formatClock(nowMinOfDay)}
-        className="pointer-events-none absolute inset-x-0 z-10"
-        style={{ top: `${timeline.pct}%` }}
-        aria-hidden="true"
-      >
-        <span className="absolute top-0 left-0 flex w-[76px] -translate-y-1/2 justify-center">
-          <span className="rounded-md bg-rose-500 px-1.5 py-0.5 font-mono text-[10px] leading-none font-semibold text-white tabular-nums">
-            {formatClock(nowMinOfDay)}
-          </span>
-        </span>
-        <span
-          className="absolute top-0 h-0.5 -translate-y-1/2 bg-rose-500"
-          style={{
-            left: `calc(76px + ${todayColumnIdx} * (100% - 76px) / 5)`,
-            width: 'calc((100% - 76px) / 5)',
-          }}
-        />
-      </div>
-    );
-  };
 
   const visibleExams = scopeFilter === 'week' ? weekExams : allExams;
   const visibleHomeworks = (scopeFilter === 'week' ? weekHomeworks : allHomeworks).filter((h) =>
@@ -499,1059 +768,861 @@ function TimetablesViewSwiss({
   const visibleAbsences = scopeFilter === 'week' ? weekAbsences : allAbsences;
   const visibleClassbook = scopeFilter === 'week' ? weekClassbook : allClassbook;
 
-  const showSourceBadgeOnCell = activeSourceIds.size > 1;
+  const showSourceBadgeOnCell = activeSources.length > 1;
+  const activeFilterCount =
+    (hasActiveSearch ? 1 : 0) +
+    (!isAllSourcesSelected && untisSources.length > 1 ? 1 : 0) +
+    (showLiveFrame ? 1 : 0);
+
+  const selectedSourceIdForRanking = activeSources.length === 1 ? activeSources[0].id : 'ALL';
+
+  // Gemeinsame Stundenplan-Auswahlliste (synchron genutzt im Portal-Dropdown & ToolbarDrawerPortal)
+  const renderSourceSelectorList = (closeOnPick: boolean) => (
+    <div className="space-y-1">
+      {untisSources.length > 1 && (
+        <button
+          type="button"
+          role="menuitemradio"
+          aria-checked={isAllSourcesSelected}
+          data-testid={closeOnPick ? 'timetable-source-all' : 'drawer-timetable-source-all'}
+          onClick={() => {
+            selectAllSources();
+            if (closeOnPick) setSourceMenuOpen(false);
+          }}
+          className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl px-3 text-left text-xs font-semibold transition ${
+            isAllSourcesSelected
+              ? 'bg-amber-500/15 text-amber-300'
+              : 'text-slate-200 hover:bg-slate-800/60'
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            <Layers className="h-4 w-4 shrink-0 text-amber-400" />
+            <span>
+              {lang === 'de' ? `Alle Pläne (${untisSources.length})` : `All timetables (${untisSources.length})`}
+            </span>
+          </span>
+          {isAllSourcesSelected && <Check className="h-3.5 w-3.5 shrink-0" />}
+        </button>
+      )}
+
+      {untisSources.map((src) => {
+        const included = activeSourceIds.has(src.id);
+        const focusedOnly = !isAllSourcesSelected && activeSources.length === 1 && activeSources[0].id === src.id;
+        const prof = findProfileForUntisSource(src.id, profiles);
+        const color = prof?.color || src.color || '#f59e0b';
+        const label = sourceDisplayName(src);
+        return (
+          <div
+            key={src.id}
+            className={`flex min-h-[44px] items-center rounded-xl border transition ${
+              focusedOnly
+                ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                : included
+                  ? 'border-slate-800/70 bg-slate-950/60 text-slate-200'
+                  : 'border-slate-800/40 bg-slate-950/25 text-slate-500 opacity-70'
+            }`}
+          >
+            {untisSources.length > 1 && (
+              <button
+                type="button"
+                data-testid={closeOnPick ? `timetable-source-toggle-${src.id}` : `drawer-timetable-source-toggle-${src.id}`}
+                onClick={() => toggleSourceInSelection(src.id)}
+                aria-label={
+                  included
+                    ? lang === 'de'
+                      ? `${label} ausblenden`
+                      : `Hide ${label}`
+                    : lang === 'de'
+                      ? `${label} einblenden`
+                      : `Show ${label}`
+                }
+                aria-pressed={included}
+                className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-l-xl"
+              >
+                <span
+                  className="flex h-4 w-4 items-center justify-center rounded-md border transition"
+                  style={{
+                    backgroundColor: included ? color : 'transparent',
+                    borderColor: color,
+                  }}
+                >
+                  {included && <Check className="h-3 w-3 text-slate-950" />}
+                </span>
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid={closeOnPick ? `timetable-source-focus-${src.id}` : `drawer-timetable-source-focus-${src.id}`}
+              onClick={() => {
+                focusSingleSource(src.id);
+                if (closeOnPick) setSourceMenuOpen(false);
+              }}
+              className={`flex min-h-[44px] min-w-0 flex-1 items-center justify-between gap-2 pr-3 text-left text-xs font-semibold ${
+                untisSources.length > 1 ? 'pl-1' : 'pl-3'
+              }`}
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                {untisSources.length === 1 && (
+                  <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: color }} />
+                )}
+                <span className="truncate">{label}</span>
+              </span>
+              {src.className && (
+                <span className="shrink-0 font-mono text-[10px] text-slate-400">{src.className}</span>
+              )}
+              {src.error && (
+                <span className="shrink-0 font-mono text-[10px] text-rose-400" title={src.error}>
+                  !
+                </span>
+              )}
+            </button>
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  // Portal-Such-Popover
+  const searchPopoverPortal =
+    searchOpen &&
+    createPortal(
+      <div
+        ref={searchPanelRef}
+        role="dialog"
+        aria-label={lang === 'de' ? 'Stundenplan-Suche' : 'Timetable search'}
+        data-testid="timetable-search-popover"
+        style={
+          searchPos
+            ? { position: 'fixed', left: `${searchPos.left}px`, top: `${searchPos.top}px`, zIndex: 70 }
+            : { position: 'fixed', left: '-9999px', top: '0px', zIndex: 70 }
+        }
+        className="np-card w-[min(370px,calc(100vw-24px))] space-y-2.5 rounded-2xl p-3 shadow-xl"
+      >
+        <div className="relative flex items-center">
+          <Search className="pointer-events-none absolute left-3 h-4 w-4 text-slate-400" />
+          <input
+            ref={searchInputRef}
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder={
+              lang === 'de'
+                ? 'Fach, Lehrkraft, Raum, Hausaufgabe, Prüfung…'
+                : 'Subject, teacher, room, homework, exam…'
+            }
+            data-testid="timetable-search-input"
+            className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950 py-2 pr-11 pl-9 text-xs text-slate-100 placeholder-slate-500 focus:border-amber-500/60 focus:outline-none"
+          />
+          {hasActiveSearch && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery('');
+                searchInputRef.current?.focus();
+              }}
+              aria-label={lang === 'de' ? 'Suche löschen' : 'Clear search'}
+              data-testid="timetable-search-clear"
+              className="absolute right-0.5 inline-flex h-[44px] w-[44px] items-center justify-center rounded-xl text-slate-400 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+
+        {hasActiveSearch ? (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between px-1 text-[11px] font-medium text-slate-400 tabular-nums">
+              <span data-testid="timetable-search-count">
+                {searchHits.length}{' '}
+                {lang === 'de' ? 'Treffer' : searchHits.length === 1 ? 'match' : 'matches'}
+              </span>
+              <span className="text-[10px] text-slate-500">ESC</span>
+            </div>
+            {searchHits.length === 0 ? (
+              <p
+                data-testid="timetable-search-empty"
+                className="rounded-xl border border-dashed border-slate-800 px-3 py-4 text-center text-xs text-slate-400"
+              >
+                {lang === 'de' ? 'Keine passenden Einträge gefunden.' : 'No matching entries found.'}
+              </p>
+            ) : (
+              <div className="max-h-[260px] space-y-1 overflow-y-auto" data-testid="timetable-search-results">
+                {searchHits.slice(0, 10).map((hit) => (
+                  <button
+                    key={hit.id}
+                    type="button"
+                    data-testid="timetable-search-hit"
+                    onClick={() => {
+                      if (hit.kind === 'lesson') {
+                        setSubTab('timetable');
+                        setAnchorDate(atLocalNoon(new Date(hit.event.start)));
+                        setInspectedEvent(hit.event);
+                      } else if (hit.kind === 'exam' || hit.kind === 'homework') {
+                        setSubTab('exams_hw');
+                        setScopeFilter('all');
+                      } else {
+                        setSubTab('messages');
+                        setScopeFilter('all');
+                      }
+                      setSearchOpen(false);
+                    }}
+                    className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl border border-slate-800/80 bg-slate-950/60 px-2.5 py-1.5 text-left transition hover:border-amber-500/40"
+                  >
+                    <span
+                      className="h-7 w-1 shrink-0 rounded-full"
+                      style={{ backgroundColor: hit.color }}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-xs font-semibold text-slate-100">{hit.title}</div>
+                      <div className="truncate text-[10.5px] text-slate-400 tabular-nums">{hit.subtitle}</div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
+          <p className="px-1 text-[11px] text-slate-400">
+            {lang === 'de'
+              ? 'Tippe zum Filtern nach Fach, Lehrkraft, Raum, Vertretung, Hausaufgabe oder Kind.'
+              : 'Type to filter by subject, teacher, room, substitution, homework or student.'}
+          </p>
+        )}
+      </div>,
+      document.body
+    );
+
+  // Portal-Ansichts-Dropdown (Woche Mo–Fr / Schüler / Profile / Tag)
+  const viewDropdownPortal =
+    viewMenuOpen &&
+    createPortal(
+      <div
+        ref={viewPanelRef}
+        role="menu"
+        data-testid="timetable-view-dropdown-menu"
+        style={
+          viewMenuPos
+            ? { position: 'fixed', left: `${viewMenuPos.left}px`, top: `${viewMenuPos.top}px`, zIndex: 70 }
+            : { position: 'fixed', left: '-9999px', top: '0px', zIndex: 70 }
+        }
+        className="np-card min-w-[190px] space-y-0.5 rounded-2xl p-1.5 shadow-xl"
+      >
+        {TIMETABLE_VIEW_MODES.map(({ id, icon: Icon }) => {
+          const active = layout === id && subTab === 'timetable';
+          return (
+            <button
+              key={id}
+              type="button"
+              role="menuitemradio"
+              aria-checked={active}
+              data-testid={`timetable-mode-${id}`}
+              onClick={() => {
+                setLayout(id);
+                setSubTab('timetable');
+                setShowLiveFrame(false);
+                setViewMenuOpen(false);
+              }}
+              className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl px-3 text-left text-xs font-semibold transition ${
+                active ? 'bg-amber-500/15 text-amber-300' : 'text-slate-200 hover:bg-slate-800/60'
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                <Icon className="h-4 w-4 shrink-0" />
+                <span>{modeLabel(id)}</span>
+              </span>
+              {active && <Check className="h-3.5 w-3.5 shrink-0" />}
+            </button>
+          );
+        })}
+      </div>,
+      document.body
+    );
+
+  // Portal-Dropdown zur Stundenplan-Auswahl (Alle / einzelne / mehrere Kinder)
+  const sourceDropdownPortal =
+    sourceMenuOpen &&
+    createPortal(
+      <div
+        ref={sourcePanelRef}
+        role="menu"
+        aria-label={lang === 'de' ? 'Stundenpläne auswählen' : 'Select timetables'}
+        data-testid="timetable-source-dropdown-menu"
+        style={
+          sourceMenuPos
+            ? { position: 'fixed', left: `${sourceMenuPos.left}px`, top: `${sourceMenuPos.top}px`, zIndex: 70 }
+            : { position: 'fixed', left: '-9999px', top: '0px', zIndex: 70 }
+        }
+        className="np-card w-[min(280px,calc(100vw-24px))] space-y-1.5 rounded-2xl p-2 shadow-xl"
+      >
+        <div className="px-1.5 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+          {lang === 'de' ? 'Stundenpläne einblenden' : 'Visible timetables'}
+        </div>
+        {untisSources.length === 0 ? (
+          <p className="px-2 py-3 text-xs text-slate-400">
+            {lang === 'de' ? 'Keine WebUntis-Pläne freigeschaltet.' : 'No WebUntis timetables enabled.'}
+          </p>
+        ) : (
+          renderSourceSelectorList(true)
+        )}
+      </div>,
+      document.body
+    );
+
+  // Portal für Fehlzeiten- & Ranking-Popover
+  const absencesPopoverPortal =
+    showAbsences &&
+    createPortal(
+      <div
+        ref={absencesPanelRef}
+        data-testid="absences-popover"
+        style={
+          absencesPos
+            ? { position: 'fixed', left: `${absencesPos.left}px`, top: `${absencesPos.top}px`, zIndex: 70 }
+            : { position: 'fixed', left: '-9999px', top: '0px', zIndex: 70 }
+        }
+        className="w-[min(780px,calc(100vw-24px))] max-h-[calc(100dvh-24px)] overflow-y-auto shadow-2xl shadow-black/40"
+      >
+        <SchoolRankingCard
+          sources={sources}
+          webUntisData={webUntisData}
+          weekStartKey={weekStartKey}
+          weekEndKey={weekEndKey}
+          kwNumber={kwNumber}
+          todayKey={todayKey}
+          selectedSourceId={selectedSourceIdForRanking}
+          onSelectSource={(id) => {
+            if (id === 'ALL') selectAllSources();
+            else setSelectedSourceIds([id]);
+          }}
+          onOpenClassbook={(id) => {
+            setSelectedSourceIds([id]);
+            setScopeFilter('all');
+            setSubTab('classbook');
+            setShowAbsences(false);
+          }}
+          onClose={() => setShowAbsences(false)}
+        />
+      </div>,
+      document.body
+    );
+
+  const pillRadius = isCardTabs ? 'rounded-full' : 'rounded-lg';
 
   return (
-    <div className="space-y-6">
-      {/* ═══ TOP COMMAND HEADER ═══ */}
-      <div className="rounded-2xl border border-slate-800 bg-slate-900">
-        <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
-          <div className="flex items-center gap-3.5">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-amber-500/50 bg-slate-950 text-amber-400">
-              <GraduationCap className="h-5 w-5" />
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2.5">
-                <h1 className="text-xl font-semibold tracking-tight text-slate-100">
-                  {lang === 'de' ? 'WebUntis Schul-Hub' : 'WebUntis School Hub'}
-                </h1>
-                <SwissBadge tone="gold">KW {kwNumber}</SwissBadge>
-                {activeClassName && <SwissBadge tone="neutral">{activeClassName}</SwissBadge>}
-                {nextHoliday && (
-                  <SwissBadge tone={nextHoliday.isActiveNow ? 'emerald' : 'neon'}>
-                    <Palmtree className="h-3 w-3" />
-                    {nextHoliday.isActiveNow
-                      ? nextHoliday.holiday.name
-                      : `${nextHoliday.holiday.name} · ${nextHoliday.daysUntil}T`}
-                  </SwissBadge>
-                )}
-                {historyRangeLabel && (
-                  <span
-                    title={
-                      lang === 'de'
-                        ? 'Vergangene Tage werden lokal im Verlauf gespeichert und nicht gelöscht'
-                        : 'Past days are persisted locally'
-                    }
-                    className="hidden items-center gap-1 font-mono text-[10px] text-slate-500 xl:inline-flex"
-                  >
-                    <History className="h-3 w-3 text-emerald-400" />
-                    {historyRangeLabel}
-                  </span>
-                )}
-              </div>
-              <p className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 font-mono text-[11px] text-slate-400 tabular-nums">
-                <span>
-                  {schoolDays[0].toLocaleDateString(locale, { day: '2-digit', month: '2-digit', year: 'numeric' })}
-                  {' — '}
-                  {schoolDays[4].toLocaleDateString(locale, { day: '2-digit', month: '2-digit', year: 'numeric' })}
-                </span>
-                {classTeachers.length > 0 && (
-                  <span className="text-slate-500">
-                    / KL: <span className="text-slate-300">{classTeachers.join(', ')}</span>
-                  </span>
-                )}
-                {latestImportTime && (
-                  <span className="text-slate-500">
-                    / PLAN{' '}
-                    {new Date(latestImportTime).toLocaleString(locale, {
-                      day: '2-digit',
-                      month: '2-digit',
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
-                  </span>
-                )}
-              </p>
+    <div className={isCardBoardFullHeight ? 'oh-paged-view' : 'space-y-4'}>
+      {searchPopoverPortal}
+      {viewDropdownPortal}
+      {sourceDropdownPortal}
+      {absencesPopoverPortal}
+
+      {/* Rechts-Drawer im Card-Board-Modus: synchronisierter Filter-State, Suche, Sync & WebUntis-Aktionen */}
+      {isCardTabs && (
+        <ToolbarDrawerPortal
+          title={lang === 'de' ? 'Stundenplan & Filter' : 'Timetable & Filters'}
+          badgeCount={activeFilterCount}
+        >
+          <div className="oh-toolbar-drawer-section">
+            <div className="oh-toolbar-drawer-label">{lang === 'de' ? 'Suche' : 'Search'}</div>
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={lang === 'de' ? 'Fach, Lehrkraft, Raum…' : 'Subject, teacher, room…'}
+                data-testid="drawer-timetable-search"
+                className="min-h-[44px] w-full rounded-xl border border-slate-800 bg-slate-950 py-1.5 pr-8 pl-8 text-xs text-slate-100 placeholder-slate-500 focus:border-amber-500/50 focus:outline-none"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute top-1/2 right-2 -translate-y-1/2 text-slate-500 hover:text-slate-200"
+                  aria-label={lang === 'de' ? 'Suche löschen' : 'Clear search'}
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
             </div>
           </div>
 
-          {/* Week Nav + Export + Sync */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center rounded-lg border border-slate-800 bg-slate-950">
+          <div className="oh-toolbar-drawer-section">
+            <div className="oh-toolbar-drawer-label">{lang === 'de' ? 'Aktionen' : 'Actions'}</div>
+            <div className="flex flex-col gap-2">
               <button
                 type="button"
-                onClick={() => setAnchorDate((d) => addDays(d, -7))}
-                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-l-lg p-2 text-slate-400 transition-colors hover:bg-slate-800 hover:text-slate-100"
-                title={lang === 'de' ? 'Vorherige Woche' : 'Previous week'}
+                onClick={() => void handleSync()}
+                disabled={syncing}
+                data-testid="drawer-timetable-sync"
+                className="oh-shell-touch inline-flex w-full items-center justify-center gap-2 rounded-xl bg-amber-500 px-3.5 text-xs font-semibold text-slate-950 transition hover:bg-amber-400 disabled:opacity-60"
               >
-                <ChevronLeft className="h-4 w-4" />
+                <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
+                <span>
+                  {syncing
+                    ? lang === 'de'
+                      ? 'Synchronisiere…'
+                      : 'Syncing…'
+                    : lang === 'de'
+                      ? 'WebUntis synchronisieren'
+                      : 'Sync WebUntis'}
+                </span>
               </button>
+
               <button
                 type="button"
-                onClick={() => setAnchorDate(atLocalNoon(new Date()))}
-                className="min-h-[44px] border-x border-slate-800 px-3 py-1.5 font-mono text-[11px] font-medium tracking-wider text-slate-200 uppercase transition-colors hover:bg-slate-800 hover:text-amber-400"
+                onClick={() => {
+                  setShowLiveFrame((v) => !v);
+                  toolbarDrawer?.close();
+                }}
+                className={`oh-shell-touch inline-flex w-full items-center justify-center gap-2 rounded-xl border px-3.5 text-xs font-semibold transition ${
+                  showLiveFrame
+                    ? 'border-amber-500 bg-amber-500/15 text-amber-300'
+                    : 'border-slate-800 bg-slate-950 text-slate-200 hover:border-slate-600'
+                }`}
               >
-                {lang === 'de' ? 'Heute' : 'Today'}
+                <Globe className="h-4 w-4" />
+                <span>{showLiveFrame ? (lang === 'de' ? 'Zurück zum Hub' : 'Back to Hub') : 'Untis Web'}</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setAnchorDate((d) => addDays(d, 7))}
-                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-r-lg p-2 text-slate-400 transition-colors hover:bg-slate-800 hover:text-slate-100"
-                title={lang === 'de' ? 'Nächste Woche' : 'Next week'}
-              >
-                <ChevronRight className="h-4 w-4" />
-              </button>
+
+              {untisSources.length > 0 && (
+                <div className="grid grid-cols-2 gap-2">
+                  <a
+                    href={icsRelativeUrl}
+                    download
+                    className="oh-shell-touch inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs font-medium text-slate-200 hover:border-slate-600"
+                  >
+                    <Download className="h-3.5 w-3.5 text-amber-400" />
+                    <span>.ICS</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyIcsUrl()}
+                    className="oh-shell-touch inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs font-medium text-slate-200 hover:border-slate-600"
+                  >
+                    {copiedIcs ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                    <span>{copiedIcs ? 'OK' : 'Abo-URL'}</span>
+                  </button>
+                </div>
+              )}
             </div>
+          </div>
 
-            {untisSources.length > 0 && (
-              <div className="flex items-center rounded-lg border border-slate-800 bg-slate-950 font-mono text-[11px]">
-                <a
-                  href={icsRelativeUrl}
-                  download
-                  className="inline-flex rounded-l-lg items-center gap-1.5 px-2.5 py-1.5 text-slate-300 transition-colors hover:bg-slate-800 hover:text-slate-100"
-                  title={
-                    lang === 'de'
-                      ? 'Stundenplan, Prüfungen, HA & Mitteilungen als .ics herunterladen'
-                      : 'Download combined .ics calendar'
-                  }
-                >
-                  <Download className="h-3.5 w-3.5 text-amber-400" />
-                  <span>.ICS</span>
-                </a>
-                <button
-                  type="button"
-                  onClick={() => void handleCopyIcsUrl()}
-                  className="inline-flex rounded-r-lg items-center gap-1 border-l border-slate-800 px-2 py-1.5 text-slate-400 transition-colors hover:bg-slate-800 hover:text-slate-100"
-                  title={lang === 'de' ? 'Kalender-Abo-URL kopieren' : 'Copy .ics subscription URL'}
-                >
-                  {copiedIcs ? (
-                    <Check className="h-3.5 w-3.5 text-emerald-400" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" />
-                  )}
-                  {copiedIcs && <span className="text-[10px] text-emerald-400">OK</span>}
-                </button>
-              </div>
-            )}
+          {untisSources.length > 0 && (
+            <div className="oh-toolbar-drawer-section">
+              <div className="oh-toolbar-drawer-label">{lang === 'de' ? 'Stundenpläne' : 'Timetables'}</div>
+              {renderSourceSelectorList(false)}
+            </div>
+          )}
+        </ToolbarDrawerPortal>
+      )}
 
+      {/* ═══ STEUERZEILE IM KALENDER-STIL ═══ */}
+      <div
+        className="flex shrink-0 flex-wrap items-center justify-between gap-2"
+        data-testid="timetable-command-bar"
+      >
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          {/* < Heute > */}
+          <div className="flex items-center gap-1">
             <button
               type="button"
-              onClick={() => setShowLiveFrame((v) => !v)}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
-                showLiveFrame
-                  ? 'border-amber-500 bg-amber-500/10 text-amber-400'
-                  : 'border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-600 hover:text-slate-100'
+              data-testid="week-prev"
+              onClick={() => stepPeriod(-1)}
+              aria-label={lang === 'de' ? 'Vorheriger Zeitraum' : 'Previous period'}
+              className={`inline-flex h-[44px] w-[44px] items-center justify-center ${pillRadius} border border-slate-800/60 bg-slate-900/70 text-slate-300 transition hover:border-amber-500/40`}
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={jumpToday}
+              title={lang === 'de' ? 'Heute' : 'Today'}
+              className={`inline-flex min-h-[44px] items-center gap-1.5 ${pillRadius} border border-slate-800/60 bg-slate-900/70 px-3 text-xs font-semibold text-slate-200 transition hover:border-amber-500/40`}
+            >
+              <CalendarDays className="h-4 w-4 text-slate-400" />
+              <span>{lang === 'de' ? 'Heute' : 'Today'}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="week-next"
+              onClick={() => stepPeriod(1)}
+              aria-label={lang === 'de' ? 'Nächster Zeitraum' : 'Next period'}
+              className={`inline-flex h-[44px] w-[44px] items-center justify-center ${pillRadius} border border-slate-800/60 bg-slate-900/70 text-slate-300 transition hover:border-amber-500/40`}
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+
+          {/* KW-Pills (Woche Mo–Fr) oder Tages-Pills (Schüler / Profile & Tag) */}
+          {layout === 'week_matrix' &&
+            kwPills.map((pill) => (
+              <button
+                key={pill.date.toISOString()}
+                type="button"
+                onClick={() => setAnchorDate(pill.date)}
+                data-testid={pill.active ? 'timetable-kw-active' : undefined}
+                className={`min-h-[44px] ${pillRadius} px-3 text-xs font-semibold tabular-nums transition ${
+                  pill.active
+                    ? 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/40'
+                    : 'text-slate-400 hover:bg-slate-800/40 hover:text-slate-100'
+                }`}
+              >
+                {lang === 'de' ? `KW ${pill.kw}` : `W${pill.kw}`}
+              </button>
+            ))}
+
+          {(layout === 'profiles' || layout === 'day') &&
+            dayPills.map((pill) => (
+              <button
+                key={pill.date.toISOString()}
+                type="button"
+                onClick={() => setAnchorDate(pill.date)}
+                className={`min-h-[44px] ${pillRadius} px-3 text-xs font-semibold transition ${
+                  pill.active
+                    ? 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/40'
+                    : 'text-slate-400 hover:bg-slate-800/40 hover:text-slate-100'
+                }`}
+              >
+                {pill.label}
+              </button>
+            ))}
+
+          {/* Portal-Ansichts-Dropdown (Woche Mo–Fr / Schüler / Profile / Tag) */}
+          <button
+            ref={viewTriggerRef}
+            type="button"
+            onClick={() => {
+              setSearchOpen(false);
+              setSourceMenuOpen(false);
+              setViewMenuOpen((v) => !v);
+            }}
+            aria-haspopup="menu"
+            aria-expanded={viewMenuOpen}
+            data-testid="timetable-view-dropdown-trigger"
+            className={`inline-flex min-h-[44px] items-center gap-1.5 ${pillRadius} border border-slate-800/60 bg-slate-900/70 px-3.5 text-xs font-semibold text-slate-100 transition hover:border-amber-500/40`}
+          >
+            <span>{modeLabel(layout)}</span>
+            <ChevronDown className={`h-3.5 w-3.5 text-slate-400 transition ${viewMenuOpen ? 'rotate-180' : ''}`} />
+          </button>
+
+          {/* Portal-Dropdown zur Stundenplan-Auswahl direkt neben dem Ansichts-Umschalter */}
+          {untisSources.length > 0 && (
+            <button
+              ref={sourceTriggerRef}
+              type="button"
+              onClick={() => {
+                setViewMenuOpen(false);
+                setSearchOpen(false);
+                setSourceMenuOpen((v) => !v);
+              }}
+              aria-haspopup="menu"
+              aria-expanded={sourceMenuOpen}
+              data-testid="timetable-source-dropdown-trigger"
+              className={`inline-flex min-h-[44px] min-w-[44px] max-w-[210px] items-center gap-1.5 ${pillRadius} border px-3 text-xs font-semibold transition ${
+                !isAllSourcesSelected || sourceMenuOpen
+                  ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
+                  : 'border-slate-800/60 bg-slate-900/70 text-slate-100 hover:border-amber-500/40'
               }`}
             >
-              <Globe className="h-3.5 w-3.5" />
-              <span>{showLiveFrame ? (lang === 'de' ? 'Hub' : 'Hub') : 'Untis Web'}</span>
+              <GraduationCap className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+              <span className="truncate">{sourceSelectorTriggerLabel}</span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition ${sourceMenuOpen ? 'rotate-180' : ''}`}
+              />
             </button>
+          )}
 
+          {/* Lupen-Suchfunktion (>= 44×44 px) direkt daneben */}
+          <div className="inline-flex items-center gap-1">
             <button
+              ref={searchTriggerRef}
               type="button"
-              onClick={() => void handleSync()}
-              disabled={syncing}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500 bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-amber-400 disabled:opacity-50"
+              onClick={() => {
+                setViewMenuOpen(false);
+                setSourceMenuOpen(false);
+                setSearchOpen((v) => !v);
+              }}
+              aria-haspopup="dialog"
+              aria-expanded={searchOpen}
+              aria-label={lang === 'de' ? 'Stundenplan suchen' : 'Search timetable'}
+              title={lang === 'de' ? 'Stundenplan suchen' : 'Search timetable'}
+              data-testid="timetable-search-trigger"
+              className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 ${pillRadius} border px-2.5 text-xs font-semibold transition ${
+                hasActiveSearch || searchOpen
+                  ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
+                  : 'border-slate-800/60 bg-slate-900/70 text-slate-300 hover:border-amber-500/40 hover:text-slate-100'
+              }`}
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
-              <span>Sync</span>
+              <Search className="h-4 w-4 shrink-0" />
+              {hasActiveSearch && (
+                <span className="max-w-[110px] truncate text-[11px]" data-testid="timetable-search-active-label">
+                  {searchQuery.trim()} ({searchHits.length})
+                </span>
+              )}
             </button>
+            {hasActiveSearch && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label={lang === 'de' ? 'Suche zurücksetzen' : 'Clear search'}
+                data-testid="timetable-search-reset-chip"
+                className={`inline-flex h-[44px] w-[44px] items-center justify-center ${pillRadius} border border-slate-800/60 bg-slate-900/70 text-slate-400 transition hover:border-rose-500/40 hover:text-rose-300`}
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
           </div>
         </div>
 
-        {/* Child Selector + Weekly Telemetry Strip */}
-        {untisSources.length > 0 && (
-          <div className="relative flex flex-wrap items-center justify-between gap-3 rounded-b-2xl border-t border-slate-800 bg-slate-950/60 px-5 py-2.5">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {activeProfile && assignedIds.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedSourceId('PROFILE')}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1 text-xs font-medium transition-colors ${
-                    selectedSourceId === 'PROFILE'
-                      ? 'border-amber-400 bg-amber-500/10 text-amber-400'
-                      : 'border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-600 hover:text-slate-100'
-                  }`}
-                >
-                  <span>{activeProfile.displayName || activeProfile.name}</span>
-                </button>
-              )}
-              {untisSources.map((src) => {
-                const label = src.name.replace(/^webuntis\s+/i, '').trim() || src.name;
-                return (
-                  <button
-                    key={src.id}
-                    type="button"
-                    onClick={() => setSelectedSourceId(src.id)}
-                    className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1 text-xs font-medium transition-colors ${
-                      selectedSourceId === src.id
-                        ? 'border-amber-400 bg-amber-500/10 text-amber-400'
-                        : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-600 hover:text-slate-100'
-                    }`}
-                  >
-                    <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: src.color }} />
-                    <span>{label}</span>
-                    {src.error && (
-                      <span className="font-mono text-[10px] text-rose-400" title={src.error}>
-                        !
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-              {untisSources.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedSourceId('ALL')}
-                  className={`rounded-lg border px-3 py-1 text-xs font-medium transition-colors ${
-                    selectedSourceId === 'ALL'
-                      ? 'border-amber-400 bg-amber-500/10 text-amber-400'
-                      : 'border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-600 hover:text-slate-100'
-                  }`}
-                >
-                  {lang === 'de' ? 'Alle' : 'All'}
-                </button>
-              )}
+        {/* Rechts: Zeitraumtitel + Ferien-Badge (+ Sync außerhalb Card Board) */}
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          {nextHoliday && (
+            <SwissBadge tone={nextHoliday.isActiveNow ? 'emerald' : 'neon'}>
+              <Palmtree className="h-3 w-3" />
+              {nextHoliday.isActiveNow
+                ? nextHoliday.holiday.name
+                : `${nextHoliday.holiday.name} · ${nextHoliday.daysUntil}T`}
+            </SwissBadge>
+          )}
+          {activeClassName && <SwissBadge tone="neutral">{activeClassName}</SwissBadge>}
+          <h2
+            data-testid="timetable-period-title"
+            className="truncate text-sm font-semibold tracking-tight text-slate-200 sm:text-base"
+          >
+            {periodTitle}
+          </h2>
+          {!isCardTabs && (
+            <>
               <button
                 type="button"
-                data-testid="absences-link"
-                aria-expanded={showAbsences}
-                onClick={() => setShowAbsences((v) => !v)}
-                title={
-                  lang === 'de'
-                    ? 'Fehlzeiten, Verspätungen & Ranking'
-                    : 'Absences, tardiness & ranking'
-                }
-                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors ${
-                  showAbsences
-                    ? 'border-amber-400 bg-amber-500/10 text-amber-400'
-                    : 'border-transparent text-slate-400 hover:border-slate-600 hover:text-slate-100'
+                onClick={() => setShowLiveFrame((v) => !v)}
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors ${
+                  showLiveFrame
+                    ? 'border-amber-500 bg-amber-500/15 text-amber-300'
+                    : 'border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-600 hover:text-slate-100'
                 }`}
               >
-                <UserCheck className="h-3.5 w-3.5" />
-                <span className="underline decoration-dotted underline-offset-4">
-                  {lang === 'de' ? 'Fehlzeiten' : 'Absences'}
-                </span>
-                <span className="rounded-md border border-slate-800 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums">
-                  {absenceLateCount}× {lang === 'de' ? 'spät' : 'late'}
-                </span>
+                <Globe className="h-3.5 w-3.5" />
+                <span>{showLiveFrame ? 'Hub' : 'Untis Web'}</span>
               </button>
-            </div>
-
-            {/* Monospace Week Telemetry */}
-            <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] tabular-nums">
-              <span className="inline-flex items-center gap-1 text-slate-400">
-                <BookOpen className="h-3 w-3 text-slate-500" />
-                <strong className="text-slate-100">{weekStats.total}</strong> STD
-              </span>
-              {weekStats.cancelled > 0 && (
-                <span className="inline-flex items-center gap-1 text-rose-400">
-                  <XCircle className="h-3 w-3" /> {weekStats.cancelled} ENTF
-                </span>
-              )}
-              {weekStats.subst > 0 && (
-                <span className="inline-flex items-center gap-1 text-amber-400">
-                  <AlertTriangle className="h-3 w-3" /> {weekStats.subst} VERTR
-                </span>
-              )}
-              {weekStats.exams > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setSubTab('exams_hw')}
-                  className="inline-flex items-center gap-1 text-fuchsia-300 hover:underline"
-                >
-                  <Award className="h-3 w-3" /> {weekStats.exams} PRÜF
-                </button>
-              )}
-              {openWeekHwCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setSubTab('exams_hw')}
-                  className="inline-flex items-center gap-1 text-emerald-400 hover:underline"
-                >
-                  <ClipboardList className="h-3 w-3" /> {openWeekHwCount} HA
-                </button>
-              )}
-              {unreadMessagesCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setSubTab('messages')}
-                  className="inline-flex items-center gap-1 text-cyan-400 hover:underline"
-                >
-                  <Mail className="h-3 w-3" /> {unreadMessagesCount} NEU
-                </button>
-              )}
-            </div>
-
-            {showAbsences && (
-              <div
-                data-testid="absences-popover"
-                className="absolute inset-x-3 top-full z-30 mt-1 shadow-2xl shadow-black/40"
+              <button
+                type="button"
+                onClick={() => void handleSync()}
+                disabled={syncing}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-amber-400 disabled:opacity-50"
               >
-                <SchoolRankingCard
-                  sources={sources}
-                  webUntisData={webUntisData}
-                  weekStartKey={weekStartKey}
-                  weekEndKey={weekEndKey}
-                  kwNumber={kwNumber}
-                  todayKey={todayKey}
-                  selectedSourceId={selectedSourceId}
-                  onSelectSource={(id) => setSelectedSourceId(id)}
-                  onOpenClassbook={(id) => {
-                    setSelectedSourceId(id);
-                    setScopeFilter('all');
-                    setSubTab('classbook');
-                    setShowAbsences(false);
-                  }}
-                  onClose={() => setShowAbsences(false)}
-                />
+                <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
+                <span>Sync</span>
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* ═══ SEKUNDÄRLEISTE: SUB-TABS + FEHLZEITEN-LINK ═══ */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
+        {!showLiveFrame ? (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                {
+                  id: 'timetable',
+                  label: lang === 'de' ? 'Wochenplan' : 'Timetable',
+                  icon: CalendarIcon,
+                  badge: weekEventCount,
+                },
+                {
+                  id: 'exams_hw',
+                  label: lang === 'de' ? 'Prüfungen & HA' : 'Exams & HW',
+                  icon: Award,
+                  badge:
+                    scopeFilter === 'week'
+                      ? weekExams.length + weekHomeworks.length
+                      : allExams.length + allHomeworks.length,
+                },
+                {
+                  id: 'messages',
+                  label: lang === 'de' ? 'Mitteilungen' : 'Messages',
+                  icon: Mail,
+                  badge: scopeFilter === 'week' ? weekMessages.length : allMessages.length,
+                },
+                {
+                  id: 'classbook',
+                  label: lang === 'de' ? 'Klassenbuch' : 'Classbook',
+                  icon: UserCheck,
+                  badge:
+                    scopeFilter === 'week'
+                      ? weekAbsences.length + weekClassbook.length
+                      : allAbsences.length + allClassbook.length,
+                },
+              ] as const
+            ).map((item) => {
+              const Icon = item.icon;
+              const active = subTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setSubTab(item.id)}
+                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition ${
+                    active
+                      ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
+                      : 'border-slate-800/70 bg-slate-900/50 text-slate-400 hover:border-slate-700 hover:text-slate-100'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <span>{item.label}</span>
+                  <span className="rounded-md bg-slate-950/70 px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums">
+                    {item.badge}
+                  </span>
+                </button>
+              );
+            })}
+
+            {subTab !== 'timetable' && (
+              <div className="inline-flex rounded-xl border border-slate-800 bg-slate-900 font-mono text-[10px] font-medium">
+                <button
+                  type="button"
+                  onClick={() => setScopeFilter('week')}
+                  className={`min-h-[44px] rounded-l-xl px-2.5 tracking-wider uppercase transition-colors ${
+                    scopeFilter === 'week'
+                      ? 'bg-amber-500 font-semibold text-slate-950'
+                      : 'text-slate-400 hover:text-slate-100'
+                  }`}
+                >
+                  {lang === 'de' ? `KW ${kwNumber}` : `W${kwNumber}`}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScopeFilter('all')}
+                  className={`min-h-[44px] rounded-r-xl border-l border-slate-800 px-2.5 tracking-wider uppercase transition-colors ${
+                    scopeFilter === 'all'
+                      ? 'bg-amber-500 font-semibold text-slate-950'
+                      : 'text-slate-400 hover:text-slate-100'
+                  }`}
+                >
+                  {lang === 'de' ? 'Schuljahr' : 'School year'}
+                </button>
               </div>
             )}
           </div>
+        ) : (
+          <div />
+        )}
+
+        {untisSources.length > 0 && (
+          <button
+            ref={absencesTriggerRef}
+            type="button"
+            data-testid="absences-link"
+            aria-expanded={showAbsences}
+            onClick={() => setShowAbsences((v) => !v)}
+            title={
+              lang === 'de'
+                ? 'Fehlzeiten, Verspätungen & Ranking'
+                : 'Absences, tardiness & ranking'
+            }
+            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors ${
+              showAbsences
+                ? 'border-amber-400 bg-amber-500/15 text-amber-300'
+                : 'border-transparent text-slate-400 hover:border-slate-700 hover:text-slate-100'
+            }`}
+          >
+            <UserCheck className="h-3.5 w-3.5" />
+            <span className="underline decoration-dotted underline-offset-4">
+              {lang === 'de' ? 'Fehlzeiten' : 'Absences'}
+            </span>
+            <span className="rounded-md border border-slate-800 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums">
+              {absenceLateCount}× {lang === 'de' ? 'spät' : 'late'}
+            </span>
+          </button>
         )}
       </div>
 
+      {/* ═══ HAUPTBEREICH ═══ */}
       {showLiveFrame ? (
-        <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-950">
-          <iframe title="Untis Timetable" src={liveFrameUrl} className="h-[75vh] w-full border-0" />
+        <div className="min-h-0 flex-1 overflow-hidden rounded-2xl border border-slate-800 bg-slate-950">
+          <iframe title="Untis Timetable" src={liveFrameUrl} className="h-full min-h-[65vh] w-full border-0" />
         </div>
-      ) : (
-        <>
-          {/* ═══ SWISS UNDERLINED SUB-NAVIGATION BAR ═══ */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800">
-            <div className="flex flex-wrap items-center">
-              {(
-                [
-                  {
-                    id: 'timetable',
-                    label: lang === 'de' ? 'Wochenplan' : 'Timetable',
-                    icon: CalendarIcon,
-                    badge: weekStats.total,
-                  },
-                  {
-                    id: 'exams_hw',
-                    label: lang === 'de' ? 'Prüfungen & HA' : 'Exams & HW',
-                    icon: Award,
-                    badge:
-                      scopeFilter === 'week'
-                        ? weekExams.length + weekHomeworks.length
-                        : allExams.length + allHomeworks.length,
-                  },
-                  {
-                    id: 'messages',
-                    label: lang === 'de' ? 'Mitteilungen' : 'Messages',
-                    icon: Mail,
-                    badge: scopeFilter === 'week' ? weekMessages.length : allMessages.length,
-                  },
-                  {
-                    id: 'classbook',
-                    label: lang === 'de' ? 'Klassenbuch & Fehlzeiten' : 'Classbook & Absences',
-                    icon: UserCheck,
-                    badge:
-                      scopeFilter === 'week'
-                        ? weekAbsences.length + weekClassbook.length
-                        : allAbsences.length + allClassbook.length,
-                  },
-                ] as const
-              ).map((item) => {
-                const Icon = item.icon;
-                const active = subTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setSubTab(item.id)}
-                    className={`-mb-px inline-flex items-center gap-2 border-b-2 px-4 py-2.5 text-xs font-medium tracking-wider uppercase transition-colors ${
-                      active
-                        ? 'border-amber-400 text-amber-400'
-                        : 'border-transparent text-slate-400 hover:text-slate-100'
-                    }`}
-                  >
-                    <Icon className="h-3.5 w-3.5" />
-                    <span>{item.label}</span>
-                    <span
-                      className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums ${
-                        active
-                          ? 'border-amber-500/50 bg-amber-500/10 text-amber-400'
-                          : 'border-slate-800 bg-slate-900 text-slate-500'
-                      }`}
-                    >
-                      {item.badge}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {subTab !== 'timetable' && (() => {
-              const activeWeekCount =
-                subTab === 'exams_hw'
-                  ? weekExams.length + weekHomeworks.length
-                  : subTab === 'messages'
-                    ? weekMessages.length
-                    : weekAbsences.length + weekClassbook.length;
-              const activeAllCount =
-                subTab === 'exams_hw'
-                  ? allExams.length + allHomeworks.length
-                  : subTab === 'messages'
-                    ? allMessages.length
-                    : allAbsences.length + allClassbook.length;
-              return (
-                <div className="mb-1.5 inline-flex rounded-lg border border-slate-800 bg-slate-900 font-mono text-[10px] font-medium">
-                  <button
-                    type="button"
-                    onClick={() => setScopeFilter('week')}
-                    className={`inline-flex rounded-l-lg items-center gap-1.5 px-2.5 py-1 tracking-wider uppercase transition-colors ${
-                      scopeFilter === 'week'
-                        ? 'bg-amber-500 font-semibold text-slate-950'
-                        : 'text-slate-400 hover:text-slate-100'
-                    }`}
-                  >
-                    <span>{lang === 'de' ? `KW ${kwNumber}` : `W${kwNumber}`}</span>
-                    <span className="opacity-75">[{activeWeekCount}]</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setScopeFilter('all')}
-                    className={`inline-flex rounded-r-lg items-center gap-1.5 border-l border-slate-800 px-2.5 py-1 tracking-wider uppercase transition-colors ${
-                      scopeFilter === 'all'
-                        ? 'bg-amber-500 font-semibold text-slate-950'
-                        : 'text-slate-400 hover:text-slate-100'
-                    }`}
-                  >
-                    <span>{lang === 'de' ? 'Schuljahr' : 'School year'}</span>
-                    <span className="opacity-75">[{activeAllCount}]</span>
-                  </button>
-                </div>
-              );
-            })()}
-          </div>
-
-          {/* ═══════════════════════════════════════════════════════════════════ */}
-          {/* TAB 1: SWISS GRID WOCHENPLAN MATRIX                                */}
-          {/* ═══════════════════════════════════════════════════════════════════ */}
-          {subTab === 'timetable' && (
-            <div className="space-y-6">
-              {/* School News of Day / System Message (only rendered if non-empty) */}
-              {(systemMessage || newsOfDay.length > 0) && (
-                <div className="rounded-2xl border border-slate-800 border-l-2 border-l-amber-400 bg-slate-900 px-4 py-3 text-xs">
-                  <div className="flex items-center gap-2 font-mono text-[10px] font-medium tracking-wider text-amber-400 uppercase">
-                    <Megaphone className="h-3.5 w-3.5" />
-                    <span>{lang === 'de' ? 'Nachrichten zum Tag / Schwarzes Brett' : 'School Announcements'}</span>
-                  </div>
-                  {systemMessage && <p className="mt-1.5 text-slate-200">{systemMessage}</p>}
-                  {newsOfDay.map((n) => (
-                    <div key={n.id} className="mt-1.5 text-slate-300">
-                      <strong className="text-slate-100">{n.subject}:</strong> {n.text}
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              <div className="flex items-stretch gap-1.5">
-              {/* Week paging arrows directly beside the grid */}
-              <button
-                type="button"
-                data-testid="week-prev"
-                onClick={() => setAnchorDate((d) => addDays(d, -7))}
-                aria-label={lang === 'de' ? 'Vorherige Woche' : 'Previous week'}
-                title={lang === 'de' ? 'Vorherige Woche' : 'Previous week'}
-                className="sticky top-1/2 my-auto inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center self-center rounded-lg border border-slate-800 bg-slate-900 text-slate-400 transition-colors hover:border-slate-600 hover:text-amber-400"
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </button>
-              <div className="min-w-0 flex-1 overflow-hidden rounded-2xl border border-slate-800 bg-slate-900">
-                <div className="overflow-x-auto">
-                  <div className="min-w-[840px]">
-                    {/* Column Header Row */}
-                    <div className="grid grid-cols-[76px_repeat(5,minmax(0,1fr))] gap-px border-b border-slate-800 bg-slate-800">
-                      <div className="flex flex-col items-center justify-center bg-slate-950 px-2 py-3 text-center font-mono">
-                        <span className="text-[10px] font-semibold tracking-wider text-amber-400 uppercase">
-                          KW {kwNumber}
-                        </span>
-                        <span className="mt-0.5 text-[9px] text-slate-500 uppercase">
-                          {lang === 'de' ? 'Zeit' : 'Time'}
-                        </span>
-                      </div>
-
-                      {schoolDays.map((day) => {
-                        const dk = toLocalDateKey(day);
-                        const isToday = dk === todayKey;
-                        const isPast = dk < todayKey;
-                        const summary = daySummaryByKey.get(dk) ?? { cancelled: 0, subst: 0, exams: 0 };
-                        const dayHwCount = weekHomeworks.filter((h) => h.dueDate === dk && !h.completed).length;
-                        const dayCbCount = weekClassbook.filter((c) => c.date === dk).length;
-                        const dayHoliday = findHolidayForDay(allHolidays, dk);
-
-                        return (
-                          <div
-                            key={dk}
-                            className={`px-3.5 py-3 ${
-                              isToday
-                                ? 'border-t-2 border-t-amber-400 bg-slate-950'
-                                : dayHoliday
-                                  ? 'border-t-2 border-t-emerald-400/70 bg-emerald-950/15'
-                                  : 'bg-slate-900'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="flex items-baseline gap-2">
-                                <span
-                                  className={`font-mono text-lg font-semibold leading-none tabular-nums ${
-                                    isToday ? 'text-amber-400' : isPast ? 'text-slate-500' : 'text-slate-100'
-                                  }`}
-                                >
-                                  {String(day.getDate()).padStart(2, '0')}
-                                </span>
-                                <span
-                                  className={`text-xs font-medium tracking-wider uppercase ${
-                                    isToday ? 'text-slate-100' : isPast ? 'text-slate-500' : 'text-slate-400'
-                                  }`}
-                                >
-                                  {day.toLocaleDateString(locale, { weekday: 'short' })}
-                                </span>
-                                <span className="font-mono text-[10px] text-slate-600">
-                                  {day.toLocaleDateString(locale, { month: '2-digit' })}
-                                </span>
-                              </div>
-                              {isToday && <SwissBadge tone="gold">{lang === 'de' ? 'Heute' : 'Today'}</SwissBadge>}
-                              {!isToday && dayHoliday && (
-                                <SwissBadge tone="emerald">{dayHoliday.name}</SwissBadge>
-                              )}
-                            </div>
-
-                            {(summary.exams > 0 ||
-                              summary.cancelled > 0 ||
-                              summary.subst > 0 ||
-                              dayHwCount > 0 ||
-                              dayCbCount > 0) && (
-                              <div className="mt-2 flex flex-wrap items-center gap-1 font-mono text-[9px] font-medium uppercase">
-                                {summary.exams > 0 && (
-                                  <span className="rounded-md border border-fuchsia-400/50 bg-fuchsia-400/10 px-1 text-fuchsia-300">
-                                    {summary.exams} PRÜF
-                                  </span>
-                                )}
-                                {summary.cancelled > 0 && (
-                                  <span className="rounded-md border border-rose-500/50 bg-rose-500/10 px-1 text-rose-400">
-                                    {summary.cancelled} ENTF
-                                  </span>
-                                )}
-                                {summary.subst > 0 && (
-                                  <span className="rounded-md border border-amber-500/50 bg-amber-500/10 px-1 text-amber-400">
-                                    {summary.subst} VERT
-                                  </span>
-                                )}
-                                {dayHwCount > 0 && (
-                                  <span className="rounded-md border border-emerald-400/40 bg-emerald-400/10 px-1 text-emerald-400">
-                                    {dayHwCount} HA
-                                  </span>
-                                )}
-                                {dayCbCount > 0 && (
-                                  <span className="rounded-md border border-cyan-400/40 bg-cyan-400/10 px-1 text-cyan-400">
-                                    {dayCbCount} KB
-                                  </span>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    {/* All-Day / Homework / Absence / Classbook Strip */}
-                    {hasBannerRow && (
-                      <div className="grid grid-cols-[76px_repeat(5,minmax(0,1fr))] gap-px border-b border-slate-800 bg-slate-800">
-                        <div className="flex items-center justify-center bg-slate-950 px-2 py-2 text-center font-mono text-[9px] font-medium tracking-wider text-slate-400 uppercase">
-                          {lang === 'de' ? 'Tagesinfo' : 'All-Day'}
-                        </div>
-                        {schoolDays.map((day) => {
-                          const dk = toLocalDateKey(day);
-                          const dayAllDay = allDayByDay.get(dk) ?? [];
-                          const dayHw = weekHomeworks.filter((h) => h.dueDate === dk);
-                          const dayAbs = weekAbsences.filter((a) => a.startDate <= dk && a.endDate >= dk);
-                          const dayCb = weekClassbook.filter((c) => c.date === dk);
-                          const dayDuties = weekOwnDuties.filter((d) => d.startDate <= dk && d.endDate >= dk);
-                          return (
-                            <div key={`banner-${dk}`} className="space-y-1 bg-slate-950/80 p-1.5">
-                              {dayDuties.map((d) => (
-                                <button
-                                  key={d.id}
-                                  type="button"
-                                  onClick={() => setSubTab('classbook')}
-                                  className="w-full rounded-md border-l-2 border-l-amber-400 bg-slate-900 px-2 py-1 text-left font-mono text-[10px] font-semibold text-amber-400 transition-colors hover:bg-slate-800"
-                                >
-                                  DIENST: {d.duty}
-                                </button>
-                              ))}
-                              {dayAllDay.map((ev) => {
-                                const isExam = ev.meta?.entryType === 'exam';
-                                const isCancelled = ev.meta?.code === 'cancelled';
-                                return (
-                                  <button
-                                    key={ev.id}
-                                    type="button"
-                                    onClick={() => setInspectedEvent(ev)}
-                                    className={`w-full rounded-md border px-2 py-1 text-left text-[11px] font-medium transition-colors hover:bg-slate-900 ${
-                                      isCancelled
-                                        ? 'border-rose-500/40 text-rose-400 line-through'
-                                        : isExam
-                                          ? 'border-fuchsia-400/50 text-fuchsia-300'
-                                          : 'border-slate-700 text-slate-200'
-                                    }`}
-                                  >
-                                    <div className="truncate">{ev.title}</div>
-                                  </button>
-                                );
-                              })}
-                              {dayHw.map((hw) => (
-                                <button
-                                  key={hw.id}
-                                  type="button"
-                                  onClick={() => setSubTab('exams_hw')}
-                                  className={`w-full rounded-md border-l-2 bg-slate-900 px-2 py-1 text-left text-[10px] transition-colors hover:bg-slate-800 ${
-                                    hw.completed
-                                      ? 'border-l-slate-600 text-slate-500 line-through'
-                                      : 'border-l-emerald-400 text-slate-200'
-                                  }`}
-                                >
-                                  <span className="font-mono font-semibold text-emerald-400">HA {hw.subject}:</span>{' '}
-                                  <span className="line-clamp-1">{hw.text}</span>
-                                </button>
-                              ))}
-                              {dayAbs.map((ab) => (
-                                <button
-                                  key={ab.id}
-                                  type="button"
-                                  onClick={() => setSubTab('classbook')}
-                                  className={`w-full rounded-md border-l-2 bg-slate-900 px-2 py-1 text-left font-mono text-[10px] font-medium transition-colors hover:bg-slate-800 ${
-                                    ab.isLate
-                                      ? 'border-l-orange-400 text-orange-400'
-                                      : 'border-l-rose-500 text-rose-400'
-                                  }`}
-                                >
-                                  {ab.isLate ? 'VERSPÄTUNG' : 'FEHLZEIT'}
-                                  {ab.startTime ? ` ${ab.startTime}` : ''}
-                                </button>
-                              ))}
-                              {dayCb.map((cb) => (
-                                <button
-                                  key={cb.id}
-                                  type="button"
-                                  onClick={() => setSubTab('classbook')}
-                                  className="w-full rounded-md border-l-2 border-l-cyan-400 bg-slate-900 px-2 py-1 text-left text-[10px] text-slate-300 transition-colors hover:bg-slate-800"
-                                  title={cb.text}
-                                >
-                                  <span className="font-mono font-semibold text-cyan-400">
-                                    KB{cb.subject ? ` ${cb.subject}` : ''}:
-                                  </span>{' '}
-                                  <span className="line-clamp-1">{cb.text}</span>
-                                </button>
-                              ))}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    {/* Period Rows + Break Strips */}
-                    <div className="divide-y divide-slate-800">
-                      {timeSlots.map((slot, rowIdx) => {
-                        const prevSlot = rowIdx > 0 ? timeSlots[rowIdx - 1] : null;
-                        const gapMinutes = prevSlot ? slot.startMin - prevSlot.endMin : 0;
-                        const showBreak = gapMinutes >= 15;
-
-                        return (
-                          <div key={slot.key}>
-                            {showBreak && (
-                              <div className="relative flex items-center justify-center gap-2 border-b border-slate-800 bg-slate-950 py-1 font-mono text-[10px] tracking-wider text-slate-500 uppercase">
-                                <Coffee className="h-3 w-3 text-amber-400/70" />
-                                {gapMinutes >= 35
-                                  ? lang === 'de'
-                                    ? `Mittagspause · ${gapMinutes} Min`
-                                    : `Lunch · ${gapMinutes}m`
-                                  : lang === 'de'
-                                    ? `Pause · ${gapMinutes} Min`
-                                    : `Break · ${gapMinutes}m`}
-                                {showBreak && renderTimeline(rowIdx, 'break')}
-                              </div>
-                            )}
-
-                            <div className="relative grid grid-cols-[76px_repeat(5,minmax(0,1fr))] gap-px bg-slate-800">
-                              {renderTimeline(rowIdx, 'slot')}
-                              {/* Period Gutter */}
-                              <div className="flex flex-col items-center justify-center bg-slate-950 px-2 py-2.5 text-center font-mono tabular-nums">
-                                <span className="text-[10px] font-semibold text-slate-500">
-                                  {String(rowIdx + 1).padStart(2, '0')}
-                                </span>
-                                <span className="mt-0.5 text-xs font-semibold text-slate-200">
-                                  {slot.startLabel}
-                                </span>
-                                <span className="text-[10px] text-slate-600">{slot.endLabel}</span>
-                              </div>
-
-                              {/* 5 Day Cells */}
-                              {schoolDays.map((day) => {
-                                const dk = toLocalDateKey(day);
-                                const isToday = dk === todayKey;
-                                const cellKey = `${dk}__${slot.key}`;
-                                const cellEvents = eventsByDaySlot.get(cellKey) ?? [];
-
-                                return (
-                                  <div
-                                    key={cellKey}
-                                    className={`min-h-[74px] p-1.5 ${
-                                      isToday ? 'bg-slate-950/75' : 'bg-slate-900'
-                                    }`}
-                                  >
-                                    {cellEvents.length === 0 ? (
-                                      <div className="flex h-full min-h-[60px] items-center justify-center font-mono text-[10px] text-slate-800">
-                                        ·
-                                      </div>
-                                    ) : (
-                                      <div className="space-y-1">
-                                        {cellEvents.map((ev) => {
-                                          const isCancelled = ev.meta?.code === 'cancelled';
-                                          const isExam = !isCancelled && ev.meta?.entryType === 'exam';
-                                          const isIrregular =
-                                            !isCancelled && !isExam && ev.meta?.code === 'irregular';
-                                          const startTs = new Date(ev.start).getTime();
-                                          const endTs = new Date(ev.end).getTime();
-                                          const isLive =
-                                            !isCancelled && nowMs >= startTs && nowMs <= endTs;
-                                          const progressPct = isLive
-                                            ? Math.min(
-                                                100,
-                                                Math.max(
-                                                  4,
-                                                  Math.round(((nowMs - startTs) / Math.max(1, endTs - startTs)) * 100)
-                                                )
-                                              )
-                                            : 0;
-
-                                          const railColor = isCancelled
-                                            ? '#f43f5e'
-                                            : isExam
-                                              ? '#d946ef'
-                                              : isIrregular
-                                                ? '#f59e0b'
-                                                : getSubjectRailColor(ev.meta?.subject || ev.title);
-
-                                          const cellSurface = isCancelled
-                                            ? 'border-rose-500/35 bg-rose-950/20'
-                                            : isExam
-                                              ? 'border-fuchsia-400/50 bg-fuchsia-950/25'
-                                              : isIrregular
-                                                ? 'border-amber-500/45 bg-amber-950/20'
-                                                : 'border-slate-800 bg-slate-950/90 hover:border-slate-600';
-
-                                          return (
-                                            <button
-                                              key={ev.id}
-                                              type="button"
-                                              onClick={() => setInspectedEvent(ev)}
-                                              style={{ borderLeftColor: railColor }}
-                                              className={`relative w-full overflow-hidden rounded-md border border-l-2 px-2.5 py-2 text-left transition-colors ${cellSurface} ${
-                                                isLive ? 'ring-1 ring-emerald-400' : ''
-                                              }`}
-                                            >
-                                              {/* Row 1: Subject + Room */}
-                                              <div className="flex items-start justify-between gap-1.5">
-                                                <span
-                                                  className={`truncate text-xs font-semibold leading-snug ${
-                                                    isCancelled
-                                                      ? 'text-rose-400 line-through'
-                                                      : isExam
-                                                        ? 'text-fuchsia-200'
-                                                        : 'text-slate-100'
-                                                  }`}
-                                                >
-                                                  {ev.meta?.subject || ev.title}
-                                                </span>
-                                                {ev.meta?.room && (
-                                                  <span
-                                                    className={`inline-flex shrink-0 items-center gap-0.5 rounded-md border px-1 py-0.5 font-mono text-[10px] leading-none tabular-nums ${
-                                                      ev.meta.originalRoom
-                                                        ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
-                                                        : isCancelled
-                                                          ? 'border-rose-500/30 text-rose-400 line-through'
-                                                          : 'border-slate-800 bg-slate-900 text-slate-300'
-                                                    }`}
-                                                  >
-                                                    <MapPin className="h-2.5 w-2.5 opacity-60" />
-                                                    {ev.meta.room}
-                                                  </span>
-                                                )}
-                                              </div>
-
-                                              {/* Row 2: Teacher + Status Tag */}
-                                              <div className="mt-1 flex items-center justify-between gap-1 text-[10px]">
-                                                <span
-                                                  className={`inline-flex min-w-0 items-center gap-1 truncate ${
-                                                    isCancelled ? 'text-rose-400/70 line-through' : 'text-slate-400'
-                                                  }`}
-                                                >
-                                                  <User className="h-2.5 w-2.5 shrink-0 text-slate-600" />
-                                                  <span className="truncate">
-                                                    {ev.meta?.teacher || ev.meta?.className || ev.sourceName}
-                                                  </span>
-                                                  {ev.meta?.originalTeacher && (
-                                                    <span className="font-mono text-amber-400/80 line-through">
-                                                      {ev.meta.originalTeacher}
-                                                    </span>
-                                                  )}
-                                                </span>
-
-                                                {isLive && (
-                                                  <span className="inline-flex shrink-0 items-center gap-0.5 font-mono text-[9px] font-semibold text-emerald-400 uppercase">
-                                                    <Radio className="h-2.5 w-2.5 animate-pulse" /> LIVE
-                                                  </span>
-                                                )}
-                                                {!isLive && isCancelled && (
-                                                  <span className="shrink-0 font-mono text-[9px] font-semibold text-rose-400 uppercase">
-                                                    {lang === 'de' ? 'ENTFALL' : 'CANCEL'}
-                                                  </span>
-                                                )}
-                                                {!isLive && isExam && (
-                                                  <span className="shrink-0 font-mono text-[9px] font-semibold text-fuchsia-300 uppercase">
-                                                    {ev.meta?.examType || 'PRÜF'}
-                                                    {ev.meta?.grade ? ` · ${ev.meta.grade}` : ''}
-                                                  </span>
-                                                )}
-                                                {!isLive && isIrregular && (
-                                                  <span className="shrink-0 font-mono text-[9px] font-semibold text-amber-400 uppercase">
-                                                    {lang === 'de' ? 'VERTR' : 'SUB'}
-                                                  </span>
-                                                )}
-                                              </div>
-
-                                              {/* Row 3: Note */}
-                                              {(ev.meta?.substText || ev.meta?.info) && (
-                                                <div
-                                                  className={`mt-1 line-clamp-2 border-t pt-1 text-[10px] leading-snug ${
-                                                    isExam
-                                                      ? 'border-fuchsia-500/25 text-fuchsia-200/90'
-                                                      : isCancelled
-                                                        ? 'border-rose-500/25 text-rose-300/80'
-                                                        : 'border-amber-500/25 text-amber-300/90'
-                                                  }`}
-                                                >
-                                                  {ev.meta.substText || ev.meta.info}
-                                                </div>
-                                              )}
-
-                                              {showSourceBadgeOnCell && (
-                                                <div className="mt-1 flex items-center gap-1 font-mono text-[9px] text-slate-500">
-                                                  <span
-                                                    className="h-1.5 w-1.5 rounded-full"
-                                                    style={{ backgroundColor: ev.color }}
-                                                  />
-                                                  <span className="truncate">
-                                                    {ev.sourceName.replace(/^webuntis\s+/i, '')}
-                                                  </span>
-                                                </div>
-                                              )}
-
-                                              {isLive && (
-                                                <div className="absolute right-0 bottom-0 left-0 h-[2px] bg-slate-800">
-                                                  <div
-                                                    className="h-full bg-emerald-400"
-                                                    style={{ width: `${progressPct}%` }}
-                                                  />
-                                                </div>
-                                              )}
-                                            </button>
-                                          );
-                                        })}
-                                      </div>
-                                    )}
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Legend Strip */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 bg-slate-950 px-5 py-2.5 font-mono text-[10px] tracking-wider text-slate-400 uppercase">
-                  <div className="flex flex-wrap items-center gap-4">
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="h-2.5 w-0.5 bg-sky-400" />
-                      {lang === 'de' ? 'Fach' : 'Subject'}
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 text-amber-400">
-                      <span className="h-2.5 w-0.5 bg-amber-400" />
-                      {lang === 'de' ? 'Vertretung' : 'Sub'}
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 text-rose-400">
-                      <span className="h-2.5 w-0.5 bg-rose-500" />
-                      <span className="line-through">{lang === 'de' ? 'Ausfall' : 'Cancelled'}</span>
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 text-fuchsia-300">
-                      <span className="h-2.5 w-0.5 bg-fuchsia-400" />
-                      {lang === 'de' ? 'Prüfung' : 'Exam'}
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 text-emerald-400">
-                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                      LIVE
-                    </span>
-                  </div>
-                  <span className="text-slate-600">
-                    {lang === 'de' ? 'Klick = Details' : 'Click = Details'}
-                  </span>
-                </div>
-              </div>
-              <button
-                type="button"
-                data-testid="week-next"
-                onClick={() => setAnchorDate((d) => addDays(d, 7))}
-                aria-label={lang === 'de' ? 'Nächste Woche' : 'Next week'}
-                title={lang === 'de' ? 'Nächste Woche' : 'Next week'}
-                className="sticky top-1/2 my-auto inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center self-center rounded-lg border border-slate-800 bg-slate-900 text-slate-400 transition-colors hover:border-slate-600 hover:text-amber-400"
-              >
-                <ChevronRight className="h-4 w-4" />
-              </button>
-              </div>
-
-              {/* Compact Weekly Digest Below the Grid */}
-              <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-                <SwissSection
-                  title={
-                    lang === 'de'
-                      ? `Prüfungen & Hausaufgaben · KW ${kwNumber}`
-                      : `Exams & Homework · W${kwNumber}`
-                  }
-                  icon={<Award className="h-4 w-4 text-fuchsia-400" />}
-                  noPadding
-                  action={
-                    <button
-                      type="button"
-                      onClick={() => setSubTab('exams_hw')}
-                      className="font-mono text-[11px] font-medium text-amber-400 hover:text-amber-300"
-                    >
-                      {lang === 'de' ? 'Alle →' : 'All →'}
-                    </button>
-                  }
-                >
-                  {weekExams.length === 0 && weekHomeworks.length === 0 ? (
-                    <p className="p-6 text-center text-xs text-slate-500">
-                      {lang === 'de'
-                        ? 'Keine Prüfungen oder Hausaufgaben in dieser Woche.'
-                        : 'No exams or homework scheduled for this week.'}
-                    </p>
-                  ) : (
-                    <div className="divide-y divide-slate-800">
-                      {weekExams.map((ex) => (
-                        <div key={ex.id} className="border-l-2 border-l-fuchsia-400 bg-slate-900 px-4 py-3 text-xs">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-semibold text-fuchsia-300">
-                              {ex.examType || 'Prüfung'}: {ex.subject}
-                            </span>
-                            <span className="font-mono text-[11px] text-slate-400 tabular-nums">
-                              {formatShortDeDate(ex.examDate, locale)}
-                              {ex.startTime ? ` · ${ex.startTime}` : ''}
-                            </span>
-                          </div>
-                          {(ex.name || ex.text) && (
-                            <p className="mt-1 text-[11px] text-slate-300">{ex.name || ex.text}</p>
-                          )}
-                        </div>
-                      ))}
-                      {weekHomeworks.slice(0, 5).map((hw) => (
-                        <div key={hw.id} className="border-l-2 border-l-emerald-400 px-4 py-3 text-xs">
-                          <div className="flex items-center justify-between gap-2">
-                            <span
-                              className={`font-semibold ${
-                                hw.completed ? 'text-slate-500 line-through' : 'text-slate-100'
-                              }`}
-                            >
-                              HA · {hw.subject}
-                            </span>
-                            <span className="font-mono text-[10px] text-slate-400 tabular-nums">
-                              {formatShortDeDate(hw.dueDate, locale)}
-                            </span>
-                          </div>
-                          <p className="mt-1 line-clamp-2 text-[11px] text-slate-400">{hw.text}</p>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </SwissSection>
-
-                <SwissSection
-                  title={
-                    lang === 'de'
-                      ? `Mitteilungen & Klassenbuch · KW ${kwNumber}`
-                      : `Messages & Classbook · W${kwNumber}`
-                  }
-                  icon={<Mail className="h-4 w-4 text-cyan-400" />}
-                  noPadding
-                  action={
-                    <button
-                      type="button"
-                      onClick={() => setSubTab('messages')}
-                      className="font-mono text-[11px] font-medium text-amber-400 hover:text-amber-300"
-                    >
-                      {lang === 'de' ? 'Alle →' : 'All →'}
-                    </button>
-                  }
-                >
-                  {weekMessages.length === 0 && weekAbsences.length === 0 && weekClassbook.length === 0 ? (
-                    <p className="p-6 text-center text-xs text-slate-500">
-                      {lang === 'de'
-                        ? 'Keine Mitteilungen, Fehlzeiten oder Klassenbucheinträge in dieser Woche.'
-                        : 'No messages, absences, or classbook entries in this week.'}
-                    </p>
-                  ) : (
-                    <div className="divide-y divide-slate-800">
-                      {weekMessages.slice(0, 4).map((m) => (
-                        <div key={m.id} className="border-l-2 border-l-cyan-400 px-4 py-3 text-xs">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="flex items-center gap-1.5 truncate font-semibold text-slate-100">
-                              {m.unread && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-cyan-400" />}
-                              <span className="truncate">{m.subject}</span>
-                            </span>
-                            <span className="shrink-0 font-mono text-[10px] text-slate-400 tabular-nums">
-                              {formatShortDeDate(m.date, locale)}
-                            </span>
-                          </div>
-                          {m.body && <p className="mt-1 line-clamp-2 text-[11px] text-slate-400">{m.body}</p>}
-                        </div>
-                      ))}
-                      {weekAbsences.slice(0, 3).map((ab) => (
-                        <div
-                          key={ab.id}
-                          className={`border-l-2 px-4 py-3 text-xs ${
-                            ab.isLate ? 'border-l-orange-400' : 'border-l-rose-500'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className={`font-semibold ${ab.isLate ? 'text-orange-400' : 'text-rose-400'}`}>
-                              {ab.isLate ? 'Verspätung' : 'Fehlzeit'}
-                              {ab.reason ? ` · ${ab.reason}` : ''}
-                            </span>
-                            <span className="font-mono text-[10px] text-slate-400 tabular-nums">
-                              {formatShortDeDate(ab.startDate, locale)}
-                              {ab.startTime ? ` ${ab.startTime}` : ''}
-                            </span>
-                          </div>
-                        </div>
-                      ))}
-                      {weekClassbook.slice(0, 4).map((cb) => (
-                        <div key={cb.id} className="border-l-2 border-l-amber-400 px-4 py-3 text-xs">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-semibold text-slate-200">
-                              KB{cb.subject ? ` · ${cb.subject}` : ''}
-                              {cb.teacher ? ` (${cb.teacher})` : ''}
-                            </span>
-                            <span className="font-mono text-[10px] text-slate-400 tabular-nums">
-                              {formatShortDeDate(cb.date, locale)}
-                              {cb.time ? ` ${cb.time}` : ''}
-                            </span>
-                          </div>
-                          <p className="mt-1 text-[11px] text-slate-400">{cb.text}</p>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </SwissSection>
-              </div>
+      ) : subTab === 'timetable' ? (
+        <div className="flex min-h-0 flex-1 flex-col gap-2">
+          {/* Kompakte Schul-Mitteilung des Tages */}
+          {layout !== 'day' && (systemMessage || newsOfDay.length > 0) && (
+            <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold tracking-wider text-amber-300 uppercase">
+                <Megaphone className="h-3.5 w-3.5 shrink-0" />
+                {lang === 'de' ? 'Schwarzes Brett' : 'School News'}
+              </span>
+              {systemMessage && <span className="truncate text-slate-200">{systemMessage}</span>}
+              {newsOfDay.slice(0, 2).map((n) => (
+                <span key={n.id} className="truncate text-slate-300">
+                  <strong className="text-slate-100">{n.subject}:</strong> {n.text}
+                </span>
+              ))}
             </div>
           )}
 
+          {layout === 'week_matrix' && (
+            <TimetableWeekMatrixGrid
+              schoolDays={schoolDays}
+              kwNumber={kwNumber}
+              events={untisEvents}
+              activeSources={activeSources}
+              profiles={profiles}
+              homeworks={allHomeworks}
+              exams={allExams}
+              absences={allAbsences}
+              classbook={allClassbook}
+              duties={allClassServices}
+              holidays={allHolidays}
+              nowMs={nowMs}
+              lang={lang === 'de' ? 'de' : 'en'}
+              isFullHeight={isCardBoardFullHeight}
+              onSelectEvent={setInspectedEvent}
+              onOpenExamsHw={() => setSubTab('exams_hw')}
+              onOpenClassbook={() => setSubTab('classbook')}
+            />
+          )}
+
+          {layout === 'profiles' && (
+            <TimetableProfileColumnsView
+              day={anchorDate}
+              events={untisEvents}
+              sources={activeSources}
+              webUntisData={filteredExtras}
+              profiles={profiles}
+              homeworks={allHomeworks}
+              nowMs={nowMs}
+              lang={lang === 'de' ? 'de' : 'en'}
+              onSelectEvent={setInspectedEvent}
+              onOpenExamsHw={() => setSubTab('exams_hw')}
+            />
+          )}
+
+          {layout === 'day' && (
+            <TimetableDayView
+              day={anchorDate}
+              events={untisEvents}
+              profiles={profiles}
+              homeworks={allHomeworks}
+              exams={allExams}
+              messages={allMessages}
+              absences={allAbsences}
+              holidays={allHolidays}
+              newsOfDay={newsOfDay}
+              systemMessage={systemMessage}
+              showSourceBadge={showSourceBadgeOnCell}
+              nowMs={nowMs}
+              lang={lang === 'de' ? 'de' : 'en'}
+              onSelectEvent={setInspectedEvent}
+              onOpenExamsHw={() => setSubTab('exams_hw')}
+              onOpenMessages={() => setSubTab('messages')}
+              onOpenClassbook={() => setSubTab('classbook')}
+            />
+          )}
+        </div>
+      ) : (
+        <div className={isCardBoardFullHeight ? 'min-h-0 flex-1 overflow-y-auto pr-0.5' : ''}>
           {/* ═══ TAB 2: PRÜFUNGEN & HAUSAUFGABEN ═══ */}
           {subTab === 'exams_hw' && (
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -1584,7 +1655,7 @@ function TimetablesViewSwiss({
                       <button
                         type="button"
                         onClick={() => setScopeFilter('all')}
-                        className="mt-3 rounded-lg border border-amber-500/50 bg-amber-500/10 px-3 py-1.5 font-mono text-[11px] font-medium text-amber-400 hover:bg-amber-500/20"
+                        className="mt-3 min-h-[44px] rounded-lg border border-amber-500/50 bg-amber-500/10 px-3 py-1.5 font-mono text-[11px] font-medium text-amber-400 hover:bg-amber-500/20"
                       >
                         {lang === 'de'
                           ? `Alle ${allExams.length} im Schuljahr anzeigen`
@@ -1597,51 +1668,51 @@ function TimetablesViewSwiss({
                     {visibleExams.map((ex) => {
                       const examDone = isExamDone(ex, todayKey);
                       return (
-                      <div
-                        key={ex.id}
-                        data-testid="exam-row"
-                        data-done={examDone ? 'true' : 'false'}
-                        className={`border-l-2 p-4 ${
-                          examDone ? 'border-l-slate-700 opacity-60' : 'border-l-fuchsia-400'
-                        }`}
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            {examDone && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />}
-                            <SwissBadge tone={examDone ? 'neutral' : 'exam'}>{ex.examType || 'Prüfung'}</SwissBadge>
-                            <span
-                              className={`text-sm font-semibold ${
-                                examDone ? 'text-slate-500 line-through' : 'text-slate-100'
-                              }`}
-                            >
-                              {ex.subject}
-                            </span>
+                        <div
+                          key={ex.id}
+                          data-testid="exam-row"
+                          data-done={examDone ? 'true' : 'false'}
+                          className={`border-l-2 p-4 ${
+                            examDone ? 'border-l-slate-700 opacity-60' : 'border-l-fuchsia-400'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              {examDone && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />}
+                              <SwissBadge tone={examDone ? 'neutral' : 'exam'}>{ex.examType || 'Prüfung'}</SwissBadge>
+                              <span
+                                className={`text-sm font-semibold ${
+                                  examDone ? 'text-slate-500 line-through' : 'text-slate-100'
+                                }`}
+                              >
+                                {ex.subject}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              {ex.grade && <SwissBadge tone="emerald">Note {ex.grade}</SwissBadge>}
+                              <span className="font-mono text-xs text-slate-400 tabular-nums">
+                                {formatFullDeDate(ex.examDate, locale)}
+                              </span>
+                            </div>
                           </div>
-                          <div className="flex items-center gap-2">
-                            {ex.grade && <SwissBadge tone="emerald">Note {ex.grade}</SwissBadge>}
-                            <span className="font-mono text-xs text-slate-400 tabular-nums">
-                              {formatFullDeDate(ex.examDate, locale)}
-                            </span>
-                          </div>
-                        </div>
-                        {(ex.name || ex.text) && (
-                          <p className="mt-2 text-xs text-slate-300">
-                            {ex.name}
-                            {ex.name && ex.text ? ' — ' : ''}
-                            {ex.text}
-                          </p>
-                        )}
-                        <div className="mt-2 flex flex-wrap items-center gap-3 font-mono text-[11px] text-slate-500 tabular-nums">
-                          {ex.startTime && (
-                            <span className="inline-flex items-center gap-1">
-                              <Clock className="h-3 w-3" /> {ex.startTime}
-                              {ex.endTime ? `–${ex.endTime}` : ''}
-                            </span>
+                          {(ex.name || ex.text) && (
+                            <p className="mt-2 text-xs text-slate-300">
+                              {ex.name}
+                              {ex.name && ex.text ? ' — ' : ''}
+                              {ex.text}
+                            </p>
                           )}
-                          {ex.rooms.length > 0 && <span>R {ex.rooms.join(', ')}</span>}
-                          {ex.teachers.length > 0 && <span>{ex.teachers.join(', ')}</span>}
+                          <div className="mt-2 flex flex-wrap items-center gap-3 font-mono text-[11px] text-slate-500 tabular-nums">
+                            {ex.startTime && (
+                              <span className="inline-flex items-center gap-1">
+                                <Clock className="h-3 w-3" /> {ex.startTime}
+                                {ex.endTime ? `–${ex.endTime}` : ''}
+                              </span>
+                            )}
+                            {ex.rooms.length > 0 && <span>R {ex.rooms.join(', ')}</span>}
+                            {ex.teachers.length > 0 && <span>{ex.teachers.join(', ')}</span>}
+                          </div>
                         </div>
-                      </div>
                       );
                     })}
                   </div>
@@ -1657,7 +1728,7 @@ function TimetablesViewSwiss({
                     <button
                       type="button"
                       onClick={() => setHwStatusFilter('all')}
-                      className={`rounded-l-lg px-2 py-1 uppercase ${
+                      className={`min-h-[36px] rounded-l-lg px-2.5 uppercase ${
                         hwStatusFilter === 'all' ? 'bg-amber-500 font-semibold text-slate-950' : 'text-slate-400'
                       }`}
                     >
@@ -1666,7 +1737,7 @@ function TimetablesViewSwiss({
                     <button
                       type="button"
                       onClick={() => setHwStatusFilter('open')}
-                      className={`rounded-r-lg border-l border-slate-800 px-2 py-1 uppercase ${
+                      className={`min-h-[36px] rounded-r-lg border-l border-slate-800 px-2.5 uppercase ${
                         hwStatusFilter === 'open' ? 'bg-amber-500 font-semibold text-slate-950' : 'text-slate-400'
                       }`}
                     >
@@ -1688,7 +1759,7 @@ function TimetablesViewSwiss({
                       <button
                         type="button"
                         onClick={() => setScopeFilter('all')}
-                        className="mt-3 rounded-lg border border-amber-500/50 bg-amber-500/10 px-3 py-1.5 font-mono text-[11px] font-medium text-amber-400 hover:bg-amber-500/20"
+                        className="mt-3 min-h-[44px] rounded-lg border border-amber-500/50 bg-amber-500/10 px-3 py-1.5 font-mono text-[11px] font-medium text-amber-400 hover:bg-amber-500/20"
                       >
                         {lang === 'de'
                           ? `Alle ${allHomeworks.length} im Schuljahr anzeigen`
@@ -1727,7 +1798,7 @@ function TimetablesViewSwiss({
                                 {hw.subject}
                               </span>
                             </div>
-                            <SwissBadge 
+                            <SwissBadge
                               tone={hw.completed ? 'neutral' : isOverdue ? 'danger' : isDueToday ? 'gold' : 'emerald'}
                             >
                               {formatFullDeDate(hw.dueDate, locale)}
@@ -1766,14 +1837,16 @@ function TimetablesViewSwiss({
                     ? 'Mitteilungen der Klassenlehrer & Schule'
                     : 'Teacher & School Messages'
               } (${visibleMessages.length})`}
-              icon={msgBox === 'sent' ? <Send className="h-4 w-4 text-amber-400" /> : <Mail className="h-4 w-4 text-cyan-400" />}
+              icon={
+                msgBox === 'sent' ? <Send className="h-4 w-4 text-amber-400" /> : <Mail className="h-4 w-4 text-cyan-400" />
+              }
               noPadding
               action={
                 <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 font-mono text-[10px]">
                   <button
                     type="button"
                     onClick={() => setMsgBox('incoming')}
-                    className={`rounded-l-lg px-2.5 py-1 uppercase transition-colors ${
+                    className={`min-h-[36px] rounded-l-lg px-2.5 uppercase transition-colors ${
                       msgBox === 'incoming'
                         ? 'bg-amber-500 font-semibold text-slate-950'
                         : 'text-slate-400 hover:text-slate-100'
@@ -1784,7 +1857,7 @@ function TimetablesViewSwiss({
                   <button
                     type="button"
                     onClick={() => setMsgBox('sent')}
-                    className={`rounded-r-lg border-l border-slate-800 px-2.5 py-1 uppercase transition-colors ${
+                    className={`min-h-[36px] rounded-r-lg border-l border-slate-800 px-2.5 uppercase transition-colors ${
                       msgBox === 'sent'
                         ? 'bg-amber-500 font-semibold text-slate-950'
                         : 'text-slate-400 hover:text-slate-100'
@@ -1808,7 +1881,7 @@ function TimetablesViewSwiss({
                     <button
                       type="button"
                       onClick={() => setScopeFilter('all')}
-                      className="mt-3 rounded-lg border border-amber-500/50 bg-amber-500/10 px-3 py-1.5 font-mono text-[11px] font-medium text-amber-400 hover:bg-amber-500/20"
+                      className="mt-3 min-h-[44px] rounded-lg border border-amber-500/50 bg-amber-500/10 px-3 py-1.5 font-mono text-[11px] font-medium text-amber-400 hover:bg-amber-500/20"
                     >
                       {lang === 'de'
                         ? `Alle ${msgBox === 'sent' ? allSentMessages.length : allMessages.length} im Schuljahr anzeigen`
@@ -1866,20 +1939,23 @@ function TimetablesViewSwiss({
           {/* ═══ TAB 4: KLASSENBUCH & FEHLZEITEN ═══ */}
           {subTab === 'classbook' && (
             <div className="space-y-6">
-              {/* Swiss Hairline 4-Cell Summary Strip */}
               <div className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-slate-800 bg-slate-800 sm:grid-cols-4">
                 <SwissMetricCell
-                  label="Fehlzeiten"
+                  label={lang === 'de' ? 'Fehlzeiten' : 'Absences'}
                   value={visibleAbsences.filter((a) => !a.isLate).length}
                   accent="danger"
                 />
-                <SwissMetricCell label="Verspätungen" value={lateCount} accent="gold" />
+                <SwissMetricCell label={lang === 'de' ? 'Verspätungen' : 'Tardiness'} value={lateCount} accent="gold" />
                 <SwissMetricCell
-                  label="Unentschuldigt"
+                  label={lang === 'de' ? 'Unentschuldigt' : 'Unexcused'}
                   value={unexcusedCount}
                   accent={unexcusedCount > 0 ? 'danger' : 'emerald'}
                 />
-                <SwissMetricCell label="Klassenbucheinträge" value={visibleClassbook.length} accent="neon" />
+                <SwissMetricCell
+                  label={lang === 'de' ? 'Klassenbucheinträge' : 'Classbook'}
+                  value={visibleClassbook.length}
+                  accent="neon"
+                />
               </div>
 
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -1913,7 +1989,7 @@ function TimetablesViewSwiss({
                         <button
                           type="button"
                           onClick={() => setScopeFilter('all')}
-                          className="mt-3 rounded-lg border border-amber-500/50 bg-amber-500/10 px-3 py-1.5 font-mono text-[11px] font-medium text-amber-400 hover:bg-amber-500/20"
+                          className="mt-3 min-h-[44px] rounded-lg border border-amber-500/50 bg-amber-500/10 px-3 py-1.5 font-mono text-[11px] font-medium text-amber-400 hover:bg-amber-500/20"
                         >
                           {lang === 'de'
                             ? `Alle ${allAbsences.length} im Schuljahr anzeigen`
@@ -1984,7 +2060,7 @@ function TimetablesViewSwiss({
                         <button
                           type="button"
                           onClick={() => setScopeFilter('all')}
-                          className="mt-3 rounded-lg border border-amber-500/50 bg-amber-500/10 px-3 py-1.5 font-mono text-[11px] font-medium text-amber-400 hover:bg-amber-500/20"
+                          className="mt-3 min-h-[44px] rounded-lg border border-amber-500/50 bg-amber-500/10 px-3 py-1.5 font-mono text-[11px] font-medium text-amber-400 hover:bg-amber-500/20"
                         >
                           {lang === 'de'
                             ? `Alle ${allClassbook.length} im Schuljahr anzeigen`
@@ -2018,7 +2094,6 @@ function TimetablesViewSwiss({
                 </SwissSection>
               </div>
 
-              {/* Klassendienste (Ordnungsdienst) & Befreiungen */}
               {(visibleClassServices.length > 0 || visibleExemptions.length > 0) && (
                 <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
                   {visibleClassServices.length > 0 && (
@@ -2081,7 +2156,7 @@ function TimetablesViewSwiss({
               )}
             </div>
           )}
-        </>
+        </div>
       )}
 
       {inspectedEvent && (
@@ -2093,8 +2168,4 @@ function TimetablesViewSwiss({
       )}
     </div>
   );
-}
-
-export function TimetablesView(props: TimetablesViewProps) {
-  return <TimetablesViewSwiss {...props} />;
 }

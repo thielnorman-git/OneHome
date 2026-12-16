@@ -1,6 +1,10 @@
 ﻿/**
- * Stundenpläne: Fehlzeiten-Link neben den Kind-Umschaltern, Zeitlinie mit Uhrzeit-Ticker,
- * Prüfungen & Hausaufgaben (neueste oben, Erledigtes abgesetzt). Snapshot und Wetter sind gemockt.
+ * Stundenpläne (WebUntis-Hub):
+ * - Tabellarisches 5-Tage-Schulwochenraster (Mo–Fr) ohne Sa/So, mit Zeitspalte, TAGESINFO, Pausen,
+ *   Status-Badges und Zeitlinie (`time-ticker`)
+ * - Portal-Dropdown zur Stundenplan-Auswahl (`Alle`, 1, 2 oder 3 Kinder) synchron mit Rechts-Drawer
+ * - Dynamische Spaltenteilung (`1` voll, `2` halbiert, `3` gedrittelt), `Schüler / Profile` & `Tag`
+ * - Portal-Suche, Fehlzeiten-Popover ohne Layout-Shift, Prüfungen & Hausaufgaben.
  */
 import { expect, test, type Page } from '@playwright/test';
 import { createTestProfilesFixture, createTestSettingsFixture } from '../helpers/fixtures.js';
@@ -18,14 +22,19 @@ function mondayOfThisWeek(): Date {
   return d;
 }
 
-function buildSnapshot() {
-  const snapshot = auditSnapshot() as ReturnType<typeof auditSnapshot> & { webUntisData: any[] };
+function buildSnapshot(options?: { multiChildren?: boolean }) {
+  const snapshot = auditSnapshot() as ReturnType<typeof auditSnapshot> & {
+    webUntisData: any[];
+    calendarSources: any[];
+    calendarEvents: any[];
+  };
   const monday = mondayOfThisWeek();
   const day = (offset: number) => {
     const d = new Date(monday);
     d.setDate(monday.getDate() + offset);
     return isoDay(d);
   };
+  const monKey = day(0);
   const extras = snapshot.webUntisData[0];
   const base = { sourceId: 'wu-test-1', sourceName: 'Stundenplan Lina', teachers: ['MUE'] };
   extras.homeworks = [
@@ -40,11 +49,42 @@ function buildSnapshot() {
   extras.absences = [
     { id: 'ab-1', sourceId: 'wu-test-1', sourceName: 'Stundenplan Lina', startDate: day(0), endDate: day(0), startTime: '08:00', endTime: '08:10', isLate: true, isExcused: false },
   ];
+
+  if (options?.multiChildren) {
+    snapshot.calendarSources.push(
+      { id: 'wu-test-2', name: 'Stundenplan Max', type: 'webuntis', enabled: true, color: '#3b82f6', className: '7b' },
+      { id: 'wu-test-3', name: 'Stundenplan Ben', type: 'webuntis', enabled: true, color: '#a855f7', className: '9c' }
+    );
+    snapshot.calendarEvents.push(
+      {
+        id: 'wu-max-mon-1',
+        sourceId: 'wu-test-2',
+        sourceName: 'Stundenplan Max',
+        sourceType: 'webuntis',
+        title: 'Physik',
+        start: `${monKey}T08:00:00`,
+        end: `${monKey}T08:45:00`,
+        color: '#3b82f6',
+        meta: { entryType: 'lesson', subject: 'Physik', teacher: 'BEC', room: 'PH1', code: 'regular' },
+      },
+      {
+        id: 'wu-ben-mon-1',
+        sourceId: 'wu-test-3',
+        sourceName: 'Stundenplan Ben',
+        sourceType: 'webuntis',
+        title: 'Bio',
+        start: `${monKey}T08:00:00`,
+        end: `${monKey}T08:45:00`,
+        color: '#a855f7',
+        meta: { entryType: 'lesson', subject: 'Biologie', teacher: 'KRA', room: 'BI2', code: 'irregular', substText: 'Vertretung' },
+      }
+    );
+  }
   return snapshot;
 }
 
-async function open(page: Page, baseUrl: string) {
-  const snapshot = buildSnapshot();
+async function open(page: Page, baseUrl: string, options?: { multiChildren?: boolean }) {
+  const snapshot = buildSnapshot(options);
   await page.route('**/api/weather**', (r) => r.fulfill({ json: { ok: true, weather: auditWeather() } }));
   await page.route('**/api/snapshot', (r) => r.fulfill({ json: snapshot }));
   await page.route('**/api/events', (r) =>
@@ -65,7 +105,7 @@ async function open(page: Page, baseUrl: string) {
 
 let srv: IsolatedServer;
 
-test.describe.serial('Stundenpläne: Fehlzeiten-Link, Zeitlinie, Prüfungen & Hausaufgaben', () => {
+test.describe.serial('Stundenpläne: Mo–Fr-Raster, Portal-Plan-Dropdown, dynamische Teilung, Zeitlinie & HA', () => {
   test.beforeAll(async () => {
     srv = await startIsolatedServer({
       serveDist: true,
@@ -81,19 +121,15 @@ test.describe.serial('Stundenpläne: Fehlzeiten-Link, Zeitlinie, Prüfungen & Ha
     await srv?.stop();
   });
 
-  test('#53 Fehlzeiten-Link neben den Kind-Umschaltern, Widget klappt auf ohne den Stundenplan zu verschieben', async ({ page }) => {
+  test('#53 Fehlzeiten-Link öffnet Ranking-Popover ohne Layout-Shift', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await open(page, srv.baseUrl);
 
-    // keine eigene Box oberhalb der Stundenpläne
     await expect(page.getByText('Pünktlichkeits- & Schul-Ranking')).toBeHidden();
 
     const link = page.getByTestId('absences-link');
-    const child = page.getByRole('main').getByRole('button', { name: /Lina/ }).first();
     const linkBox = (await link.boundingBox())!;
-    const childBox = (await child.boundingBox())!;
     expect(linkBox.height).toBeGreaterThanOrEqual(44);
-    expect(Math.abs(linkBox.y + linkBox.height / 2 - (childBox.y + childBox.height / 2))).toBeLessThan(30);
 
     const tabs = page.getByRole('button', { name: /^Wochenplan/ });
     const before = (await tabs.boundingBox())!;
@@ -108,7 +144,7 @@ test.describe.serial('Stundenpläne: Fehlzeiten-Link, Zeitlinie, Prüfungen & Ha
     await expect(page.getByTestId('absences-popover')).toBeHidden();
   });
 
-  test('#54 Zeitlinie mit Uhrzeit-Ticker am heutigen Tag, minütlich aktualisiert', async ({ page }) => {
+  test('#54 Zeitlinie mit Uhrzeit-Ticker im Mo–Fr-Raster am heutigen Tag, minütlich aktualisiert', async ({ page }) => {
     const monday = mondayOfThisWeek();
     monday.setHours(8, 20, 30, 0);
     await page.clock.install({ time: monday });
@@ -120,10 +156,9 @@ test.describe.serial('Stundenpläne: Fehlzeiten-Link, Zeitlinie, Prüfungen & Ha
     await expect(ticker).toHaveCSS('pointer-events', 'none');
     await page.clock.fastForward(60_000);
     await expect(ticker).toHaveAttribute('data-time', '08:21');
-
   });
 
-  test('#54b Zeitlinie liegt in der Pause zwischen zwei Stunden', async ({ page }) => {
+  test('#54b Zeitlinie liegt in der Pause zwischen 08:00 und 09:00', async ({ page }) => {
     const monday = mondayOfThisWeek();
     monday.setHours(8, 54, 30, 0);
     await page.clock.install({ time: monday });
@@ -139,20 +174,99 @@ test.describe.serial('Stundenpläne: Fehlzeiten-Link, Zeitlinie, Prüfungen & Ha
     expect(y).toBeLessThan(second.y);
   });
 
-  test('#56 Pfeile links und rechts neben dem Raster blättern die Woche', async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await open(page, srv.baseUrl);
-    const kw = page.getByText(/^KW \d+$/).first();
+  test('#56 Mo–Fr-Raster (5 Tage ohne Sa/So), Portal-Planauswahl (1/2/3 Teilspalten), Suche & Rechts-Drawer (1366×768)', async ({ page }) => {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await open(page, srv.baseUrl, { multiChildren: true });
+
+    const matrix = page.getByTestId('timetable-week-matrix');
+    await expect(matrix).toBeVisible();
+    // Genau 5 Schultage (Mo–Fr), kein Samstag/Sonntag
+    await expect(page.locator('[data-testid^="timetable-day-col-"]')).toHaveCount(5);
+    await expect(page.getByTestId('timetable-dayinfo-row')).toBeVisible();
+    await expect(page.getByTestId('timetable-break-row').first()).toBeVisible();
+
+    // Kein äußeres Scrollen bei 1366×768
+    const overflow = await page.evaluate(() => ({
+      doc: document.documentElement.scrollHeight - window.innerHeight,
+      main: (() => {
+        const m = document.getElementById('onehome-main');
+        return m ? m.scrollHeight - m.clientHeight : 0;
+      })(),
+    }));
+    expect(overflow.doc).toBeLessThanOrEqual(1);
+    expect(overflow.main).toBeLessThanOrEqual(2);
+
+    // Dynamische Teilung: 3 Pläne aktiv -> Drittelung (data-split-count="3")
+    await expect(matrix).toHaveAttribute('data-split-count', '3');
+
+    // Portal-Dropdown zur Stundenplan-Auswahl (>= 44×44 px)
+    const sourceTrigger = page.getByTestId('timetable-source-dropdown-trigger');
+    const sourceBox = (await sourceTrigger.boundingBox())!;
+    expect(sourceBox.height).toBeGreaterThanOrEqual(44);
+    expect(sourceBox.width).toBeGreaterThanOrEqual(44);
+
+    await sourceTrigger.click();
+    await expect(page.getByTestId('timetable-source-dropdown-menu')).toBeVisible();
+    // Ben ausblenden -> 2 Pläne aktiv -> Halbierung (data-split-count="2")
+    await page.getByTestId('timetable-source-toggle-wu-test-3').click();
+    await expect(matrix).toHaveAttribute('data-split-count', '2');
+
+    // Einzelnen Plan fokussieren -> volle Breite (data-split-count="1")
+    await page.getByTestId('timetable-source-focus-wu-test-1').click();
+    await expect(matrix).toHaveAttribute('data-split-count', '1');
+    await expect(page.getByTestId('timetable-source-dropdown-menu')).toHaveCount(0);
+
+    // Zurück auf Alle über Portal-Dropdown
+    await sourceTrigger.click();
+    await page.getByTestId('timetable-source-all').click();
+    await expect(matrix).toHaveAttribute('data-split-count', '3');
+
+    // KW-Navigation & Ansichts-Dropdown (`Schüler / Profile` & `Tag` bleiben erhalten)
+    const kw = page.getByTestId('timetable-kw-active');
     const start = await kw.innerText();
-    const prev = page.getByTestId('week-prev');
-    const next = page.getByTestId('week-next');
-    const grid = (await page.getByText('Klick = Details').boundingBox())!;
-    expect((await prev.boundingBox())!.x + (await prev.boundingBox())!.width).toBeLessThanOrEqual(grid.x);
-    expect((await next.boundingBox())!.x).toBeGreaterThan(grid.x);
-    await next.click();
+    await page.getByTestId('week-next').click();
     await expect(kw).not.toHaveText(start);
-    await prev.click();
+    await page.getByTestId('week-prev').click();
     await expect(kw).toHaveText(start);
+
+    // Klick auf Stunde öffnet Portal-Detaildialog
+    await page.getByTestId('timetable-lesson-card').first().click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+
+    // Wechsel auf Schüler / Profile und zurück auf Woche Mo–Fr
+    await page.getByTestId('timetable-view-dropdown-trigger').click();
+    await page.getByTestId('timetable-mode-profiles').click();
+    await expect(page.getByTestId('timetable-profile-columns')).toBeVisible();
+    await page.getByTestId('timetable-view-dropdown-trigger').click();
+    await page.getByTestId('timetable-mode-week_matrix').click();
+    await expect(matrix).toBeVisible();
+
+    // Lupen-Suchfunktion (>= 44×44 px): Fokus, Treffer, Löschen, Escape
+    const searchTrigger = page.getByTestId('timetable-search-trigger');
+    const searchBox = (await searchTrigger.boundingBox())!;
+    expect(searchBox.height).toBeGreaterThanOrEqual(44);
+    expect(searchBox.width).toBeGreaterThanOrEqual(44);
+
+    await searchTrigger.click();
+    const searchPopover = page.getByTestId('timetable-search-popover');
+    await expect(searchPopover).toBeVisible();
+    const searchInput = page.getByTestId('timetable-search-input');
+    await expect(searchInput).toBeFocused();
+    await searchInput.fill('Neufach');
+    await expect(page.getByTestId('timetable-search-hit').first()).toContainText('Neufach');
+    await page.getByTestId('timetable-search-clear').click();
+    await expect(searchInput).toHaveValue('');
+    await page.keyboard.press('Escape');
+    await expect(searchPopover).toHaveCount(0);
+
+    // Rechts-Drawer (`ToolbarDrawerPortal`) mit synchronisiertem Filter & manuellem Sync
+    await page.getByTestId('shell-toolbar-trigger').click();
+    await expect(page.getByTestId('shell-toolbar-drawer')).toHaveAttribute('data-open', 'true');
+    await expect(page.getByTestId('drawer-timetable-sync')).toBeVisible();
+    await expect(page.getByTestId('drawer-timetable-source-all')).toBeVisible();
+    await page.keyboard.press('Escape');
   });
 
   test('#55 Prüfungen & Hausaufgaben: neueste oben, Erledigtes abgesetzt', async ({ page }) => {

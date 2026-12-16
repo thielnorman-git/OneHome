@@ -36,6 +36,23 @@ test.describe.serial('Task view (E2E)', () => {
                   completionsByUser: { 'profile-kid': { status: 'pending_approval', completedAt: now } },
                 }),
                 feedbackTask('odd', ['profile-kid'], { recurrence: 'none', category: 'garden' }),
+                feedbackTask('hw', ['profile-kid'], {
+                  category: 'school',
+                  points: 0,
+                  dueDate: '2026-12-20',
+                  origin: {
+                    kind: 'webuntis-homework',
+                    sourceId: 'wu-test-1',
+                    sourceName: 'Stundenplan Lina',
+                    homeworkId: 'hw-e2e-1',
+                    subject: 'Mathematik',
+                    title: 'Aufgabe hw',
+                    notes: 'Seite 42 Nr. 3',
+                    dueDate: '2026-12-20',
+                    completed: false,
+                    assignedIds: ['profile-kid'],
+                  },
+                }),
               ],
             },
           ],
@@ -75,15 +92,19 @@ test.describe.serial('Task view (E2E)', () => {
   }
 
   const cases: Array<[number, string, string, string[]]> = [
-    [31, 'Norman Admin', '1111', ['plain', 'rejected', 'each', 'odd']],
-    [32, 'Paula Eltern', '4321', ['plain', 'rejected', 'each', 'odd']],
-    [33, 'Lina Kind', '1234', ['plain', 'rejected', 'odd']],
+    [31, 'Norman Admin', '1111', ['plain', 'rejected', 'each', 'odd', 'hw']],
+    [32, 'Paula Eltern', '4321', ['plain', 'rejected', 'each', 'odd', 'hw']],
+    [33, 'Lina Kind', '1234', ['plain', 'rejected', 'odd', 'hw']],
   ];
 
   for (const [number, name, pin, tasks] of cases) {
     test(`${number}. ${name} opens tasks and treasure chests without browser errors`, async ({ browser }) => {
       const { context, page, errors } = await openTasks(browser, name, pin);
       for (const id of tasks) await expect(page.locator(`[data-task="Aufgabe ${id}"]`)).toBeVisible();
+      const hwBadge = page.locator('[data-task="Aufgabe hw"]').getByTestId('todo-webuntis-badge');
+      await expect(hwBadge).toBeVisible();
+      await expect(hwBadge).toContainText('WebUntis');
+      await expect(hwBadge).toContainText('Mathematik');
 
       await page.getByRole('button', { name: /Schatztruhen/ }).first().click();
       await expect(page.getByText('Kino').filter({ visible: true }).first()).toBeVisible();

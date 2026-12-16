@@ -9,6 +9,7 @@ import {
   Edit3,
   Flame,
   Gift,
+  GraduationCap,
   History,
   Package,
   Plus,
@@ -1148,6 +1149,9 @@ export function TodoListsView({
                     >
                       <div className="flex min-w-0 items-center gap-2.5">
                         <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: list.color }} />
+                        {list.items.some((i) => i.origin?.kind === 'webuntis-homework') && (
+                          <GraduationCap className="h-3.5 w-3.5 shrink-0 text-amber-400" aria-hidden="true" />
+                        )}
                         <span className="truncate text-sm font-medium text-white">{list.name}</span>
                       </div>
                       <div className="flex items-center gap-2">
@@ -1389,6 +1393,7 @@ export function TodoListsView({
                     ? itemAssignees.filter((uid) => item.completionsByUser?.[uid]?.status === 'pending_approval')
                     : [];
                   const review = activeProfile?.role === 'member' ? recentReview(item, activeProfile.id) : null;
+                  const webUntisOrigin = item.origin?.kind === 'webuntis-homework' ? item.origin : null;
 
                   const assigneeNames = itemAssignees.map((uid) => profileNameMap.get(uid) || uid).join(', ');
 
@@ -1450,7 +1455,25 @@ export function TodoListsView({
                         </button>
 
                         <div className="min-w-0 flex-1 space-y-0.5">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            {webUntisOrigin && (
+                              <span
+                                data-testid="todo-webuntis-badge"
+                                data-homework-id={webUntisOrigin.homeworkId}
+                                data-source-id={webUntisOrigin.sourceId}
+                                title={`WebUntis · ${webUntisOrigin.sourceName}${webUntisOrigin.subject ? ` · ${webUntisOrigin.subject}` : ''}`}
+                                className="inline-flex shrink-0 items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-300"
+                              >
+                                <GraduationCap className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                <span>WebUntis</span>
+                                {webUntisOrigin.subject && (
+                                  <>
+                                    <span className="opacity-60">·</span>
+                                    <span>{webUntisOrigin.subject}</span>
+                                  </>
+                                )}
+                              </span>
+                            )}
                             <span className={`min-w-0 text-sm font-semibold ${isDone ? 'text-slate-400 line-through' : 'text-white'}`}>
                               {item.title}
                             </span>
@@ -1483,13 +1506,24 @@ export function TodoListsView({
                                     : `${assigneeNames} · ${lang === 'de' ? 'Wer zuerst schnappt' : 'First come'}`}
                               </span>
                             )}
+                            {webUntisOrigin?.sourceName && (
+                              <span className="text-slate-300">{webUntisOrigin.sourceName}</span>
+                            )}
+                            {item.dueDate && (
+                              <span className="font-mono tabular-nums text-amber-300">
+                                {lang === 'de' ? 'Fällig' : 'Due'}{' '}
+                                {/^\d{4}-\d{2}-\d{2}$/.test(item.dueDate)
+                                  ? `${item.dueDate.slice(8, 10)}.${item.dueDate.slice(5, 7)}.`
+                                  : item.dueDate}
+                              </span>
+                            )}
                             {item.recurrence && item.recurrence !== 'once' && (
                               <span className="inline-flex items-center gap-1">
                                 <Repeat className="h-3 w-3" />
                                 {lang === 'de' ? rec.de : rec.en}
                               </span>
                             )}
-                            {item.category && item.category !== 'household' && (
+                            {item.category && item.category !== 'household' && !webUntisOrigin && (
                               <span>{lang === 'de' ? cat.de : cat.en}</span>
                             )}
                             {needsApproval(item) && !isDone && !isPending && (

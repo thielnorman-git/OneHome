@@ -1881,6 +1881,7 @@ export default function App() {
                     webUntisData={(snapshot.webUntisData ?? []).filter((d) =>
                       enabledCalendarIdSet.has(d.sourceId)
                     )}
+                    profiles={familyProfiles}
                     activeProfile={activeProfile}
                     onSyncCalendars={handleSyncCalendars}
                   />
@@ -3016,7 +3017,7 @@ export default function App() {
       {/* Bildschirmschoner-Kioskmodus (Kioskmode.jpeg): Tippen öffnet ohne Passwort direkt den Profilwechsel */}
       <ScreensaverKioskView
         open={screensaverOpen}
-        events={snapshot?.calendarEvents ?? []}
+        snapshot={snapshot}
         profiles={familyProfiles}
         activeProfile={activeProfile}
         weather={weather}
