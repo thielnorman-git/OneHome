@@ -19,13 +19,14 @@ import { buildWebUntisIcs } from '../webuntis.js';
 interface Deps {
   broadcastSnapshot: () => void;
   runAutomationPass: () => Promise<void>;
+  syncHomeworkTasks: () => void;
   persistRefreshedCalendarTokens: (updatedSources: IntegrationSettings['calendars']) => Promise<void>;
 }
 
 /** Calendar events and sources, sync, WebUntis export and the Google Calendar OAuth flow. */
 export function createCalendarRouter(ctx: AppContext, deps: Deps) {
   const { state, sessionAuth } = ctx;
-  const { broadcastSnapshot, runAutomationPass, persistRefreshedCalendarTokens } = deps;
+  const { broadcastSnapshot, runAutomationPass, persistRefreshedCalendarTokens, syncHomeworkTasks } = deps;
   const router = express.Router();
 
   router.post('/api/calendars/events', async (req, res) => {
@@ -114,6 +115,7 @@ export function createCalendarRouter(ctx: AppContext, deps: Deps) {
     };
     state.snapshot = { ...nextBase, stats: computeStats(nextBase) };
     broadcastSnapshot();
+    syncHomeworkTasks();
 
     logEvent('info', 'calendars', `Created Google Calendar event "${title}" in "${targetSource.name}"`);
     res.status(201).json({
@@ -201,6 +203,7 @@ export function createCalendarRouter(ctx: AppContext, deps: Deps) {
     };
     state.snapshot = { ...nextBase, stats: computeStats(nextBase) };
     broadcastSnapshot();
+    syncHomeworkTasks();
 
     res.status(201).json({
       ok: true,
@@ -244,6 +247,7 @@ export function createCalendarRouter(ctx: AppContext, deps: Deps) {
     };
     state.snapshot = { ...nextBase, stats: computeStats(nextBase) };
     broadcastSnapshot();
+    syncHomeworkTasks();
 
     res.json({
       ok: true,
@@ -263,6 +267,7 @@ export function createCalendarRouter(ctx: AppContext, deps: Deps) {
     };
     state.snapshot = { ...nextBase, stats: computeStats(nextBase) };
     broadcastSnapshot();
+    syncHomeworkTasks();
     await runAutomationPass();
     res.json({
       ok: true,

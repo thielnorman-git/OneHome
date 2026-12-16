@@ -17,6 +17,7 @@ import { createAutomationRunner } from './lib/automationRunner.js';
 import { createBringSync } from './lib/bringSync.js';
 import { createDeviceTracking } from './lib/deviceTracking.js';
 import { createEntityActions } from './lib/entityActions.js';
+import { createHomeworkSync } from './lib/homeworkSync.js';
 import { startHttpServer } from './lib/httpServer.js';
 import { createHueLiveMonitor } from './lib/hueLiveMonitor.js';
 import { createLiveRefresh } from './lib/liveRefresh.js';
@@ -87,10 +88,12 @@ const { performEntityActionOnSnapshot, dimHueScene, setBatteryReplaced } = creat
 });
 const { runAutomationPass } = createAutomationRunner(ctx, { broadcastSnapshot, performEntityActionOnSnapshot });
 const { mergeAndTrackDevices } = createDeviceTracking(ctx);
+const { syncHomeworkTasks } = createHomeworkSync(ctx, { broadcastHubChanged });
 const { rescheduleAutoScan, persistRefreshedCalendarTokens, performFullRefresh } = createLiveRefresh(ctx, {
   broadcastSnapshot,
   runAutomationPass,
   mergeAndTrackDevices,
+  syncHomeworkTasks,
 });
 const {
   persistBringAuthIfChanged,
@@ -130,7 +133,12 @@ app.use(
     requireAdminProfile,
   })
 );
-app.use(createCalendarRouter(ctx, { broadcastSnapshot, runAutomationPass, persistRefreshedCalendarTokens }));
+app.use(createCalendarRouter(ctx, {
+    broadcastSnapshot,
+    runAutomationPass,
+    persistRefreshedCalendarTokens,
+    syncHomeworkTasks,
+  }));
 
 // Smart Home, Hue, Bosch & Automations routes mounted via server/routes/smartHomeRouter.ts
 app.use(
@@ -169,7 +177,7 @@ app.use(
 );
 
 // ── Household & profile routes ──────────────────────────────────────────────
-app.use(createHubRouter(ctx, { broadcastHubChanged }));
+app.use(createHubRouter(ctx, { broadcastHubChanged, syncHomeworkTasks }));
 app.use(createRewardsRouter(ctx));
 app.use(createTodosRouter(ctx, { broadcastHubChanged, awardCompletedTask }));
 app.use(createProfilesRouter(ctx, { requireAdminProfile, endSessionsAfterPinChange, checkProfilePin }));

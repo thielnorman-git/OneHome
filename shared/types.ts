@@ -1034,8 +1034,24 @@ export interface TodoReview {
   byName: string;
 }
 
+/** Where an imported task comes from, with the source values of the last sync; server-written. */
+export interface TodoHomeworkOrigin {
+  kind: 'webuntis-homework';
+  sourceId: string;
+  sourceName: string;
+  homeworkId: string;
+  subject: string;
+  title: string;
+  notes: string;
+  dueDate: string;
+  completed: boolean;
+  assignedIds: string[];
+}
+
 export interface TodoItem {
   id: string;
+  /** Set only by the homework sync; `PUT /api/hub` keeps the stored value */
+  origin?: TodoHomeworkOrigin;
   reviews?: Record<string, TodoReview>;
   title: string;
   done: boolean;

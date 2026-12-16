@@ -17,11 +17,12 @@ export function createLiveRefresh(
   deps: {
     broadcastSnapshot: () => void;
     runAutomationPass: (forceRuleId?: string) => Promise<void>;
+    syncHomeworkTasks: () => void;
     mergeAndTrackDevices: (discovered: NetworkDevice[], activeSubnetCidr?: string) => Promise<NetworkDevice[]>;
   }
 ) {
   const { state } = ctx;
-  const { broadcastSnapshot, runAutomationPass, mergeAndTrackDevices } = deps;
+  const { broadcastSnapshot, runAutomationPass, mergeAndTrackDevices, syncHomeworkTasks } = deps;
 
   let autoScanTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -282,6 +283,7 @@ export function createLiveRefresh(
 
       state.snapshot = { ...tempBase, history: state.liveHistory, stats };
       broadcastSnapshot();
+      syncHomeworkTasks();
       await runAutomationPass();
     } catch (err) {
       if (myGen !== scanGeneration) return;

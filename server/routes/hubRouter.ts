@@ -10,10 +10,11 @@ import { resetRecurringTasksForToday } from '../rewardsStore.js';
 
 interface Deps {
   broadcastHubChanged: () => void;
+  syncHomeworkTasks: () => void;
 }
 
 /** The shared household document: `GET`/`PUT /api/hub` with field-level write rights. */
-export function createHubRouter(ctx: AppContext, { broadcastHubChanged }: Deps) {
+export function createHubRouter(ctx: AppContext, { broadcastHubChanged, syncHomeworkTasks }: Deps) {
   const { state, sessionAuth } = ctx;
   const router = express.Router();
 
@@ -23,6 +24,7 @@ export function createHubRouter(ctx: AppContext, { broadcastHubChanged }: Deps) 
     if (reset.changed) {
       state.hub = await saveHubData({ ...state.hub, todoLists: reset.lists });
     }
+    syncHomeworkTasks();
     res.json(sanitizeHubForClient(filterHubForProfile(state.hub, session.profile, session.isAdmin)));
   });
 
