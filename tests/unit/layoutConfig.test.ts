@@ -1,15 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
   detectDeviceClass,
-  navLayoutToShell,
-  normalizeOverrideMode,
-  normalizeShell,
   resolveLayout,
-  shellForDeviceClass,
-  shellToNavLayout,
   usesDrawerNav,
   type ViewportState,
 } from '../../src/layoutConfig';
+import {
+  DEFAULT_COLOR_MODE,
+  DEFAULT_DESIGN_PRESET,
+  DEFAULT_NAV_LAYOUT,
+  normalizeColorMode,
+  normalizeDesignPreset,
+  normalizeNavLayout,
+} from '../../src/theme';
 
 const vp = (width: number, height: number, coarsePointer = false): ViewportState => ({ width, height, coarsePointer });
 
@@ -35,63 +38,37 @@ describe('detectDeviceClass', () => {
   });
 });
 
-describe('shellForDeviceClass', () => {
-  it('kiosk -> card-tabs, breiter Desktop -> bento-top, sonst sidebar-classic', () => {
-    expect(shellForDeviceClass('kiosk', 1920)).toBe('card-tabs');
-    expect(shellForDeviceClass('desktop', 1440)).toBe('bento-top');
-    expect(shellForDeviceClass('desktop', 1280)).toBe('sidebar-classic');
-    expect(shellForDeviceClass('tablet', 820)).toBe('sidebar-classic');
-    expect(shellForDeviceClass('mobile', 390)).toBe('sidebar-classic');
-  });
-});
-
-describe('usesDrawerNav', () => {
+describe('usesDrawerNav & resolveLayout', () => {
   it('unter 1024 px immer Drawer', () => {
     expect(usesDrawerNav(vp(390, 844))).toBe(true);
     expect(usesDrawerNav(vp(1023, 600))).toBe(true);
+    expect(resolveLayout(vp(390, 844, true)).drawer).toBe(true);
   });
   it('Hochformat unter der Desktop-Grenze nutzt den Drawer, Querformat nicht', () => {
     expect(usesDrawerNav(vp(1100, 1400))).toBe(true);
     expect(usesDrawerNav(vp(1180, 820, true))).toBe(false);
     expect(usesDrawerNav(vp(1920, 1080))).toBe(false);
+    expect(resolveLayout(vp(1920, 1080, true))).toEqual({ deviceClass: 'kiosk', drawer: false });
   });
 });
 
-describe('NavLayout-Brücke', () => {
-  it('bildet top/left ab, card-tabs hat keinen Gegenwert', () => {
-    expect(shellToNavLayout('bento-top')).toBe('top');
-    expect(shellToNavLayout('sidebar-classic')).toBe('left');
-    expect(shellToNavLayout('card-tabs')).toBeNull();
-    expect(navLayoutToShell('top')).toBe('bento-top');
-    expect(navLayoutToShell('left')).toBe('sidebar-classic');
+describe('3×2×3 Design-Normalisierung & Defaults', () => {
+  it('Standard für neue Sessions ist Card Board + Seite + Hell', () => {
+    expect(DEFAULT_DESIGN_PRESET).toBe('card_board');
+    expect(DEFAULT_NAV_LAYOUT).toBe('left');
+    expect(DEFAULT_COLOR_MODE).toBe('light');
+    expect(normalizeDesignPreset(undefined)).toBe('card_board');
+    expect(normalizeDesignPreset('unbekannt')).toBe('card_board');
+    expect(normalizeNavLayout(undefined)).toBe('left');
+    expect(normalizeColorMode(undefined)).toBe('light');
   });
-});
 
-describe('Normalisierung', () => {
-  it('unbekannte Werte fallen auf sichere Standards zurück', () => {
-    expect(normalizeShell('quatsch')).toBe('sidebar-classic');
-    expect(normalizeShell(null)).toBe('sidebar-classic');
-    expect(normalizeShell('card-tabs')).toBe('card-tabs');
-    expect(normalizeOverrideMode('manual')).toBe('manual');
-    expect(normalizeOverrideMode('x')).toBe('auto');
-  });
-});
-
-describe('resolveLayout', () => {
-  it('Auto liefert nur die Empfehlung, die neuen Shells bleiben aus', () => {
-    const r = resolveLayout(vp(1920, 1080, true), 'auto', 'bento-top');
-    expect(r.shell).toBe('card-tabs');
-    expect(r.recommendedShell).toBe('card-tabs');
-    expect(r.shellActive).toBe(false);
-  });
-  it('Manuell rendert die gewählte Shell, die Empfehlung bleibt sichtbar', () => {
-    const r = resolveLayout(vp(1920, 1080, true), 'manual', 'bento-top');
-    expect(r.shell).toBe('bento-top');
-    expect(r.recommendedShell).toBe('card-tabs');
-    expect(r.shellActive).toBe(true);
-    expect(r.drawer).toBe(false);
-  });
-  it('schmaler Viewport schaltet im manuellen Modus auf den Drawer', () => {
-    expect(resolveLayout(vp(390, 844, true), 'manual', 'card-tabs').drawer).toBe(true);
+  it('mappt Legacy-Presets sauber auf die 3 Ziel-Designs', () => {
+    expect(normalizeDesignPreset('card_board')).toBe('card_board');
+    expect(normalizeDesignPreset('swiss_grid')).toBe('swiss_grid');
+    expect(normalizeDesignPreset('classic')).toBe('classic');
+    expect(normalizeDesignPreset('daylight_pastel')).toBe('classic');
+    expect(normalizeDesignPreset('default')).toBe('swiss_grid');
+    expect(normalizeDesignPreset('kiosk_high_contrast')).toBe('swiss_grid');
   });
 });

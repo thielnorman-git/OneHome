@@ -19,7 +19,6 @@ import type {
   NavLayout,
   ServiceKind,
   SmartHomeEntity,
-  TabStyle,
   TransitSocialChannel,
 } from '@shared/types';
 import {
@@ -36,8 +35,6 @@ import {
 } from '../api';
 import { applySavedBring, newBringPassword, omitUnchangedBringTokens } from '../bringSettings';
 import { useI18n } from '../i18n';
-import { useLayoutConfig } from '../context/LayoutConfigContext';
-import { shellToNavLayout, type LayoutShell } from '../layoutConfig';
 import { getKioskModuleLabel, normalizeKioskLayout } from './KioskView';
 import { HuePairingWidget } from './HuePairingWidget';
 import { CleanupCenterCard } from './CleanupCenterCard';
@@ -67,7 +64,6 @@ interface SettingsViewProps {
     designPreset?: DesignPreset;
     colorMode?: ColorMode;
     navLayout?: NavLayout;
-    tabStyle?: TabStyle;
   }) => Promise<void>;
 }
 
@@ -94,7 +90,6 @@ export function SettingsView({
   onUpdateAppearance,
 }: SettingsViewProps) {
   const { lang, setLang } = useI18n();
-  const layoutCfg = useLayoutConfig();
   const [activeSettingsTab, setActiveSettingsTab] = useState<
     'design' | 'smarthome' | 'calendars' | 'media' | 'transit' | 'services' | 'system'
   >('design');
@@ -1522,9 +1517,9 @@ export function SettingsView({
       </section>
       )}
 
-      {/* ── 3a. Design, Layout & Navigation ─────────────────────────────────── */}
+      {/* ── 3a. Design, Navigation & Farbmodus (exakt 3×2×3) ───────────────── */}
       {activeSettingsTab === 'design' && (
-      <section className="np-card space-y-5 rounded-2xl p-4 sm:p-5">
+      <section className="np-card space-y-5 rounded-2xl p-4 sm:p-5" data-testid="design-settings-section">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-cyan-500/15 text-cyan-400">
@@ -1532,188 +1527,16 @@ export function SettingsView({
             </div>
             <div>
               <h2 className="text-base font-semibold text-white">
-                {lang === 'de' ? 'Design, Layout & Navigation' : 'Design, Layout & Navigation'}
+                {lang === 'de' ? 'Design, Navigation & Farbmodus' : 'Design, Navigation & Color Mode'}
               </h2>
               <p className="text-xs text-slate-400">
                 {lang === 'de'
-                  ? 'Konfiguriere Navigations-Layout, Registerkarten-Stil, CSS-Preset und Farbmodus unabhängig — sofort live & persistent.'
-                  : 'Configure navigation layout, tab style, CSS preset and color mode independently — live & persistent.'}
+                  ? '3 Designs, 2 Navigations-Positionen und 3 Farbmodi — sofort live & persistent.'
+                  : '3 designs, 2 navigation positions and 3 color modes — live & persistent.'}
               </p>
             </div>
           </div>
-          {((form.dashboardPrefs?.designPreset ?? 'default') !== 'default' ||
-            (form.dashboardPrefs?.colorMode ?? 'dark') !== 'dark' ||
-            (form.dashboardPrefs?.navLayout ?? 'top') !== 'top' ||
-            (form.dashboardPrefs?.tabStyle ?? 'classic') !== 'classic') && (
-            <button
-              type="button"
-              onClick={() => {
-                setForm({
-                  ...form,
-                  dashboardPrefs: {
-                    ...form.dashboardPrefs,
-                    designPreset: 'default',
-                    colorMode: 'dark',
-                    navLayout: 'top',
-                    tabStyle: 'classic',
-                  },
-                });
-                void onUpdateAppearance?.({
-                  designPreset: 'default',
-                  colorMode: 'dark',
-                  navLayout: 'top',
-                  tabStyle: 'classic',
-                });
-              }}
-              className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-cyan-500/40 hover:text-cyan-300"
-            >
-              {lang === 'de' ? 'Standard wiederherstellen' : 'Reset to Default'}
-            </button>
-          )}
-        </div>
-
-        {/* 1. Navigation Layout (Top Tabs vs. Left Sidebar) */}
-        <div className="space-y-2.5">
-          <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-            {lang === 'de' ? '1. Navigations-Layout' : '1. Navigation Layout'}
-          </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {(
-              [
-                {
-                  id: 'top' as NavLayout,
-                  icon: LayoutPanelTop,
-                  title: lang === 'de' ? 'Navigation oben (Registerkarten / Tabs)' : 'Top Navigation (Horizontal Tabs)',
-                  desc:
-                    lang === 'de'
-                      ? 'Persistente horizontale Tab-Leiste unter der Kopfleiste — maximale Breite für Inhalte.'
-                      : 'Persistent horizontal tab bar below the header — full viewport width for content.',
-                },
-                {
-                  id: 'left' as NavLayout,
-                  icon: LayoutPanelLeft,
-                  title: lang === 'de' ? 'Navigation links (Sidebar / vertikale Tabs)' : 'Left Navigation (Sidebar / Vertical Tabs)',
-                  desc:
-                    lang === 'de'
-                      ? 'Persistente linke vertikale Navigationsleiste für Widescreen-Monitore & Tablets.'
-                      : 'Persistent left vertical navigation sidebar ideal for widescreen displays & tablets.',
-                },
-              ] as const
-            ).map((opt) => {
-              const Icon = opt.icon;
-              const active = (form.dashboardPrefs?.navLayout ?? 'top') === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => {
-                    setForm({
-                      ...form,
-                      dashboardPrefs: { ...form.dashboardPrefs, navLayout: opt.id },
-                    });
-                    void onUpdateAppearance?.({ navLayout: opt.id });
-                  }}
-                  className={`flex items-start gap-3 rounded-2xl border p-3.5 text-left transition ${
-                    active
-                      ? 'border-cyan-500/70 bg-cyan-500/10 ring-1 ring-cyan-500/35'
-                      : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
-                  }`}
-                >
-                  <div
-                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
-                      active ? 'bg-cyan-500/20 text-cyan-300' : 'bg-slate-900 text-slate-400'
-                    }`}
-                  >
-                    <Icon className="h-4 w-4" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-white">{opt.title}</span>
-                      <span
-                        className={`h-3.5 w-3.5 shrink-0 rounded-full border-2 ${
-                          active ? 'border-cyan-400 bg-cyan-400' : 'border-slate-600'
-                        }`}
-                      />
-                    </div>
-                    <p className="mt-1 text-[11px] leading-relaxed text-slate-400">{opt.desc}</p>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* 1b. Layout-Shell (CLAUDE.md §8): geräteabhängig, nur in diesem Browser gespeichert */}
-        <div className="space-y-2.5" data-testid="shell-settings">
-          <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-            {lang === 'de' ? '1b. Layout-Shell (dieses Gerät)' : '1b. Layout shell (this device)'}
-          </div>
-          <div role="radiogroup" aria-label={lang === 'de' ? 'Shell-Modus' : 'Shell mode'} className="flex flex-wrap gap-2">
-            {(['auto', 'manual'] as const).map((mode) => {
-              const active = layoutCfg.overrideMode === mode;
-              return (
-                <button
-                  key={mode}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  data-testid={`shell-mode-${mode}`}
-                  onClick={() => layoutCfg.setOverrideMode(mode)}
-                  className={`min-h-[44px] rounded-lg border px-4 text-xs font-semibold transition ${
-                    active
-                      ? 'border-cyan-500/70 bg-cyan-500/10 text-cyan-200'
-                      : 'border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700'
-                  }`}
-                >
-                  {mode === 'auto'
-                    ? lang === 'de' ? 'Auto (bisherige Oberfläche)' : 'Auto (current interface)'
-                    : lang === 'de' ? 'Manuell (neue Shells)' : 'Manual (new shells)'}
-                </button>
-              );
-            })}
-          </div>
-          <p className="text-[11px] leading-relaxed text-slate-400" data-testid="shell-recommendation">
-            {lang === 'de'
-              ? `Erkannt: ${layoutCfg.deviceClass} · Empfehlung: ${layoutCfg.recommendedShell}. Die neuen Shells werden nur im manuellen Modus angezeigt; Navigation unter 1024 px immer als Hamburger-Menü.`
-              : `Detected: ${layoutCfg.deviceClass} · Recommended: ${layoutCfg.recommendedShell}. New shells are only shown in manual mode; navigation below 1024 px always uses the hamburger menu.`}
-          </p>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            {(
-              [
-                { id: 'card-tabs', title: 'Card Tabs', desc: lang === 'de' ? 'Karteikarten links, Wanddisplay & iPad quer.' : 'Card tabs on the left, wall display & landscape iPad.' },
-                { id: 'bento-top', title: 'Bento Top', desc: lang === 'de' ? 'Navigation oben, ruhiges Raster, Desktop ab 1440 px.' : 'Top navigation, calm grid, desktop from 1440 px.' },
-                { id: 'sidebar-classic', title: 'Sidebar Classic', desc: lang === 'de' ? 'Klassische linke Seitenleiste.' : 'Classic left sidebar.' },
-              ] as Array<{ id: LayoutShell; title: string; desc: string }>
-            ).map((opt) => {
-              const active = layoutCfg.manualShell === opt.id;
-              const navHint = shellToNavLayout(opt.id);
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  aria-pressed={active}
-                  data-testid={`shell-option-${opt.id}`}
-                  data-nav-layout={navHint ?? ''}
-                  onClick={() => layoutCfg.setManualShell(opt.id)}
-                  className={`min-h-[44px] rounded-2xl border p-3.5 text-left transition ${
-                    active
-                      ? 'border-cyan-500/70 bg-cyan-500/10 ring-1 ring-cyan-500/35'
-                      : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
-                  }`}
-                >
-                  <span className="text-xs font-bold text-white">{opt.title}</span>
-                  <p className="mt-1 text-[11px] leading-relaxed text-slate-400">{opt.desc}</p>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-        {/* 2. Registerkarten / Tab Style */}
-        <div className="space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-              {lang === 'de' ? 'Sprache / Language' : 'Language / Sprache'}
-            </div>
+          <div className="flex flex-wrap items-center gap-2">
             <div className="flex rounded-xl border border-slate-800 bg-slate-950 p-0.5 text-xs font-bold">
               <button
                 type="button"
@@ -1722,7 +1545,7 @@ export function SettingsView({
                   lang === 'de' ? 'bg-cyan-500 text-slate-950' : 'text-slate-400 hover:text-white'
                 }`}
               >
-                Deutsch (DE)
+                DE
               </button>
               <button
                 type="button"
@@ -1731,129 +1554,74 @@ export function SettingsView({
                   lang === 'en' ? 'bg-cyan-500 text-slate-950' : 'text-slate-400 hover:text-white'
                 }`}
               >
-                English (EN)
+                EN
               </button>
             </div>
+            {((form.dashboardPrefs?.designPreset ?? 'card_board') !== 'card_board' ||
+              (form.dashboardPrefs?.colorMode ?? 'light') !== 'light' ||
+              (form.dashboardPrefs?.navLayout ?? 'left') !== 'left') && (
+              <button
+                type="button"
+                data-testid="design-reset-default"
+                onClick={() => {
+                  setForm({
+                    ...form,
+                    dashboardPrefs: {
+                      ...form.dashboardPrefs,
+                      designPreset: 'card_board',
+                      colorMode: 'light',
+                      navLayout: 'left',
+                    },
+                  });
+                  void onUpdateAppearance?.({
+                    designPreset: 'card_board',
+                    colorMode: 'light',
+                    navLayout: 'left',
+                  });
+                }}
+                className="min-h-[44px] rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-cyan-500/40 hover:text-cyan-300"
+              >
+                {lang === 'de' ? 'Standard wiederherstellen' : 'Reset to Default'}
+              </button>
+            )}
           </div>
+        </div>
+
+        {/* 1. Design (3 Designs) */}
+        <div className="space-y-2.5" data-testid="design-picker">
           <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-            {lang === 'de' ? '2. Registerkarten- / Tab-Stil' : '2. Tab / Navigation Style'}
+            {lang === 'de' ? '1. Design' : '1. Design'}
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             {(
               [
                 {
-                  id: 'classic' as TabStyle,
-                  title: lang === 'de' ? 'Klassische Registerkarten' : 'Classic Tabs',
-                  desc:
-                    lang === 'de'
-                      ? 'Klare Reiter mit markanter aktiver Akzentlinie (Standard).'
-                      : 'Clean register tabs with clear active accent underline/indicator (Default).',
-                },
-                {
-                  id: 'pills' as TabStyle,
-                  title: lang === 'de' ? 'Pill-Tabs' : 'Pill Tabs',
-                  desc:
-                    lang === 'de'
-                      ? 'Weich abgerundete Pill-Schaltflächen mit deutlicher Hervorhebung.'
-                      : 'Softly rounded pill-shaped tabs with high visibility.',
-                },
-                {
-                  id: 'compact' as TabStyle,
-                  title: lang === 'de' ? 'Kompakte Icon+Text-Leiste' : 'Compact Icon+Text Bar',
-                  desc:
-                    lang === 'de'
-                      ? 'Platzsparende Leiste für viele Tabs ohne horizontales Scrollen.'
-                      : 'Space-saving compact bar showing more tabs at once.',
-                },
-              ] as const
-            ).map((opt) => {
-              const active = (form.dashboardPrefs?.tabStyle ?? 'classic') === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => {
-                    setForm({
-                      ...form,
-                      dashboardPrefs: { ...form.dashboardPrefs, tabStyle: opt.id },
-                    });
-                    void onUpdateAppearance?.({ tabStyle: opt.id });
-                  }}
-                  className={`flex flex-col justify-between rounded-2xl border p-3.5 text-left transition ${
-                    active
-                      ? 'border-cyan-500/70 bg-cyan-500/10 ring-1 ring-cyan-500/35'
-                      : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-white">{opt.title}</span>
-                    <span
-                      className={`h-3.5 w-3.5 shrink-0 rounded-full border-2 ${
-                        active ? 'border-cyan-400 bg-cyan-400' : 'border-slate-600'
-                      }`}
-                    />
-                  </div>
-                  <p className="mt-1 text-[11px] leading-relaxed text-slate-400">{opt.desc}</p>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* 3. Design Preset */}
-        <div className="space-y-2.5">
-          <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-            {lang === 'de' ? '3. CSS-Design-Preset' : '3. CSS Design Preset'}
-          </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-            {(
-              [
-                {
-                  id: 'default' as DesignPreset,
-                  title: lang === 'de' ? 'Aktuelles Bento-Design' : 'Current Bento Design',
+                  id: 'card_board' as DesignPreset,
+                  title: 'Card Board',
                   badge: lang === 'de' ? 'Standard' : 'Default',
                   desc:
                     lang === 'de'
-                      ? 'Modernes Bento-Kartenlayout mit Glassmorphism, sanften Verläufen & Cyan-Akzent.'
-                      : 'Modern bento card layout with glassmorphism, soft radial glow & cyan accent.',
-                  swatches: ['#030712', '#0f172a', '#22d3ee', '#6366f1'],
+                      ? 'Ruhiges Karteikarten-Board im Papier-/Schiefer-Look für Wanddisplay, iPad & iPhone.'
+                      : 'Calm paper/slate card board optimized for wall display, iPad & iPhone.',
+                  swatches: ['#d8dadf', '#eef0f4', '#222733', '#c75320'],
                 },
                 {
-                  id: 'daylight_pastel' as DesignPreset,
-                  title: lang === 'de' ? 'Tageslicht Pastell' : 'Daylight Pastel',
-                  badge: lang === 'de' ? 'Hell · Familie' : 'Light · Family',
+                  id: 'swiss_grid' as DesignPreset,
+                  title: 'Swiss Grid',
                   desc:
                     lang === 'de'
-                      ? 'Helles, ruhiges Familien-Wanddesign mit weichen Pastellkarten, linker Icon-Leiste & 15,6"-Optimierung.'
-                      : 'Calm light family wall design with soft pastel cards, slim left icon rail & 15.6" optimization.',
-                  swatches: ['#f4f6f9', '#ffffff', '#dbeafe', '#fef3c7'],
+                      ? 'Präzises technisches Raster mit scharfen 2-px-Kanten, 1-px-Linien & Gold-Akzent.'
+                      : 'Precise technical grid with sharp 2px geometry, hairlines & gold accents.',
+                  swatches: ['#09090b', '#111113', '#f59e0b', '#f4f4f5'],
                 },
                 {
-                  id: 'kiosk_high_contrast' as DesignPreset,
-                  title: 'Kiosk High-Contrast',
+                  id: 'classic' as DesignPreset,
+                  title: lang === 'de' ? 'OneHome Klassisch' : 'OneHome Classic',
                   desc:
                     lang === 'de'
-                      ? 'Maximale Lesbarkeit für Wandtablets: starke Rahmen, größere Schrift & klare Kontraste.'
-                      : 'Maximum readability for wall tablets: crisp borders, larger typography & high contrast.',
-                  swatches: ['#000000', '#090d16', '#38bdf8', '#ffffff'],
-                },
-                {
-                  id: 'warm_family_soft' as DesignPreset,
-                  title: 'Warm Family Soft',
-                  desc:
-                    lang === 'de'
-                      ? 'Warme, wohnliche Farben (Sand/Bernstein), weichere Rundungen & angenehme Kontraste.'
-                      : 'Warm, cozy tones (sand/amber), softer rounded corners & gentle contrast.',
-                  swatches: ['#161210', '#231c18', '#f59e0b', '#faf5ee'],
-                },
-                {
-                  id: 'compact_dense' as DesignPreset,
-                  title: 'Compact Dense',
-                  desc:
-                    lang === 'de'
-                      ? 'Hohe Informationsdichte mit kompakter Typografie, engeren Abständen & klaren Linien.'
-                      : 'High information density with compact typography, tighter spacing & clean lines.',
-                  swatches: ['#090d14', '#131c2c', '#06b6d4', '#e9eef5'],
+                      ? 'Desktop-orientiertes klassisches Layout mit weichen Karten & kompakter Kopfzeile.'
+                      : 'Desktop-oriented classic layout with soft rounded cards & compact header.',
+                  swatches: ['#0f141e', '#171e2c', '#38bdf8', '#f4f6f9'],
                 },
               ] as Array<{
                 id: DesignPreset;
@@ -1863,13 +1631,14 @@ export function SettingsView({
                 swatches: string[];
               }>
             ).map((preset) => {
-              const currentPreset: DesignPreset = form.dashboardPrefs?.designPreset ?? 'default';
-              const currentMode: ColorMode = form.dashboardPrefs?.colorMode ?? 'dark';
+              const currentPreset: DesignPreset = form.dashboardPrefs?.designPreset ?? 'card_board';
               const active = currentPreset === preset.id;
               return (
                 <button
                   key={preset.id}
                   type="button"
+                  aria-pressed={active}
+                  data-testid={`design-option-${preset.id}`}
                   onClick={() => {
                     setForm({
                       ...form,
@@ -1878,11 +1647,9 @@ export function SettingsView({
                         designPreset: preset.id,
                       },
                     });
-                    void onUpdateAppearance?.({
-                      designPreset: preset.id,
-                    });
+                    void onUpdateAppearance?.({ designPreset: preset.id });
                   }}
-                  className={`flex flex-col justify-between rounded-2xl border p-3.5 text-left transition ${
+                  className={`flex min-h-[44px] flex-col justify-between rounded-2xl border p-3.5 text-left transition ${
                     active
                       ? 'border-cyan-500/70 bg-cyan-500/10 ring-1 ring-cyan-500/35'
                       : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
@@ -1921,30 +1688,94 @@ export function SettingsView({
           </div>
         </div>
 
-        {/* 4. Color Mode */}
-        <div className="space-y-2.5">
+        {/* 2. Navigations-Position (2 Positionen: Seite | Oben) */}
+        <div className="space-y-2.5" data-testid="nav-position-picker">
           <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-            {lang === 'de' ? '4. Farbmodus (Hell / Dunkel / Auto)' : '4. Color Mode (Light / Dark / Auto)'}
+            {lang === 'de' ? '2. Navigations-Position' : '2. Navigation Position'}
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {(
+              [
+                {
+                  id: 'left' as NavLayout,
+                  icon: LayoutPanelLeft,
+                  title: lang === 'de' ? 'Seite' : 'Side',
+                  desc:
+                    lang === 'de'
+                      ? 'Vertikale Seitenleiste / Karteikarten-Rail links (Standard).'
+                      : 'Vertical sidebar / left card rail (default).',
+                },
+                {
+                  id: 'top' as NavLayout,
+                  icon: LayoutPanelTop,
+                  title: lang === 'de' ? 'Oben' : 'Top',
+                  desc:
+                    lang === 'de'
+                      ? 'Horizontale Navigationsleiste oben — volle Breite für Inhalte.'
+                      : 'Horizontal top navigation bar — full width for content.',
+                },
+              ] as const
+            ).map((opt) => {
+              const Icon = opt.icon;
+              const active = (form.dashboardPrefs?.navLayout ?? 'left') === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={active}
+                  data-testid={`nav-option-${opt.id}`}
+                  onClick={() => {
+                    setForm({
+                      ...form,
+                      dashboardPrefs: { ...form.dashboardPrefs, navLayout: opt.id },
+                    });
+                    void onUpdateAppearance?.({ navLayout: opt.id });
+                  }}
+                  className={`flex min-h-[44px] items-start gap-3 rounded-2xl border p-3.5 text-left transition ${
+                    active
+                      ? 'border-cyan-500/70 bg-cyan-500/10 ring-1 ring-cyan-500/35'
+                      : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
+                  }`}
+                >
+                  <div
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                      active ? 'bg-cyan-500/20 text-cyan-300' : 'bg-slate-900 text-slate-400'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-white">{opt.title}</span>
+                      <span
+                        className={`h-3.5 w-3.5 shrink-0 rounded-full border-2 ${
+                          active ? 'border-cyan-400 bg-cyan-400' : 'border-slate-600'
+                        }`}
+                      />
+                    </div>
+                    <p className="mt-1 text-[11px] leading-relaxed text-slate-400">{opt.desc}</p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* 3. Farbmodus (3 Modi: Hell | Dunkel | Auto) */}
+        <div className="space-y-2.5" data-testid="color-mode-picker">
+          <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+            {lang === 'de' ? '3. Farbmodus' : '3. Color Mode'}
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             {(
               [
-                {
-                  id: 'system' as ColorMode,
-                  icon: Monitor,
-                  title: lang === 'de' ? 'System / Auto' : 'System / Auto',
-                  desc:
-                    lang === 'de'
-                      ? 'Folgt automatisch den Hell-/Dunkel-Einstellungen deines Geräts.'
-                      : 'Automatically follows your operating system light/dark preference.',
-                },
                 {
                   id: 'light' as ColorMode,
                   icon: Sun,
                   title: lang === 'de' ? 'Hell' : 'Light',
                   desc:
                     lang === 'de'
-                      ? 'Helle, tageslichttaugliche Oberflächen mit angepassten Kontrasten.'
+                      ? 'Helle, tageslichttaugliche Oberflächen mit klarem Kontrast.'
                       : 'Bright daylight-friendly surfaces with calibrated contrast.',
                 },
                 {
@@ -1953,18 +1784,29 @@ export function SettingsView({
                   title: lang === 'de' ? 'Dunkel' : 'Dark',
                   desc:
                     lang === 'de'
-                      ? 'Augenschonender Dunkelmodus (Standard für das Bento-Design).'
-                      : 'Eye-friendly dark mode (default for the Bento design).',
+                      ? 'Augenschonender Dunkelmodus für Abend & Wanddisplay.'
+                      : 'Eye-friendly dark mode for evening & wall display.',
+                },
+                {
+                  id: 'system' as ColorMode,
+                  icon: Monitor,
+                  title: 'Auto',
+                  desc:
+                    lang === 'de'
+                      ? 'Folgt automatisch den Hell-/Dunkel-Einstellungen deines Geräts.'
+                      : 'Automatically follows your device light/dark preference.',
                 },
               ] as const
             ).map((opt) => {
               const Icon = opt.icon;
-              const currentMode: ColorMode = form.dashboardPrefs?.colorMode ?? 'dark';
+              const currentMode: ColorMode = form.dashboardPrefs?.colorMode ?? 'light';
               const active = currentMode === opt.id;
               return (
                 <button
                   key={opt.id}
                   type="button"
+                  aria-pressed={active}
+                  data-testid={`colormode-option-${opt.id}`}
                   onClick={() => {
                     setForm({
                       ...form,
@@ -1975,7 +1817,7 @@ export function SettingsView({
                     });
                     void onUpdateAppearance?.({ colorMode: opt.id });
                   }}
-                  className={`flex items-start gap-3 rounded-2xl border p-3.5 text-left transition ${
+                  className={`flex min-h-[44px] items-start gap-3 rounded-2xl border p-3.5 text-left transition ${
                     active
                       ? 'border-cyan-500/70 bg-cyan-500/10 ring-1 ring-cyan-500/35'
                       : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
@@ -2005,6 +1847,98 @@ export function SettingsView({
           </div>
         </div>
       </section>
+      )}
+
+      {/* ── 3a-screensaver. Bildschirmschoner-Kioskmodus (Inaktivitätszeit x) ── */}
+      {activeSettingsTab === 'design' && (
+        <section className="np-card space-y-4 rounded-2xl p-5" data-testid="screensaver-settings">
+          <div>
+            <h2 className="text-base font-semibold text-white">
+              {lang === 'de' ? 'Bildschirmschoner-Kioskmodus' : 'Screensaver Kiosk Mode'}
+            </h2>
+            <p className="text-xs text-slate-400">
+              {lang === 'de'
+                ? 'Aktiviert sich automatisch nach der eingestellten Inaktivitätszeit mit Hintergrundbild, Terminen, Uhrzeit & Wetter. Tippen beendet ohne Passwort und öffnet direkt den Profilwechsel.'
+                : 'Activates automatically after the configured idle timeout with wallpaper, upcoming events, clock & weather. Tap anywhere to exit without password and open the profile switcher.'}
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <label
+              htmlFor="kiosk-idle-minutes"
+              className="block text-[11px] font-semibold tracking-wider text-slate-400 uppercase"
+            >
+              {lang === 'de' ? 'Inaktivitätszeit bis Bildschirmschoner (Minuten)' : 'Idle timeout before screensaver (minutes)'}
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              {[0, 1, 3, 5, 10, 15, 30].map((mins) => {
+                const current = form.dashboardPrefs?.kioskIdleMinutes ?? 5;
+                const active = current === mins;
+                return (
+                  <button
+                    key={mins}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() =>
+                      setForm({
+                        ...form,
+                        dashboardPrefs: { ...form.dashboardPrefs, kioskIdleMinutes: mins },
+                      })
+                    }
+                    className={`min-h-[44px] rounded-xl border px-3 text-xs font-semibold transition ${
+                      active
+                        ? 'border-cyan-500/70 bg-cyan-500/15 text-cyan-200'
+                        : 'border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700'
+                    }`}
+                  >
+                    {mins === 0 ? (lang === 'de' ? 'Aus' : 'Off') : `${mins} min`}
+                  </button>
+                );
+              })}
+              <input
+                id="kiosk-idle-minutes"
+                type="number"
+                min={0}
+                max={240}
+                value={form.dashboardPrefs?.kioskIdleMinutes ?? 5}
+                onChange={(e) => {
+                  const val = Math.max(0, Math.min(240, Number(e.target.value) || 0));
+                  setForm({
+                    ...form,
+                    dashboardPrefs: { ...form.dashboardPrefs, kioskIdleMinutes: val },
+                  });
+                }}
+                className="min-h-[44px] w-24 rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="kiosk-bg-url"
+              className="block text-[11px] font-semibold tracking-wider text-slate-400 uppercase"
+            >
+              {lang === 'de' ? 'Hintergrundbild-URL (optional)' : 'Background image URL (optional)'}
+            </label>
+            <input
+              id="kiosk-bg-url"
+              type="text"
+              value={form.dashboardPrefs?.kioskBackgroundUrl ?? ''}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  dashboardPrefs: { ...form.dashboardPrefs, kioskBackgroundUrl: e.target.value },
+                })
+              }
+              placeholder={
+                lang === 'de'
+                  ? 'Leer lassen für Profil-Hintergrund oder Ambient-Hintergrund'
+                  : 'Leave empty to use active profile wallpaper or ambient background'
+              }
+              className="min-h-[44px] w-full rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs text-white placeholder-slate-500 focus:border-cyan-500/60 focus:outline-none"
+            />
+          </div>
+        </section>
       )}
 
       {/* ── 3a-kiosk. Kiosk Mode Widgets & Visible Rooms ────────────────────── */}

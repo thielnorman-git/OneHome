@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" class="dark" data-theme-preset="default" data-color-mode="dark">
+<html lang="de" data-theme-preset="card_board" data-color-mode="light" data-theme="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -7,12 +7,21 @@
     <script>
       (function () {
         try {
-          var presets = ['default', 'kiosk_high_contrast', 'warm_family_soft', 'compact_dense', 'daylight_pastel'];
-          var modes = ['system', 'light', 'dark'];
           var p = localStorage.getItem('oh-design-preset');
+          var preset =
+            p === 'card_board' || p === 'swiss_grid' || p === 'classic'
+              ? p
+              : p === 'daylight_pastel'
+                ? 'classic'
+                : p === 'default' ||
+                    p === 'kiosk_high_contrast' ||
+                    p === 'warm_family_soft' ||
+                    p === 'compact_dense'
+                  ? 'swiss_grid'
+                  : 'card_board';
+          var modes = ['system', 'light', 'dark'];
           var m = localStorage.getItem('oh-color-mode');
-          var preset = presets.indexOf(p) !== -1 ? p : 'default';
-          var mode = modes.indexOf(m) !== -1 ? m : 'dark';
+          var mode = modes.indexOf(m) !== -1 ? m : 'light';
           var resolved =
             mode === 'system'
               ? window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches

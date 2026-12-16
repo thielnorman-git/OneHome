@@ -30,7 +30,6 @@ import type {
   NavLayout,
   NetworkSnapshot,
   ServiceKind,
-  TabStyle,
   TodoList,
 } from '@shared/types';
 import { useI18n } from '../i18n';
@@ -95,7 +94,6 @@ interface AdminCenterViewProps {
     designPreset?: DesignPreset;
     colorMode?: ColorMode;
     navLayout?: NavLayout;
-    tabStyle?: TabStyle;
   }) => Promise<void>;
 }
 

@@ -1,5 +1,5 @@
 import type { ComponentType, ReactNode } from 'react';
-import type { WeatherForecastData } from '@shared/types';
+import type { ColorMode, NavLayout, WeatherForecastData } from '@shared/types';
 import type { DeviceClass } from '../../layoutConfig';
 
 /** Familienmitglied in der Kopfzeile. `avatar` rendert die App (Foto/Initialen/Fortschrittsring). */
@@ -7,7 +7,7 @@ export interface ShellProfile {
   id: string;
   name: string;
   avatar: ReactNode;
-  /** Profilfarbe für den ruhigen Avatar-Ring in CardTabsShell. */
+  /** Profilfarbe für den ruhigen Avatar-Ring im Card Board. */
   color?: string;
   /** Offene zugewiesene Aufgaben (Badge entfällt bei 0). */
   openTasks: number;
@@ -21,11 +21,13 @@ export interface ShellNavItem {
   badge?: number;
 }
 
-/** Gemeinsame Eigenschaften aller Shells. Fachansichten kommen unverändert als `children`. */
+/** Gemeinsame Eigenschaften der Card-Board-Shell. Fachansichten kommen unverändert als `children`. */
 export interface ShellProps {
   items: ShellNavItem[];
   activeId: string;
   onSelect: (id: string) => void;
+  /** Navigations-Position: Seite (links) oder Oben. */
+  navLayout: NavLayout;
   /** Titel der aktiven Ansicht. */
   title: string;
   clock: string;
@@ -36,12 +38,17 @@ export interface ShellProps {
   drawer: boolean;
   deviceClass: DeviceClass;
   lang: 'de' | 'en';
+  colorMode: ColorMode;
+  onChangeColorMode: (mode: ColorMode) => void;
   onOpenProfile: () => void;
-  /** Familien-Avatare mit Aufgaben-Badge (nur CardTabsShell zeigt sie). */
+  /** Familien-Avatare mit Aufgaben-Badge. */
   profiles?: ShellProfile[];
   /** Klick auf ein anderes Profil; das aktive öffnet onOpenProfile. */
   onSelectProfile?: (id: string) => void;
   onOpenSettings: () => void;
   onOpenQuickAction: () => void;
+  onOpenUpdateModal: () => void;
+  updateAvailable?: boolean;
+  onEnterScreensaver: () => void;
   children: ReactNode;
 }

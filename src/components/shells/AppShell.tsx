@@ -1,18 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Home, Plus } from 'lucide-react';
-import type { LayoutShell } from '../../layoutConfig';
+import { Activity, Plus } from 'lucide-react';
 import {
   ToolbarDrawerContext,
   type ToolbarDrawerContextValue,
   type ToolbarDrawerMeta,
 } from '../../context/ToolbarDrawerContext';
 import NavDrawer from './NavDrawer';
-import ShellHeader, { CardTabsHeader } from './ShellHeader';
+import { CardTabsHeader } from './ShellHeader';
 import ToolbarDrawer from './ToolbarDrawer';
 import WeatherOverlay from './WeatherOverlay';
 import type { ShellNavItem, ShellProps } from './shellTypes';
 
-/** Kurze, ellipsenfreie Beschriftungen für die 84-px-Karteikartenleiste; volle Namen bleiben im Tooltip & Drawer. */
+/** Kurze, ellipsenfreie Beschriftungen für die Karteikartenleiste; volle Namen bleiben im Tooltip & Drawer. */
 function railTabLabel(item: ShellNavItem, lang: 'de' | 'en'): string {
   if (lang === 'de') {
     switch (item.id) {
@@ -62,7 +61,7 @@ interface NavListProps {
   items: ShellNavItem[];
   activeId: string;
   onSelect: (id: string) => void;
-  variant: 'tabs' | 'bar' | 'list';
+  variant: 'tabs' | 'top';
   lang: 'de' | 'en';
 }
 
@@ -72,8 +71,11 @@ function NavList({ items, activeId, onSelect, variant, lang }: NavListProps) {
       {items.map((item) => {
         const Icon = item.icon;
         const active = item.id === activeId;
-        const tabClass = variant === 'tabs' ? `card-tab${active ? ' is-active' : ''}` : `oh-shell-navitem--${variant}`;
-        const displayLabel = variant === 'tabs' ? railTabLabel(item, lang) : item.label;
+        const tabClass =
+          variant === 'tabs'
+            ? `card-tab${active ? ' is-active' : ''}`
+            : `card-tab--top${active ? ' is-active' : ''}`;
+        const displayLabel = railTabLabel(item, lang);
         return (
           <button
             key={item.id}
@@ -87,7 +89,7 @@ function NavList({ items, activeId, onSelect, variant, lang }: NavListProps) {
             className={`oh-shell-navitem oh-shell-touch ${tabClass}`}
             data-active={active ? 'true' : 'false'}
           >
-            <Icon className={variant === 'tabs' ? 'card-tab-icon' : 'h-5 w-5 shrink-0'} />
+            <Icon className={variant === 'tabs' ? 'card-tab-icon' : 'h-4 w-4 shrink-0'} />
             <span className={variant === 'tabs' ? 'card-tab-label' : 'truncate'}>{displayLabel}</span>
             {item.badge ? (
               <span className={variant === 'tabs' ? 'oh-shell-badge card-tab-badge' : 'oh-shell-badge'}>
@@ -101,9 +103,29 @@ function NavList({ items, activeId, onSelect, variant, lang }: NavListProps) {
   );
 }
 
-/** Karteikarten-Navigation links; aktiver Tab geht kantenlos in die Hauptfläche über. */
-function CardTabsShell(props: ShellProps) {
-  const { drawer, items, activeId, onSelect, lang, children, onOpenQuickAction, onOpenSettings, deviceClass, weather } = props;
+/**
+ * Card Board Shell: Karteikarten-Navigation wahlweise links (Seite) oder oben (Oben).
+ * Aktiver Tab geht kantenlos in die Hauptfläche über; unter 1024 px übernimmt das Hamburger-Drawer.
+ */
+export function CardTabsShell(props: ShellProps) {
+  const {
+    drawer,
+    navLayout,
+    items,
+    activeId,
+    onSelect,
+    lang,
+    colorMode,
+    onChangeColorMode,
+    children,
+    onOpenQuickAction,
+    onOpenSettings,
+    onOpenUpdateModal,
+    updateAvailable = false,
+    onEnterScreensaver,
+    deviceClass,
+    weather,
+  } = props;
   const [open, setOpen] = useDrawerState(drawer);
   const [weatherOpen, setWeatherOpen] = useState(false);
   const [toolbarOpen, setToolbarOpen] = useState(false);
@@ -143,22 +165,51 @@ function CardTabsShell(props: ShellProps) {
     [toolbarOpen, closeToolbar, portalTarget, toolbarMeta, hasViewToolbar, registerMeta]
   );
 
+  const brandButton = (
+    <button
+      type="button"
+      onClick={onOpenUpdateModal}
+      aria-label={
+        lang === 'de'
+          ? 'OneHome · Version & GitHub-Update prüfen'
+          : 'OneHome · Check version & GitHub updates'
+      }
+      title={
+        lang === 'de'
+          ? 'OneHome · Version & GitHub-Update prüfen'
+          : 'OneHome · Version & GitHub Update Check'
+      }
+      data-testid="shell-brand-update"
+      className="card-rail-brand-btn"
+    >
+      <Activity className="h-5 w-5" />
+      {updateAvailable && (
+        <span
+          className="oh-update-dot"
+          data-testid="update-available-badge"
+          aria-label={lang === 'de' ? 'Update verfügbar' : 'Update available'}
+        />
+      )}
+    </button>
+  );
+
+  const showSideRail = !drawer && navLayout === 'left';
+  const showTopRail = !drawer && navLayout === 'top';
+  const showFloatingFab = drawer || showTopRail;
+
   return (
     <ToolbarDrawerContext.Provider value={toolbarCtx}>
       <div
         className="oh-shell oh-shell--card-tabs shell-card-tabs"
-        data-shell="card-tabs"
+        data-shell="card-board"
+        data-nav={navLayout}
         data-device-class={deviceClass}
         data-drawer={drawer ? 'true' : 'false'}
       >
-        {!drawer && (
+        {showSideRail && (
           <aside className="card-rail" data-testid="shell-rail">
             <div className="card-rail-top">
-              <div className="card-rail-brand" aria-hidden="true">
-                <span className="card-rail-mark">
-                  <Home className="h-4 w-4" />
-                </span>
-              </div>
+              <div className="card-rail-brand">{brandButton}</div>
               <nav
                 role="tablist"
                 aria-orientation="vertical"
@@ -183,6 +234,20 @@ function CardTabsShell(props: ShellProps) {
           </aside>
         )}
 
+        {showTopRail && (
+          <div className="card-top-rail" data-testid="shell-topbar">
+            <div className="card-top-brand-wrap">{brandButton}</div>
+            <nav
+              role="tablist"
+              aria-orientation="horizontal"
+              aria-label={lang === 'de' ? 'Hauptnavigation' : 'Main navigation'}
+              className="card-top-tabs"
+            >
+              <NavList items={items} activeId={activeId} onSelect={onSelect} variant="top" lang={lang} />
+            </nav>
+          </div>
+        )}
+
         <div className="card-stage">
           <CardTabsHeader
             {...props}
@@ -199,7 +264,7 @@ function CardTabsShell(props: ShellProps) {
           </main>
         </div>
 
-        {drawer && (
+        {showFloatingFab && (
           <button
             type="button"
             onClick={onOpenQuickAction}
@@ -220,6 +285,8 @@ function CardTabsShell(props: ShellProps) {
             lang={lang}
             onSelect={onSelect}
             onClose={() => setOpen(false)}
+            onOpenUpdateModal={onOpenUpdateModal}
+            updateAvailable={updateAvailable}
           />
         )}
 
@@ -228,8 +295,13 @@ function CardTabsShell(props: ShellProps) {
           title={toolbarMeta.title}
           hasViewToolbar={hasViewToolbar}
           lang={lang}
+          colorMode={colorMode}
+          updateAvailable={updateAvailable}
+          onChangeColorMode={onChangeColorMode}
           onClose={closeToolbar}
           onOpenSettings={onOpenSettings}
+          onEnterScreensaver={onEnterScreensaver}
+          onOpenUpdateModal={onOpenUpdateModal}
           onPortalTarget={setPortalTarget}
         />
 
@@ -244,73 +316,6 @@ function CardTabsShell(props: ShellProps) {
   );
 }
 
-/** Obere Navigation mit ruhigem Raster für breite Ansichten. */
-function BentoTopShell(props: ShellProps) {
-  const { drawer, items, activeId, onSelect, lang, children, deviceClass } = props;
-  const [open, setOpen] = useDrawerState(drawer);
-  return (
-    <div className="oh-shell oh-shell--bento-top" data-shell="bento-top" data-device-class={deviceClass}>
-      <ShellHeader {...props} profiles={undefined} showMenuButton={drawer} onOpenMenu={() => setOpen(true)}>
-        {!drawer && (
-          <nav
-            role="tablist"
-            aria-label={lang === 'de' ? 'Hauptnavigation' : 'Main navigation'}
-            className="oh-shell-topbar"
-            data-testid="shell-topbar"
-          >
-            <NavList items={items} activeId={activeId} onSelect={onSelect} variant="bar" lang={lang} />
-          </nav>
-        )}
-      </ShellHeader>
-      <main className="oh-shell-main oh-shell-main--bento" data-testid="shell-main">
-        <div className="oh-shell-bento">{children}</div>
-      </main>
-      {drawer && (
-        <NavDrawer open={open} items={items} activeId={activeId} lang={lang} onSelect={onSelect} onClose={() => setOpen(false)} />
-      )}
-    </div>
-  );
+export default function AppShell(props: ShellProps) {
+  return <CardTabsShell {...props} />;
 }
-
-/** Bisherige klassische Navigation (linke Seitenleiste) als wählbare Shell. */
-function ClassicSidebarShell(props: ShellProps) {
-  const { drawer, items, activeId, onSelect, lang, children, deviceClass } = props;
-  const [open, setOpen] = useDrawerState(drawer);
-  return (
-    <div className="oh-shell oh-shell--sidebar-classic" data-shell="sidebar-classic" data-device-class={deviceClass}>
-      <ShellHeader {...props} profiles={undefined} showMenuButton={drawer} onOpenMenu={() => setOpen(true)} />
-      <div className="oh-shell-split">
-        {!drawer && (
-          <nav
-            role="tablist"
-            aria-orientation="vertical"
-            aria-label={lang === 'de' ? 'Hauptnavigation' : 'Main navigation'}
-            className="oh-shell-sidebar"
-            data-testid="shell-sidebar"
-          >
-            <NavList items={items} activeId={activeId} onSelect={onSelect} variant="list" lang={lang} />
-          </nav>
-        )}
-        <main className="oh-shell-main" data-testid="shell-main">
-          {children}
-        </main>
-      </div>
-      {drawer && (
-        <NavDrawer open={open} items={items} activeId={activeId} lang={lang} onSelect={onSelect} onClose={() => setOpen(false)} />
-      )}
-    </div>
-  );
-}
-
-const SHELLS: Record<LayoutShell, (props: ShellProps) => React.ReactElement> = {
-  'card-tabs': CardTabsShell,
-  'bento-top': BentoTopShell,
-  'sidebar-classic': ClassicSidebarShell,
-};
-
-export default function AppShell({ shell, ...props }: ShellProps & { shell: LayoutShell }) {
-  const Shell = SHELLS[shell];
-  return <Shell {...props} />;
-}
-
-export { CardTabsShell, BentoTopShell, ClassicSidebarShell };

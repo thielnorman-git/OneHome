@@ -1138,17 +1138,17 @@ export function SmartHomeView({
         </ToolbarDrawerPortal>
       )}
 
-      {/* ── UNIFIED PERSISTENT HEADER: 4 Clean Sub-Tabs + Compact Live Status Strip ── */}
-      <div className="np-card rounded-2xl p-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* ── UNIFIED PERSISTENT HEADER: Sub-Tabs + Compact Live Status Strip ── */}
+      <div className="np-card min-w-0 max-w-full rounded-2xl p-1.5 sm:p-2">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-1.5 sm:gap-2">
           {/* Smart Home tabs (always visible, never disappear on drill-down) */}
-          <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Smart Home Views">
+          <div className="flex min-w-0 flex-wrap items-center gap-1" role="tablist" aria-label="Smart Home Views">
             <button
               type="button"
               role="tab"
               aria-selected={activeTopTab === 'rooms'}
               onClick={() => setDrill({ kind: 'overview' })}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-2 sm:px-3.5 text-xs font-semibold transition ${
+              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-2.5 py-1.5 sm:px-3 text-xs font-semibold transition ${
                 activeTopTab === 'rooms'
                   ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
                   : 'border-transparent text-slate-400 hover:bg-slate-900/70 hover:text-white'
@@ -1163,7 +1163,7 @@ export function SmartHomeView({
               role="tab"
               aria-selected={activeTopTab === 'hue'}
               onClick={() => setDrill({ kind: 'hue' })}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-2 sm:px-3.5 text-xs font-semibold transition ${
+              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-2.5 py-1.5 sm:px-3 text-xs font-semibold transition ${
                 activeTopTab === 'hue'
                   ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
                   : 'border-transparent text-slate-400 hover:bg-slate-900/70 hover:text-white'
@@ -1178,7 +1178,7 @@ export function SmartHomeView({
               role="tab"
               aria-selected={activeTopTab === 'heating'}
               onClick={() => setDrill({ kind: 'heating' })}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-2 sm:px-3.5 text-xs font-semibold transition ${
+              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-2.5 py-1.5 sm:px-3 text-xs font-semibold transition ${
                 activeTopTab === 'heating'
                   ? 'border-orange-500/50 bg-orange-500/15 text-orange-200'
                   : 'border-transparent text-slate-400 hover:bg-slate-900/70 hover:text-white'
@@ -1194,7 +1194,7 @@ export function SmartHomeView({
                 role="tab"
                 aria-selected={activeTopTab === 'cameras'}
                 onClick={() => setDrill({ kind: 'cameras' })}
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-2.5 py-1.5 sm:px-3 text-xs font-semibold transition ${
                   activeTopTab === 'cameras'
                     ? 'border-sky-500/50 bg-sky-500/15 text-sky-200'
                     : 'border-transparent text-slate-400 hover:bg-slate-900/70 hover:text-white'
@@ -1213,7 +1213,7 @@ export function SmartHomeView({
                 setSelectedSource('ALL');
                 setDrill({ kind: 'all' });
               }}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-2.5 py-1.5 sm:px-3 text-xs font-semibold transition ${
                 activeTopTab === 'devices'
                   ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
                   : 'border-transparent text-slate-400 hover:bg-slate-900/70 hover:text-white'
@@ -1228,7 +1228,7 @@ export function SmartHomeView({
               role="tab"
               aria-selected={activeTopTab === 'maintenance'}
               onClick={() => setDrill({ kind: 'maintenance' })}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-2.5 py-1.5 sm:px-3 text-xs font-semibold transition ${
                 activeTopTab === 'maintenance'
                   ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
                   : 'border-transparent text-slate-400 hover:bg-slate-900/70 hover:text-white'
@@ -1239,11 +1239,11 @@ export function SmartHomeView({
             </button>
           </div>
 
-          {/* Compact Live Status Pills + Clear "Turn off all lights" Button */}
-          <div className="flex flex-wrap items-center gap-2 text-xs">
+          {/* Compact Live Status Pills + Clear "Turn off all lights" Button (in Card Board kompakt, damit 1-zeilig auf 1366px) */}
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
             {summaryStats.totalLights > 0 && (
               <>
-                <div className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950/70 px-2.5 py-1.5">
+                <div className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950/70 px-2.5 py-1.5">
                   <Lightbulb
                     className={`h-3.5 w-3.5 ${summaryStats.lightsOn > 0 ? 'text-amber-400' : 'text-slate-500'}`}
                   />
@@ -1254,14 +1254,20 @@ export function SmartHomeView({
                 <button
                   type="button"
                   onClick={() => setRoomPower('ALL', 'off')}
-                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition active:scale-95 ${
+                  title={lang === 'de' ? 'Alle Lampen ausschalten' : 'Turn off all lights'}
+                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition active:scale-95 ${
                     summaryStats.lightsOn > 0
                       ? 'border-rose-500/45 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25'
                       : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-rose-500/40 hover:text-rose-200'
                   }`}
                 >
-                  <Power className="h-3.5 w-3.5" />
-                  <span>{lang === 'de' ? 'Alle Lampen ausschalten' : 'Turn off all lights'}</span>
+                  <Power className="h-3.5 w-3.5 shrink-0" />
+                  <span className="hidden 2xl:inline">
+                    {lang === 'de' ? 'Alle Lampen ausschalten' : 'Turn off all lights'}
+                  </span>
+                  <span className="2xl:hidden">
+                    {lang === 'de' ? 'Alle aus' : 'All off'}
+                  </span>
                 </button>
                 {summaryStats.lightsOn === 0 && (
                   <button
@@ -1269,7 +1275,7 @@ export function SmartHomeView({
                     onClick={() => setRoomPower('ALL', 'on')}
                     className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/20"
                   >
-                    <Lightbulb className="h-3.5 w-3.5" />
+                    <Lightbulb className="h-3.5 w-3.5 shrink-0" />
                     <span>{lang === 'de' ? 'Alle an' : 'All on'}</span>
                   </button>
                 )}
@@ -1277,8 +1283,8 @@ export function SmartHomeView({
             )}
 
             {summaryStats.avgTemp !== null && (
-              <div className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950/70 px-2.5 py-1.5 font-mono text-[11px] text-cyan-300 tabular-nums">
-                <Thermometer className="h-3.5 w-3.5" />
+              <div className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950/70 px-2.5 py-1.5 font-mono text-[11px] text-cyan-300 tabular-nums">
+                <Thermometer className="h-3.5 w-3.5 shrink-0" />
                 <span>Ø {summaryStats.avgTemp} °C</span>
               </div>
             )}
@@ -1290,9 +1296,9 @@ export function SmartHomeView({
                   setMaintSection('energy');
                   setDrill({ kind: 'maintenance' });
                 }}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950/70 px-2.5 py-1.5 font-mono text-[11px] text-amber-300 tabular-nums hover:border-amber-500/40"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950/70 px-2.5 py-1.5 font-mono text-[11px] text-amber-300 tabular-nums hover:border-amber-500/40"
               >
-                <Zap className="h-3.5 w-3.5" />
+                <Zap className="h-3.5 w-3.5 shrink-0" />
                 <span>{energyData.totalDrawW} W</span>
               </button>
             )}
@@ -1357,9 +1363,9 @@ export function SmartHomeView({
               items={roomTiles}
               getKey={(rt) => rt.room}
               enabled={isPagedSmartHomeRooms}
-              minItemWidth={340}
-              itemHeight={230}
-              gap={12}
+              minItemWidth={360}
+              itemHeight={252}
+              gap={10}
               minColumns={1}
               maxColumns={3}
               fallbackPerPage={6}
@@ -1378,17 +1384,22 @@ export function SmartHomeView({
                     e.domain !== 'light' &&
                     e.domain !== 'climate'
                 );
+                const moreKey = `overview:${rt.room}`;
+                const moreOpen = Boolean(openRooms[moreKey]);
                 return (
                   <div
-                    className={`np-card flex h-full min-w-0 flex-col rounded-2xl p-3 ${
+                    className={`np-card flex h-full min-w-0 max-w-full flex-col rounded-2xl p-2.5 ${
                       anyLightOn ? 'border-amber-500/35 bg-amber-500/[0.03]' : ''
                     }`}
                   >
-                    <div className="flex flex-1 flex-col overflow-y-auto" data-testid="room-card-body">
-                      <div className="flex min-h-[44px] items-center justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-2.5">
+                    <div
+                      className={`flex min-w-0 flex-1 flex-col ${moreOpen ? 'overflow-y-auto' : 'overflow-hidden'}`}
+                      data-testid="room-card-body"
+                    >
+                      <div className="flex min-h-[44px] min-w-0 items-center justify-between gap-1.5">
+                        <div className="flex min-w-0 items-center gap-2">
                           <div
-                            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${
+                            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${
                               anyLightOn
                                 ? 'border-amber-400/40 bg-amber-500/15 text-amber-300'
                                 : 'border-slate-800 bg-slate-950 text-cyan-400'
@@ -1397,10 +1408,10 @@ export function SmartHomeView({
                             <Home className="h-4 w-4" />
                           </div>
                           <div className="min-w-0">
-                            <h3 className="truncate text-sm font-bold text-white">
+                            <h3 className="truncate text-sm font-bold text-white" title={rt.room}>
                               {rt.room}
                             </h3>
-                            <p className="text-[11px] text-slate-400 tabular-nums">
+                            <p className="truncate text-[11px] text-slate-400 tabular-nums">
                               {rt.lightsCount > 0
                                 ? lang === 'de'
                                   ? `${rt.lightsOnCount} von ${rt.lightsCount} Lichtern an`
@@ -1412,10 +1423,31 @@ export function SmartHomeView({
                           </div>
                         </div>
 
-                        <div className="flex shrink-0 items-center gap-1.5">
+                        <div className="flex shrink-0 items-center gap-1">
+                          {others.length > 0 && (
+                            <button
+                              type="button"
+                              aria-expanded={moreOpen}
+                              aria-label={
+                                lang === 'de'
+                                  ? `${others.length} weitere Geräte in ${rt.room}`
+                                  : `${others.length} more devices in ${rt.room}`
+                              }
+                              title={lang === 'de' ? 'Weitere Geräte' : 'More devices'}
+                              onClick={() => setOpenRooms((prev) => ({ ...prev, [moreKey]: !prev[moreKey] }))}
+                              className={`inline-flex min-h-[44px] items-center gap-1 rounded-xl border px-2 text-[11px] font-semibold transition ${
+                                moreOpen
+                                  ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                                  : 'border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-600'
+                              }`}
+                            >
+                              <span>+{others.length}</span>
+                              <ChevronDown className={`h-3.5 w-3.5 transition ${moreOpen ? 'rotate-180' : ''}`} />
+                            </button>
+                          )}
                           {renderScenePill(rt.room, rt.room)}
                           {typeof rt.tempValue === 'number' && (
-                            <span className="rounded-lg border border-slate-800 bg-slate-950 px-2 py-1 font-mono text-xs font-semibold text-cyan-300 tabular-nums">
+                            <span className="rounded-lg border border-slate-800 bg-slate-950 px-1.5 py-1 font-mono text-xs font-semibold text-cyan-300 tabular-nums">
                               {rt.tempValue.toFixed(1)}°C
                             </span>
                           )}
@@ -1424,20 +1456,24 @@ export function SmartHomeView({
 
                       {/* Light: power, one brightness slider, scenes */}
                       {rt.lightsCount > 0 && (
-                        <div className="mt-2 border-t border-slate-800/70 pt-2">{renderRoomLights(rt.room)}</div>
+                        <div className="mt-1.5 min-w-0 border-t border-slate-800/70 pt-1.5">{renderRoomLights(rt.room)}</div>
                       )}
 
-                      {/* Heating and extras sit at the bottom, so cards in one row line up */}
-                      <div className="mt-auto">
+                      {/* Heating and optional expanded extras sit at the bottom, so cards in one row line up */}
+                      <div className="mt-auto min-w-0">
                         {rt.climates.length > 0 && (
-                          <div className="mt-2 space-y-2 border-t border-slate-800/70 pt-2">
+                          <div className="mt-1.5 space-y-1.5 border-t border-slate-800/70 pt-1.5">
                             {rt.climates.map((climate) => (
                               <HeatingControl key={climate.id} entity={climate} onAction={actById} />
                             ))}
                           </div>
                         )}
 
-                        {others.length > 0 && <div className="mt-2">{renderRoomMore(`overview:${rt.room}`, [], others)}</div>}
+                        {others.length > 0 && moreOpen && (
+                          <div className="mt-1.5 space-y-1.5 border-t border-slate-800/70 pt-1.5">
+                            {others.map(renderControllableOtherCard)}
+                          </div>
+                        )}
                       </div>
                     </div>
                   </div>

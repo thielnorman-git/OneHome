@@ -54,7 +54,6 @@ import type {
   ProfileOverviewLayout,
   ServiceKind,
   SmartHomeActionRequest,
-  TabStyle,
   TodoList,
   TransitFeedSnapshot,
   WeatherForecastData,
@@ -65,6 +64,7 @@ import {
   fetchHubDataApi,
   fetchSettings,
   fetchSnapshot,
+  fetchSystemUpdateStatusApi,
   fetchTransitAlertsApi,
   fetchWeatherApi,
   heartbeatAdminSessionApi,
@@ -101,11 +101,9 @@ import {
   getInitialColorMode,
   getInitialDesignPreset,
   getInitialNavLayout,
-  getInitialTabStyle,
   normalizeColorMode,
   normalizeDesignPreset,
   normalizeNavLayout,
-  normalizeTabStyle,
   persistNavPrefsToStorage,
 } from './theme';
 import { OverviewView, type NavTab } from './components/OverviewView';
@@ -139,6 +137,7 @@ import type { ShellNavItem, ShellProfile } from './components/shells/shellTypes'
 import { useLayoutConfig } from './context/LayoutConfigContext';
 import { countProfileTasks } from './profileTasks';
 import { KioskView } from './components/KioskView';
+import { ScreensaverKioskView } from './components/ScreensaverKioskView';
 import { SystemUpdateModal } from './components/SystemUpdateModal';
 import { ProfileSelfEditModal } from './components/ProfileSelfEditModal';
 import { Dialog } from './components/ui/Dialog';
@@ -198,12 +197,13 @@ export default function App() {
   });
   const [designPreset, setDesignPreset] = useState<DesignPreset>(() => getInitialDesignPreset());
   const [colorMode, setColorMode] = useState<ColorMode>(() => getInitialColorMode());
-  const isDaylightPastel = designPreset === 'daylight_pastel';
+  const isCardBoard = designPreset === 'card_board';
+  const isClassic = designPreset === 'classic';
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [updateAvailable, setUpdateAvailable] = useState(false);
+  const [screensaverOpen, setScreensaverOpen] = useState(false);
   const [profileEditOpen, setProfileEditOpen] = useState(false);
   const {
-    shell: layoutShell,
-    shellActive,
     drawer: layoutDrawer,
     deviceClass: layoutDeviceClass,
   } = useLayoutConfig();
@@ -211,7 +211,6 @@ export default function App() {
     new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })
   );
   useEffect(() => {
-    if (!isDaylightPastel) return;
     const updateClock = () =>
       setDaylightClock(
         new Date().toLocaleTimeString(lang === 'en' ? 'en-GB' : 'de-DE', {
@@ -222,9 +221,8 @@ export default function App() {
     updateClock();
     const id = window.setInterval(updateClock, 30_000);
     return () => window.clearInterval(id);
-  }, [isDaylightPastel, lang]);
+  }, [lang]);
   const [navLayout, setNavLayout] = useState<NavLayout>(() => getInitialNavLayout());
-  const [tabStyle, setTabStyle] = useState<TabStyle>(() => getInitialTabStyle());
 
   // Password-protected Admin state (persists within current browser tab session until explicitly locked)
   const initialSession = useMemo(() => loadClientSession(), []);
@@ -373,13 +371,11 @@ export default function App() {
       const nextPreset = normalizeDesignPreset(cfg.dashboardPrefs?.designPreset);
       const nextMode = normalizeColorMode(cfg.dashboardPrefs?.colorMode);
       const nextNav = normalizeNavLayout(cfg.dashboardPrefs?.navLayout);
-      const nextTabStyle = normalizeTabStyle(cfg.dashboardPrefs?.tabStyle);
       setDesignPreset(nextPreset);
       setColorMode(nextMode);
       setNavLayout(nextNav);
-      setTabStyle(nextTabStyle);
       applyThemeToDocument(nextPreset, nextMode);
-      persistNavPrefsToStorage(nextNav, nextTabStyle);
+      persistNavPrefsToStorage(nextNav);
     }
     if (w !== undefined) setWeather(w);
     if (h) setHub(h);
@@ -401,6 +397,47 @@ export default function App() {
     void loadSnapshot();
     void loadAuxData();
   }, [loadSnapshot, loadAuxData]);
+
+  // Lightweight update badge check on startup and every 30 minutes
+  useEffect(() => {
+    let active = true;
+    const probe = () => {
+      void fetchSystemUpdateStatusApi()
+        .then((res) => {
+          if (active) setUpdateAvailable(Boolean(res?.updateAvailable));
+        })
+        .catch(() => {
+          // ignore offline / local-only check errors
+        });
+    };
+    probe();
+    const id = window.setInterval(probe, 30 * 60_000);
+    return () => {
+      active = false;
+      window.clearInterval(id);
+    };
+  }, []);
+
+  // Screensaver Kiosk auto-activation after configurable idle minutes
+  const kioskIdleMinutes = settings?.dashboardPrefs?.kioskIdleMinutes ?? 5;
+  useEffect(() => {
+    if (!kioskIdleMinutes || kioskIdleMinutes <= 0) return;
+    if (screensaverOpen || kioskMode || profileGateOpen) return;
+    let timer: number | null = null;
+    const resetTimer = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        setScreensaverOpen(true);
+      }, kioskIdleMinutes * 60_000);
+    };
+    resetTimer();
+    const events: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'touchstart', 'wheel'];
+    for (const ev of events) window.addEventListener(ev, resetTimer, { passive: true });
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      for (const ev of events) window.removeEventListener(ev, resetTimer);
+    };
+  }, [kioskIdleMinutes, screensaverOpen, kioskMode, profileGateOpen]);
 
   // The live stream keeps the rights it was opened with: reopen it after every sign-in or sign-out
   const [sessionEpoch, setSessionEpoch] = useState(0);
@@ -472,18 +509,15 @@ export default function App() {
       designPreset?: DesignPreset;
       colorMode?: ColorMode;
       navLayout?: NavLayout;
-      tabStyle?: TabStyle;
     }) => {
       const safePreset = normalizeDesignPreset(patch.designPreset ?? designPreset);
       const safeMode = normalizeColorMode(patch.colorMode ?? colorMode);
       const safeNav = normalizeNavLayout(patch.navLayout ?? navLayout);
-      const safeTab = normalizeTabStyle(patch.tabStyle ?? tabStyle);
       setDesignPreset(safePreset);
       setColorMode(safeMode);
       setNavLayout(safeNav);
-      setTabStyle(safeTab);
       applyThemeToDocument(safePreset, safeMode);
-      persistNavPrefsToStorage(safeNav, safeTab);
+      persistNavPrefsToStorage(safeNav);
       const current = settings ?? (await fetchSettings().catch(() => null));
       if (!current) return;
       const saved = await saveSettings({
@@ -493,16 +527,15 @@ export default function App() {
           designPreset: safePreset,
           colorMode: safeMode,
           navLayout: safeNav,
-          tabStyle: safeTab,
         },
       }).catch(() => null);
       if (saved) setSettings(saved);
     },
-    [designPreset, colorMode, navLayout, tabStyle, settings]
+    [designPreset, colorMode, navLayout, settings]
   );
 
   const cycleColorMode = () => {
-    const order: ColorMode[] = ['dark', 'light', 'system'];
+    const order: ColorMode[] = ['light', 'dark', 'system'];
     const next = order[(order.indexOf(colorMode) + 1) % order.length];
     void handleUpdateAppearance({ colorMode: next });
   };
@@ -837,13 +870,11 @@ export default function App() {
     const nextPreset = normalizeDesignPreset(saved.dashboardPrefs?.designPreset);
     const nextMode = normalizeColorMode(saved.dashboardPrefs?.colorMode);
     const nextNav = normalizeNavLayout(saved.dashboardPrefs?.navLayout);
-    const nextTab = normalizeTabStyle(saved.dashboardPrefs?.tabStyle);
     setDesignPreset(nextPreset);
     setColorMode(nextMode);
     setNavLayout(nextNav);
-    setTabStyle(nextTab);
     applyThemeToDocument(nextPreset, nextMode);
-    persistNavPrefsToStorage(nextNav, nextTab);
+    persistNavPrefsToStorage(nextNav);
     await loadSnapshot();
     const w = await fetchWeatherApi(true).catch(() => null);
     setWeather(w);
@@ -1506,7 +1537,7 @@ export default function App() {
   }, [settings?.dashboardPrefs?.kioskLayout]);
 
   const effectiveShowMiniPlayer =
-    showMiniPlayer && !(kioskMode && kioskMediaWidgetVisible);
+    showMiniPlayer && !screensaverOpen && !(kioskMode && kioskMediaWidgetVisible);
 
   const effectiveModules = useMemo(
     () => resolveEffectiveProfileModules(activeProfile, isAdmin, { cameraSelected }),
@@ -1556,29 +1587,23 @@ export default function App() {
       ? 'text-slate-400 hover:bg-slate-900 hover:text-amber-400'
       : 'text-slate-400 hover:bg-slate-900 hover:text-slate-100';
 
-    if (tabStyle === 'pills') {
-      return `inline-flex shrink-0 items-center ${orientation === 'vertical' ? 'w-full justify-between' : 'gap-2'} rounded-lg border px-3 py-1.5 text-xs font-medium tracking-wide transition-colors ${
+    if (isClassic) {
+      return `inline-flex min-h-[44px] shrink-0 items-center ${orientation === 'vertical' ? 'w-full justify-between' : 'gap-2'} rounded-xl border px-3 py-1.5 text-xs font-medium tracking-wide transition-colors ${
         active
-          ? 'border-amber-500/60 bg-amber-500/10 text-amber-400'
+          ? 'border-cyan-500/50 bg-cyan-500/12 text-cyan-300'
           : `border-transparent ${idleAccent}`
       }`;
     }
-    if (tabStyle === 'compact') {
-      return `inline-flex shrink-0 items-center ${orientation === 'vertical' ? 'w-full justify-between' : 'gap-1.5'} rounded-lg border px-2 py-1 text-[11px] font-medium tracking-wide transition-colors ${
-        active
-          ? 'border-amber-500/60 bg-amber-500/10 text-amber-400'
-          : `border-transparent ${idleAccent}`
-      }`;
-    }
+
     // Technical Swiss Grid register tab
     if (orientation === 'vertical') {
-      return `inline-flex w-full shrink-0 items-center justify-between rounded-none border-l-2 px-3 py-2 text-xs font-medium tracking-wide transition-colors ${
+      return `inline-flex min-h-[44px] w-full shrink-0 items-center justify-between rounded-none border-l-2 px-3 py-2 text-xs font-medium tracking-wide transition-colors ${
         active
           ? 'border-amber-400 bg-slate-900 text-amber-400'
           : `border-transparent ${idleAccent}`
       }`;
     }
-    return `inline-flex shrink-0 items-center gap-2 rounded-none border-b-2 px-3.5 py-2.5 text-xs font-medium tracking-wide transition-colors ${
+    return `inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-none border-b-2 px-3.5 py-2.5 text-xs font-medium tracking-wide transition-colors ${
       active
         ? 'border-amber-400 bg-slate-900/60 text-amber-400'
         : `border-transparent ${idleAccent}`
@@ -1647,19 +1672,25 @@ export default function App() {
     );
   };
 
-  const shellItems: ShellNavItem[] = [
-    ...visibleNavItems.map((item) => ({
-      id: item.id,
-      label: t(item.labelKey),
-      icon: item.icon,
-      badge: getTabBadge(item.id),
-    })),
-    ...(isAdmin ? [{ id: 'admin', label: t('nav.admin'), icon: ShieldCheck }] : []),
-  ];
+  // Im Card Board entfällt der doppelte Admin-Tab in der Rail; Admin & Einstellungen liegen zentral im Rechts-Drawer.
+  const shellItems: ShellNavItem[] = visibleNavItems.map((item) => ({
+    id: item.id,
+    label: t(item.labelKey),
+    icon: item.icon,
+    badge: getTabBadge(item.id),
+  }));
   const handleShellSelect = (id: string) => {
     if (id === 'admin') openAdminArea();
     else selectTab(id as NavTab);
   };
+  const handleExitScreensaver = useCallback(() => {
+    setScreensaverOpen(false);
+    if (familyProfiles.length > 0) {
+      setProfileGateAdminOnly(false);
+      setProfileGateNotice(null);
+      setProfileGateOpen(true);
+    }
+  }, [familyProfiles.length]);
   const shellProfiles: ShellProfile[] = familyProfiles.map((prof) => ({
     id: prof.id,
     name: prof.displayName || prof.name,
@@ -1705,7 +1736,7 @@ export default function App() {
           <main
             id="onehome-main"
             className={
-              shellActive && layoutShell === 'card-tabs'
+              isCardBoard
                 ? `oh-main-shell flex-1${effectiveShowMiniPlayer ? ' pb-24' : ''}`
                 : `oh-main-shell flex-1 p-3 sm:p-5 lg:p-6 ${
                     effectiveShowMiniPlayer
@@ -2027,17 +2058,17 @@ export default function App() {
         className={
           kioskMode && snapshot
             ? 'pointer-events-none fixed right-0 bottom-0 -z-10 h-[220px] w-[360px] opacity-[0.02]'
-            : isDaylightPastel
-              ? 'flex min-h-screen flex-col text-slate-100'
+            : isCardBoard || isClassic
+              ? `flex min-h-screen flex-col text-slate-100${isClassic && navLayout === 'left' ? ' oh-classic-left-nav' : ''}`
               : 'flex min-h-screen flex-col bg-slate-950 text-slate-100'
         }
       >
-        {shellActive ? (
+        {isCardBoard ? (
           <AppShell
-            shell={layoutShell}
             items={shellItems}
             activeId={tab}
             onSelect={handleShellSelect}
+            navLayout={navLayout}
             title={activeTitle}
             clock={daylightClock}
             weather={weather}
@@ -2046,9 +2077,14 @@ export default function App() {
             drawer={layoutDrawer}
             deviceClass={layoutDeviceClass}
             lang={lang === 'de' ? 'de' : 'en'}
+            colorMode={colorMode}
+            onChangeColorMode={(next) => void handleUpdateAppearance({ colorMode: next })}
             onOpenProfile={() => (activeProfile ? setProfileEditOpen(true) : setProfileGateOpen(true))}
             onOpenSettings={() => (isAdmin ? openAdminArea('settings') : void openAdminAuthModal('settings'))}
             onOpenQuickAction={() => setPaletteOpen(true)}
+            onOpenUpdateModal={() => setUpdateModalOpen(true)}
+            updateAvailable={updateAvailable}
+            onEnterScreensaver={() => setScreensaverOpen(true)}
             profiles={shellProfiles}
             onSelectProfile={requestSelectProfile}
           >
@@ -2056,8 +2092,8 @@ export default function App() {
           </AppShell>
         ) : (
         <>
-        {/* Global Persistent Top Shell (Daylight Pastel Light/Dark / Swiss Grid) */}
-        {isDaylightPastel ? (
+        {/* Global Persistent Top Shell (OneHome Klassisch / Swiss Grid) */}
+        {isClassic ? (
           <header className="oh-header sticky top-0 z-40 border-b border-slate-800/90 backdrop-blur-md">
             <div className="mx-auto flex max-w-[1780px] flex-wrap items-center justify-between gap-2 px-3 py-2.5 sm:px-5">
               {/* Left: Mobile drawer button + OneHome Logo (Update/Info) + HH:MM | Name/Familie */}
@@ -2074,11 +2110,19 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setUpdateModalOpen(true)}
+                  data-testid="shell-brand-update"
                   title={lang === 'de' ? 'OneHome · Version & GitHub-Update prüfen' : 'OneHome · Version & GitHub Update Check'}
                   className="flex min-h-[44px] items-center gap-2 rounded-2xl px-1.5 text-left transition hover:bg-slate-800/40"
                 >
-                  <span className="oh-avatar-badge flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-sky-500 to-indigo-500 shadow-xs">
+                  <span className="oh-avatar-badge relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-sky-500 to-indigo-500 shadow-xs">
                     <Activity className="h-5 w-5" />
+                    {updateAvailable && (
+                      <span
+                        className="oh-update-dot"
+                        data-testid="update-available-badge"
+                        aria-label={lang === 'de' ? 'Update verfügbar' : 'Update available'}
+                      />
+                    )}
                   </span>
                   <div className="min-w-0 leading-tight">
                     <div className="flex items-center gap-1.5">
@@ -2177,10 +2221,10 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Kiosk Mode */}
+                {/* Kiosk / Bildschirmschoner */}
                 <button
                   type="button"
-                  onClick={() => setKioskMode(true)}
+                  onClick={() => setScreensaverOpen(true)}
                   title={t('action.kiosk')}
                   className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-cyan-500/50 hover:text-white"
                 >
@@ -2210,6 +2254,23 @@ export default function App() {
                 )}
               </div>
             </div>
+            {/* Top Navigation Bar für OneHome Klassisch bei navLayout === 'top' */}
+            {navLayout === 'top' && (
+              <div className="oh-tabbar oh-desktop-nav border-t border-slate-800/80" data-testid="classic-topbar">
+                <div className="mx-auto flex max-w-[1780px] items-center justify-between gap-2 px-4 sm:px-5 py-1">
+                  <nav
+                    role="tablist"
+                    aria-label="OneHome Navigation"
+                    className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
+                  >
+                    {renderPrimaryTabItems('horizontal')}
+                  </nav>
+                  <div className="flex shrink-0 items-center border-l border-slate-800 pl-2">
+                    {renderAdminTabButton('horizontal')}
+                  </div>
+                </div>
+              </div>
+            )}
           </header>
         ) : (
         <header className="oh-header sticky top-0 z-40 border-b border-slate-800">
@@ -2228,10 +2289,18 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setUpdateModalOpen(true)}
+                data-testid="shell-brand-update"
                 title={lang === 'de' ? 'OneHome · Version & GitHub-Update prüfen' : 'OneHome · Version & GitHub Update Check'}
-                className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-lg border border-amber-500/60 bg-slate-900 text-amber-400 transition-colors hover:bg-amber-500 hover:text-slate-950"
+                className="relative flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-lg border border-amber-500/60 bg-slate-900 text-amber-400 transition-colors hover:bg-amber-500 hover:text-slate-950"
               >
                 <Activity className="h-4 w-4" />
+                {updateAvailable && (
+                  <span
+                    className="oh-update-dot"
+                    data-testid="update-available-badge"
+                    aria-label={lang === 'de' ? 'Update verfügbar' : 'Update available'}
+                  />
+                )}
               </button>
               <button
                 type="button"
@@ -2295,10 +2364,10 @@ export default function App() {
                 />
               )}
 
-              {/* Kiosk Mode */}
+              {/* Kiosk / Bildschirmschoner */}
               <button
                 type="button"
-                onClick={() => setKioskMode(true)}
+                onClick={() => setScreensaverOpen(true)}
                 className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:border-slate-600 hover:text-slate-100"
               >
                 <Maximize2 className="h-3.5 w-3.5" />
@@ -2331,14 +2400,12 @@ export default function App() {
           </div>
 
           {/* Row 2: Persistent Top Tab Bar (Desktop >= 1200px only) */}
-          <div className={`oh-tabbar oh-desktop-nav border-t border-slate-800 ${navLayout === 'left' ? 'xl:hidden' : ''}`}>
+          <div className={`oh-tabbar oh-desktop-nav border-t border-slate-800 ${navLayout === 'left' ? 'min-[1200px]:hidden' : ''}`} data-testid="swiss-topbar">
             <div className="mx-auto flex max-w-[1680px] items-center justify-between gap-2 px-4 sm:px-6">
               <nav
                 role="tablist"
                 aria-label="OneHome Navigation"
-                className={`flex min-w-0 flex-1 items-center overflow-x-auto ${
-                  tabStyle === 'classic' ? 'gap-0' : 'gap-1 py-1'
-                }`}
+                className="flex min-w-0 flex-1 items-center gap-0 overflow-x-auto"
               >
                 {renderPrimaryTabItems('horizontal')}
               </nav>
@@ -2350,10 +2417,10 @@ export default function App() {
         </header>
         )}
 
-        {/* Body Shell: Daylight Pastel Left Icon Rail OR Top-Tab / Left-Sidebar Layout */}
-        <div className={`mx-auto flex w-full min-w-0 flex-1 ${isDaylightPastel ? 'max-w-[1780px]' : 'max-w-[1680px]'}`}>
-          {isDaylightPastel ? (
-            <aside className="oh-daylight-rail hidden w-[88px] shrink-0 flex-col items-center justify-between px-2 py-3 md:flex lg:w-[96px]">
+        {/* Body Shell: OneHome Klassisch Left Rail OR Swiss Grid Left Sidebar */}
+        <div className={`mx-auto flex w-full min-w-0 flex-1 ${isClassic ? 'max-w-[1780px]' : 'max-w-[1680px]'}`}>
+          {isClassic && navLayout === 'left' ? (
+            <aside className="oh-daylight-rail hidden w-[88px] shrink-0 flex-col items-center justify-between px-2 py-3 md:flex lg:w-[96px]" data-testid="classic-rail">
               <nav
                 role="tablist"
                 aria-label="OneHome Daylight Navigation"
@@ -2407,11 +2474,10 @@ export default function App() {
                 </div>
               </nav>
             </aside>
-          ) : navLayout === 'left' && (
+          ) : !isClassic && navLayout === 'left' && (
             <aside
-              className={`oh-tabbar oh-desktop-nav hidden shrink-0 border-r border-slate-800 p-3 xl:block ${
-                tabStyle === 'compact' ? 'w-52' : 'w-60'
-              }`}
+              data-testid="swiss-sidebar"
+              className="oh-tabbar oh-desktop-nav hidden w-60 shrink-0 border-r border-slate-800 p-3 min-[1200px]:block"
             >
               <nav
                 role="tablist"
@@ -2504,6 +2570,8 @@ export default function App() {
           }}
           onToggleEntity={handleToggleEntity}
           onWakeOnLan={handleWakeOnLan}
+          onEnterScreensaver={() => setScreensaverOpen(true)}
+          onOpenUpdateModal={() => setUpdateModalOpen(true)}
         />
       </div>
 
@@ -2753,7 +2821,7 @@ export default function App() {
               type="button"
               onClick={() => {
                 setMobileNavOpen(false);
-                setKioskMode(true);
+                setScreensaverOpen(true);
               }}
               className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800"
             >
@@ -2944,6 +3012,18 @@ export default function App() {
         onClose={() => setProfileEditOpen(false)}
         onProfilesChanged={handleProfilesChanged}
         onOpenPersonalSettings={() => selectTab('profile')}
+      />
+
+      {/* Bildschirmschoner-Kioskmodus (Kioskmode.jpeg): Tippen öffnet ohne Passwort direkt den Profilwechsel */}
+      <ScreensaverKioskView
+        open={screensaverOpen}
+        events={snapshot?.calendarEvents ?? []}
+        profiles={familyProfiles}
+        activeProfile={activeProfile}
+        weather={weather}
+        backgroundUrl={settings?.dashboardPrefs?.kioskBackgroundUrl}
+        lang={lang === 'de' ? 'de' : 'en'}
+        onExit={handleExitScreensaver}
       />
 
       {/* OneHome Version & GitHub System Update Modal (No Backdrop Close) */}

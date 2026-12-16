@@ -172,50 +172,9 @@
   background-color: rgba(9, 9, 11, 0.45);
 }
 
-/* ── PRESET 2: Kiosk High-Contrast ─────────────────────────────────────────── */
-:root[data-theme-preset="kiosk_high_contrast"] {
-  --oh-font-size: 16.5px;
-  --oh-card-border-width: 1px;
-}
-
-:root[data-theme-preset="kiosk_high_contrast"][data-color-mode="dark"] {
-  --oh-bg: #000000;
-  --oh-text: #ffffff;
-  --oh-card-bg: #09090b;
-  --oh-card-border: #3f3f46;
-  --oh-tile-bg: #111113;
-  --oh-tile-border: #3f3f46;
-  --oh-tile-hover: #fbbf24;
-  --oh-focus-ring: #fbbf24;
-  --oh-header-bg: #000000;
-  --oh-tabbar-bg: #09090b;
-}
-
-/* ── PRESET 3: Warm Gold Obsidian ─────────────────────────────────────────── */
-:root[data-theme-preset="warm_family_soft"][data-color-mode="dark"] {
-  --oh-bg: #0c0a09;
-  --oh-text: #fafaf9;
-  --oh-card-bg: #141210;
-  --oh-card-border: #292524;
-  --oh-tile-bg: #181512;
-  --oh-tile-border: #292524;
-  --oh-tile-hover: #f59e0b;
-  --oh-header-bg: #0c0a09;
-  --oh-tabbar-bg: #110f0d;
-}
-
-/* ── PRESET 4: Compact Dense ──────────────────────────────────────────────── */
-:root[data-theme-preset="compact_dense"] {
-  --oh-font-size: 13.75px;
-}
-
-/* =====================================================================================
-   PRESET 5: DAYLIGHT PASTEL FAMILY ("Tageslicht Pastell" — Light & Dark)
-   - Friendly rounded geometry preserved in BOTH Light and Dark modes
-   - Sun/Moon/Auto toggles between Light Pastel & Dark Pastel without switching to Swiss
-   - Tuned for 15.6" wall displays (1280px–1920px), iPad & iPhone safe areas
-   ===================================================================================== */
-:root[data-theme-preset="daylight_pastel"] {
+/* ── PRESETS: ONEHOME KLASSISCH & CARD BOARD (runde Geometrie, Light & Dark) ─ */
+:root[data-theme-preset="classic"],
+:root[data-theme-preset="card_board"] {
   --radius-xs: 0.375rem;
   --radius-sm: 0.5rem;
   --radius-md: 0.75rem;
@@ -238,8 +197,9 @@
   --oh-font-size: 15.5px;
 }
 
-/* ── Pastel Dark Variant (when colorMode resolves to dark) ────────────────── */
-:root[data-theme-preset="daylight_pastel"][data-color-mode="dark"] {
+/* ── Dark Variant für Klassisch & Card Board ─────────────────────────────── */
+:root[data-theme-preset="classic"][data-color-mode="dark"],
+:root[data-theme-preset="card_board"][data-color-mode="dark"] {
   --color-slate-950: #0f141e;
   --color-slate-900: #171e2c;
   --color-slate-800: #263145;
@@ -264,7 +224,6 @@
   --color-zinc-100: #f1f5f9;
   --color-zinc-50: #f8fafc;
 
-  /* Soft, luminous pastel accents on deep twilight surfaces */
   --color-cyan-200: #bae6fd;
   --color-cyan-300: #7dd3fc;
   --color-cyan-400: #38bdf8;
@@ -306,9 +265,22 @@
   --oh-rail-active-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.35), 0 6px 14px -6px rgba(2, 6, 23, 0.55);
 }
 
-/* ── Pastel Light Variant (when colorMode resolves to light) ──────────────── */
-:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] {
-  /* Light neutral scale (slate & zinc) */
+/* Card Board Schiefer-Dunkel: ruhige Flächen ohne Verläufe oder Glas-Effekte */
+:root[data-theme-preset="card_board"][data-color-mode="dark"] {
+  --oh-bg: #222733;
+  --oh-bg-gradient: none;
+  --oh-card-bg: #29303e;
+  --oh-card-border: rgba(226, 232, 240, 0.1);
+  --oh-card-shadow: 0 2px 10px -6px rgba(2, 6, 23, 0.45);
+  --oh-card-blur: 0px;
+  --oh-card-backdrop: none;
+  --oh-header-bg: #222733;
+  --oh-tabbar-bg: #181c24;
+}
+
+/* ── Light Variant für Klassisch & Card Board ────────────────────────────── */
+:root[data-theme-preset="classic"][data-color-mode="light"],
+:root[data-theme-preset="card_board"][data-color-mode="light"] {
   --color-slate-950: #f4f6f9;
   --color-slate-900: #ffffff;
   --color-slate-800: #e5e9f0;
@@ -347,7 +319,6 @@
   --color-gray-400: #475569;
   --color-gray-100: #0f172a;
 
-  /* High-contrast daylight ink accents for Calendar, School, Tasks, Rewards, Shopping, Meals & Lists */
   --color-cyan-200: #0e7490;
   --color-cyan-300: #0284c7;
   --color-cyan-400: #0284c7;
@@ -376,7 +347,6 @@
   --color-pink-200: #be185d;
   --color-pink-300: #db2777;
 
-  /* Core OneHome daylight surfaces */
   --oh-bg: #f4f6f9;
   --oh-bg-gradient:
     radial-gradient(ellipse 70% 42% at 8% -4%, rgba(219, 234, 254, 0.72), transparent 65%),
@@ -406,28 +376,54 @@
   --oh-font-size: 15.5px;
 }
 
-:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .text-white {
+/* Card Board Papier-Hell: ruhige Papier-Flächen ohne Verläufe oder Glas-Effekte */
+:root[data-theme-preset="card_board"][data-color-mode="light"] {
+  --oh-bg: #eef0f4;
+  --oh-bg-gradient: none;
+  --oh-card-bg: #f8f9fb;
+  --oh-card-border: rgba(28, 34, 46, 0.09);
+  --oh-card-shadow: 0 2px 8px -4px rgba(15, 23, 42, 0.08);
+  --oh-card-blur: 0px;
+  --oh-card-backdrop: none;
+  --oh-header-bg: #eef0f4;
+  --oh-tabbar-bg: #d8dadf;
+}
+
+:root[data-theme-preset="classic"][data-color-mode="light"] .text-white,
+:root[data-theme-preset="card_board"][data-color-mode="light"] .text-white {
   color: #0f172a;
 }
 
-:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .oh-avatar-badge,
-:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .oh-daylight-fab {
+:root[data-theme-preset="classic"][data-color-mode="light"] .oh-avatar-badge,
+:root[data-theme-preset="classic"][data-color-mode="light"] .oh-daylight-fab,
+:root[data-theme-preset="card_board"][data-color-mode="light"] .oh-avatar-badge,
+:root[data-theme-preset="card_board"][data-color-mode="light"] .oh-daylight-fab {
   color: var(--oh-fab-fg) !important;
 }
 
-:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .bg-cyan-500,
-:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .bg-amber-500,
-:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .bg-amber-400,
-:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .bg-emerald-500 {
+:root[data-theme-preset="classic"][data-color-mode="light"] .bg-cyan-500,
+:root[data-theme-preset="classic"][data-color-mode="light"] .bg-amber-500,
+:root[data-theme-preset="classic"][data-color-mode="light"] .bg-amber-400,
+:root[data-theme-preset="classic"][data-color-mode="light"] .bg-emerald-500,
+:root[data-theme-preset="card_board"][data-color-mode="light"] .bg-cyan-500,
+:root[data-theme-preset="card_board"][data-color-mode="light"] .bg-amber-500,
+:root[data-theme-preset="card_board"][data-color-mode="light"] .bg-amber-400,
+:root[data-theme-preset="card_board"][data-color-mode="light"] .bg-emerald-500 {
   color: #0f172a;
 }
 
-:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .bg-black\/60,
-:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .bg-black\/65,
-:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .bg-black\/70,
-:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .bg-black\/75,
-:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .bg-black\/80,
-:root[data-theme-preset="daylight_pastel"][data-color-mode="light"] .bg-black\/90 {
+:root[data-theme-preset="classic"][data-color-mode="light"] .bg-black\/60,
+:root[data-theme-preset="classic"][data-color-mode="light"] .bg-black\/65,
+:root[data-theme-preset="classic"][data-color-mode="light"] .bg-black\/70,
+:root[data-theme-preset="classic"][data-color-mode="light"] .bg-black\/75,
+:root[data-theme-preset="classic"][data-color-mode="light"] .bg-black\/80,
+:root[data-theme-preset="classic"][data-color-mode="light"] .bg-black\/90,
+:root[data-theme-preset="card_board"][data-color-mode="light"] .bg-black\/60,
+:root[data-theme-preset="card_board"][data-color-mode="light"] .bg-black\/65,
+:root[data-theme-preset="card_board"][data-color-mode="light"] .bg-black\/70,
+:root[data-theme-preset="card_board"][data-color-mode="light"] .bg-black\/75,
+:root[data-theme-preset="card_board"][data-color-mode="light"] .bg-black\/80,
+:root[data-theme-preset="card_board"][data-color-mode="light"] .bg-black\/90 {
   background-color: rgba(15, 23, 42, 0.38);
 }
 
@@ -489,7 +485,8 @@
     background: var(--oh-range-thumb-hover-bg);
   }
 
-  :root[data-theme-preset="daylight_pastel"] input[type="range"]::-webkit-slider-thumb:hover {
+  :root[data-theme-preset="classic"] input[type="range"]::-webkit-slider-thumb:hover,
+  :root[data-theme-preset="card_board"] input[type="range"]::-webkit-slider-thumb:hover {
     transform: scale(1.12);
   }
 
@@ -509,8 +506,8 @@
   }
 }
 
-/* Swiss Grid: drop Tailwind box shadows on standard surfaces, while preserving Daylight Pastel & modal elevation */
-:root:not([data-theme-preset="daylight_pastel"]) [class*="shadow-"]:not([role="dialog"]):not([role="dialog"] *) {
+/* Swiss Grid: drop Tailwind box shadows on standard surfaces, while preserving Card Board, Classic & modal elevation */
+:root[data-theme-preset="swiss_grid"] [class*="shadow-"]:not([role="dialog"]):not([role="dialog"] *) {
   --tw-shadow: 0 0 #0000;
   --tw-inset-shadow: 0 0 #0000;
 }
@@ -724,28 +721,30 @@
 
   /* 15.6" Wall Display Typography & Layout (1280px–1920px landscape) */
   @media (min-width: 1280px) {
-    :root[data-theme-preset="daylight_pastel"] {
+    :root[data-theme-preset="classic"] {
       --oh-font-size: 16px;
     }
 
-    :root[data-theme-preset="daylight_pastel"] .oh-main-shell {
+    :root[data-theme-preset="classic"] .oh-main-shell {
       max-width: 1680px;
       padding: 1.5rem 1.75rem;
     }
 
-    :root[data-theme-preset="daylight_pastel"] h1,
-    :root[data-theme-preset="daylight_pastel"] h2 {
+    :root[data-theme-preset="classic"] h1,
+    :root[data-theme-preset="classic"] h2,
+    :root[data-theme-preset="card_board"] h1,
+    :root[data-theme-preset="card_board"] h2 {
       letter-spacing: -0.015em;
     }
   }
 
   @media (min-width: 1536px) {
-    :root[data-theme-preset="daylight_pastel"] {
+    :root[data-theme-preset="classic"] {
       --oh-font-size: 16.5px;
     }
   }
 
-  /* Kiosk Mode Shell — adapts seamlessly to Dark & Daylight Pastel presets + safe areas */
+  /* Kiosk Mode Shell — adapts seamlessly to all presets + safe areas */
   .oh-kiosk-shell {
     min-height: 100vh;
     min-height: 100dvh;
@@ -758,7 +757,8 @@
     padding-left: max(1.25rem, env(safe-area-inset-left));
   }
 
-  :root[data-theme-preset="daylight_pastel"] .oh-kiosk-shell {
+  :root[data-theme-preset="classic"] .oh-kiosk-shell,
+  :root[data-theme-preset="card_board"] .oh-kiosk-shell {
     --oh-font-size: 16.5px;
   }
 
@@ -909,9 +909,9 @@
   }
 }
 
-/* Hide mobile trigger on tablet+ when Daylight Pastel left rail is shown */
+/* Hide mobile trigger on tablet+ when OneHome Klassisch left rail is shown */
 @media (min-width: 768px) {
-  :root[data-theme-preset="daylight_pastel"] .oh-mobile-trigger {
+  :root[data-theme-preset="classic"] .oh-classic-left-nav .oh-mobile-trigger {
     display: none !important;
   }
 }

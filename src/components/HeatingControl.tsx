@@ -27,8 +27,8 @@ export function HeatingControl({ entity, onAction }: HeatingControlProps) {
   const idleClass = 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200';
 
   return (
-    <div role="group" aria-label={`${lang === 'de' ? 'Heizung' : 'Heating'} ${entity.room}`} className="space-y-2">
-      <div className="flex items-center justify-between gap-2">
+    <div role="group" aria-label={`${lang === 'de' ? 'Heizung' : 'Heating'} ${entity.room}`} className="min-w-0 space-y-1.5">
+      <div className="flex min-w-0 items-center justify-between gap-1.5">
         <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-slate-400">
           <Flame className="h-3.5 w-3.5 shrink-0 text-orange-400" aria-hidden="true" />
           <span className="truncate">
@@ -37,7 +37,7 @@ export function HeatingControl({ entity, onAction }: HeatingControlProps) {
               : readableDeviceName(entity.name, entity.room)}
           </span>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
             onClick={() => step(-0.5)}

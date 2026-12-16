@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ExternalLink, LayoutDashboard, Power, Search, Server, X } from 'lucide-react';
+import { DownloadCloud, ExternalLink, LayoutDashboard, Power, Search, Server, Tv, X } from 'lucide-react';
 import type { FamilyProfile, NetworkSnapshot, ProfileModuleKey } from '@shared/types';
 import { resolveEffectiveProfileModules, type EffectiveProfileModules } from '@shared/profilePermissions';
 import type { NavTab } from './OverviewView';
@@ -16,6 +16,8 @@ interface CommandPaletteProps {
   onNavigate: (tab: NavTab) => void;
   onToggleEntity: (id: string) => void;
   onWakeOnLan: (id: string) => void;
+  onEnterScreensaver?: () => void;
+  onOpenUpdateModal?: () => void;
 }
 
 const ADMIN_TABS = new Set<NavTab>(['admin', 'family', 'devices', 'automations', 'logs', 'settings']);
@@ -41,6 +43,8 @@ export function CommandPalette({
   onNavigate,
   onToggleEntity,
   onWakeOnLan,
+  onEnterScreensaver,
+  onOpenUpdateModal,
 }: CommandPaletteProps) {
   const { lang, t } = useI18n();
   const [query, setQuery] = useState('');
@@ -103,8 +107,27 @@ export function CommandPalette({
           .slice(0, 4)
       : [];
 
-    return { matchedTabs, matchedServices, matchedSmartHome, matchedDevices };
-  }, [query, snapshot, canAccessAdmin, canControlSmartHome, canViewServices, eff, t]);
+    const quickActions: Array<{ id: 'screensaver' | 'update'; label: string; keywords: string }> = [];
+    if (onEnterScreensaver) {
+      quickActions.push({
+        id: 'screensaver',
+        label: lang === 'de' ? 'Bildschirmschoner / Kioskmodus starten' : 'Start Screensaver / Kiosk Mode',
+        keywords: 'kiosk bildschirmschoner screensaver ruhemodus schlafmodus',
+      });
+    }
+    if (onOpenUpdateModal) {
+      quickActions.push({
+        id: 'update',
+        label: lang === 'de' ? 'System-Update & Version prüfen' : 'Check System Update & Version',
+        keywords: 'update version github aktualisieren',
+      });
+    }
+    const matchedQuickActions = quickActions.filter(
+      (a) => !q || a.label.toLowerCase().includes(q) || a.keywords.includes(q)
+    );
+
+    return { matchedQuickActions, matchedTabs, matchedServices, matchedSmartHome, matchedDevices };
+  }, [query, snapshot, canAccessAdmin, canControlSmartHome, canViewServices, eff, t, lang, onEnterScreensaver, onOpenUpdateModal]);
 
   if (!open) return null;
 
@@ -141,6 +164,36 @@ export function CommandPalette({
         </div>
 
         <div className="max-h-[420px] divide-y divide-slate-800/70 overflow-y-auto p-2">
+          {results.matchedQuickActions.length > 0 && (
+            <div className="py-1">
+              <div className="px-3 py-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                {lang === 'de' ? 'Schnellaktionen' : 'Quick Actions'}
+              </div>
+              {results.matchedQuickActions.map((action) => (
+                <button
+                  key={action.id}
+                  type="button"
+                  data-testid={action.id === 'screensaver' ? 'palette-kiosk-action' : 'palette-update-action'}
+                  onClick={() => {
+                    onClose();
+                    if (action.id === 'screensaver') onEnterScreensaver?.();
+                    else onOpenUpdateModal?.();
+                  }}
+                  className="flex min-h-[44px] w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs text-slate-100 hover:bg-slate-800"
+                >
+                  <span className="flex items-center gap-2">
+                    {action.id === 'screensaver' ? (
+                      <Tv className="h-4 w-4 text-cyan-400" />
+                    ) : (
+                      <DownloadCloud className="h-4 w-4 text-amber-400" />
+                    )}
+                    <span className="font-medium">{action.label}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
           {results.matchedServices.length > 0 && (
             <div className="py-1">
               <div className="px-3 py-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">

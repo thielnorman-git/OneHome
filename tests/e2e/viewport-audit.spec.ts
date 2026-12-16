@@ -299,7 +299,11 @@ test.describe.serial('Viewport audit', () => {
   test.beforeAll(async () => {
     for (const theme of ['square', 'round'] as const) {
       const settings = createTestSettingsFixture({ adminPassword: PASSWORD });
-      if (theme === 'round') Object.assign(settings.dashboardPrefs, { designPreset: 'daylight_pastel' });
+      Object.assign(settings.dashboardPrefs, {
+        designPreset: theme === 'round' ? 'classic' : 'swiss_grid',
+        colorMode: theme === 'round' ? 'light' : 'dark',
+        navLayout: theme === 'round' ? 'left' : 'top',
+      });
       servers[theme] = await startIsolatedServer({
         serveDist: true,
         fixtures: { settings, profiles: createTestProfilesFixture(), hub: auditHub() },
@@ -346,7 +350,7 @@ test.describe.serial('Viewport audit', () => {
     const context = await browser.newContext({ viewport: { width: desktop.width, height: desktop.height }, locale: 'de-DE' });
     const page = await context.newPage();
     await audit(page, servers.round!.baseUrl, desktop, 'round');
-    await expect(page.locator('html')).toHaveAttribute('data-theme-preset', 'daylight_pastel');
+    await expect(page.locator('html')).toHaveAttribute('data-theme-preset', 'classic');
     await context.close();
 
     const text = report();

@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { X } from 'lucide-react';
+import { Activity, X } from 'lucide-react';
 import type { ShellNavItem } from './shellTypes';
 
 interface NavDrawerProps {
@@ -9,13 +9,24 @@ interface NavDrawerProps {
   lang: 'de' | 'en';
   onSelect: (id: string) => void;
   onClose: () => void;
+  onOpenUpdateModal?: () => void;
+  updateAvailable?: boolean;
 }
 
 /**
- * Slide-Over-Navigation für schmale Viewports. Reines Auswahl-Overlay ohne Eingabeformular:
+ * Slide-Over-Navigation für schmale Viewports (< 1024 px). Reines Auswahl-Overlay ohne Eingabeformular:
  * schließt per Escape, Schließen-Knopf, Klick außerhalb und Wischen nach links (CLAUDE.md §3.7).
  */
-export default function NavDrawer({ open, items, activeId, lang, onSelect, onClose }: NavDrawerProps) {
+export default function NavDrawer({
+  open,
+  items,
+  activeId,
+  lang,
+  onSelect,
+  onClose,
+  onOpenUpdateModal,
+  updateAvailable = false,
+}: NavDrawerProps) {
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -51,7 +62,20 @@ export default function NavDrawer({ open, items, activeId, lang, onSelect, onClo
         }}
       >
         <div className="oh-shell-drawer-head">
-          <span className="oh-shell-brand">OneHome</span>
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onOpenUpdateModal?.();
+            }}
+            className="inline-flex min-h-[44px] items-center gap-2.5 text-left"
+          >
+            <span className="card-rail-brand-btn relative !h-9 !w-9">
+              <Activity className="h-4 w-4" />
+              {updateAvailable && <span className="oh-update-dot" aria-hidden="true" />}
+            </span>
+            <span className="oh-shell-brand">OneHome</span>
+          </button>
           <button
             type="button"
             onClick={onClose}

@@ -1,31 +1,34 @@
-import type { ColorMode, DesignPreset, NavLayout, TabStyle } from '@shared/types';
+import type { ColorMode, DesignPreset, NavLayout } from '@shared/types';
 
-export const VALID_DESIGN_PRESETS: DesignPreset[] = [
-  'default',
-  'kiosk_high_contrast',
-  'warm_family_soft',
-  'compact_dense',
-  'daylight_pastel',
-];
+export const VALID_DESIGN_PRESETS: DesignPreset[] = ['card_board', 'swiss_grid', 'classic'];
+export const VALID_COLOR_MODES: ColorMode[] = ['light', 'dark', 'system'];
+export const VALID_NAV_LAYOUTS: NavLayout[] = ['left', 'top'];
 
-export const VALID_COLOR_MODES: ColorMode[] = ['system', 'light', 'dark'];
-export const VALID_NAV_LAYOUTS: NavLayout[] = ['top', 'left'];
-export const VALID_TAB_STYLES: TabStyle[] = ['classic', 'pills', 'compact'];
+export const DEFAULT_DESIGN_PRESET: DesignPreset = 'card_board';
+export const DEFAULT_COLOR_MODE: ColorMode = 'light';
+export const DEFAULT_NAV_LAYOUT: NavLayout = 'left';
 
-export function normalizeDesignPreset(val?: string): DesignPreset {
-  return VALID_DESIGN_PRESETS.includes(val as DesignPreset) ? (val as DesignPreset) : 'default';
+export function normalizeDesignPreset(val?: string | null): DesignPreset {
+  if (val === 'card_board' || val === 'swiss_grid' || val === 'classic') return val;
+  // Legacy preset mapping for existing installations
+  if (val === 'daylight_pastel') return 'classic';
+  if (
+    val === 'default' ||
+    val === 'kiosk_high_contrast' ||
+    val === 'warm_family_soft' ||
+    val === 'compact_dense'
+  ) {
+    return 'swiss_grid';
+  }
+  return DEFAULT_DESIGN_PRESET;
 }
 
-export function normalizeColorMode(val?: string): ColorMode {
-  return VALID_COLOR_MODES.includes(val as ColorMode) ? (val as ColorMode) : 'dark';
+export function normalizeColorMode(val?: string | null): ColorMode {
+  return VALID_COLOR_MODES.includes(val as ColorMode) ? (val as ColorMode) : DEFAULT_COLOR_MODE;
 }
 
-export function normalizeNavLayout(val?: string): NavLayout {
-  return VALID_NAV_LAYOUTS.includes(val as NavLayout) ? (val as NavLayout) : 'top';
-}
-
-export function normalizeTabStyle(val?: string): TabStyle {
-  return VALID_TAB_STYLES.includes(val as TabStyle) ? (val as TabStyle) : 'classic';
+export function normalizeNavLayout(val?: string | null): NavLayout {
+  return VALID_NAV_LAYOUTS.includes(val as NavLayout) ? (val as NavLayout) : DEFAULT_NAV_LAYOUT;
 }
 
 export function resolveColorMode(mode: ColorMode): 'light' | 'dark' {
@@ -33,7 +36,7 @@ export function resolveColorMode(mode: ColorMode): 'light' | 'dark' {
   if (typeof window !== 'undefined' && window.matchMedia) {
     return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   }
-  return 'dark';
+  return 'light';
 }
 
 export function applyThemeToDocument(preset: DesignPreset, colorMode: ColorMode): 'light' | 'dark' {
@@ -57,10 +60,9 @@ export function applyThemeToDocument(preset: DesignPreset, colorMode: ColorMode)
   return resolved;
 }
 
-export function persistNavPrefsToStorage(navLayout: NavLayout, tabStyle: TabStyle): void {
+export function persistNavPrefsToStorage(navLayout: NavLayout): void {
   try {
     localStorage.setItem('oh-nav-layout', normalizeNavLayout(navLayout));
-    localStorage.setItem('oh-tab-style', normalizeTabStyle(tabStyle));
   } catch {
     // ignore storage errors
   }
@@ -68,32 +70,24 @@ export function persistNavPrefsToStorage(navLayout: NavLayout, tabStyle: TabStyl
 
 export function getInitialDesignPreset(): DesignPreset {
   try {
-    return normalizeDesignPreset(localStorage.getItem('oh-design-preset') ?? undefined);
+    return normalizeDesignPreset(localStorage.getItem('oh-design-preset'));
   } catch {
-    return 'default';
+    return DEFAULT_DESIGN_PRESET;
   }
 }
 
 export function getInitialColorMode(): ColorMode {
   try {
-    return normalizeColorMode(localStorage.getItem('oh-color-mode') ?? undefined);
+    return normalizeColorMode(localStorage.getItem('oh-color-mode'));
   } catch {
-    return 'dark';
+    return DEFAULT_COLOR_MODE;
   }
 }
 
 export function getInitialNavLayout(): NavLayout {
   try {
-    return normalizeNavLayout(localStorage.getItem('oh-nav-layout') ?? undefined);
+    return normalizeNavLayout(localStorage.getItem('oh-nav-layout'));
   } catch {
-    return 'top';
-  }
-}
-
-export function getInitialTabStyle(): TabStyle {
-  try {
-    return normalizeTabStyle(localStorage.getItem('oh-tab-style') ?? undefined);
-  } catch {
-    return 'classic';
+    return DEFAULT_NAV_LAYOUT;
   }
 }

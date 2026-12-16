@@ -604,15 +604,9 @@ export interface KioskModuleConfig {
 }
 
 export type MediaBackgroundMode = 'mini_player' | 'background_only' | 'stop_on_leave';
-export type DesignPreset =
-  | 'default'
-  | 'kiosk_high_contrast'
-  | 'warm_family_soft'
-  | 'compact_dense'
-  | 'daylight_pastel';
+export type DesignPreset = 'card_board' | 'swiss_grid' | 'classic';
 export type ColorMode = 'system' | 'light' | 'dark';
 export type NavLayout = 'top' | 'left';
-export type TabStyle = 'classic' | 'pills' | 'compact';
 
 export interface ProfileOverviewLayout {
   order: string[];
@@ -634,6 +628,10 @@ export interface DashboardPrefs {
   profileOverviewLayouts?: Record<string, ProfileOverviewLayout>;
   kioskLayout?: KioskModuleConfig[];
   kioskHiddenRooms?: string[];
+  /** Minutes of inactivity before the screensaver kiosk activates automatically (0 = disabled). */
+  kioskIdleMinutes?: number;
+  /** Optional custom background image URL for the screensaver kiosk mode. */
+  kioskBackgroundUrl?: string;
   /** Optional raw-room names hidden from the Dashboard Rooms widget */
   hiddenDashboardRooms?: string[];
   /** Optional raw-room -> display-name/merge-target overrides for Dashboard Rooms */
@@ -642,7 +640,6 @@ export interface DashboardPrefs {
   designPreset?: DesignPreset;
   colorMode?: ColorMode;
   navLayout?: NavLayout;
-  tabStyle?: TabStyle;
   hiddenDeviceCategories?: DeviceCategory[];
   mediaAccounts?: {
     spotifyConnected?: boolean;
