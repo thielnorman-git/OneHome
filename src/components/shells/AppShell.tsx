@@ -92,7 +92,7 @@ function BentoTopShell(props: ShellProps) {
   const [open, setOpen] = useDrawerState(drawer);
   return (
     <div className="oh-shell oh-shell--bento-top" data-shell="bento-top" data-device-class={deviceClass}>
-      <ShellHeader {...props} showMenuButton={drawer} onOpenMenu={() => setOpen(true)}>
+      <ShellHeader {...props} profiles={undefined} showMenuButton={drawer} onOpenMenu={() => setOpen(true)}>
         {!drawer && (
           <nav
             role="tablist"
@@ -120,7 +120,7 @@ function ClassicSidebarShell(props: ShellProps) {
   const [open, setOpen] = useDrawerState(drawer);
   return (
     <div className="oh-shell oh-shell--sidebar-classic" data-shell="sidebar-classic" data-device-class={deviceClass}>
-      <ShellHeader {...props} showMenuButton={drawer} onOpenMenu={() => setOpen(true)} />
+      <ShellHeader {...props} profiles={undefined} showMenuButton={drawer} onOpenMenu={() => setOpen(true)} />
       <div className="oh-shell-split">
         {!drawer && (
           <nav

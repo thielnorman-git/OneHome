@@ -1,6 +1,16 @@
 import type { ComponentType, ReactNode } from 'react';
 import type { DeviceClass } from '../../layoutConfig';
 
+/** Familienmitglied in der Kopfzeile. avatar rendert die App (Foto/Initialen/Fortschrittsring). */
+export interface ShellProfile {
+  id: string;
+  name: string;
+  avatar: ReactNode;
+  /** Offene zugewiesene Aufgaben (Badge entfällt bei 0). */
+  openTasks: number;
+  active: boolean;
+}
+
 export interface ShellNavItem {
   id: string;
   label: string;
@@ -23,6 +33,10 @@ export interface ShellProps {
   deviceClass: DeviceClass;
   lang: 'de' | 'en';
   onOpenProfile: () => void;
+  /** Familien-Avatare mit Aufgaben-Badge (nur CardTabsShell zeigt sie). */
+  profiles?: ShellProfile[];
+  /** Klick auf ein anderes Profil; das aktive öffnet onOpenProfile. */
+  onSelectProfile?: (id: string) => void;
   onOpenSettings: () => void;
   onOpenQuickAction: () => void;
   children: ReactNode;

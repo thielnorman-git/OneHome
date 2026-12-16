@@ -341,3 +341,41 @@
     transition: none;
   }
 }
+/* ── Familien-Avatare in der Kopfzeile (card-tabs) ── */
+.oh-shell-profiles {
+  display: flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 2px;
+  overflow-x: auto;
+}
+.oh-shell-profile {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  border-radius: 9999px;
+  cursor: pointer;
+  opacity: 0.85;
+}
+.oh-shell-profile:hover {
+  opacity: 1;
+}
+.oh-shell-profile[data-active="true"] {
+  opacity: 1;
+  outline: 2px solid var(--oh-tile-hover);
+  outline-offset: -2px;
+}
+.oh-shell-profile-badge {
+  position: absolute;
+  top: 0;
+  right: 0;
+  min-width: 18px;
+  margin: 0;
+  padding: 0 4px;
+  font-size: 10px;
+  line-height: 18px;
+}

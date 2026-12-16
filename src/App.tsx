@@ -135,8 +135,9 @@ import type { PantryItem } from '@shared/types';
 import { AdminCenterView, type AdminSection } from './components/AdminCenterView';
 import { CommandPalette } from './components/CommandPalette';
 import AppShell from './components/shells/AppShell';
-import type { ShellNavItem } from './components/shells/shellTypes';
+import type { ShellNavItem, ShellProfile } from './components/shells/shellTypes';
 import { useLayoutConfig } from './context/LayoutConfigContext';
+import { countProfileTasks } from './profileTasks';
 import { KioskView } from './components/KioskView';
 import { SystemUpdateModal } from './components/SystemUpdateModal';
 import { ProfileSelfEditModal } from './components/ProfileSelfEditModal';
@@ -1759,6 +1760,13 @@ export default function App() {
     if (id === 'admin') openAdminArea();
     else selectTab(id as NavTab);
   };
+  const shellProfiles: ShellProfile[] = familyProfiles.map((prof) => ({
+    id: prof.id,
+    name: prof.displayName || prof.name,
+    avatar: <ProfileAvatar profile={prof} size="md" />,
+    openTasks: countProfileTasks(prof, hub.todoLists).open,
+    active: activeProfile?.id === prof.id,
+  }));
   const shellWeatherLabel = weather
     ? `°`
     : undefined;
@@ -2164,6 +2172,8 @@ export default function App() {
             onOpenProfile={() => (activeProfile ? setProfileEditOpen(true) : setProfileGateOpen(true))}
             onOpenSettings={() => (isAdmin ? openAdminArea('settings') : void openAdminAuthModal('settings'))}
             onOpenQuickAction={() => setPaletteOpen(true)}
+            profiles={shellProfiles}
+            onSelectProfile={requestSelectProfile}
           >
             {mainContent}
           </AppShell>

@@ -4,7 +4,7 @@ import type { ShellProps } from './shellTypes';
 type HeaderProps = Pick<
   ShellProps,
   'title' | 'clock' | 'weatherLabel' | 'profileName' | 'lang' | 'onOpenProfile' | 'onOpenSettings'
-> & {
+> & Partial<Pick<ShellProps, 'profiles' | 'onSelectProfile'>> & {
   /** Zeigt den Hamburger-Knopf, der den Drawer öffnet. */
   showMenuButton: boolean;
   onOpenMenu: () => void;
@@ -21,6 +21,8 @@ export default function ShellHeader({
   lang,
   onOpenProfile,
   onOpenSettings,
+  profiles,
+  onSelectProfile,
   showMenuButton,
   onOpenMenu,
   children,
@@ -56,7 +58,40 @@ export default function ShellHeader({
               {weatherLabel}
             </span>
           ) : null}
-          <button
+          {profiles && profiles.length > 0 ? (
+            <div
+              role="group"
+              aria-label={lang === 'de' ? 'Familie' : 'Family'}
+              className="oh-shell-profiles"
+              data-testid="shell-profiles"
+            >
+              {profiles.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  data-testid={`shell-profile-${p.id}`}
+                  data-active={p.active ? 'true' : 'false'}
+                  aria-pressed={p.active}
+                  aria-label={
+                    lang === 'de'
+                      ? `${p.name}${p.openTasks > 0 ? `, ${p.openTasks} offene Aufgaben` : ''}`
+                      : `${p.name}${p.openTasks > 0 ? `, ${p.openTasks} open tasks` : ''}`
+                  }
+                  title={p.name}
+                  onClick={() => (p.active ? onOpenProfile() : onSelectProfile?.(p.id))}
+                  className="oh-shell-touch oh-shell-profile"
+                >
+                  {p.avatar}
+                  {p.openTasks > 0 ? (
+                    <span className="oh-shell-badge oh-shell-profile-badge" data-testid={`shell-profile-badge-${p.id}`}>
+                      {p.openTasks > 99 ? '99+' : p.openTasks}
+                    </span>
+                  ) : null}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <button
             type="button"
             onClick={onOpenProfile}
             aria-label={lang === 'de' ? `Profil: ${profileName}` : `Profile: ${profileName}`}
@@ -64,6 +99,7 @@ export default function ShellHeader({
           >
             {initial}
           </button>
+          )}
           <button
             type="button"
             onClick={onOpenSettings}

@@ -6,8 +6,24 @@ import { expect, test, type Page } from '@playwright/test';
 import { startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
 import { createTestProfilesFixture, createTestSettingsFixture } from '../helpers/fixtures.js';
 
+const task = (id: string, assigned: string[], done = false) => ({
+  id,
+  title: id,
+  done,
+  recurrence: 'once',
+  points: 0,
+  assignedUserIds: assigned,
+});
+
 const PASSWORD = 'Shells!2026';
 let srv: IsolatedServer;
+
+// Die Liste ist allen Profilen zugewiesen, sonst sieht ein Profil nur die eigenen Aufgaben (getFullTodoListIds).
+function profilesWithList() {
+  const fixture = createTestProfilesFixture();
+  for (const p of fixture.profiles as Array<Record<string, unknown>>) p.assignedTodoListIds = ['list-1'];
+  return fixture;
+}
 
 async function open(page: Page, size: { width: number; height: number }, prefs?: { shell: string; mode: string }) {
   await page.setViewportSize(size);
@@ -33,7 +49,23 @@ test.describe.serial('Layout-Shells (E2E)', () => {
       serveDist: true,
       fixtures: {
         settings: createTestSettingsFixture({ adminPassword: PASSWORD }),
-        profiles: createTestProfilesFixture(),
+        profiles: profilesWithList(),
+        hub: {
+          shoppingList: [],
+          todoLists: [
+            {
+              id: 'list-1',
+              name: 'Familie',
+              color: '#0ea5e9',
+              items: [
+                task('t1', ['profile-kid']),
+                task('t2', ['profile-kid']),
+                task('t3', ['profile-kid'], true),
+                task('t4', ['profile-admin']),
+              ],
+            },
+          ],
+        },
       },
     });
   });
@@ -76,6 +108,41 @@ test.describe.serial('Layout-Shells (E2E)', () => {
     }
     const navBox = (await page.getByTestId('shell-nav-overview').boundingBox())!;
     expect(navBox.height).toBeGreaterThanOrEqual(48);
+  });
+
+test('card-tabs: Familien-Avatare mit Badge für offene Aufgaben, aktives Profil markiert', async ({ page }) => {
+    await open(page, { width: 1920, height: 1080 }, { shell: 'card-tabs', mode: 'manual' });
+    const bar = page.getByTestId('shell-profiles');
+    await expect(bar).toBeVisible();
+    await expect(page.getByTestId('shell-profile-profile-admin')).toHaveAttribute('data-active', 'true');
+    await expect(page.getByTestId('shell-profile-profile-kid')).toHaveAttribute('data-active', 'false');
+    await expect(page.getByTestId('shell-profile-badge-profile-kid')).toHaveText('2');
+    await expect(page.getByTestId('shell-profile-badge-profile-admin')).toHaveText('1');
+    // Touch-Ziele: mindestens 44 px (im Kiosk 48 px über --oh-shell-touch)
+    for (const id of ['profile-admin', 'profile-kid']) {
+      const box = (await page.getByTestId(`shell-profile-${id}`).boundingBox())!;
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+    }
+  });
+
+  test('card-tabs: Klick auf ein Profil mit PIN wechselt das aktive Profil', async ({ page }) => {
+    await open(page, { width: 1920, height: 1080 }, { shell: 'card-tabs', mode: 'manual' });
+    await page.getByTestId('shell-profile-profile-kid').click();
+    const pinPad = page.getByRole('dialog', { name: /Lina Kind/ });
+    await expect(pinPad).toBeVisible();
+    for (const digit of '1234') await pinPad.getByRole('button', { name: digit, exact: true }).click();
+    await expect(pinPad).toBeHidden();
+    await expect(page.getByTestId('shell-profile-profile-kid')).toHaveAttribute('data-active', 'true');
+    await expect(page.getByTestId('shell-profile-profile-admin')).toHaveAttribute('data-active', 'false');
+  });
+
+  test('Avatar-Leiste nur in card-tabs, auch auf dem iPhone ohne horizontales Scrollen', async ({ page }) => {
+    await open(page, { width: 1440, height: 900 }, { shell: 'bento-top', mode: 'manual' });
+    await expect(page.getByTestId('shell-profiles')).toHaveCount(0);
+    await open(page, { width: 390, height: 844 }, { shell: 'card-tabs', mode: 'manual' });
+    await expect(page.getByTestId('shell-profiles')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
   });
 
   test('bento-top: Navigation oben, kein Hamburger auf dem Desktop', async ({ page }) => {
