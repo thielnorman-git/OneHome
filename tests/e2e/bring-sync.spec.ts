@@ -184,8 +184,8 @@ test.describe.serial('Bring! sync & shopping permissions for non-admin profiles 
     /** Signs in through the profile gate if it shows, then opens Admin > Settings > Media. */
     const openBringSettings = async () => {
       const gate = page.getByRole('dialog', { name: /Profil auswählen|Select profile/i });
-      const adminTab = page.getByRole('tab', { name: /^Admin/ }).first();
-      await expect(gate.or(adminTab).first()).toBeVisible({ timeout: 10_000 });
+      const trigger = page.getByTestId('shell-toolbar-trigger');
+      await expect(gate.or(trigger).first()).toBeVisible({ timeout: 10_000 });
       if (await gate.isVisible()) {
         await gate.getByRole('button', { name: /Verwaltung|Administration/ }).click();
         const unlockDialog = page.getByRole('dialog').first();
@@ -193,8 +193,14 @@ test.describe.serial('Bring! sync & shopping permissions for non-admin profiles 
         await unlockDialog.getByRole('button', { name: /Entsperren|Unlock/ }).click();
         await expect(page.getByRole('dialog')).toHaveCount(0);
       }
-      await adminTab.click();
-      await page.getByRole('button', { name: /^(Einstellungen|Settings)/ }).first().click();
+      // Nach Admin-Unlock über das Gate ist das AdminCenter bereits aktiv; sonst über das Rechts-Drawer öffnen
+      const settingsBtn = page.getByRole('button', { name: /^(Einstellungen|Settings)/ }).first();
+      if (!(await settingsBtn.isVisible())) {
+        await trigger.click();
+        await page.getByTestId('toolbar-drawer-settings').click();
+      } else {
+        await settingsBtn.click();
+      }
       await page.getByRole('button', { name: /Medien|Media/ }).first().click();
     };
 

@@ -64,10 +64,11 @@ test.describe.serial('OneHome 7 Core Flows (E2E)', () => {
     await selectAdminFromGateIfVisible(page);
     await expect(page.getByRole('banner')).toBeVisible();
 
-    // Open Admin/Settings via header gear button
-    const gearBtn = page.getByRole('button', { name: /Einstellungen|Settings/i }).first();
+    // Open Admin/Settings via Card Board right ToolbarDrawer
+    const gearBtn = page.getByTestId('shell-toolbar-trigger');
     await expect(gearBtn).toBeVisible();
     await gearBtn.click();
+    await page.getByTestId('toolbar-drawer-settings').click();
 
     // Set the initial admin password in the modal (password + confirmation)
     const fields = page.locator('input[type="password"]');
@@ -245,41 +246,40 @@ test.describe.serial('OneHome 7 Core Flows (E2E)', () => {
     await page.goto(srv.baseUrl, { waitUntil: 'domcontentloaded' });
     await selectAdminFromGateIfVisible(page);
 
-    // Enter Dashboard Layout Customize mode
-    const customizeBtn = page.getByRole('button', {
-      name: /Layout & Widgets anpassen|Customize Layout & Widgets/i,
-    });
+    // Enter Dashboard Layout Customize mode via Card Board right ToolbarDrawer
+    await page.getByTestId('shell-toolbar-trigger').click();
+    const customizeBtn = page.getByTestId('drawer-overview-customize');
     await expect(customizeBtn).toBeVisible();
     await customizeBtn.click();
 
-    const weatherWidget = page.locator('[data-widget-id="weather"]');
-    await expect(weatherWidget).toBeVisible();
+    const calendarsWidget = page.locator('[data-widget-id="calendars"]');
+    await expect(calendarsWidget).toBeVisible();
 
-    // Switch weather widget to Small (S) and verify immediate DOM & aria-pressed update + persistence response
-    const smBtn = page.locator('[data-widget-size-btn="weather-sm"]');
+    // Switch calendars widget to Small (S) and verify immediate DOM & aria-pressed update + persistence response
+    const smBtn = page.locator('[data-widget-size-btn="calendars-sm"]');
     await expect(smBtn).toBeVisible();
     const saveSmPromise = page.waitForResponse(
       (r) => r.url().includes('/api/overview-layout') && r.request().method() === 'PUT'
     );
     await smBtn.click();
     expect((await saveSmPromise).status()).toBe(200);
-    await expect(weatherWidget).toHaveAttribute('data-widget-size', 'sm');
+    await expect(calendarsWidget).toHaveAttribute('data-widget-size', 'sm');
     await expect(smBtn).toHaveAttribute('aria-pressed', 'true');
 
-    // Switch weather widget to Large (L) and verify immediate update + persistence across page reload
-    const lgBtn = page.locator('[data-widget-size-btn="weather-lg"]');
+    // Switch calendars widget to Large (L) and verify immediate update + persistence across page reload
+    const lgBtn = page.locator('[data-widget-size-btn="calendars-lg"]');
     const saveLgPromise = page.waitForResponse(
       (r) => r.url().includes('/api/overview-layout') && r.request().method() === 'PUT'
     );
     await lgBtn.click();
     expect((await saveLgPromise).status()).toBe(200);
-    await expect(weatherWidget).toHaveAttribute('data-widget-size', 'lg');
+    await expect(calendarsWidget).toHaveAttribute('data-widget-size', 'lg');
     await expect(lgBtn).toHaveAttribute('aria-pressed', 'true');
 
     // Reload and confirm persisted size 'lg'
     await page.reload({ waitUntil: 'domcontentloaded' });
     await selectAdminFromGateIfVisible(page);
-    await expect(page.locator('[data-widget-id="weather"]')).toHaveAttribute('data-widget-size', 'lg');
+    await expect(page.locator('[data-widget-id="calendars"]')).toHaveAttribute('data-widget-size', 'lg');
     expect(pageErrors).toEqual([]);
   });
 
@@ -353,9 +353,9 @@ test.describe.serial('OneHome 7 Core Flows (E2E)', () => {
     await expect(mealsTab).toBeVisible();
     await mealsTab.click();
 
-    // Open Recipes & Chefkoch sub-tab
+    // Open Recipes sub-tab
     const recipesSubTab = page
-      .getByRole('button', { name: /Rezepte & Chefkoch|Recipes & Chefkoch/i })
+      .getByRole('button', { name: /Rezepte|Recipes/i })
       .first();
     await expect(recipesSubTab).toBeVisible();
     await recipesSubTab.click();

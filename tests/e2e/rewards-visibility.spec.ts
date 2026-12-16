@@ -49,13 +49,13 @@ test.describe.serial('Rewards visibility (E2E)', () => {
     const pinPad = page.getByRole('dialog', { name: new RegExp(profileName) });
     for (const digit of pin) await pinPad.getByRole('button', { name: digit, exact: true }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
-    await expect(page.getByText(`Dashboard · ${profileName}`).first()).toBeVisible();
+    await expect(page.getByTestId('shell-header')).toContainText(profileName);
     return { context, page, errors };
   }
 
   async function openTasks(page: Page) {
-    await page.getByRole('button', { name: 'Menü öffnen' }).click();
-    await page.locator('.oh-mobile-drawer-root').getByRole('button', { name: /^Aufgaben/ }).click();
+    await page.getByTestId('shell-hamburger').click();
+    await page.getByTestId('shell-drawer').getByRole('button', { name: /^Aufgaben/ }).click();
   }
 
   const row = (page: Page, id: string) => page.locator(`[data-member-progress="${id}"]`);

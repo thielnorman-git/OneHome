@@ -1,13 +1,14 @@
 import { useEffect } from 'react';
 import { X } from 'lucide-react';
 import { OneHomeMark, OneHomeWordmark } from '../ui/OneHomeLogo';
-import type { ShellNavItem } from './shellTypes';
+import type { ShellNavItem, ShellProfile } from './shellTypes';
 
 interface NavDrawerProps {
   open: boolean;
   items: ShellNavItem[];
   activeId: string;
   lang: 'de' | 'en';
+  activeProfile?: ShellProfile;
   onSelect: (id: string) => void;
   onClose: () => void;
   onOpenUpdateModal?: () => void;
@@ -23,6 +24,7 @@ export default function NavDrawer({
   items,
   activeId,
   lang,
+  activeProfile,
   onSelect,
   onClose,
   onOpenUpdateModal,
@@ -86,6 +88,28 @@ export default function NavDrawer({
             <X className="h-5 w-5" />
           </button>
         </div>
+        {activeProfile && (
+          <div className="border-b border-slate-800/40 px-3 py-2">
+            <button
+              type="button"
+              aria-current={activeId === 'profile' ? 'page' : undefined}
+              onClick={() => {
+                onSelect('profile');
+                onClose();
+              }}
+              className="oh-shell-navitem oh-shell-touch w-full"
+              data-active={activeId === 'profile' ? 'true' : 'false'}
+            >
+              {activeProfile.avatar}
+              <span className="min-w-0 flex-1 text-left">
+                <span className="block truncate text-sm font-semibold">{activeProfile.name}</span>
+                <span className="block text-xs opacity-75">
+                  {lang === 'de' ? 'Mein Profil' : 'My Profile'}
+                </span>
+              </span>
+            </button>
+          </div>
+        )}
         <nav className="oh-shell-drawer-nav" aria-label={lang === 'de' ? 'Hauptnavigation' : 'Main navigation'}>
           {items.map((item) => {
             const Icon = item.icon;
@@ -105,7 +129,14 @@ export default function NavDrawer({
               >
                 <Icon className="h-5 w-5 shrink-0" />
                 <span className="truncate">{item.label}</span>
-                {item.badge ? <span className="oh-shell-badge">{item.badge}</span> : null}
+                {item.badge ? (
+                  <span
+                    data-suggestion-badge={item.id === 'shopping' ? 'true' : undefined}
+                    className="oh-shell-badge"
+                  >
+                    <span aria-hidden="true">{item.badge}</span>
+                  </span>
+                ) : null}
               </button>
             );
           })}

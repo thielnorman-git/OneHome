@@ -89,7 +89,7 @@ test.describe.serial('Stundenpläne: Fehlzeiten-Link, Zeitlinie, Prüfungen & Ha
     await expect(page.getByText('Pünktlichkeits- & Schul-Ranking')).toBeHidden();
 
     const link = page.getByTestId('absences-link');
-    const child = page.getByRole('button', { name: /Lina/ }).first();
+    const child = page.getByRole('main').getByRole('button', { name: /Lina/ }).first();
     const linkBox = (await link.boundingBox())!;
     const childBox = (await child.boundingBox())!;
     expect(linkBox.height).toBeGreaterThanOrEqual(44);

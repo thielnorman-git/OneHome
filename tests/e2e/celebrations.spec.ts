@@ -46,10 +46,10 @@ test.describe.serial('Celebrations (E2E)', () => {
     for (const digit of pin) await pinPad.getByRole('button', { name: digit, exact: true }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     // The profile switch closes open menus; wait for it before opening one
-    await expect(page.getByText(`Dashboard ${String.fromCharCode(183)} ${name}`)).toBeVisible();
-    await page.locator('.oh-mobile-trigger').filter({ visible: true }).first().click();
-    await page.locator('.oh-mobile-drawer-root').getByRole('button', { name: /^Aufgaben/ }).first().click();
-    await expect(page.locator('.oh-mobile-drawer-root')).toHaveCSS('opacity', '0');
+    await expect(page.getByTestId('shell-header')).toContainText(name);
+    await page.getByTestId('shell-hamburger').click();
+    await page.getByTestId('shell-drawer').getByRole('button', { name: /^Aufgaben/ }).first().click();
+    await expect(page.getByTestId('shell-drawer')).toHaveAttribute('data-open', 'false');
     return { context, page, errors };
   }
 

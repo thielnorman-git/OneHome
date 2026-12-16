@@ -86,7 +86,7 @@ test.describe.serial('Profile media, network devices & shared cameras (E2E)', ()
     page.on('pageerror', (err) => pageErrors.push(err.message));
     await signInAsLina(page);
     // The profile switch closes open menus; wait for it before opening one
-    await expect(page.getByText(/Dashboard · Lina Kind/)).toBeVisible();
+    await expect(page.getByTestId('shell-header')).toContainText('Lina Kind');
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole('button', { name: 'Menü öffnen' }).click();

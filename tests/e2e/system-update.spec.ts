@@ -54,7 +54,13 @@ test.describe.serial('In-app update dialog (E2E)', () => {
     await expect(gate).toBeVisible({ timeout: 10_000 });
     await gate.getByRole('button', { name: /Norman Admin/ }).first().click();
     await expect(gate).toBeHidden({ timeout: 10_000 });
-    await page.locator('button[title*="Einstellungen"], button[title*="Settings"]').first().click();
+    const toolbarTrigger = page.getByTestId('shell-toolbar-trigger');
+    if (await toolbarTrigger.isVisible().catch(() => false)) {
+      await toolbarTrigger.click();
+      await page.getByTestId('toolbar-drawer-settings').click();
+    } else {
+      await page.locator('button[title*="Einstellungen"], button[title*="Settings"]').first().click();
+    }
     await page.locator('input[type="password"]:visible').first().fill(ADMIN_PASSWORD);
     await page.getByRole('button', { name: /entsperren|unlock/i }).first().click();
     await expect(page.locator('input[type="password"]:visible')).toHaveCount(0);

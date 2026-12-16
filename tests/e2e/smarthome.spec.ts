@@ -96,7 +96,11 @@ async function openSmartHome(page: Page, data: typeof snapshot = snapshot) {
   await page.getByLabel(/Administrator-Passwort/).fill(PASSWORD);
   await page.getByRole('button', { name: /Entsperren/ }).click();
   await expect(profileGate).toBeHidden();
-  if (await page.locator('.oh-mobile-trigger').filter({ visible: true }).count()) {
+  const shellBurger = page.getByTestId('shell-hamburger');
+  if (await shellBurger.isVisible()) {
+    await shellBurger.click();
+    await page.getByTestId('shell-drawer').getByRole('button', { name: /Smart Home/ }).first().click();
+  } else if (await page.locator('.oh-mobile-trigger').filter({ visible: true }).count()) {
     await page.locator('.oh-mobile-trigger').click();
     await page.locator('.oh-mobile-drawer-root nav').getByRole('button', { name: /Smart Home/ }).first().click();
   } else {

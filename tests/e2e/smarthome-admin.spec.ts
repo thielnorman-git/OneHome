@@ -79,7 +79,7 @@ async function openSmartHomeSettings(page: Page) {
   await page.getByLabel(/Administrator-Passwort/).fill(PASSWORD);
   await page.getByRole('button', { name: /Entsperren/ }).click();
   await expect(gate).toBeHidden();
-  await page.getByRole('tab', { name: /^Admin/ }).first().click();
+  // Nach Verwaltung-Unlock über das Gate ist das AdminCenter bereits aktiv
   await page.getByRole('button', { name: /^(Einstellungen|Settings)/ }).first().click();
   await page.getByRole('button', { name: 'Smart Home', exact: true }).first().click();
   await expect(page.getByTestId('smarthome-room-admin')).toBeVisible();

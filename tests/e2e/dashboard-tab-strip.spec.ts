@@ -10,10 +10,16 @@ test.describe.serial('Dashboard quick-access strip (E2E)', () => {
   let srv: IsolatedServer;
 
   test.beforeAll(async () => {
+    const settings = createTestSettingsFixture({ adminPassword: 'TabStripE2E!2026' });
+    Object.assign(settings.dashboardPrefs, {
+      designPreset: 'swiss_grid',
+      navLayout: 'top',
+      colorMode: 'dark',
+    });
     srv = await startIsolatedServer({
       serveDist: true,
       fixtures: {
-        settings: createTestSettingsFixture({ adminPassword: 'TabStripE2E!2026' }),
+        settings,
         profiles: createTestProfilesFixture(),
       },
     });

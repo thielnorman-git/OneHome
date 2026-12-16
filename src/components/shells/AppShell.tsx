@@ -93,8 +93,11 @@ function NavList({ items, activeId, onSelect, variant, lang }: NavListProps) {
             <Icon className={variant === 'tabs' ? 'card-tab-icon' : 'h-4 w-4 shrink-0'} />
             <span className={variant === 'tabs' ? 'card-tab-label' : 'truncate'}>{displayLabel}</span>
             {item.badge ? (
-              <span className={variant === 'tabs' ? 'oh-shell-badge card-tab-badge' : 'oh-shell-badge'}>
-                {item.badge}
+              <span
+                data-suggestion-badge={item.id === 'shopping' ? 'true' : undefined}
+                className={variant === 'tabs' ? 'oh-shell-badge card-tab-badge' : 'oh-shell-badge'}
+              >
+                <span aria-hidden="true">{item.badge}</span>
               </span>
             ) : null}
           </button>
@@ -133,7 +136,7 @@ export function CardTabsShell(props: ShellProps) {
   const [portalTarget, setPortalTarget] = useState<HTMLDivElement | null>(null);
   const [toolbarMeta, setToolbarMeta] = useState<ToolbarDrawerMeta>({});
   const [hasViewToolbar, setHasViewToolbar] = useState(false);
-  const mainRef = useRef<HTMLElement | null>(null);
+  const mainRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     mainRef.current?.scrollTo({ top: 0 });
@@ -260,9 +263,9 @@ export function CardTabsShell(props: ShellProps) {
             toolbarBadgeCount={toolbarMeta.badgeCount ?? 0}
             toolbarHasContent={hasViewToolbar}
           />
-          <main ref={mainRef} className="oh-shell-main oh-shell-main--card" data-testid="shell-main">
+          <div ref={mainRef} className="oh-shell-main oh-shell-main--card" data-testid="shell-main">
             {children}
-          </main>
+          </div>
         </div>
 
         {showFloatingFab && (
@@ -284,6 +287,7 @@ export function CardTabsShell(props: ShellProps) {
             items={items}
             activeId={activeId}
             lang={lang}
+            activeProfile={props.profiles?.find((p) => p.active)}
             onSelect={onSelect}
             onClose={() => setOpen(false)}
             onOpenUpdateModal={onOpenUpdateModal}

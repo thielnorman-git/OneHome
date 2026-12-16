@@ -37,13 +37,18 @@ test.describe.serial('Admin session on this device (E2E)', () => {
     await expect(gate).toBeHidden({ timeout: 10_000 });
   }
 
-  /** Without a session there is no admin tab yet; the header gear opens the password dialog. */
-  const gear = (page: Page) => page.locator('button[title*="Einstellungen"], button[title*="Settings"]').first();
+  /** In Card Board the header gear opens the right ToolbarDrawer with color-mode & settings trigger. */
+  const gear = (page: Page) => page.getByTestId('shell-toolbar-trigger');
   const passwordField = (page: Page) => page.locator('input[type="password"]:visible').first();
   const canReadAdminLogs = (page: Page) => page.evaluate(async () => (await fetch('/api/admin/logs')).status);
 
   async function unlock(page: Page) {
-    await gear(page).click();
+    const drawer = page.getByTestId('shell-toolbar-drawer');
+    if ((await drawer.getAttribute('data-open')) !== 'true') {
+      await gear(page).click();
+      await expect(drawer).toHaveAttribute('data-open', 'true');
+    }
+    await page.getByTestId('toolbar-drawer-settings').click();
     await passwordField(page).fill(ADMIN_PASSWORD);
     await page.getByRole('button', { name: /entsperren|unlock/i }).first().click();
     await expect(page.locator('input[type="password"]:visible')).toHaveCount(0);
@@ -55,9 +60,11 @@ test.describe.serial('Admin session on this device (E2E)', () => {
     await openAsAdminProfile(page);
     expect(await canReadAdminLogs(page)).toBe(403);
 
-    // The header appearance toggle writes the global settings
+    // Changing color mode in the ToolbarDrawer writes global settings -> 403 without admin session
+    await gear(page).click();
+    await expect(page.getByTestId('shell-toolbar-drawer')).toHaveAttribute('data-open', 'true');
     const rejected = page.waitForResponse((r) => r.url().endsWith('/api/settings') && r.request().method() === 'PUT');
-    await page.getByRole('button', { name: /^(Hell|Dunkel|Auto|System|Light|Dark)$/ }).first().click();
+    await page.getByTestId('shell-toolbar-drawer').getByRole('button', { name: /^(Dunkel|Dark)$/ }).first().click();
     expect((await rejected).status()).toBe(403);
     await expect(page.getByText(/Anmeldung mit dem Admin-Passwort nötig|admin password first/).first()).toBeVisible();
 
