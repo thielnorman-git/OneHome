@@ -102,6 +102,34 @@ export function formatRelativeAge(iso?: string): string {
   return `${Math.floor(diffSec / 3600)}h ago`;
 }
 
+/**
+ * Filtert einen Kalendertermin gegen Suchbegriff (Titel, Notizen/Beschreibung, Ort,
+ * Kalendername, Stundenplan-Metadaten sowie zugeordnete Personen/Profile).
+ */
+export function matchesCalendarSearch(
+  ev: CalendarEvent,
+  rawQuery: string,
+  assignedProfileNames: readonly string[] = []
+): boolean {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return true;
+  const haystack = [
+    ev.title,
+    ev.location,
+    ev.description,
+    ev.sourceName,
+    ev.meta?.subject,
+    ev.meta?.teacher,
+    ev.meta?.room,
+    ev.meta?.className,
+    ...assignedProfileNames,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+  return haystack.includes(q);
+}
+
 export interface PositionedEvent {
   event: CalendarEvent;
   startMin: number;

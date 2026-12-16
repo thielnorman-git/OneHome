@@ -36,6 +36,7 @@ import {
   formatTimeShort,
   getIsoWeekNumber,
   getWeekDays,
+  matchesCalendarSearch,
   startOfIsoWeek,
   toLocalDateKey,
 } from './calendar/calendarUtils';
@@ -91,6 +92,11 @@ export function CalendarsView({
   const [viewMenuPos, setViewMenuPos] = useState<{ left: number; top: number } | null>(null);
   const viewTriggerRef = useRef<HTMLButtonElement>(null);
   const viewPanelRef = useRef<HTMLDivElement>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchPos, setSearchPos] = useState<{ left: number; top: number } | null>(null);
+  const searchTriggerRef = useRef<HTMLButtonElement>(null);
+  const searchPanelRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [gcalFormOpen, setGcalFormOpen] = useState(false);
   const [gcalName, setGcalName] = useState('');
   const [gcalIdOrUrl, setGcalIdOrUrl] = useState('');
@@ -201,6 +207,48 @@ export function CalendarsView({
     };
   }, [viewMenuOpen]);
 
+  useLayoutEffect(() => {
+    if (!searchOpen) return;
+    const trigger = searchTriggerRef.current;
+    const panel = searchPanelRef.current;
+    if (!trigger || !panel) return;
+    const a = trigger.getBoundingClientRect();
+    setSearchPos(
+      placePopover(
+        { left: a.left, right: a.right, top: a.top, bottom: a.bottom },
+        { width: panel.offsetWidth, height: panel.offsetHeight },
+        { width: window.innerWidth, height: window.innerHeight }
+      )
+    );
+  }, [searchOpen, searchQuery]);
+
+  useEffect(() => {
+    if (!searchOpen) {
+      setSearchPos(null);
+      return;
+    }
+    const raf = window.requestAnimationFrame(() => searchInputRef.current?.focus());
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (searchTriggerRef.current?.contains(target) || searchPanelRef.current?.contains(target)) return;
+      setSearchOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setSearchOpen(false);
+        searchTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [searchOpen]);
+
   const handleCreateEvent = async (e: React.FormEvent) => {
     e.preventDefault();
     const title = evTitle.trim();
@@ -283,9 +331,22 @@ export function CalendarsView({
     });
   };
 
+  // Zuordnung Kalenderquelle -> zugewiesene Profilnamen (für Personensuche)
+  const sourceProfileNamesMap = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const prof of profiles) {
+      const names = [prof.name, prof.displayName].filter((n): n is string => Boolean(n && n.trim()));
+      for (const srcId of prof.assignedCalendarIds ?? []) {
+        const existing = map.get(srcId) ?? [];
+        existing.push(...names);
+        map.set(srcId, existing);
+      }
+    }
+    return map;
+  }, [profiles]);
+
   // Filtered by enabled status, selected instance tab, multi-calendar visibility toggles, and search query
   const visibleEvents = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
     return events.filter((ev) => {
       if (!enabledSourceIdSet.has(ev.sourceId)) return false;
       if (selectedInstanceId !== 'ALL') {
@@ -293,23 +354,21 @@ export function CalendarsView({
       } else if (!isSourceVisibleInMulti(ev.sourceId)) {
         return false;
       }
-      if (!q) return true;
-      const haystack = [
-        ev.title,
-        ev.location,
-        ev.description,
-        ev.sourceName,
-        ev.meta?.subject,
-        ev.meta?.teacher,
-        ev.meta?.room,
-        ev.meta?.className,
-      ]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase();
-      return haystack.includes(q);
+      return matchesCalendarSearch(ev, searchQuery, sourceProfileNamesMap.get(ev.sourceId) ?? []);
     });
-  }, [events, enabledSourceIdSet, selectedInstanceId, hiddenSourceIds, visibleCalendarIds, searchQuery]);
+  }, [events, enabledSourceIdSet, selectedInstanceId, hiddenSourceIds, visibleCalendarIds, searchQuery, sourceProfileNamesMap]);
+
+  // Kompakte Trefferliste für das Such-Popover (kommende Treffer zuerst)
+  const searchMatches = useMemo(() => {
+    if (!searchQuery.trim()) return [];
+    const upcoming = visibleEvents
+      .filter((ev) => new Date(ev.end || ev.start).getTime() >= nowMs - 86_400_000)
+      .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime());
+    const past = visibleEvents
+      .filter((ev) => new Date(ev.end || ev.start).getTime() < nowMs - 86_400_000)
+      .sort((a, b) => new Date(b.start).getTime() - new Date(a.start).getTime());
+    return [...upcoming, ...past].slice(0, 8);
+  }, [visibleEvents, searchQuery, nowMs]);
 
   // Live active event or next upcoming event across visible feeds
   const { activeEvent, nextEvent } = useMemo(() => {
@@ -583,9 +642,177 @@ export function CalendarsView({
   }, [anchorDate, locale]);
 
   const isCardBoardFullHeight = isCardTabs && !layoutDrawer;
+  const hasActiveSearch = searchQuery.trim().length > 0;
+
+  const searchTriggerButton = (
+    <div className="inline-flex items-center gap-1">
+      <button
+        ref={searchTriggerRef}
+        type="button"
+        onClick={() => {
+          setViewMenuOpen(false);
+          setSearchOpen((v) => !v);
+        }}
+        aria-haspopup="dialog"
+        aria-expanded={searchOpen}
+        aria-label={lang === 'de' ? 'Termine suchen' : 'Search events'}
+        title={lang === 'de' ? 'Termine suchen' : 'Search events'}
+        data-testid="calendar-search-trigger"
+        className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold transition ${
+          hasActiveSearch || searchOpen
+            ? 'border-cyan-500/60 bg-cyan-500/15 text-cyan-200'
+            : 'border-slate-800/60 bg-slate-900/70 text-slate-300 hover:border-cyan-500/40 hover:text-slate-100'
+        }`}
+      >
+        <Search className="h-4 w-4 shrink-0" />
+        {hasActiveSearch && (
+          <span className="max-w-[110px] truncate text-[11px]" data-testid="calendar-search-active-label">
+            {searchQuery.trim()} ({visibleEvents.length})
+          </span>
+        )}
+      </button>
+      {hasActiveSearch && (
+        <button
+          type="button"
+          onClick={() => setSearchQuery('')}
+          aria-label={lang === 'de' ? 'Suche zurücksetzen' : 'Clear search'}
+          data-testid="calendar-search-reset-chip"
+          className="inline-flex h-[44px] w-[44px] items-center justify-center rounded-full border border-slate-800/60 bg-slate-900/70 text-slate-400 transition hover:border-rose-500/40 hover:text-rose-300"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      )}
+    </div>
+  );
+
+  const searchPopoverPortal =
+    searchOpen &&
+    createPortal(
+      <div
+        ref={searchPanelRef}
+        role="dialog"
+        aria-label={lang === 'de' ? 'Kalendersuche' : 'Calendar search'}
+        data-testid="calendar-search-popover"
+        style={
+          searchPos
+            ? { position: 'fixed', left: `${searchPos.left}px`, top: `${searchPos.top}px`, zIndex: 70 }
+            : { position: 'fixed', left: '-9999px', top: '0px', zIndex: 70 }
+        }
+        className="np-card w-[min(360px,calc(100vw-24px))] space-y-2.5 rounded-2xl p-3 shadow-xl"
+      >
+        <div className="relative flex items-center">
+          <Search className="pointer-events-none absolute left-3 h-4 w-4 text-slate-400" />
+          <input
+            ref={searchInputRef}
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder={
+              lang === 'de'
+                ? 'Titel, Notiz, Ort, Kalender oder Person…'
+                : 'Title, notes, location, calendar or person…'
+            }
+            data-testid="calendar-search-input"
+            className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950 py-2 pr-11 pl-9 text-xs text-slate-100 placeholder-slate-500 focus:border-cyan-500/60 focus:outline-none"
+          />
+          {hasActiveSearch && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery('');
+                searchInputRef.current?.focus();
+              }}
+              aria-label={lang === 'de' ? 'Suche löschen' : 'Clear search'}
+              data-testid="calendar-search-clear"
+              className="absolute right-0.5 inline-flex h-[44px] w-[44px] items-center justify-center rounded-xl text-slate-400 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+
+        {hasActiveSearch ? (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between px-1 text-[11px] font-medium text-slate-400 tabular-nums">
+              <span data-testid="calendar-search-count">
+                {visibleEvents.length}{' '}
+                {lang === 'de'
+                  ? visibleEvents.length === 1
+                    ? 'Treffer'
+                    : 'Treffer'
+                  : visibleEvents.length === 1
+                    ? 'match'
+                    : 'matches'}
+              </span>
+              <span className="text-[10px] text-slate-500">ESC</span>
+            </div>
+            {searchMatches.length === 0 ? (
+              <p
+                data-testid="calendar-search-empty"
+                className="rounded-xl border border-dashed border-slate-800 px-3 py-4 text-center text-xs text-slate-400"
+              >
+                {lang === 'de' ? 'Keine passenden Termine gefunden.' : 'No matching events found.'}
+              </p>
+            ) : (
+              <div className="max-h-[260px] space-y-1 overflow-y-auto" data-testid="calendar-search-results">
+                {searchMatches.map((ev) => {
+                  const start = new Date(ev.start);
+                  const dateText = start.toLocaleDateString(locale, {
+                    weekday: 'short',
+                    day: '2-digit',
+                    month: 'short',
+                  });
+                  const timeText = ev.allDay
+                    ? lang === 'de'
+                      ? 'Ganztägig'
+                      : 'All day'
+                    : formatTimeShort(start);
+                  const assignedNames = sourceProfileNamesMap.get(ev.sourceId) ?? [];
+                  const personHint = assignedNames[0] || ev.sourceName;
+                  return (
+                    <button
+                      key={ev.id}
+                      type="button"
+                      data-testid="calendar-search-hit"
+                      onClick={() => {
+                        setAnchorDate(atLocalNoon(start));
+                        setInspectedEvent(ev);
+                        setSearchOpen(false);
+                      }}
+                      className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl border border-slate-800/80 bg-slate-950/60 px-2.5 py-1.5 text-left transition hover:border-cyan-500/40"
+                    >
+                      <span
+                        className="h-7 w-1 shrink-0 rounded-full"
+                        style={{ backgroundColor: ev.color || '#0ea5e9' }}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-xs font-semibold text-slate-100">{ev.title}</div>
+                        <div className="truncate text-[10.5px] text-slate-400 tabular-nums">
+                          {dateText} · {timeText}
+                          {ev.location ? ` · ${ev.location}` : ''}
+                          {personHint ? ` · ${personHint}` : ''}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : (
+          <p className="px-1 text-[11px] text-slate-400">
+            {lang === 'de'
+              ? 'Tippe zum Filtern nach Titel, Notizen, Ort, Kalender oder Person.'
+              : 'Type to filter by title, notes, location, calendar or person.'}
+          </p>
+        )}
+      </div>,
+      document.body
+    );
 
   return (
     <div className={isCardBoardFullHeight ? 'oh-paged-view' : 'space-y-4'}>
+      {searchPopoverPortal}
       {/* In card-tabs: sekundäre Filter-, Such-, Sync- & Verwaltungsaktionen im Rechts-Drawer */}
       {isCardTabs && (
         <ToolbarDrawerPortal
@@ -856,11 +1083,17 @@ export function CalendarsView({
               <span>{lang === 'de' ? 'Heute' : 'Today'}</span>
             </button>
 
+            {/* Suchfunktion (Lupen-Icon) direkt neben dem Ansichts-Umschalter */}
+            {searchTriggerButton}
+
             {/* Ansichts-Dropdown per Portal (Monat / Woche / 5 Tage / Profile / Tag) */}
             <button
               ref={viewTriggerRef}
               type="button"
-              onClick={() => setViewMenuOpen((v) => !v)}
+              onClick={() => {
+                setSearchOpen(false);
+                setViewMenuOpen((v) => !v);
+              }}
               aria-haspopup="menu"
               aria-expanded={viewMenuOpen}
               data-testid="calendar-view-dropdown-trigger"
@@ -1016,29 +1249,10 @@ export function CalendarsView({
           </div>
         </div>
 
-        {/* Right: Search, View Modes, Actions */}
+        {/* Right: Search Trigger, View Modes, Actions */}
         <div className="flex flex-wrap items-center gap-2">
-          {/* Search */}
-          <div className="relative flex-1 sm:w-56 sm:flex-initial">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={lang === 'de' ? 'Termine, Fächer, Räume suchen…' : 'Search events, subjects, rooms…'}
-              className="w-full rounded-xl border border-slate-800 bg-slate-950 py-1.5 pr-7 pl-8 text-xs text-slate-100 placeholder-slate-500 focus:border-cyan-500/50 focus:outline-none"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                className="absolute top-1/2 right-2 -translate-y-1/2 text-slate-500 hover:text-slate-200"
-                aria-label={lang === 'de' ? 'Suche löschen' : 'Clear search'}
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
+          {/* Suchfunktion (Lupen-Icon) direkt neben dem Ansichts-Umschalter */}
+          {searchTriggerButton}
 
           {/* Layout Switcher */}
           <div className="flex rounded-xl border border-slate-800 bg-slate-950 p-0.5 text-xs">

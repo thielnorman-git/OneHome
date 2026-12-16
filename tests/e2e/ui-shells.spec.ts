@@ -315,6 +315,26 @@ test.describe.serial('3×2×3 Designs, Card Board & Bildschirmschoner (E2E)', ()
     const periodText = await page.getByTestId('calendar-period-title').textContent();
     expect(periodText ?? '').not.toContain('(Tag:');
 
+    // Suchfunktion (Lupen-Icon >= 44px) direkt neben dem Ansichts-Umschalter: Fokus, Filtern, Löschen, Escape
+    const searchTrigger = page.getByTestId('calendar-search-trigger');
+    await expect(searchTrigger).toBeVisible();
+    const searchBox = (await searchTrigger.boundingBox())!;
+    expect(searchBox.height).toBeGreaterThanOrEqual(44);
+    expect(searchBox.width).toBeGreaterThanOrEqual(44);
+
+    await searchTrigger.click();
+    const searchPopover = page.getByTestId('calendar-search-popover');
+    await expect(searchPopover).toBeVisible();
+    const searchInput = page.getByTestId('calendar-search-input');
+    await expect(searchInput).toBeFocused();
+    await searchInput.fill('NichtVorhandenTest123');
+    await expect(page.getByTestId('calendar-search-count')).toContainText('0');
+    await expect(page.getByTestId('calendar-search-empty')).toBeVisible();
+    await page.getByTestId('calendar-search-clear').click();
+    await expect(searchInput).toHaveValue('');
+    await page.keyboard.press('Escape');
+    await expect(searchPopover).toHaveCount(0);
+
     const calOverflow = await page.evaluate(() => ({
       doc: document.documentElement.scrollHeight - window.innerHeight,
       main: (() => {
