@@ -259,16 +259,16 @@
   justify-content: center;
   border-radius: 13px;
   border: 1px solid var(--surface-border);
-  background: linear-gradient(145deg, #0ea5e9 0%, #6366f1 100%);
-  color: #ffffff;
+  background: #ffffff;
+  color: #142646;
   cursor: pointer;
-  box-shadow: 0 4px 12px -4px rgba(14, 165, 233, 0.45);
-  transition: transform 0.15s ease, filter 0.15s ease;
+  box-shadow: 0 2px 8px -3px rgba(15, 23, 42, 0.16);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
 
 .card-rail-brand-btn:hover {
   transform: translateY(-1px);
-  filter: brightness(1.06);
+  box-shadow: 0 4px 12px -3px rgba(15, 23, 42, 0.24);
 }
 
 .card-rail-brand-btn:active {

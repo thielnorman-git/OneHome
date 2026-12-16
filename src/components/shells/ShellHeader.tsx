@@ -1,5 +1,6 @@
 import type { CSSProperties } from 'react';
-import { Activity, CloudSun, Menu, Settings } from 'lucide-react';
+import { CloudSun, Menu, Settings } from 'lucide-react';
+import { OneHomeMark } from '../ui/OneHomeLogo';
 import { WeatherGlyph, getConditionLabel } from '../weatherUtils';
 import type { ShellProps } from './shellTypes';
 
@@ -83,7 +84,7 @@ export function CardTabsHeader({
               data-testid="shell-brand-update"
               className="card-rail-brand-btn shrink-0"
             >
-              <Activity className="h-5 w-5" />
+              <OneHomeMark className="h-7 w-7" />
               {updateAvailable && (
                 <span
                   className="oh-update-dot"

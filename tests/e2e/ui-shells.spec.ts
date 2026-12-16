@@ -300,4 +300,59 @@ test.describe.serial('3×2×3 Designs, Card Board & Bildschirmschoner (E2E)', ()
     await expect(page.getByTestId('shell-hamburger')).toBeVisible();
     await expect(page.getByTestId('shell-rail')).toHaveCount(0);
   });
+
+  test('Paket B: Kalender 2×4-Wochenkarten, Profile-Spaltenansicht, Datumsformat & Essensplan 2×4 ohne Scrollen (1366×768)', async ({ page }) => {
+    await open(page, { width: 1366, height: 768 }, { preset: 'card_board', nav: 'left', colorMode: 'light' }, auditWeather());
+
+    // Echtes OneHome-Logo SVG ist im Brand-Trigger vorhanden
+    await expect(page.getByTestId('shell-brand-update').locator('svg path')).toHaveCount(3);
+
+    // Kalender: 2×4-Wochenkartenraster (7 Tage + Nächste Woche), korrigiertes Datumsformat, kein Seiten-Scroll
+    await page.getByTestId('shell-nav-calendars').click();
+    await expect(page.getByTestId('calendar-week-cards')).toBeVisible();
+    await expect(page.getByTestId('calendar-next-week-card')).toBeVisible();
+    await expect(page.getByTestId('calendar-kw-active')).toBeVisible();
+    const periodText = await page.getByTestId('calendar-period-title').textContent();
+    expect(periodText ?? '').not.toContain('(Tag:');
+
+    const calOverflow = await page.evaluate(() => ({
+      doc: document.documentElement.scrollHeight - window.innerHeight,
+      main: (() => {
+        const m = document.getElementById('onehome-main');
+        return m ? m.scrollHeight - m.clientHeight : 0;
+      })(),
+    }));
+    expect(calOverflow.doc).toBeLessThanOrEqual(1);
+    expect(calOverflow.main).toBeLessThanOrEqual(2);
+
+    // Ansichts-Dropdown per Portal: Wechsel auf Profile-Spaltenansicht
+    await page.getByTestId('calendar-view-dropdown-trigger').click();
+    await expect(page.getByTestId('calendar-view-dropdown-menu')).toBeVisible();
+    await page.getByTestId('calendar-mode-profiles').click();
+    await expect(page.getByTestId('calendar-profile-columns')).toBeVisible();
+    await expect(page.getByTestId('calendar-profile-col-__family__')).toBeVisible();
+    await expect(page.getByTestId('calendar-profile-col-profile-admin')).toBeVisible();
+
+    // Essensplan: 2×4-Kartenraster + Nächste Woche + ToolbarDrawerPortal ohne Seiten-Scroll
+    await page.getByTestId('shell-nav-meals').click();
+    await expect(page.getByTestId('meals-week-cards')).toBeVisible();
+    await expect(page.getByTestId('meals-next-week-card')).toBeVisible();
+
+    const mealsOverflow = await page.evaluate(() => ({
+      doc: document.documentElement.scrollHeight - window.innerHeight,
+      main: (() => {
+        const m = document.getElementById('onehome-main');
+        return m ? m.scrollHeight - m.clientHeight : 0;
+      })(),
+    }));
+    expect(mealsOverflow.doc).toBeLessThanOrEqual(1);
+    expect(mealsOverflow.main).toBeLessThanOrEqual(2);
+
+    // Rechts-Drawer bei Essensplan ist belegt
+    await page.getByTestId('shell-toolbar-trigger').click();
+    await expect(page.getByTestId('shell-toolbar-drawer')).toHaveAttribute('data-open', 'true');
+    await expect(page.getByTestId('drawer-meals-week')).toBeVisible();
+    await expect(page.getByTestId('drawer-meals-month')).toBeVisible();
+    await page.keyboard.press('Escape');
+  });
 });

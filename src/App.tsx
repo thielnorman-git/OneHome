@@ -141,6 +141,7 @@ import { ScreensaverKioskView } from './components/ScreensaverKioskView';
 import { SystemUpdateModal } from './components/SystemUpdateModal';
 import { ProfileSelfEditModal } from './components/ProfileSelfEditModal';
 import { Dialog } from './components/ui/Dialog';
+import { OneHomeMark, OneHomeWordmark } from './components/ui/OneHomeLogo';
 
 const PRIMARY_NAV_ITEMS: Array<{
   id: NavTab;
@@ -2114,8 +2115,8 @@ export default function App() {
                   title={lang === 'de' ? 'OneHome · Version & GitHub-Update prüfen' : 'OneHome · Version & GitHub Update Check'}
                   className="flex min-h-[44px] items-center gap-2 rounded-2xl px-1.5 text-left transition hover:bg-slate-800/40"
                 >
-                  <span className="oh-avatar-badge relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-sky-500 to-indigo-500 shadow-xs">
-                    <Activity className="h-5 w-5" />
+                  <span className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200/80 bg-white shadow-xs">
+                    <OneHomeMark className="h-7 w-7" />
                     {updateAvailable && (
                       <span
                         className="oh-update-dot"
@@ -2126,9 +2127,7 @@ export default function App() {
                   </span>
                   <div className="min-w-0 leading-tight">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-sm font-bold tracking-tight text-slate-100 sm:text-base">
-                        OneHome
-                      </span>
+                      <OneHomeWordmark className="text-sm font-bold tracking-tight sm:text-base" />
                       <span className="hidden text-[11px] text-slate-400 2xl:inline">
                         ... just another Family Hub
                       </span>
@@ -2291,9 +2290,9 @@ export default function App() {
                 onClick={() => setUpdateModalOpen(true)}
                 data-testid="shell-brand-update"
                 title={lang === 'de' ? 'OneHome · Version & GitHub-Update prüfen' : 'OneHome · Version & GitHub Update Check'}
-                className="relative flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-lg border border-amber-500/60 bg-slate-900 text-amber-400 transition-colors hover:bg-amber-500 hover:text-slate-950"
+                className="relative flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-lg border border-amber-500/60 bg-white transition-colors hover:border-amber-400"
               >
-                <Activity className="h-4 w-4" />
+                <OneHomeMark className="h-7 w-7" />
                 {updateAvailable && (
                   <span
                     className="oh-update-dot"

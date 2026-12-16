@@ -49,6 +49,8 @@ import {
   toLocalDateKey,
 } from './calendar/calendarUtils';
 import { useI18n } from '../i18n';
+import { ToolbarDrawerPortal, useToolbarDrawer } from '../context/ToolbarDrawerContext';
+import { useLayoutConfig } from '../context/LayoutConfigContext';
 import { canEditDomain } from '@shared/profilePermissions';
 import { evaluateRecipeMatch } from './InventoryView';
 import { mergeDuplicateIngredients } from '@shared/ingredientMatching';
@@ -157,6 +159,9 @@ export function MealsRecipesView({
     };
   }, []);
   const { t, lang, locale } = useI18n();
+  const { drawer: layoutDrawer } = useLayoutConfig();
+  const toolbarDrawer = useToolbarDrawer();
+  const isCardTabs = Boolean(toolbarDrawer?.isCardTabs);
   const isSwiss = true;
 
   // Only 2 clean sub-tabs: Weekly/Monthly Meal Plan & Recipes/Chefkoch (legacy dummy weekly template removed)
@@ -1033,9 +1038,253 @@ export function MealsRecipesView({
           year: 'numeric',
         })}`;
 
+  const mealsKwPills = useMemo(() => {
+    const baseMonday = startOfIsoWeek(weekAnchor);
+    return [0, 1, 2].map((offset) => {
+      const d = addDays(baseMonday, offset * 7);
+      return { date: d, kw: getIsoWeekNumber(d), active: offset === 0 };
+    });
+  }, [weekAnchor]);
+
+  const nextWeekStart = addDays(weekDays[0], 7);
+  const nextWeekEnd = addDays(weekDays[0], 13);
+  const fmtMealShortDate = (d: Date) =>
+    `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}.`;
+
+  const isCardBoardWeek = isCardTabs && !layoutDrawer && subTab === 'planner' && calendarView === 'week';
+
   return (
-    <div className="space-y-5">
-      {/* Top Bar: 2 Clean Tabs (Wochenplan | Rezepte & Chefkoch) + Shopping shortcut */}
+    <div className={isCardBoardWeek ? 'oh-paged-view' : 'space-y-5'}>
+      {/* In Card Board: sekundäre Aktionen, Ansichtswechsel & Essenswünsche im Rechts-Drawer */}
+      {isCardTabs && (
+        <ToolbarDrawerPortal
+          title={lang === 'de' ? 'Essen & Wochenplan' : 'Meals & Planner'}
+          badgeCount={allMealWishes.length}
+        >
+          <div className="oh-toolbar-drawer-section">
+            <div className="oh-toolbar-drawer-label">{lang === 'de' ? 'Ansicht' : 'View'}</div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setSubTab('planner');
+                  setCalendarView('week');
+                  toolbarDrawer?.close();
+                }}
+                data-testid="drawer-meals-week"
+                className={`min-h-[44px] rounded-xl border px-3 text-xs font-semibold transition ${
+                  subTab === 'planner' && calendarView === 'week'
+                    ? 'border-cyan-500/60 bg-cyan-500/15 text-cyan-200'
+                    : 'border-slate-800 bg-slate-950/60 text-slate-300'
+                }`}
+              >
+                {lang === 'de' ? 'Woche (2×4)' : 'Week (2×4)'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSubTab('planner');
+                  setCalendarView('month');
+                  toolbarDrawer?.close();
+                }}
+                data-testid="drawer-meals-month"
+                className={`min-h-[44px] rounded-xl border px-3 text-xs font-semibold transition ${
+                  subTab === 'planner' && calendarView === 'month'
+                    ? 'border-cyan-500/60 bg-cyan-500/15 text-cyan-200'
+                    : 'border-slate-800 bg-slate-950/60 text-slate-300'
+                }`}
+              >
+                {lang === 'de' ? 'Monat' : 'Month'}
+              </button>
+            </div>
+          </div>
+
+          <div className="oh-toolbar-drawer-section">
+            <div className="oh-toolbar-drawer-label">{lang === 'de' ? 'Wochen-Aktionen' : 'Weekly Actions'}</div>
+            <div className="flex flex-col gap-2">
+              {canEditShopping && weekSummary.ingredients.length > 0 && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const count = await addIngredientsToShoppingList(weekSummary.ingredients);
+                    setFeedback(
+                      lang === 'de'
+                        ? `${count} neue Zutat(en) dieser Woche auf die Einkaufsliste gesetzt.`
+                        : `Added ${count} weekly ingredient(s) to Shopping List.`
+                    );
+                    toolbarDrawer?.close();
+                  }}
+                  className="oh-shell-touch inline-flex w-full items-center justify-center gap-2 rounded-xl border border-cyan-400/40 bg-cyan-400/10 px-3 text-xs font-semibold text-cyan-300 transition hover:bg-cyan-400/20"
+                >
+                  <ShoppingCart className="h-4 w-4" />
+                  <span>{lang === 'de' ? 'Woche → Einkaufsliste' : 'Week → Shopping'}</span>
+                </button>
+              )}
+              {canEditShopping && bringConnected && weekSummary.ingredients.length > 0 && (
+                <button
+                  type="button"
+                  disabled={weekBringSending}
+                  onClick={() => {
+                    void handleSendWeekToBring();
+                    toolbarDrawer?.close();
+                  }}
+                  className="oh-shell-touch inline-flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-400/50 bg-emerald-400/15 px-3 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-400/25 disabled:opacity-50"
+                >
+                  <Send className="h-4 w-4" />
+                  <span>{lang === 'de' ? 'Woche an Bring! senden' : 'Send week to Bring!'}</span>
+                </button>
+              )}
+              {canEditMeals && prevWeekPlannedCount > 0 && weekSummary.plannedDays < 7 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void handleCopyPreviousWeek();
+                    toolbarDrawer?.close();
+                  }}
+                  className="oh-shell-touch inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs font-semibold text-slate-200 transition hover:border-amber-400/50"
+                >
+                  <Copy className="h-4 w-4" />
+                  <span>{lang === 'de' ? 'Vorwoche übernehmen' : 'Copy prev. week'}</span>
+                </button>
+              )}
+              {onOpenShoppingList && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    toolbarDrawer?.close();
+                    onOpenShoppingList();
+                  }}
+                  data-testid="drawer-meals-shopping"
+                  className="oh-shell-touch inline-flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-400/40 bg-emerald-400/10 px-3 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-400/20"
+                >
+                  <ShoppingCart className="h-4 w-4" />
+                  <span>
+                    {t('nav.shopping')} ({hub.shoppingList.filter((i) => !i.checked).length})
+                  </span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {allMealWishes.length > 0 && (
+            <div className="oh-toolbar-drawer-section">
+              <div className="oh-toolbar-drawer-label">
+                {lang === 'de' ? 'Essenswünsche' : 'Meal Wishes'} ({allMealWishes.length})
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {allMealWishes.map((w, i) => (
+                  <button
+                    key={`${w.profileName}-${w.wish}-${i}`}
+                    type="button"
+                    onClick={() => {
+                      const match = savedRecipes.find((r) => r.title.toLowerCase() === w.wish.toLowerCase());
+                      setPendingAssignRecipe(match ?? { title: w.wish, ingredients: [], instructions: '' });
+                      toolbarDrawer?.close();
+                    }}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950 px-2.5 py-1 text-xs text-slate-200 hover:border-amber-400/50"
+                  >
+                    <span>{w.avatar}</span>
+                    <span className="font-medium">{w.wish}</span>
+                    <span className="text-[10px] text-slate-400">({w.profileName})</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </ToolbarDrawerPortal>
+      )}
+
+      {/* Entschlackte Kopfzeile im Card Board vs. Standard-Kopfzeile */}
+      {isCardTabs ? (
+        <div
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2"
+          data-testid="meals-cardboard-bar"
+        >
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            {(
+              [
+                {
+                  id: 'planner' as const,
+                  icon: CalendarDays,
+                  label: `${lang === 'de' ? 'Wochenplan' : 'Planner'} (${weekSummary.plannedDays}/7)`,
+                },
+                {
+                  id: 'recipes' as const,
+                  icon: BookOpen,
+                  label: `${lang === 'de' ? 'Rezepte' : 'Recipes'} (${savedRecipes.length})`,
+                },
+              ] as const
+            ).map(({ id, icon: Icon, label }) => {
+              const active = subTab === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setSubTab(id)}
+                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition ${
+                    active
+                      ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                      : 'border-slate-800/60 bg-slate-900/70 text-slate-300 hover:border-slate-700'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+
+            {subTab === 'planner' && (
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => navigateCalendar(-1)}
+                  aria-label={lang === 'de' ? 'Zurück' : 'Previous'}
+                  className="inline-flex h-[44px] w-[44px] items-center justify-center rounded-full border border-slate-800/60 bg-slate-900/70 text-slate-300 hover:border-cyan-500/40"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={jumpToToday}
+                  className="min-h-[44px] rounded-full border border-slate-800/60 bg-slate-900/70 px-3 text-xs font-semibold text-slate-200 hover:border-cyan-500/40"
+                >
+                  {lang === 'de' ? 'Heute' : 'Today'}
+                </button>
+                {calendarView === 'week' &&
+                  mealsKwPills.map((pill) => (
+                    <button
+                      key={pill.date.toISOString()}
+                      type="button"
+                      onClick={() => setWeekAnchor(pill.date)}
+                      className={`min-h-[44px] rounded-full px-3 text-xs font-semibold tabular-nums transition ${
+                        pill.active
+                          ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-500/40'
+                          : 'text-slate-400 hover:bg-slate-800/40 hover:text-slate-100'
+                      }`}
+                    >
+                      {lang === 'de' ? `KW ${pill.kw}` : `W${pill.kw}`}
+                    </button>
+                  ))}
+                <button
+                  type="button"
+                  onClick={() => navigateCalendar(1)}
+                  aria-label={lang === 'de' ? 'Weiter' : 'Next'}
+                  className="inline-flex h-[44px] w-[44px] items-center justify-center rounded-full border border-slate-800/60 bg-slate-900/70 text-slate-300 hover:border-cyan-500/40"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+            )}
+          </div>
+
+          {subTab === 'planner' && (
+            <span className="truncate text-xs font-semibold text-slate-400 tabular-nums sm:text-sm">
+              {headerTitle}
+            </span>
+          )}
+        </div>
+      ) : (
+      /* Top Bar: 2 Clean Tabs (Wochenplan | Rezepte & Chefkoch) + Shopping shortcut */
       <SurfaceCard as="div" className="flex flex-wrap items-center justify-between gap-3 p-3.5">
         <div className="flex flex-wrap items-center gap-1.5">
           {(
@@ -1084,6 +1333,7 @@ export function MealsRecipesView({
           </button>
         )}
       </SurfaceCard>
+      )}
 
       {pantryActionMsg && (
         <div
@@ -1107,8 +1357,8 @@ export function MealsRecipesView({
         </div>
       )}
 
-      {/* Family Meal Wishes Strip */}
-      {allMealWishes.length > 0 && (
+      {/* Family Meal Wishes Strip (in Card Board im Rechts-Drawer) */}
+      {!isCardTabs && allMealWishes.length > 0 && (
         <SurfaceCard as="div" className="flex flex-wrap items-center gap-2 p-3.5">
           <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-400">
             <Heart className="h-3.5 w-3.5" />
@@ -1134,7 +1384,264 @@ export function MealsRecipesView({
       )}
 
       {/* ── SUB-TAB 1: WEEKLY & MONTHLY MEAL PLANNER ────────────────────────── */}
-      {subTab === 'planner' && (
+      {subTab === 'planner' && isCardTabs && calendarView === 'week' ? (
+        /* ── KOMPAKTES 2×4-KARTENRASTER FÜR CARD BOARD (Mo–Do oben, Fr–So + Nächste Woche/Einkauf unten) ── */
+        <div
+          data-testid="meals-week-cards"
+          className="grid min-h-0 flex-1 grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4 lg:grid-rows-2"
+        >
+          {weekDays.map((date) => {
+            const dateKey = toLocalDateKey(date);
+            const isToday = dateKey === todayKey;
+            const entry = getMealForDate(date);
+            const dayIngs = collectDayIngredients(entry);
+            const weekdayShort = date.toLocaleDateString(locale, { weekday: 'short' }).replace(/\.$/, '');
+            const dayLabel = `${weekdayShort}, ${date.getDate()}.`;
+
+            return (
+              <section
+                key={dateKey}
+                data-testid={`meal-day-card-${dateKey}`}
+                data-today={isToday ? 'true' : 'false'}
+                className="np-card flex min-h-[190px] min-w-0 flex-col overflow-hidden rounded-2xl p-2 lg:min-h-0"
+              >
+                <div
+                  className="flex min-h-[44px] shrink-0 items-center justify-between gap-2 rounded-xl px-3 py-1"
+                  style={
+                    isToday
+                      ? { backgroundColor: 'var(--accent-today, #c75320)', color: 'var(--accent-today-fg, #ffffff)' }
+                      : { backgroundColor: 'var(--surface-pill, rgba(148,163,184,0.14))' }
+                  }
+                >
+                  <div className="min-w-0">
+                    <span className="truncate text-sm font-bold tracking-tight">{dayLabel}</span>
+                    {dayIngs.length > 0 && (
+                      <span
+                        className={`ml-2 text-[10px] font-semibold tabular-nums ${
+                          isToday ? 'text-white/85' : 'text-emerald-400'
+                        }`}
+                      >
+                        · {dayIngs.length} {lang === 'de' ? 'Zut.' : 'ing.'}
+                      </span>
+                    )}
+                  </div>
+                  {canEditMeals && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingDateKey(dateKey);
+                        setDateDraft({ ...entry, ingredients: [...entry.ingredients] });
+                      }}
+                      aria-label={lang === 'de' ? `${dayLabel} bearbeiten` : `Edit ${dayLabel}`}
+                      className={`inline-flex h-[44px] w-[44px] -mr-2 items-center justify-center rounded-xl transition ${
+                        isToday ? 'text-white hover:bg-white/15' : 'text-slate-400 hover:bg-slate-800/30 hover:text-slate-100'
+                      }`}
+                    >
+                      <Edit3 className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
+
+                {/* 3 kompakte Mahlzeiten-Slots */}
+                <div className="mt-2 flex min-h-0 flex-1 flex-col justify-between gap-1.5 overflow-hidden">
+                  {mealSlots.map((s) => {
+                    const value = (entry[s.slot] ?? '').trim();
+                    const slotRecipe = entry.recipes?.[s.slot];
+                    return (
+                      <button
+                        key={s.slot}
+                        type="button"
+                        disabled={!value && !canEditMeals}
+                        onClick={() => {
+                          if (value) {
+                            openMealRecipeModal({
+                              mode: 'calendar',
+                              dateKey,
+                              dayLabel,
+                              slot: s.slot,
+                              title: value,
+                              existingRecipe: slotRecipe,
+                              fallbackIngredients: entry.ingredients,
+                              fallbackUrl: entry.recipeUrl,
+                            });
+                          } else if (canEditMeals) {
+                            setEditingDateKey(dateKey);
+                            setDateDraft({ ...entry, ingredients: [...entry.ingredients] });
+                          }
+                        }}
+                        className={`flex min-h-[44px] min-w-0 flex-1 items-center gap-2 rounded-xl border px-2.5 py-1 text-left transition ${
+                          value
+                            ? 'border-slate-800/70 bg-slate-950/45 hover:border-cyan-500/40'
+                            : 'border-dashed border-slate-800/60 bg-transparent text-slate-400 hover:border-slate-600'
+                        }`}
+                      >
+                        <span className={`h-2 w-2 shrink-0 rounded-full ${s.dot}`} aria-hidden="true" />
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                            {s.label}
+                          </div>
+                          <div
+                            className={`truncate text-xs ${
+                              value ? 'font-semibold text-slate-100' : 'text-slate-500'
+                            }`}
+                          >
+                            {value || (canEditMeals ? (lang === 'de' ? '+ Planen' : '+ Plan') : '—')}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            );
+          })}
+
+          {/* 8. Karte: Nächste Woche & Einkaufs-Zusammenfassung */}
+          <section
+            data-testid="meals-next-week-card"
+            className="np-card flex min-h-[190px] min-w-0 flex-col justify-between overflow-hidden rounded-2xl p-2 lg:min-h-0"
+          >
+            <button
+              type="button"
+              onClick={() => navigateCalendar(1)}
+              className="flex min-h-[44px] w-full shrink-0 items-center justify-between gap-2 rounded-xl px-3 py-1 text-left transition hover:brightness-95"
+              style={{ backgroundColor: 'var(--surface-pill, rgba(148,163,184,0.14))' }}
+            >
+              <div className="min-w-0">
+                <div className="truncate text-sm font-bold tracking-tight text-slate-100">
+                  {lang === 'de' ? 'Nächste Woche' : 'Next Week'}
+                </div>
+                <div className="text-[10.5px] font-medium text-slate-400 tabular-nums">
+                  {fmtMealShortDate(nextWeekStart)} – {fmtMealShortDate(nextWeekEnd)}
+                </div>
+              </div>
+              <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+            </button>
+
+            <div className="my-2 space-y-1 px-1.5 text-xs text-slate-300 tabular-nums">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">{lang === 'de' ? 'Geplante Tage' : 'Planned days'}</span>
+                <span className="font-bold text-slate-100">{weekSummary.plannedDays} / 7</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">{lang === 'de' ? 'Mahlzeiten' : 'Meals'}</span>
+                <span className="font-bold text-slate-100">{weekSummary.totalMeals}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">{lang === 'de' ? 'Zutaten' : 'Ingredients'}</span>
+                <span className="font-bold text-emerald-400">{weekSummary.ingredients.length}</span>
+              </div>
+            </div>
+
+            <div className="flex shrink-0 flex-col gap-1.5">
+              {canEditShopping && weekSummary.ingredients.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const count = await addIngredientsToShoppingList(weekSummary.ingredients);
+                    setFeedback(
+                      lang === 'de'
+                        ? `${count} neue Zutat(en) dieser Woche auf die Einkaufsliste gesetzt.`
+                        : `Added ${count} weekly ingredient(s) to Shopping List.`
+                    );
+                  }}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-cyan-400/40 bg-cyan-400/10 px-3 text-xs font-semibold text-cyan-300 transition hover:bg-cyan-400/20"
+                >
+                  <ShoppingCart className="h-4 w-4" />
+                  <span>{lang === 'de' ? 'Woche → Einkaufsliste' : 'Week → Shopping'}</span>
+                </button>
+              ) : onOpenShoppingList ? (
+                <button
+                  type="button"
+                  onClick={onOpenShoppingList}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-400/10 px-3 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-400/20"
+                >
+                  <ShoppingCart className="h-4 w-4" />
+                  <span>
+                    {t('nav.shopping')} ({hub.shoppingList.filter((i) => !i.checked).length})
+                  </span>
+                </button>
+              ) : null}
+            </div>
+          </section>
+
+          {/* Portal-Dialog zum Bearbeiten eines Tages im Card Board (CLAUDE.md: kein Backdrop-Close bei Formularen) */}
+          {editingDateKey && dateDraft && (
+            <Dialog
+              open={true}
+              onClose={() => {
+                setEditingDateKey(null);
+                setDateDraft(null);
+              }}
+              ariaLabel={lang === 'de' ? 'Tag planen' : 'Edit day meals'}
+              panelClassName="np-card w-full max-w-lg rounded-2xl p-5 space-y-4"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-base font-bold text-white">
+                  {new Date(`${editingDateKey}T12:00:00`).toLocaleDateString(locale, {
+                    weekday: 'long',
+                    day: '2-digit',
+                    month: '2-digit',
+                  })}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingDateKey(null);
+                    setDateDraft(null);
+                  }}
+                  aria-label={lang === 'de' ? 'Schließen' : 'Close'}
+                  className="inline-flex h-[44px] w-[44px] items-center justify-center rounded-xl text-slate-400 hover:bg-slate-800 hover:text-white"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              <div className="space-y-3">
+                {mealSlots.map((s) => (
+                  <div key={s.slot} className="space-y-1">
+                    <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-300">
+                      <span className={`h-2 w-2 rounded-full ${s.dot}`} />
+                      <span>{s.label}</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={dateDraft[s.slot] ?? ''}
+                      onChange={(e) => setDateDraft({ ...dateDraft, [s.slot]: e.target.value })}
+                      placeholder={lang === 'de' ? `${s.label} eintragen…` : `Enter ${s.label.toLowerCase()}…`}
+                      className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
+                    />
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingDateKey(null);
+                    setDateDraft(null);
+                  }}
+                  className="min-h-[44px] rounded-xl border border-slate-700 px-4 text-xs font-semibold text-slate-300 hover:text-white"
+                >
+                  {lang === 'de' ? 'Abbrechen' : 'Cancel'}
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await saveMealForDate(editingDateKey, dateDraft);
+                    setEditingDateKey(null);
+                    setDateDraft(null);
+                  }}
+                  className="min-h-[44px] rounded-xl bg-cyan-500 px-4 text-xs font-bold text-slate-950 hover:bg-cyan-400"
+                >
+                  {lang === 'de' ? 'Speichern' : 'Save'}
+                </button>
+              </div>
+            </Dialog>
+          )}
+        </div>
+      ) : subTab === 'planner' && (
         <SurfaceCard className="overflow-hidden">
           {/* Toolbar */}
           <div

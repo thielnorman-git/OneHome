@@ -1,6 +1,6 @@
 import type { CalendarEvent } from '@shared/types';
 
-export type CalendarLayoutMode = 'week' | 'month' | 'day' | 'agenda';
+export type CalendarLayoutMode = 'week' | 'five_day' | 'month' | 'profiles' | 'day' | 'agenda';
 
 /** ISO-8601 Monday-first weekday labels (weekStartsOn: 1, Mon–Sun). */
 export const WEEKDAYS_SHORT_DE = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'] as const;

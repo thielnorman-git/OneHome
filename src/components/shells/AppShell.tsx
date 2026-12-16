@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, Plus } from 'lucide-react';
+import { Plus } from 'lucide-react';
+import { OneHomeMark } from '../ui/OneHomeLogo';
 import {
   ToolbarDrawerContext,
   type ToolbarDrawerContextValue,
@@ -182,7 +183,7 @@ export function CardTabsShell(props: ShellProps) {
       data-testid="shell-brand-update"
       className="card-rail-brand-btn"
     >
-      <Activity className="h-5 w-5" />
+      <OneHomeMark className="h-7 w-7" />
       {updateAvailable && (
         <span
           className="oh-update-dot"

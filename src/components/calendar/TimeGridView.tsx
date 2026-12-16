@@ -60,7 +60,7 @@ export function TimeGridView({ days, events, onSelectEvent, onSelectDay }: TimeG
   const isSingleDay = days.length === 1;
 
   return (
-    <div className="np-card flex flex-col overflow-hidden rounded-2xl">
+    <div className="np-card flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl">
       {/* Sticky Day Column Headers */}
       <div
         className="grid border-b border-slate-800/90 bg-slate-950/80"
@@ -147,7 +147,7 @@ export function TimeGridView({ days, events, onSelectEvent, onSelectDay }: TimeG
       )}
 
       {/* Scrollable 24h Time Grid */}
-      <div ref={scrollRef} className="relative h-[620px] overflow-y-auto scroll-smooth">
+      <div ref={scrollRef} className="relative min-h-[380px] max-h-[620px] flex-1 overflow-y-auto scroll-smooth">
         <div
           className="relative grid"
           style={{

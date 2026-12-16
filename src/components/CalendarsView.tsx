@@ -1,9 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertCircle,
   ArrowLeft,
   Calendar as CalendarIcon,
   CalendarDays,
+  Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -17,6 +20,7 @@ import {
   Radio,
   RefreshCw,
   Search,
+  Users,
   X,
 } from 'lucide-react';
 import type { CalendarEvent, CalendarSource, FamilyProfile } from '@shared/types';
@@ -38,10 +42,14 @@ import {
 import { MiniMonthCalendar } from './calendar/MiniMonthCalendar';
 import { TimeGridView } from './calendar/TimeGridView';
 import { MonthGridView } from './calendar/MonthGridView';
+import { CardBoardWeekGrid } from './calendar/CardBoardWeekGrid';
+import { ProfileColumnsView } from './calendar/ProfileColumnsView';
 import { EventDetailModal } from './calendar/EventDetailModal';
 import { Dialog } from './ui/Dialog';
 import { useI18n } from '../i18n';
 import { ToolbarDrawerPortal, useToolbarDrawer } from '../context/ToolbarDrawerContext';
+import { useLayoutConfig } from '../context/LayoutConfigContext';
+import { placePopover } from '../popoverPlacement';
 
 interface CalendarsViewProps {
   events: CalendarEvent[];
@@ -55,11 +63,15 @@ interface CalendarsViewProps {
 }
 
 const VIEW_MODES: Array<{ id: CalendarLayoutMode; label: string; icon: typeof Columns3 }> = [
-  { id: 'week', label: 'Week', icon: Columns3 },
   { id: 'month', label: 'Month', icon: LayoutGrid },
-  { id: 'day', label: 'Day', icon: CalendarDays },
+  { id: 'week', label: 'Week', icon: Columns3 },
+  { id: 'five_day', label: '5 Days', icon: CalendarDays },
+  { id: 'profiles', label: 'Profiles', icon: Users },
+  { id: 'day', label: 'Day', icon: CalendarIcon },
   { id: 'agenda', label: 'Agenda', icon: ListTodo },
 ];
+
+const CARD_BOARD_DROPDOWN_MODES: CalendarLayoutMode[] = ['month', 'week', 'five_day', 'profiles', 'day'];
 
 export function CalendarsView({
   events,
@@ -72,8 +84,13 @@ export function CalendarsView({
   onProfilesChanged,
 }: CalendarsViewProps) {
   const { lang } = useI18n();
+  const { drawer: layoutDrawer } = useLayoutConfig();
   const toolbarDrawer = useToolbarDrawer();
   const isCardTabs = Boolean(toolbarDrawer?.isCardTabs);
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const [viewMenuPos, setViewMenuPos] = useState<{ left: number; top: number } | null>(null);
+  const viewTriggerRef = useRef<HTMLButtonElement>(null);
+  const viewPanelRef = useRef<HTMLDivElement>(null);
   const [gcalFormOpen, setGcalFormOpen] = useState(false);
   const [gcalName, setGcalName] = useState('');
   const [gcalIdOrUrl, setGcalIdOrUrl] = useState('');
@@ -116,11 +133,15 @@ export function CalendarsView({
   const [evSaving, setEvSaving] = useState(false);
   const [evError, setEvError] = useState('');
 
-  const openNewEventModal = () => {
-    const now = new Date();
-    const nextHour = new Date(now);
-    nextHour.setMinutes(0, 0, 0);
-    nextHour.setHours(nextHour.getHours() + 1);
+  const openNewEventModal = (presetDate?: Date) => {
+    const base = presetDate ? new Date(presetDate) : new Date();
+    const nextHour = new Date(base);
+    if (presetDate) {
+      nextHour.setHours(10, 0, 0, 0);
+    } else {
+      nextHour.setMinutes(0, 0, 0);
+      nextHour.setHours(nextHour.getHours() + 1);
+    }
     const endHour = new Date(nextHour.getTime() + 60 * 60 * 1000);
     const pad = (n: number) => String(n).padStart(2, '0');
     const defaultSource =
@@ -139,6 +160,46 @@ export function CalendarsView({
     setEvError('');
     setNewEventOpen(true);
   };
+
+  useLayoutEffect(() => {
+    if (!viewMenuOpen) return;
+    const trigger = viewTriggerRef.current;
+    const panel = viewPanelRef.current;
+    if (!trigger || !panel) return;
+    const a = trigger.getBoundingClientRect();
+    setViewMenuPos(
+      placePopover(
+        { left: a.left, right: a.right, top: a.top, bottom: a.bottom },
+        { width: panel.offsetWidth, height: panel.offsetHeight },
+        { width: window.innerWidth, height: window.innerHeight }
+      )
+    );
+  }, [viewMenuOpen]);
+
+  useEffect(() => {
+    if (!viewMenuOpen) {
+      setViewMenuPos(null);
+      return;
+    }
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (viewTriggerRef.current?.contains(target) || viewPanelRef.current?.contains(target)) return;
+      setViewMenuOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setViewMenuOpen(false);
+        viewTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [viewMenuOpen]);
 
   const handleCreateEvent = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -269,34 +330,36 @@ export function CalendarsView({
 
   const weekDays = useMemo(() => getWeekDays(anchorDate), [anchorDate]);
 
-  // Header period title
+  // Header period title (sauberes deutsches/englisches Datumsformat ohne "2026 (Tag: 20)")
+  const locale = lang === 'de' ? 'de-DE' : 'en-GB';
   const periodTitle = useMemo(() => {
     if (layout === 'month') {
-      return anchorDate.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+      return anchorDate.toLocaleDateString(locale, { month: 'long', year: 'numeric' });
     }
-    if (layout === 'day') {
-      return anchorDate.toLocaleDateString(undefined, {
+    if (layout === 'day' || layout === 'profiles') {
+      return anchorDate.toLocaleDateString(locale, {
         weekday: 'long',
-        month: 'long',
         day: 'numeric',
+        month: 'long',
         year: 'numeric',
       });
     }
     const start = weekDays[0];
-    const end = weekDays[6];
-    const sameMonth = start.getMonth() === end.getMonth();
-    const startStr = start.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-    const endStr = end.toLocaleDateString(
-      undefined,
-      sameMonth ? { day: 'numeric', year: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' }
-    );
+    const end = layout === 'five_day' ? weekDays[4] : weekDays[6];
+    const sameMonth = start.getMonth() === end.getMonth() && start.getFullYear() === end.getFullYear();
+    if (sameMonth) {
+      const endFull = end.toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' });
+      return lang === 'de' ? `${start.getDate()}. – ${endFull}` : `${start.getDate()} – ${endFull}`;
+    }
+    const startStr = start.toLocaleDateString(locale, { day: 'numeric', month: 'short' });
+    const endStr = end.toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' });
     return `${startStr} – ${endStr}`;
-  }, [layout, anchorDate, weekDays]);
+  }, [layout, anchorDate, weekDays, locale, lang]);
 
   const stepPeriod = (dir: -1 | 1) => {
     if (layout === 'month') {
       setAnchorDate((d) => addMonths(d, dir));
-    } else if (layout === 'day') {
+    } else if (layout === 'day' || layout === 'profiles') {
       setAnchorDate((d) => addDays(d, dir));
     } else {
       setAnchorDate((d) => addDays(d, dir * 7));
@@ -467,8 +530,62 @@ export function CalendarsView({
     </div>
   );
 
+  const modeLabel = (id: CalendarLayoutMode): string => {
+    if (lang === 'de') {
+      switch (id) {
+        case 'month':
+          return 'Monat';
+        case 'week':
+          return 'Woche';
+        case 'five_day':
+          return '5 Tage';
+        case 'profiles':
+          return 'Profile';
+        case 'day':
+          return 'Tag';
+        case 'agenda':
+          return 'Agenda';
+      }
+    }
+    switch (id) {
+      case 'month':
+        return 'Month';
+      case 'week':
+        return 'Week';
+      case 'five_day':
+        return '5 Days';
+      case 'profiles':
+        return 'Profiles';
+      case 'day':
+        return 'Day';
+      case 'agenda':
+        return 'Agenda';
+    }
+  };
+
+  const kwPills = useMemo(() => {
+    const baseMonday = startOfIsoWeek(anchorDate);
+    return [0, 1, 2].map((offset) => {
+      const d = addDays(baseMonday, offset * 7);
+      return { date: d, kw: getIsoWeekNumber(d), active: offset === 0 };
+    });
+  }, [anchorDate]);
+
+  const dayPills = useMemo(() => {
+    return [0, 1].map((offset) => {
+      const d = addDays(anchorDate, offset);
+      return {
+        date: d,
+        label: d.toLocaleDateString(locale, { weekday: 'short', day: 'numeric', month: 'long' }),
+        active: offset === 0,
+      };
+    });
+  }, [anchorDate, locale]);
+
+  const isCardBoardFullHeight = isCardTabs && !layoutDrawer;
+
   return (
-    <div className="space-y-4">
+    <div className={isCardBoardFullHeight ? 'oh-paged-view' : 'space-y-4'}>
       {/* In card-tabs: sekundäre Filter-, Such-, Sync- & Verwaltungsaktionen im Rechts-Drawer */}
       {isCardTabs && (
         <ToolbarDrawerPortal
@@ -722,6 +839,146 @@ export function CalendarsView({
       )}
 
       {/* Top Command Bar */}
+      {isCardTabs ? (
+        <div
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2"
+          data-testid="calendar-cardboard-bar"
+        >
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            {/* Heute-Schnellsprung */}
+            <button
+              type="button"
+              onClick={jumpToday}
+              title={lang === 'de' ? 'Heute' : 'Today'}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-slate-800/60 bg-slate-900/70 px-3 text-xs font-semibold text-slate-200 transition hover:border-cyan-500/40"
+            >
+              <CalendarDays className="h-4 w-4 text-slate-400" />
+              <span>{lang === 'de' ? 'Heute' : 'Today'}</span>
+            </button>
+
+            {/* Ansichts-Dropdown per Portal (Monat / Woche / 5 Tage / Profile / Tag) */}
+            <button
+              ref={viewTriggerRef}
+              type="button"
+              onClick={() => setViewMenuOpen((v) => !v)}
+              aria-haspopup="menu"
+              aria-expanded={viewMenuOpen}
+              data-testid="calendar-view-dropdown-trigger"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-slate-800/60 bg-slate-900/70 px-3.5 text-xs font-semibold text-slate-100 transition hover:border-cyan-500/40"
+            >
+              <span>{modeLabel(layout)}</span>
+              <ChevronDown className={`h-3.5 w-3.5 text-slate-400 transition ${viewMenuOpen ? 'rotate-180' : ''}`} />
+            </button>
+
+            {viewMenuOpen &&
+              createPortal(
+                <div
+                  ref={viewPanelRef}
+                  role="menu"
+                  data-testid="calendar-view-dropdown-menu"
+                  style={
+                    viewMenuPos
+                      ? { position: 'fixed', left: `${viewMenuPos.left}px`, top: `${viewMenuPos.top}px`, zIndex: 70 }
+                      : { position: 'fixed', left: '-9999px', top: '0px', zIndex: 70 }
+                  }
+                  className="np-card min-w-[170px] space-y-0.5 rounded-2xl p-1.5 shadow-xl"
+                >
+                  {CARD_BOARD_DROPDOWN_MODES.map((id) => {
+                    const meta = VIEW_MODES.find((m) => m.id === id)!;
+                    const Icon = meta.icon;
+                    const active = layout === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={active}
+                        data-testid={`calendar-mode-${id}`}
+                        onClick={() => {
+                          setLayout(id);
+                          setViewMenuOpen(false);
+                        }}
+                        className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl px-3 text-left text-xs font-semibold transition ${
+                          active
+                            ? 'bg-cyan-500/15 text-cyan-200'
+                            : 'text-slate-200 hover:bg-slate-800/60'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <Icon className="h-4 w-4 shrink-0" />
+                          <span>{modeLabel(id)}</span>
+                        </span>
+                        {active && <Check className="h-3.5 w-3.5 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>,
+                document.body
+              )}
+
+            {/* Vor / Zurück + KW-Pills (Woche/5 Tage) oder Tages-Pills (Profile/Tag) */}
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => stepPeriod(-1)}
+                aria-label={lang === 'de' ? 'Vorheriger Zeitraum' : 'Previous period'}
+                className="inline-flex h-[44px] w-[44px] items-center justify-center rounded-full border border-slate-800/60 bg-slate-900/70 text-slate-300 transition hover:border-cyan-500/40"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+
+              {(layout === 'week' || layout === 'five_day') &&
+                kwPills.map((pill) => (
+                  <button
+                    key={pill.date.toISOString()}
+                    type="button"
+                    onClick={() => setAnchorDate(pill.date)}
+                    data-testid={pill.active ? 'calendar-kw-active' : undefined}
+                    className={`min-h-[44px] rounded-full px-3.5 text-xs font-semibold tabular-nums transition ${
+                      pill.active
+                        ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-500/40'
+                        : 'text-slate-400 hover:bg-slate-800/40 hover:text-slate-100'
+                    }`}
+                  >
+                    {lang === 'de' ? `KW ${pill.kw}` : `W${pill.kw}`}
+                  </button>
+                ))}
+
+              {(layout === 'profiles' || layout === 'day') &&
+                dayPills.map((pill) => (
+                  <button
+                    key={pill.date.toISOString()}
+                    type="button"
+                    onClick={() => setAnchorDate(pill.date)}
+                    className={`min-h-[44px] rounded-full px-3.5 text-xs font-semibold transition ${
+                      pill.active
+                        ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-500/40'
+                        : 'text-slate-400 hover:bg-slate-800/40 hover:text-slate-100'
+                    }`}
+                  >
+                    {pill.label}
+                  </button>
+                ))}
+
+              <button
+                type="button"
+                onClick={() => stepPeriod(1)}
+                aria-label={lang === 'de' ? 'Nächster Zeitraum' : 'Next period'}
+                className="inline-flex h-[44px] w-[44px] items-center justify-center rounded-full border border-slate-800/60 bg-slate-900/70 text-slate-300 transition hover:border-cyan-500/40"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          <h2
+            data-testid="calendar-period-title"
+            className="truncate text-sm font-semibold tracking-tight text-slate-200 sm:text-base"
+          >
+            {periodTitle}
+          </h2>
+        </div>
+      ) : (
       <div className="np-card flex flex-col gap-3 rounded-2xl p-4 lg:flex-row lg:items-center lg:justify-between">
         {/* Left: Navigation & Title */}
         <div className="flex flex-wrap items-center gap-3">
@@ -752,17 +1009,16 @@ export function CalendarsView({
           </div>
 
           <div className="flex items-center gap-2.5">
-            <h2 className="text-base font-bold tracking-tight text-white sm:text-lg">{periodTitle}</h2>
+            <h2 data-testid="calendar-period-title" className="text-base font-bold tracking-tight text-white sm:text-lg">{periodTitle}</h2>
             <span className="rounded-lg border border-slate-800 bg-slate-950 px-2 py-0.5 font-mono text-[11px] font-semibold text-cyan-300 tabular-nums">
               {lang === 'de' ? `KW ${isoWeek}` : `W${isoWeek}`}
             </span>
           </div>
         </div>
 
-        {/* Right: Search, View Modes, Actions (in card-tabs liegen Suche/Sync/Neu im Rechts-Drawer) */}
+        {/* Right: Search, View Modes, Actions */}
         <div className="flex flex-wrap items-center gap-2">
           {/* Search */}
-          {!isCardTabs && (
           <div className="relative flex-1 sm:w-56 sm:flex-initial">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
             <input
@@ -783,43 +1039,30 @@ export function CalendarsView({
               </button>
             )}
           </div>
-          )}
 
           {/* Layout Switcher */}
           <div className="flex rounded-xl border border-slate-800 bg-slate-950 p-0.5 text-xs">
-            {VIEW_MODES.map(({ id, label, icon: Icon }) => {
-              const localizedLabel =
-                lang === 'de'
-                  ? id === 'week'
-                    ? 'Woche'
-                    : id === 'month'
-                      ? 'Monat'
-                      : id === 'day'
-                        ? 'Tag'
-                        : 'Agenda'
-                  : label;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setLayout(id)}
-                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium transition ${
-                    layout === id
-                      ? 'bg-slate-800 text-cyan-300 shadow-sm'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">{localizedLabel}</span>
-                </button>
-              );
-            })}
+            {VIEW_MODES.map(({ id, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setLayout(id)}
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium transition ${
+                  layout === id
+                    ? 'bg-slate-800 text-cyan-300 shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">{modeLabel(id)}</span>
+              </button>
+            ))}
           </div>
 
-          {!isCardTabs && writableGoogleSources.length > 0 && (
+          {writableGoogleSources.length > 0 && (
             <button
               type="button"
-              onClick={openNewEventModal}
+              onClick={() => openNewEventModal()}
               className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-emerald-500/45 bg-emerald-500/15 px-3.5 py-1.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -827,7 +1070,6 @@ export function CalendarsView({
             </button>
           )}
 
-          {!isCardTabs && (
           <button
             type="button"
             onClick={handleSync}
@@ -845,9 +1087,9 @@ export function CalendarsView({
                   : 'Sync'}
             </span>
           </button>
-          )}
         </div>
       </div>
+      )}
 
       {/* Sync Errors Banner (groups Google OAuth reconnect errors calmly into one actionable notice) */}
       {sources.some((s) => s.error) && (() => {
@@ -901,9 +1143,10 @@ export function CalendarsView({
         );
       })()}
 
-      {/* Split Cockpit Workspace */}
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
-        {/* Left Sidebar */}
+      {/* Main Workspace: im Card Board vollflächig ohne überhängende linke Seitenleiste; sonst Split Cockpit */}
+      <div className={isCardTabs ? 'flex min-h-0 flex-1 flex-col' : 'grid grid-cols-1 gap-5 xl:grid-cols-12'}>
+        {/* Left Sidebar (nur außerhalb Card Board) */}
+        {!isCardTabs && (
         <aside className="space-y-4 xl:col-span-3">
           {/* Now / Next Up Live Card */}
           <div className="np-card rounded-2xl p-4">
@@ -1097,18 +1340,55 @@ export function CalendarsView({
             </div>
           </div>
         </aside>
+        )}
 
         {/* Main Calendar Canvas */}
-        <main className="xl:col-span-9">
-          {layout === 'week' && (
+        <main className={isCardTabs ? 'flex min-h-0 flex-1 flex-col' : 'xl:col-span-9'}>
+          {layout === 'week' &&
+            (isCardTabs ? (
+              <CardBoardWeekGrid
+                weekDays={weekDays}
+                events={visibleEvents}
+                profiles={profiles}
+                lang={lang === 'de' ? 'de' : 'en'}
+                canCreateEvent={writableGoogleSources.length > 0}
+                onSelectEvent={setInspectedEvent}
+                onAddEventForDate={(d) => openNewEventModal(d)}
+                onNextWeek={() => stepPeriod(1)}
+              />
+            ) : (
+              <TimeGridView
+                days={weekDays}
+                events={visibleEvents}
+                onSelectEvent={setInspectedEvent}
+                onSelectDay={(d) => {
+                  setAnchorDate(atLocalNoon(d));
+                  setLayout('day');
+                }}
+              />
+            ))}
+
+          {layout === 'five_day' && (
             <TimeGridView
-              days={weekDays}
+              days={weekDays.slice(0, 5)}
               events={visibleEvents}
               onSelectEvent={setInspectedEvent}
               onSelectDay={(d) => {
                 setAnchorDate(atLocalNoon(d));
                 setLayout('day');
               }}
+            />
+          )}
+
+          {layout === 'profiles' && (
+            <ProfileColumnsView
+              day={anchorDate}
+              events={visibleEvents}
+              profiles={profiles}
+              lang={lang === 'de' ? 'de' : 'en'}
+              canCreateEvent={writableGoogleSources.length > 0}
+              onSelectEvent={setInspectedEvent}
+              onAddEventForDate={(d) => openNewEventModal(d)}
             />
           )}
 

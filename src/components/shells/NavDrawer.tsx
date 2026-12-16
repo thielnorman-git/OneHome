@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
-import { Activity, X } from 'lucide-react';
+import { X } from 'lucide-react';
+import { OneHomeMark, OneHomeWordmark } from '../ui/OneHomeLogo';
 import type { ShellNavItem } from './shellTypes';
 
 interface NavDrawerProps {
@@ -70,11 +71,11 @@ export default function NavDrawer({
             }}
             className="inline-flex min-h-[44px] items-center gap-2.5 text-left"
           >
-            <span className="card-rail-brand-btn relative !h-9 !w-9">
-              <Activity className="h-4 w-4" />
+            <span className="card-rail-brand-btn relative !h-10 !w-10">
+              <OneHomeMark className="h-6 w-6" />
               {updateAvailable && <span className="oh-update-dot" aria-hidden="true" />}
             </span>
-            <span className="oh-shell-brand">OneHome</span>
+            <OneHomeWordmark className="oh-shell-brand text-base" />
           </button>
           <button
             type="button"
