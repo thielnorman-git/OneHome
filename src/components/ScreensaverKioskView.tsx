@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Cake, CalendarDays, Mail, Megaphone, Sparkles } from 'lucide-react';
+import { Cake, CalendarDays, Mail, Megaphone, Sparkles, Users } from 'lucide-react';
 import type { CalendarEvent, FamilyProfile, NetworkSnapshot, WeatherForecastData } from '@shared/types';
 import { useKioskDay } from '../hooks/useKioskDay';
 import type { KioskLesson } from '../kioskDay';
@@ -366,6 +366,38 @@ export function ScreensaverKioskView({
               ))}
             </div>
           )}
+          <div
+            className="oh-screensaver-profile-badge"
+            data-testid="screensaver-active-profile"
+            data-profile-id={activeProfile?.id ?? 'all'}
+          >
+            {activeProfile ? (
+              <>
+                <span className="oh-screensaver-profile-label">
+                  {lang === 'de' ? 'Angemeldet:' : 'Signed in:'}
+                </span>
+                <ProfileAvatar profile={activeProfile} size="xs" />
+                <span
+                  className="oh-screensaver-profile-dot"
+                  style={{ backgroundColor: activeProfile.color || '#38bdf8' }}
+                  aria-hidden="true"
+                />
+                <span className="oh-screensaver-profile-name">
+                  {activeProfile.displayName || activeProfile.name}
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="oh-screensaver-profile-label">
+                  {lang === 'de' ? 'Ansicht:' : 'View:'}
+                </span>
+                <Users className="h-3.5 w-3.5 shrink-0 opacity-85" aria-hidden="true" />
+                <span className="oh-screensaver-profile-name">
+                  {lang === 'de' ? 'Alle' : 'All'}
+                </span>
+              </>
+            )}
+          </div>
           <span className="oh-screensaver-hint">
             {lang === 'de' ? 'Tippen zum Profilwechsel' : 'Tap to switch profile'}
           </span>

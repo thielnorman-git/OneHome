@@ -1741,8 +1741,44 @@
   white-space: nowrap;
 }
 
-.oh-screensaver-hint {
+.oh-screensaver-profile-badge {
   margin-top: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: min(360px, 42vw);
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(10, 15, 26, 0.56);
+  padding: 4px 12px 4px 10px;
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.92);
+  text-shadow: none;
+}
+
+.oh-screensaver-profile-label {
+  color: rgba(255, 255, 255, 0.68);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.oh-screensaver-profile-dot {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+}
+
+.oh-screensaver-profile-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.oh-screensaver-hint {
+  margin-top: 6px;
   font-size: 12px;
   color: rgba(255, 255, 255, 0.62);
 }
@@ -1765,6 +1801,9 @@
   }
   .oh-screensaver-specials {
     justify-content: flex-start;
+    max-width: 100%;
+  }
+  .oh-screensaver-profile-badge {
     max-width: 100%;
   }
 }

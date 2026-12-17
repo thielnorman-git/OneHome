@@ -616,6 +616,13 @@ test.describe.serial('3×2×3 Designs, Card Board & Bildschirmschoner (E2E)', ()
     expect(layoutCheck.eventsTop).toBeGreaterThan(250);
     expect(layoutCheck.eventsHitClock).toBe(false);
 
+    // Dezente Profil-Anzeige unten rechts oberhalb des Profilwechsel-Hinweises
+    const kioskProfileBadge = page.getByTestId('screensaver-active-profile');
+    await expect(kioskProfileBadge).toBeVisible();
+    await expect(kioskProfileBadge).toHaveAttribute('data-profile-id', 'profile-admin');
+    await expect(kioskProfileBadge).toContainText('Angemeldet:');
+    await expect(kioskProfileBadge).toContainText('Norman Admin');
+
     // Passwortfreier Exit direkt in den Profilwechsel
     await screensaver.click();
     await expect(screensaver).toHaveCount(0);
