@@ -1527,12 +1527,14 @@ export function SettingsView({
             </div>
             <div>
               <h2 className="text-base font-semibold text-white">
-                {lang === 'de' ? 'Design, Navigation & Farbmodus' : 'Design, Navigation & Color Mode'}
+                {lang === 'de'
+                  ? 'Standard-Design für neue Geräte'
+                  : 'Default Design for New Devices'}
               </h2>
               <p className="text-xs text-slate-400">
                 {lang === 'de'
-                  ? '3 Designs, 2 Navigations-Positionen und 3 Farbmodi — sofort live & persistent.'
-                  : '3 designs, 2 navigation positions and 3 color modes — live & persistent.'}
+                  ? 'Globaler Initial-/Fallback-Standard. Jedes Gerät kann seine eigene Ansicht jederzeit lokal über das Menü umschalten.'
+                  : 'Global initial/fallback default. Each device can switch its own view locally at any time.'}
               </p>
             </div>
           </div>

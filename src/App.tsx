@@ -98,13 +98,19 @@ import {
 import { I18nContext, translate, type TranslationKey } from './i18n';
 import {
   applyThemeToDocument,
+  clearDeviceAppearanceOverrides,
   getInitialColorMode,
   getInitialDesignPreset,
   getInitialNavLayout,
+  hasDeviceAppearanceOverrides,
   normalizeColorMode,
   normalizeDesignPreset,
   normalizeNavLayout,
   persistNavPrefsToStorage,
+  readDeviceAppearanceOverrides,
+  resolveEffectiveAppearance,
+  saveDeviceAppearanceOverrides,
+  type DeviceAppearanceOverrides,
 } from './theme';
 import { OverviewView, type NavTab } from './components/OverviewView';
 import { SmartHomeView, type SmartHomeDrillView } from './components/SmartHomeView';
@@ -142,6 +148,7 @@ import { SystemUpdateModal } from './components/SystemUpdateModal';
 import { ProfileSelfEditModal } from './components/ProfileSelfEditModal';
 import { Dialog } from './components/ui/Dialog';
 import { OneHomeMark, OneHomeWordmark } from './components/ui/OneHomeLogo';
+import { DeviceAppearanceMenu } from './components/DeviceAppearanceMenu';
 
 const PRIMARY_NAV_ITEMS: Array<{
   id: NavTab;
@@ -198,6 +205,7 @@ export default function App() {
   });
   const [designPreset, setDesignPreset] = useState<DesignPreset>(() => getInitialDesignPreset());
   const [colorMode, setColorMode] = useState<ColorMode>(() => getInitialColorMode());
+  const [hasDeviceOverride, setHasDeviceOverride] = useState<boolean>(() => hasDeviceAppearanceOverrides());
   const isCardBoard = designPreset === 'card_board';
   const isClassic = designPreset === 'classic';
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
@@ -385,14 +393,14 @@ export default function App() {
         setLangState(cfg.dashboardPrefs.language);
         localStorage.setItem('np-lang', cfg.dashboardPrefs.language);
       }
-      const nextPreset = normalizeDesignPreset(cfg.dashboardPrefs?.designPreset);
-      const nextMode = normalizeColorMode(cfg.dashboardPrefs?.colorMode);
-      const nextNav = normalizeNavLayout(cfg.dashboardPrefs?.navLayout);
-      setDesignPreset(nextPreset);
-      setColorMode(nextMode);
-      setNavLayout(nextNav);
-      applyThemeToDocument(nextPreset, nextMode);
-      persistNavPrefsToStorage(nextNav);
+      const overrides = readDeviceAppearanceOverrides();
+      const resolved = resolveEffectiveAppearance(cfg.dashboardPrefs, overrides);
+      setDesignPreset(resolved.designPreset);
+      setColorMode(resolved.colorMode);
+      setNavLayout(resolved.navLayout);
+      setHasDeviceOverride(Object.keys(overrides).length > 0);
+      applyThemeToDocument(resolved.designPreset, resolved.colorMode);
+      persistNavPrefsToStorage(resolved.navLayout);
     }
     if (w !== undefined) setWeather(w);
     if (h) setHub(h);
@@ -521,22 +529,50 @@ export default function App() {
     return () => mq.removeEventListener('change', onChange);
   }, [designPreset, colorMode]);
 
-  const handleUpdateAppearance = useCallback(
+  /**
+   * Gerätebezogene Ansichts-/Shell-Wahl: speichert ausschließlich im localStorage dieses Browsers,
+   * erfordert keinen Admin-Zugang und überschreibt keine anderen Geräte.
+   */
+  const handleUpdateDeviceAppearance = useCallback(
+    (patch: DeviceAppearanceOverrides) => {
+      const savedOverrides = saveDeviceAppearanceOverrides(patch);
+      const resolved = resolveEffectiveAppearance(settings?.dashboardPrefs, savedOverrides);
+      setDesignPreset(resolved.designPreset);
+      setColorMode(resolved.colorMode);
+      setNavLayout(resolved.navLayout);
+      setHasDeviceOverride(Object.keys(savedOverrides).length > 0);
+      applyThemeToDocument(resolved.designPreset, resolved.colorMode);
+      persistNavPrefsToStorage(resolved.navLayout);
+    },
+    [settings?.dashboardPrefs]
+  );
+
+  const handleResetDeviceAppearance = useCallback(() => {
+    clearDeviceAppearanceOverrides();
+    const resolved = resolveEffectiveAppearance(settings?.dashboardPrefs, {});
+    setDesignPreset(resolved.designPreset);
+    setColorMode(resolved.colorMode);
+    setNavLayout(resolved.navLayout);
+    setHasDeviceOverride(false);
+    applyThemeToDocument(resolved.designPreset, resolved.colorMode);
+    persistNavPrefsToStorage(resolved.navLayout);
+  }, [settings?.dashboardPrefs]);
+
+  /**
+   * Globaler Admin-Fallback-Standard für neue Geräte (SettingsView).
+   * Geräte mit eigener lokaler Auswahl behalten ihre lokale Einstellung.
+   */
+  const handleUpdateServerAppearanceDefaults = useCallback(
     async (patch: {
       designPreset?: DesignPreset;
       colorMode?: ColorMode;
       navLayout?: NavLayout;
     }) => {
-      const safePreset = normalizeDesignPreset(patch.designPreset ?? designPreset);
-      const safeMode = normalizeColorMode(patch.colorMode ?? colorMode);
-      const safeNav = normalizeNavLayout(patch.navLayout ?? navLayout);
-      setDesignPreset(safePreset);
-      setColorMode(safeMode);
-      setNavLayout(safeNav);
-      applyThemeToDocument(safePreset, safeMode);
-      persistNavPrefsToStorage(safeNav);
       const current = settings ?? (await fetchSettings().catch(() => null));
       if (!current) return;
+      const safePreset = normalizeDesignPreset(patch.designPreset ?? current.dashboardPrefs?.designPreset);
+      const safeMode = normalizeColorMode(patch.colorMode ?? current.dashboardPrefs?.colorMode);
+      const safeNav = normalizeNavLayout(patch.navLayout ?? current.dashboardPrefs?.navLayout);
       const saved = await saveSettings({
         ...current,
         dashboardPrefs: {
@@ -546,15 +582,25 @@ export default function App() {
           navLayout: safeNav,
         },
       }).catch(() => null);
-      if (saved) setSettings(saved);
+      if (saved) {
+        setSettings(saved);
+        const overrides = readDeviceAppearanceOverrides();
+        const resolved = resolveEffectiveAppearance(saved.dashboardPrefs, overrides);
+        setDesignPreset(resolved.designPreset);
+        setColorMode(resolved.colorMode);
+        setNavLayout(resolved.navLayout);
+        setHasDeviceOverride(Object.keys(overrides).length > 0);
+        applyThemeToDocument(resolved.designPreset, resolved.colorMode);
+        persistNavPrefsToStorage(resolved.navLayout);
+      }
     },
-    [designPreset, colorMode, navLayout, settings]
+    [settings]
   );
 
   const cycleColorMode = () => {
     const order: ColorMode[] = ['light', 'dark', 'system'];
     const next = order[(order.indexOf(colorMode) + 1) % order.length];
-    void handleUpdateAppearance({ colorMode: next });
+    handleUpdateDeviceAppearance({ colorMode: next });
   };
 
   useEffect(() => {
@@ -884,14 +930,14 @@ export default function App() {
   const handleSaveSettings = async (next: IntegrationSettings) => {
     const saved = await saveSettings(next);
     setSettings(saved);
-    const nextPreset = normalizeDesignPreset(saved.dashboardPrefs?.designPreset);
-    const nextMode = normalizeColorMode(saved.dashboardPrefs?.colorMode);
-    const nextNav = normalizeNavLayout(saved.dashboardPrefs?.navLayout);
-    setDesignPreset(nextPreset);
-    setColorMode(nextMode);
-    setNavLayout(nextNav);
-    applyThemeToDocument(nextPreset, nextMode);
-    persistNavPrefsToStorage(nextNav);
+    const overrides = readDeviceAppearanceOverrides();
+    const resolved = resolveEffectiveAppearance(saved.dashboardPrefs, overrides);
+    setDesignPreset(resolved.designPreset);
+    setColorMode(resolved.colorMode);
+    setNavLayout(resolved.navLayout);
+    setHasDeviceOverride(Object.keys(overrides).length > 0);
+    applyThemeToDocument(resolved.designPreset, resolved.colorMode);
+    persistNavPrefsToStorage(resolved.navLayout);
     await loadSnapshot();
     const w = await fetchWeatherApi(true).catch(() => null);
     setWeather(w);
@@ -2055,7 +2101,7 @@ export default function App() {
                     onRunRule={handleRunRule}
                     onSaveSettings={handleSaveSettings}
                     onBringSettingsChanged={handleBringSettingsChanged}
-                    onUpdateAppearance={handleUpdateAppearance}
+                    onUpdateAppearance={handleUpdateServerAppearanceDefaults}
                   />
                 )}
               </>
@@ -2110,8 +2156,8 @@ export default function App() {
           kioskMode && snapshot
             ? 'pointer-events-none fixed right-0 bottom-0 -z-10 h-[220px] w-[360px] opacity-[0.02]'
             : isCardBoard || isClassic
-              ? `flex min-h-screen flex-col text-slate-100${isClassic && navLayout === 'left' ? ' oh-classic-left-nav' : ''}`
-              : 'flex min-h-screen flex-col bg-slate-950 text-slate-100'
+              ? `flex min-h-screen flex-col overflow-x-clip text-slate-100${isClassic && navLayout === 'left' ? ' oh-classic-left-nav' : ''}`
+              : 'flex min-h-screen flex-col overflow-x-clip bg-slate-950 text-slate-100'
         }
       >
         {isCardBoard ? (
@@ -2120,6 +2166,8 @@ export default function App() {
             activeId={tab}
             onSelect={handleShellSelect}
             navLayout={navLayout}
+            designPreset={designPreset}
+            hasDeviceOverride={hasDeviceOverride}
             title={activeTitle}
             clock={daylightClock}
             weather={weather}
@@ -2134,7 +2182,10 @@ export default function App() {
             deviceClass={layoutDeviceClass}
             lang={lang === 'de' ? 'de' : 'en'}
             colorMode={colorMode}
-            onChangeColorMode={(next) => void handleUpdateAppearance({ colorMode: next })}
+            onChangeDesignPreset={(next) => handleUpdateDeviceAppearance({ designPreset: next })}
+            onChangeNavLayout={(next) => handleUpdateDeviceAppearance({ navLayout: next })}
+            onChangeColorMode={(next) => handleUpdateDeviceAppearance({ colorMode: next })}
+            onResetDeviceAppearance={handleResetDeviceAppearance}
             onOpenProfile={() =>
               !isFamilyAllActive && activeProfile ? setProfileEditOpen(true) : setProfileGateOpen(true)
             }
@@ -2209,8 +2260,17 @@ export default function App() {
                 </span>
               </div>
 
-              {/* Right: Sun/Moon/Auto + Family Profile Avatars + Kiosk + Settings Gear */}
+              {/* Right: Device View Switcher + Sun/Moon/Auto + Family Profile Avatars + Kiosk + Settings Gear */}
               <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                <DeviceAppearanceMenu
+                  designPreset={designPreset}
+                  navLayout={navLayout}
+                  colorMode={colorMode}
+                  hasDeviceOverride={hasDeviceOverride}
+                  lang={lang === 'de' ? 'de' : 'en'}
+                  onChange={handleUpdateDeviceAppearance}
+                  onReset={handleResetDeviceAppearance}
+                />
                 {/* Sun / Moon / Auto Color Mode Toggle */}
                 <button
                   type="button"
@@ -2401,6 +2461,16 @@ export default function App() {
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
+              {/* Device-local Shell / View Switcher (Swiss Grid) */}
+              <DeviceAppearanceMenu
+                designPreset={designPreset}
+                navLayout={navLayout}
+                colorMode={colorMode}
+                hasDeviceOverride={hasDeviceOverride}
+                lang={lang === 'de' ? 'de' : 'en'}
+                onChange={handleUpdateDeviceAppearance}
+                onReset={handleResetDeviceAppearance}
+              />
               {/* Quick Color Mode Toggle (Sun / Moon / Auto) */}
               <button
                 type="button"
@@ -2837,6 +2907,21 @@ export default function App() {
                 </button>
               </>
             )}
+
+            {/* Device-local Shell / View Switcher inside Legacy Mobile Drawer */}
+            <div className="mt-3 border-t border-slate-800/80 pt-3">
+              <DeviceAppearanceMenu
+                designPreset={designPreset}
+                navLayout={navLayout}
+                colorMode={colorMode}
+                hasDeviceOverride={hasDeviceOverride}
+                lang={lang === 'de' ? 'de' : 'en'}
+                variant="inline"
+                onChange={handleUpdateDeviceAppearance}
+                onReset={handleResetDeviceAppearance}
+                onAfterSelect={() => setMobileNavOpen(false)}
+              />
+            </div>
 
             {/* Quick Touch-Friendly Profile Switcher inside Drawer */}
             {familyProfiles.length > 0 && (

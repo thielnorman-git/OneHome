@@ -1,5 +1,5 @@
 import type { ComponentType, ReactNode } from 'react';
-import type { ColorMode, NavLayout, WeatherForecastData } from '@shared/types';
+import type { ColorMode, DesignPreset, NavLayout, WeatherForecastData } from '@shared/types';
 import type { DeviceClass } from '../../layoutConfig';
 
 /** Familienmitglied in der Kopfzeile. `avatar` rendert die App (Foto/Initialen/Fortschrittsring). */
@@ -28,6 +28,10 @@ export interface ShellProps {
   onSelect: (id: string) => void;
   /** Navigations-Position: Seite (links) oder Oben. */
   navLayout: NavLayout;
+  /** Aktive Shell/Ansicht auf diesem Gerät. */
+  designPreset: DesignPreset;
+  /** Ob auf diesem Gerät eine eigene, vom Server-Standard abweichende Auswahl gespeichert ist. */
+  hasDeviceOverride?: boolean;
   /** Titel der aktiven Ansicht. */
   title: string;
   clock: string;
@@ -49,7 +53,10 @@ export interface ShellProps {
   deviceClass: DeviceClass;
   lang: 'de' | 'en';
   colorMode: ColorMode;
+  onChangeDesignPreset: (preset: DesignPreset) => void;
+  onChangeNavLayout: (nav: NavLayout) => void;
   onChangeColorMode: (mode: ColorMode) => void;
+  onResetDeviceAppearance?: () => void;
   onOpenProfile: () => void;
   /** Familien-Avatare mit Aufgaben-Badge. */
   profiles?: ShellProfile[];

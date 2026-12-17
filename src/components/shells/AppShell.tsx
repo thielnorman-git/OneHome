@@ -115,12 +115,17 @@ export function CardTabsShell(props: ShellProps) {
   const {
     drawer,
     navLayout,
+    designPreset,
+    hasDeviceOverride = false,
     items,
     activeId,
     onSelect,
     lang,
     colorMode,
+    onChangeDesignPreset,
+    onChangeNavLayout,
     onChangeColorMode,
+    onResetDeviceAppearance,
     children,
     onOpenQuickAction,
     onOpenSettings,
@@ -303,9 +308,15 @@ export function CardTabsShell(props: ShellProps) {
           title={toolbarMeta.title}
           hasViewToolbar={hasViewToolbar}
           lang={lang}
+          designPreset={designPreset}
+          navLayout={navLayout}
           colorMode={colorMode}
+          hasDeviceOverride={hasDeviceOverride}
           updateAvailable={updateAvailable}
+          onChangeDesignPreset={onChangeDesignPreset}
+          onChangeNavLayout={onChangeNavLayout}
           onChangeColorMode={onChangeColorMode}
+          onResetDeviceAppearance={onResetDeviceAppearance}
           onClose={closeToolbar}
           onOpenSettings={onOpenSettings}
           onEnterScreensaver={onEnterScreensaver}

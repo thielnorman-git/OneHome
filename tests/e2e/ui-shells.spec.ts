@@ -766,4 +766,59 @@ test.describe.serial('3×2×3 Designs, Card Board & Bildschirmschoner (E2E)', ()
     expect(twoThirdsCheck.overflowY).toBe('auto');
     expect(twoThirdsCheck.intersects).toBe(false);
   });
+
+  test('Gerätebezogene Shell-Wahl: lokaler Wechsel ohne Admin-Write, überlebt Reload & beeinflusst kein anderes Gerät', async ({ browser }) => {
+    let settingsPutCount = 0;
+    const ctxA = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'de-DE' });
+    const pageA = await ctxA.newPage();
+    await pageA.route('**/api/settings', async (route) => {
+      if (route.request().method() === 'PUT') {
+        settingsPutCount += 1;
+      }
+      await route.continue();
+    });
+
+    // Gerät A startet mit Server-Standard (card_board, light, left) ohne Admin-Entsperrung
+    await open(pageA, { width: 1440, height: 900 }, undefined, auditWeather());
+    await expect(pageA.locator('html')).toHaveAttribute('data-theme-preset', 'card_board');
+    await expect(pageA.locator('html')).toHaveAttribute('data-color-mode', 'light');
+
+    // Im Card-Board-Rechts-Drawer lokal auf Dunkel + OneHome Klassisch umschalten
+    await pageA.getByTestId('shell-toolbar-trigger').click();
+    const drawerA = pageA.getByTestId('shell-toolbar-drawer');
+    await expect(drawerA.getByTestId('toolbar-device-appearance')).toBeVisible();
+    await drawerA.getByTestId('device-color-dark').click();
+    await drawerA.getByTestId('device-shell-classic').click();
+    await expect(pageA.locator('html')).toHaveAttribute('data-theme-preset', 'classic');
+    await expect(pageA.locator('html')).toHaveAttribute('data-color-mode', 'dark');
+    expect(settingsPutCount).toBe(0);
+
+    // Reload auf Gerät A: lokale Auswahl bleibt erhalten, obwohl Server weiterhin card_board/light liefert
+    await pageA.reload({ waitUntil: 'domcontentloaded' });
+    await expect(pageA.locator('html')).toHaveAttribute('data-theme-preset', 'classic');
+    await expect(pageA.locator('html')).toHaveAttribute('data-color-mode', 'dark');
+
+    // Unabhängiges Gerät B im eigenen Browser-Kontext bleibt beim unveränderten Server-Standard (card_board/light)
+    const ctxB = await browser.newContext({ viewport: { width: 1366, height: 768 }, locale: 'de-DE' });
+    const pageB = await ctxB.newPage();
+    await open(pageB, { width: 1366, height: 768 }, undefined, auditWeather());
+    await expect(pageB.locator('html')).toHaveAttribute('data-theme-preset', 'card_board');
+    await expect(pageB.locator('html')).toHaveAttribute('data-color-mode', 'light');
+    await ctxB.close();
+
+    // Auf Gerät A über das Portal-Menü zu Swiss Grid wechseln und danach wieder auf Server-Standard zurücksetzen
+    await pageA.getByTestId('device-appearance-trigger').click();
+    const popoverA = pageA.getByTestId('device-appearance-popover');
+    await expect(popoverA).toBeVisible();
+    await popoverA.getByTestId('device-shell-swiss_grid').click();
+    await expect(pageA.locator('html')).toHaveAttribute('data-theme-preset', 'swiss_grid');
+
+    await pageA.getByTestId('device-appearance-trigger').click();
+    await expect(popoverA).toBeVisible();
+    await popoverA.getByTestId('device-appearance-reset').click();
+    await expect(pageA.locator('html')).toHaveAttribute('data-theme-preset', 'card_board');
+    await expect(pageA.locator('html')).toHaveAttribute('data-color-mode', 'light');
+    expect(settingsPutCount).toBe(0);
+    await ctxA.close();
+  });
 });

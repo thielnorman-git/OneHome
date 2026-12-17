@@ -1,15 +1,32 @@
 import { useEffect, useRef } from 'react';
-import { DownloadCloud, Monitor, Moon, Settings, Sun, Tv, X } from 'lucide-react';
-import type { ColorMode } from '@shared/types';
+import {
+  DownloadCloud,
+  LayoutPanelLeft,
+  LayoutPanelTop,
+  Monitor,
+  Moon,
+  RotateCcw,
+  Settings,
+  Sun,
+  Tv,
+  X,
+} from 'lucide-react';
+import type { ColorMode, DesignPreset, NavLayout } from '@shared/types';
 
 interface ToolbarDrawerProps {
   open: boolean;
   title?: string;
   hasViewToolbar: boolean;
   lang: 'de' | 'en';
+  designPreset: DesignPreset;
+  navLayout: NavLayout;
   colorMode: ColorMode;
+  hasDeviceOverride?: boolean;
   updateAvailable?: boolean;
+  onChangeDesignPreset: (preset: DesignPreset) => void;
+  onChangeNavLayout: (nav: NavLayout) => void;
   onChangeColorMode: (mode: ColorMode) => void;
+  onResetDeviceAppearance?: () => void;
   onClose: () => void;
   onOpenSettings: () => void;
   onEnterScreensaver: () => void;
@@ -18,7 +35,7 @@ interface ToolbarDrawerProps {
 }
 
 /**
- * Rechts einschiebbares Drawer für Filter, Schnellaktionen (Kiosk/Bildschirmschoner, Farbmodus, Update)
+ * Rechts einschiebbares Drawer für Filter, Schnellaktionen (Kiosk/Bildschirmschoner, Geräte-Ansicht, Farbmodus, Update)
  * und zentralen Einstieg in Einstellungen & Admin im Card Board.
  * Schließt per Escape, Schließen-Knopf, Klick außerhalb und Wischen nach rechts (CLAUDE.md §3.7).
  */
@@ -27,9 +44,15 @@ export default function ToolbarDrawer({
   title,
   hasViewToolbar,
   lang,
+  designPreset,
+  navLayout,
   colorMode,
+  hasDeviceOverride = false,
   updateAvailable = false,
+  onChangeDesignPreset,
+  onChangeNavLayout,
   onChangeColorMode,
+  onResetDeviceAppearance,
   onClose,
   onOpenSettings,
   onEnterScreensaver,
@@ -137,7 +160,83 @@ export default function ToolbarDrawer({
             </div>
           </div>
 
-          {/* Farbmodus (Hell / Dunkel / Auto) */}
+          {/* Geräte-Ansicht (nur dieses Gerät, ohne Admin-Zwang) */}
+          <div className="oh-toolbar-drawer-section" data-testid="toolbar-device-appearance">
+            <div className="oh-toolbar-drawer-label-row">
+              <span className="oh-toolbar-drawer-label">
+                {lang === 'de' ? 'Ansicht (dieses Gerät)' : 'View (this device)'}
+              </span>
+              <span className="oh-toolbar-drawer-hint">
+                {lang === 'de' ? 'Nur lokal' : 'Local only'}
+              </span>
+            </div>
+            <div
+              className="oh-toolbar-mode-row"
+              role="group"
+              aria-label={lang === 'de' ? 'Ansicht / Shell' : 'View / Shell'}
+            >
+              {(
+                [
+                  { id: 'card_board' as DesignPreset, label: 'Card Board' },
+                  { id: 'classic' as DesignPreset, label: lang === 'de' ? 'Klassisch' : 'Classic' },
+                  { id: 'swiss_grid' as DesignPreset, label: 'Swiss Grid' },
+                ] as const
+              ).map(({ id, label }) => (
+                <button
+                  key={id}
+                  type="button"
+                  data-testid={`device-shell-${id}`}
+                  data-active={designPreset === id ? 'true' : 'false'}
+                  aria-pressed={designPreset === id}
+                  onClick={() => {
+                    onChangeDesignPreset(id);
+                    if (id !== 'card_board') onClose();
+                  }}
+                  className="oh-toolbar-mode-btn"
+                >
+                  <span className="truncate">{label}</span>
+                </button>
+              ))}
+            </div>
+            <div
+              className="oh-toolbar-nav-row"
+              role="group"
+              aria-label={lang === 'de' ? 'Navigation' : 'Navigation'}
+            >
+              {(
+                [
+                  { id: 'left' as NavLayout, label: lang === 'de' ? 'Seite' : 'Side', icon: LayoutPanelLeft },
+                  { id: 'top' as NavLayout, label: lang === 'de' ? 'Oben' : 'Top', icon: LayoutPanelTop },
+                ] as const
+              ).map(({ id, label, icon: Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  data-testid={`device-nav-${id}`}
+                  data-active={navLayout === id ? 'true' : 'false'}
+                  aria-pressed={navLayout === id}
+                  onClick={() => onChangeNavLayout(id)}
+                  className="oh-toolbar-mode-btn"
+                >
+                  <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </div>
+            {hasDeviceOverride && onResetDeviceAppearance && (
+              <button
+                type="button"
+                data-testid="device-appearance-reset"
+                onClick={onResetDeviceAppearance}
+                className="oh-toolbar-reset-btn"
+              >
+                <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{lang === 'de' ? 'Server-Standard nutzen' : 'Use server default'}</span>
+              </button>
+            )}
+          </div>
+
+          {/* Farbmodus (Hell / Dunkel / Auto — ebenfalls lokal pro Gerät) */}
           <div className="oh-toolbar-drawer-section">
             <div className="oh-toolbar-drawer-label">
               {lang === 'de' ? 'Farbmodus' : 'Color Mode'}
@@ -153,6 +252,7 @@ export default function ToolbarDrawer({
                 <button
                   key={id}
                   type="button"
+                  data-testid={`device-color-${id}`}
                   data-active={colorMode === id ? 'true' : 'false'}
                   aria-pressed={colorMode === id}
                   onClick={() => onChangeColorMode(id)}
