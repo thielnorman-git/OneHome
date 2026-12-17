@@ -424,8 +424,8 @@ export function OverviewView({
 
   const isWidgetAllowed = (id: OverviewWidgetId): boolean => {
     const v = effectiveModules.visible;
-    // In card-tabs lebt das Wetter kompakt in der Kopfzeile (+ WeatherOverlay); große Startseiten-Kachel ausblenden.
-    if (id === 'weather') return !isCardTabs;
+    // In allen drei Shells (Card Board, Klassisch, Swiss Grid) lebt das Wetter kompakt in der Kopfzeile (+ WeatherOverlay).
+    if (id === 'weather') return false;
     if (id === 'stats') return !effectiveModules.isGuest;
     if (id === 'transit') return v.transit;
     if (id === 'rooms') return v.smarthome;

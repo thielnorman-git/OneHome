@@ -663,7 +663,20 @@
     }
   }
 
-  /* ── 3. 15.4" Monitor (>= 1200px) ── */
+  /* ── 3. Media Player Split (Mobil 1-spaltig; >= 1024px kompakter Player links, Favoriten/Bibliothek rechts) ── */
+  .oh-media-split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+  }
+
+  @media (min-width: 1024px) {
+    .oh-media-split {
+      grid-template-columns: minmax(320px, 440px) minmax(0, 1fr);
+    }
+  }
+
+  /* ── 3b. 15.4" Monitor (>= 1200px) ── */
   @media (min-width: 1200px) {
     .oh-main-shell {
       max-width: 1520px;
@@ -673,9 +686,7 @@
     }
 
     .oh-media-split {
-      display: grid;
-      grid-template-columns: minmax(0, 38%) minmax(0, 62%);
-      align-items: start;
+      grid-template-columns: minmax(360px, 480px) minmax(0, 1fr);
     }
   }
 
@@ -938,6 +949,10 @@
   .oh-desktop-nav {
     display: none !important;
   }
+  /* Logo wandert bei aktivem Hamburger-Menü in den Drawer (kein doppeltes Logo in der Statusleiste) */
+  .oh-header .oh-header-brand-logo {
+    display: none !important;
+  }
 }
 
 @media (min-width: 1200px) {
@@ -953,6 +968,12 @@
 @media (min-width: 768px) {
   :root[data-theme-preset="classic"] .oh-classic-left-nav .oh-mobile-trigger {
     display: none !important;
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1199px) {
+  :root[data-theme-preset="classic"] .oh-classic-left-nav .oh-header .oh-header-brand-logo {
+    display: flex !important;
   }
 }
 

@@ -139,6 +139,8 @@ import type { PantryItem } from '@shared/types';
 import { AdminCenterView, type AdminSection } from './components/AdminCenterView';
 import { CommandPalette } from './components/CommandPalette';
 import AppShell from './components/shells/AppShell';
+import { HeaderWeatherPill } from './components/shells/ShellHeader';
+import WeatherOverlay from './components/shells/WeatherOverlay';
 import type { ShellNavItem, ShellProfile } from './components/shells/shellTypes';
 import { useLayoutConfig } from './context/LayoutConfigContext';
 import { countProfileTasks } from './profileTasks';
@@ -292,6 +294,7 @@ export default function App() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [headerWeatherOpen, setHeaderWeatherOpen] = useState(false);
   const [kioskMode, setKioskModeState] = useState<boolean>(() => {
     try {
       return sessionStorage.getItem('oh-kiosk-mode') === '1';
@@ -323,6 +326,8 @@ export default function App() {
     setPlayerPageActive,
     registerOpenMediaView,
     togglePlay: mediaTogglePlay,
+    playPrevious: mediaPlayPrevious,
+    playNext: mediaPlayNext,
     toggleMute: mediaToggleMute,
     setVolume: mediaSetVolume,
     stopAll: mediaStopAll,
@@ -2224,7 +2229,7 @@ export default function App() {
                   title={lang === 'de' ? 'OneHome · Version & GitHub-Update prüfen' : 'OneHome · Version & GitHub Update Check'}
                   className="flex min-h-[44px] items-center gap-2 rounded-2xl px-1.5 text-left transition hover:bg-slate-800/40"
                 >
-                  <span className="oh-brand-mark-box relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl">
+                  <span className="oh-header-brand-logo oh-brand-mark-box relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl">
                     <OneHomeMark className="h-7 w-7" />
                     {updateAvailable && (
                       <span
@@ -2235,7 +2240,7 @@ export default function App() {
                     )}
                   </span>
                   <div className="min-w-0 leading-tight">
-                    <div className="flex items-center gap-1.5">
+                    <div className="oh-header-brand-logo flex items-center gap-1.5">
                       <OneHomeWordmark className="text-sm font-bold tracking-tight sm:text-base" />
                       <span className="hidden text-[11px] text-slate-400 2xl:inline">
                         ... just another Family Hub
@@ -2256,6 +2261,12 @@ export default function App() {
                     </div>
                   </div>
                 </button>
+                <HeaderWeatherPill
+                  weather={weather}
+                  weatherLabel={shellWeatherLabel}
+                  lang={lang === 'de' ? 'de' : 'en'}
+                  onOpenWeather={() => setHeaderWeatherOpen(true)}
+                />
                 <span className="hidden rounded-full border border-slate-800 bg-slate-950 px-2.5 py-1 text-xs font-medium text-slate-300 xl:inline-flex">
                   {activeTitle}
                 </span>
@@ -2428,7 +2439,7 @@ export default function App() {
                 onClick={() => setUpdateModalOpen(true)}
                 data-testid="shell-brand-update"
                 title={lang === 'de' ? 'OneHome · Version & GitHub-Update prüfen' : 'OneHome · Version & GitHub Update Check'}
-                className="oh-brand-mark-box--swiss relative flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-lg transition-colors"
+                className="oh-header-brand-logo oh-brand-mark-box--swiss relative flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-lg transition-colors"
               >
                 <OneHomeMark className="h-7 w-7" />
                 {updateAvailable && (
@@ -2442,23 +2453,29 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setUpdateModalOpen(true)}
-                className="min-w-0 text-left"
+                className="flex min-h-[44px] min-w-0 flex-col justify-center text-left"
               >
                 <div className="flex items-center gap-2.5">
-                  <span className="text-sm font-semibold tracking-wider text-slate-100 uppercase">
+                  <span className="oh-header-brand-logo text-sm font-semibold tracking-wider text-slate-100 uppercase">
                     OneHome
                   </span>
-                  <span className="hidden h-3 w-px bg-slate-800 sm:inline-block" />
-                  <span className="hidden truncate text-[11px] font-medium tracking-wide text-slate-400 sm:inline">
+                  <span className="oh-header-brand-logo hidden h-3 w-px bg-slate-800 sm:inline-block" />
+                  <span className="truncate text-xs font-medium tracking-wide text-slate-300 sm:text-[11px] sm:text-slate-400">
                     {activeTitle}
                   </span>
                 </div>
-                <div className="mt-0.5 flex items-center gap-2 text-[11px] text-slate-400">
+                <div className="oh-header-brand-logo mt-0.5 flex items-center gap-2 text-[11px] text-slate-400">
                   <span className="truncate font-medium text-slate-400">
                     ... just another Family Hub
                   </span>
                 </div>
               </button>
+              <HeaderWeatherPill
+                weather={weather}
+                weatherLabel={shellWeatherLabel}
+                lang={lang === 'de' ? 'de' : 'en'}
+                onOpenWeather={() => setHeaderWeatherOpen(true)}
+              />
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
@@ -2744,10 +2761,21 @@ export default function App() {
         <MediaMiniPlayer
           state={mediaPlayback}
           onTogglePlay={mediaTogglePlay}
+          onPrevious={mediaPlayPrevious}
+          onNext={mediaPlayNext}
           onToggleMute={mediaToggleMute}
           onChangeVolume={mediaSetVolume}
           onStop={mediaStopAll}
           onOpenMediaView={mediaOpenView}
+        />
+      )}
+
+      {!isCardBoard && headerWeatherOpen && weather && (
+        <WeatherOverlay
+          open={headerWeatherOpen}
+          weather={weather}
+          lang={lang === 'de' ? 'de' : 'en'}
+          onClose={() => setHeaderWeatherOpen(false)}
         />
       )}
 
@@ -2791,9 +2819,24 @@ export default function App() {
         >
           {/* Drawer Header */}
           <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
-            <div className="flex items-center gap-2.5">
-              <span className="oh-brand-mark-box flex h-9 w-9 shrink-0 items-center justify-center rounded-xl">
+            <button
+              type="button"
+              onClick={() => {
+                setMobileNavOpen(false);
+                setUpdateModalOpen(true);
+              }}
+              data-testid="mobile-drawer-brand-update"
+              title={lang === 'de' ? 'OneHome · Version & GitHub-Update prüfen' : 'OneHome · Version & GitHub Update Check'}
+              className="flex min-h-[44px] items-center gap-2.5 rounded-xl pr-2 text-left transition hover:bg-slate-800/50"
+            >
+              <span className="oh-brand-mark-box relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl">
                 <OneHomeMark className="h-6 w-6" />
+                {updateAvailable && (
+                  <span
+                    className="oh-update-dot"
+                    aria-label={lang === 'de' ? 'Update verfügbar' : 'Update available'}
+                  />
+                )}
               </span>
               <div>
                 <div className="text-sm font-bold">
@@ -2811,7 +2854,7 @@ export default function App() {
                         : 'Guest / Family'}
                 </div>
               </div>
-            </div>
+            </button>
             <button
               type="button"
               onClick={() => setMobileNavOpen(false)}

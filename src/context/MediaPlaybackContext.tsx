@@ -18,6 +18,8 @@ interface MediaPlaybackContextValue {
   registerController: (controller: MediaControllerHandle | null) => void;
   registerOpenMediaView: (fn: (() => void) | null) => void;
   togglePlay: () => void;
+  playPrevious: () => void;
+  playNext: () => void;
   toggleMute: () => void;
   setVolume: (v: number) => void;
   stopAll: () => void;
@@ -85,6 +87,14 @@ export function MediaPlaybackProvider({ children }: { children: ReactNode }) {
     controllerRef.current?.togglePlay();
   }, []);
 
+  const playPrevious = useCallback(() => {
+    controllerRef.current?.playPrevious();
+  }, []);
+
+  const playNext = useCallback(() => {
+    controllerRef.current?.playNext();
+  }, []);
+
   const toggleMute = useCallback(() => {
     controllerRef.current?.toggleMute();
   }, []);
@@ -121,6 +131,8 @@ export function MediaPlaybackProvider({ children }: { children: ReactNode }) {
       registerController,
       registerOpenMediaView,
       togglePlay,
+      playPrevious,
+      playNext,
       toggleMute,
       setVolume,
       stopAll,
@@ -133,6 +145,8 @@ export function MediaPlaybackProvider({ children }: { children: ReactNode }) {
       registerController,
       registerOpenMediaView,
       togglePlay,
+      playPrevious,
+      playNext,
       toggleMute,
       setVolume,
       stopAll,
