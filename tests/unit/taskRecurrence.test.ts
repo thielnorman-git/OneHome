@@ -6,8 +6,7 @@ import {
   normalizeRecurrenceIntervalDays,
 } from '../../shared/taskRules.js';
 import { resetRecurringTasksForToday, rewardCycleKey } from '../../server/rewardsStore.js';
-import { clampUserPreferences, resolveProfileDefaultView } from '../../shared/profilePermissions.js';
-import type { FamilyProfile, TodoItem, TodoList } from '../../shared/types.js';
+import type { TodoItem, TodoList } from '../../shared/types.js';
 
 const baseTask = (extra: Partial<TodoItem>): TodoItem => ({
   id: 't1',
@@ -126,62 +125,5 @@ describe('task recurrence calculation', () => {
     expect(rewardCycleKey(baseTask({ recurrence: 'custom', recurrenceIntervalDays: 5, dueDate: '2026-05-15' }), d)).toBe(
       'custom:5:2026-05-15'
     );
-  });
-});
-
-describe('profile default start view', () => {
-  const member = (extra: Partial<FamilyProfile> = {}): FamilyProfile => ({
-    id: 'p1',
-    name: 'Mia',
-    displayName: 'Mia',
-    color: '#06b6d4',
-    role: 'member',
-    permissions: {
-      canAccessAdmin: false,
-      canExitKiosk: false,
-      canManageProfiles: false,
-      canManageSmartHome: false,
-      canEditMeals: false,
-      canEditShopping: false,
-      canEditTodos: true,
-      canViewCalendars: true,
-      canViewTodos: true,
-      canViewMeals: true,
-      canViewTimetables: true,
-      canUseMedia: true,
-    },
-    assignedCalendarIds: [],
-    assignedTimetableIds: [],
-    assignedTodoListIds: [],
-    mealWishes: [],
-    ...extra,
-  });
-
-  it('resolves allowed defaultView and falls back to overview when forbidden or unset', () => {
-    expect(resolveProfileDefaultView(member(), false)).toBe('overview');
-    expect(resolveProfileDefaultView(member({ userPreferences: { defaultView: 'calendars' } }), false)).toBe('calendars');
-    // Smart home is forbidden for this member -> fallback
-    expect(resolveProfileDefaultView(member({ userPreferences: { defaultView: 'smarthome' } }), false)).toBe('overview');
-    // Admin session can access smarthome
-    expect(resolveProfileDefaultView(member({ userPreferences: { defaultView: 'smarthome' } }), true)).toBe('smarthome');
-    // Guest falls back to overview
-    expect(resolveProfileDefaultView(null, false)).toBe('overview');
-  });
-
-  it('clamps userPreferences defaultView when module is hidden or disallowed', () => {
-    const p = member();
-    expect(clampUserPreferences(p, { hiddenModules: [], defaultView: 'todos' })).toEqual({
-      hiddenModules: [],
-      defaultView: 'todos',
-    });
-    expect(clampUserPreferences(p, { hiddenModules: ['todos'], defaultView: 'todos' })).toEqual({
-      hiddenModules: ['todos'],
-    });
-    expect(clampUserPreferences(p, { hiddenModules: [], defaultView: 'smarthome' })).toEqual({
-      hiddenModules: [],
-    });
-    expect(clampUserPreferences(p, { hiddenModules: [], defaultView: 'overview' })).toEqual({
-      hiddenModules: [],
-    });
   });
 });

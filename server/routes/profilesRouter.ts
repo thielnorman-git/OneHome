@@ -6,6 +6,8 @@ import {
   canManageTargetProfile,
   clampUserPreferences,
   needsPinForElevatedRights,
+  normalizeProfileCalendarView,
+  normalizeProfileWebUntisView,
 } from '../../shared/profilePermissions.js';
 import { saveSettings } from '../configStore.js';
 import type { AppContext } from '../context.js';
@@ -42,6 +44,19 @@ export function createProfilesRouter(
 ) {
   const { state, sessionAuth, profileSessions, pinGuard } = ctx;
   const router = express.Router();
+
+  const sanitizeAdminUserPreferences = (
+    raw?: FamilyProfile['userPreferences']
+  ): FamilyProfile['userPreferences'] | undefined => {
+    if (!raw) return undefined;
+    const validCalendarView = normalizeProfileCalendarView(raw.defaultCalendarView);
+    const validWebUntisView = normalizeProfileWebUntisView(raw.defaultWebUntisView);
+    return {
+      ...(Array.isArray(raw.hiddenModules) ? { hiddenModules: raw.hiddenModules } : { hiddenModules: [] }),
+      ...(validCalendarView ? { defaultCalendarView: validCalendarView } : {}),
+      ...(validWebUntisView ? { defaultWebUntisView: validWebUntisView } : {}),
+    };
+  };
 
   // ── Family Profiles CRUD & 4-Digit PIN Auth ──────────────────────────────────
   router.get('/api/profiles', (_req, res) => {
@@ -104,7 +119,7 @@ export function createProfilesRouter(
       assignedTodoListIds: payload.assignedTodoListIds ?? [],
       mealWishes: payload.mealWishes ?? [],
       personalSettings: payload.personalSettings,
-      ...(payload.userPreferences ? { userPreferences: payload.userPreferences } : {}),
+      ...(payload.userPreferences ? { userPreferences: sanitizeAdminUserPreferences(payload.userPreferences) } : {}),
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     });
@@ -282,7 +297,9 @@ export function createProfilesRouter(
       parentOverrides:
         payload.parentOverrides !== undefined ? payload.parentOverrides : target.parentOverrides,
       userPreferences:
-        payload.userPreferences !== undefined ? payload.userPreferences : target.userPreferences,
+        payload.userPreferences !== undefined
+          ? sanitizeAdminUserPreferences(payload.userPreferences)
+          : target.userPreferences,
       createdAt: target.createdAt,
       updatedAt: new Date().toISOString(),
     });

@@ -70,7 +70,7 @@ export function KitchenTimerFloating({ hidden = false }: { hidden?: boolean }) {
             type="button"
             data-testid="kitchen-timer-floating-ack"
             onClick={acknowledgeAll}
-            aria-label={lang === 'de' ? 'Alarm bestätigen' : 'Dismiss alarm'}
+            aria-label={lang === 'de' ? 'Alarm stoppen' : 'Stop alarm'}
             className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-full bg-amber-400 text-slate-950 transition hover:bg-amber-300"
           >
             <Check className="h-4 w-4" />

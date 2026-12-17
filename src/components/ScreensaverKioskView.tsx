@@ -215,20 +215,6 @@ export function ScreensaverKioskView({
     return null;
   };
 
-  // Kompakte heutige Stundenplan-Highlights (Änderungen & Prüfungen) je Kind
-  const schoolHighlights = useMemo(() => {
-    const items: Array<{ profile: FamilyProfile; lesson: KioskLesson }> = [];
-    for (const child of kioskDay.children) {
-      for (const lesson of child.lessons) {
-        if (lesson.status !== 'regular' || lesson.isExam) {
-          items.push({ profile: child.profile, lesson });
-        }
-      }
-    }
-    items.sort((a, b) => Date.parse(a.lesson.start) - Date.parse(b.lesson.start));
-    return items;
-  }, [kioskDay.children]);
-
   if (!open) return null;
 
   const clockStr = now.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
@@ -297,52 +283,54 @@ export function ScreensaverKioskView({
       {/* Ruhiger unterer Bereich: links tagesaktuelle Liste (HEUTE), rechts Wetter + Uhrzeit + Datum + Feiertage/Geburtstage */}
       <div className="oh-screensaver-content">
         <div className="oh-screensaver-events" data-testid="screensaver-events">
-          {/* 1. Verbleibende heutige Termine + Vorschau auf morgen (Fallback: nächste zukünftige Termine) */}
-          {kioskDay.upcomingAppointments.map(({ key, day, date: eventDate, event: ev }) => {
-            const prof = findProfileForEvent(ev);
-            const accent = ev.color || prof?.color || '#38bdf8';
-            const dayTag = day === 'today' ? todayWord : day === 'tomorrow' ? tomorrowWord : futureWord;
-            const dateLabel = formatDateKeyLabel(eventDate, locale);
+          {/* 1. Gemeinsam chronologisch sortierte Termine (Kalender + WebUntis-Highlights): Heute verbleibend, Morgen, sonst Demnächst */}
+          {kioskDay.upcomingItems.map((item) => {
+            const dayTag = item.day === 'today' ? todayWord : item.day === 'tomorrow' ? tomorrowWord : futureWord;
+            const dateLabel = formatDateKeyLabel(item.date, locale);
             const dayTagClass =
-              day === 'tomorrow'
+              item.day === 'tomorrow'
                 ? 'oh-screensaver-day-tag is-tomorrow'
-                : day === 'future'
+                : item.day === 'future'
                   ? 'oh-screensaver-day-tag is-future'
                   : 'oh-screensaver-day-tag';
 
-            return (
-              <div
-                key={`appt-${key}`}
-                data-testid="screensaver-event-item"
-                data-kind="appointment"
-                data-day={day}
-                className="oh-screensaver-event"
-              >
-                {prof ? (
-                  <ProfileAvatar profile={prof} size="md" />
-                ) : (
-                  <span className="oh-screensaver-fallback-avatar" aria-hidden="true">
-                    <CalendarDays className="h-5 w-5" />
-                  </span>
-                )}
-                <span className="oh-screensaver-bar" style={{ backgroundColor: accent }} aria-hidden="true" />
-                <div className="oh-screensaver-event-body">
-                  <span className="oh-screensaver-event-date">
-                    <span className={dayTagClass}>{dayTag}</span>
-                    <span>{dateLabel}</span>
-                  </span>
-                  <span className="oh-screensaver-event-title">{ev.title}</span>
-                  <span className="oh-screensaver-event-time">
-                    {formatEventTimeRange(ev, locale, lang)}
-                    {ev.location ? ` · ${ev.location}` : ''}
-                  </span>
-                </div>
-              </div>
-            );
-          })}
+            if (item.kind === 'appointment') {
+              const ev = item.event;
+              const prof = findProfileForEvent(ev);
+              const accent = ev.color || prof?.color || '#38bdf8';
 
-          {/* 2. Kompakte heutige Stundenplan-Highlights / Änderungen (Vertretung, Raumwechsel, Entfall, Prüfung) */}
-          {schoolHighlights.map(({ profile, lesson }) => {
+              return (
+                <div
+                  key={item.key}
+                  data-testid="screensaver-event-item"
+                  data-kind="appointment"
+                  data-day={item.day}
+                  className="oh-screensaver-event"
+                >
+                  {prof ? (
+                    <ProfileAvatar profile={prof} size="md" />
+                  ) : (
+                    <span className="oh-screensaver-fallback-avatar" aria-hidden="true">
+                      <CalendarDays className="h-5 w-5" />
+                    </span>
+                  )}
+                  <span className="oh-screensaver-bar" style={{ backgroundColor: accent }} aria-hidden="true" />
+                  <div className="oh-screensaver-event-body">
+                    <span className="oh-screensaver-event-date">
+                      <span className={dayTagClass}>{dayTag}</span>
+                      <span>{dateLabel}</span>
+                    </span>
+                    <span className="oh-screensaver-event-title">{ev.title}</span>
+                    <span className="oh-screensaver-event-time">
+                      {formatEventTimeRange(ev, locale, lang)}
+                      {ev.location ? ` · ${ev.location}` : ''}
+                    </span>
+                  </div>
+                </div>
+              );
+            }
+
+            const { profile, lesson } = item;
             const badge = lessonStatusLabel(lesson, lang);
             const accent = lessonAccentColor(lesson);
             const isCancelled = lesson.status === 'cancelled';
@@ -363,8 +351,10 @@ export function ScreensaverKioskView({
 
             return (
               <div
-                key={`school-${profile.id}-${lesson.id}`}
+                key={item.key}
                 data-testid="screensaver-school-item"
+                data-kind="school"
+                data-day={item.day}
                 data-profile-id={profile.id}
                 data-status={lesson.status}
                 className={`oh-screensaver-event ${isCancelled ? 'is-cancelled' : ''}`}
@@ -373,6 +363,8 @@ export function ScreensaverKioskView({
                 <span className="oh-screensaver-bar" style={{ backgroundColor: accent }} aria-hidden="true" />
                 <div className="oh-screensaver-event-body">
                   <span className="oh-screensaver-event-date">
+                    {item.day !== 'today' && <span className={dayTagClass}>{dayTag}</span>}
+                    {item.day === 'future' && <span>{dateLabel}</span>}
                     {badge && (
                       <span
                         className={`oh-screensaver-status-tag ${

@@ -40,6 +40,7 @@ import type {
   WebUntisMessageItem,
   WebUntisSourceExtras,
 } from '@shared/types';
+import { resolveProfileWebUntisView } from '@shared/profilePermissions';
 import {
   addDays,
   atLocalNoon,
@@ -128,7 +129,16 @@ export function TimetablesView({
   const [composeCopied, setComposeCopied] = useState(false);
 
   const [anchorDate, setAnchorDate] = useState<Date>(() => atLocalNoon(new Date()));
-  const [layout, setLayout] = useState<TimetableLayoutMode>('week_matrix');
+  const [layout, setLayout] = useState<TimetableLayoutMode>(() => resolveProfileWebUntisView(activeProfile));
+  const lastProfileLayoutKeyRef = useRef<string>(
+    `${activeProfile?.id ?? ''}:${activeProfile?.userPreferences?.defaultWebUntisView ?? ''}`
+  );
+  useEffect(() => {
+    const nextKey = `${activeProfile?.id ?? ''}:${activeProfile?.userPreferences?.defaultWebUntisView ?? ''}`;
+    if (nextKey === lastProfileLayoutKeyRef.current) return;
+    lastProfileLayoutKeyRef.current = nextKey;
+    setLayout(resolveProfileWebUntisView(activeProfile));
+  }, [activeProfile?.id, activeProfile?.userPreferences?.defaultWebUntisView]);
   /** `null` = alle freigeschalteten Stundenpläne; Array = gezielte Auswahl (1..N Pläne) */
   const [selectedSourceIds, setSelectedSourceIds] = useState<string[] | null>(null);
   const [subTab, setSubTab] = useState<SchoolSubTab>('timetable');

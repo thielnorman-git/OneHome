@@ -21,6 +21,88 @@ export const TIMER_PRESETS_MINUTES = [1, 3, 5, 8, 10, 15, 20, 30, 45] as const;
 
 export const MAX_TIMER_DURATION_MS = 24 * 60 * 60 * 1000;
 
+export type KitchenTimerToneId = 'classic' | 'bell' | 'double' | 'melody' | 'digital';
+
+export interface KitchenTimerToneOption {
+  id: KitchenTimerToneId;
+  labelDe: string;
+  labelEn: string;
+  /** Interval in ms between repeated alarm cycles during a ringing loop. */
+  loopIntervalMs: number;
+}
+
+export const KITCHEN_TIMER_TONES: readonly KitchenTimerToneOption[] = [
+  { id: 'classic', labelDe: 'Klassisch (Piepen)', labelEn: 'Classic (Beep)', loopIntervalMs: 1300 },
+  { id: 'bell', labelDe: 'Weich (Glocke)', labelEn: 'Soft (Bell)', loopIntervalMs: 1900 },
+  { id: 'double', labelDe: 'Energisch (Doppel-Alarm)', labelEn: 'Energetic (Double)', loopIntervalMs: 1200 },
+  { id: 'melody', labelDe: 'Melodie', labelEn: 'Melody', loopIntervalMs: 1700 },
+  { id: 'digital', labelDe: 'Digital (Signal)', labelEn: 'Digital (Pulse)', loopIntervalMs: 1100 },
+];
+
+export type KitchenTimerRingDurationSec = 10 | 20 | 30 | 0;
+
+/** Supported ring durations in seconds; `0` means loop until acknowledged/stopped. */
+export const KITCHEN_TIMER_RING_DURATIONS: readonly KitchenTimerRingDurationSec[] = [10, 20, 30, 0];
+
+export const DEFAULT_TIMER_TONE: KitchenTimerToneId = 'classic';
+export const DEFAULT_TIMER_VOLUME = 75;
+export const DEFAULT_TIMER_RING_DURATION_SEC: KitchenTimerRingDurationSec = 20;
+
+export interface KitchenTimerSoundSettings {
+  enabled: boolean;
+  tone: KitchenTimerToneId;
+  /** Output volume percentage (0..100). */
+  volume: number;
+  /** Ring duration in seconds (`0` = until acknowledged). */
+  ringDurationSec: KitchenTimerRingDurationSec;
+}
+
+const VALID_TONE_IDS = new Set<string>(KITCHEN_TIMER_TONES.map((t) => t.id));
+const VALID_RING_DURATIONS = new Set<number>(KITCHEN_TIMER_RING_DURATIONS);
+
+export function normalizeTimerTone(value: unknown): KitchenTimerToneId {
+  if (typeof value === 'string' && VALID_TONE_IDS.has(value)) {
+    return value as KitchenTimerToneId;
+  }
+  return DEFAULT_TIMER_TONE;
+}
+
+export function normalizeTimerVolume(value: unknown): number {
+  if (typeof value === 'string' && value.trim() === '') return DEFAULT_TIMER_VOLUME;
+  const num = Number(value);
+  if (!Number.isFinite(num)) return DEFAULT_TIMER_VOLUME;
+  return Math.max(0, Math.min(100, Math.round(num)));
+}
+
+export function normalizeTimerRingDuration(value: unknown): KitchenTimerRingDurationSec {
+  const num = Number(value);
+  if (Number.isFinite(num) && VALID_RING_DURATIONS.has(num)) {
+    return num as KitchenTimerRingDurationSec;
+  }
+  return DEFAULT_TIMER_RING_DURATION_SEC;
+}
+
+export function normalizeTimerSoundSettings(raw: unknown): KitchenTimerSoundSettings {
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  return {
+    enabled: typeof obj.enabled === 'boolean' ? obj.enabled : true,
+    tone: normalizeTimerTone(obj.tone),
+    volume: normalizeTimerVolume(obj.volume),
+    ringDurationSec: normalizeTimerRingDuration(obj.ringDurationSec),
+  };
+}
+
+export function getKitchenTimerTone(id: KitchenTimerToneId): KitchenTimerToneOption {
+  return KITCHEN_TIMER_TONES.find((t) => t.id === id) ?? KITCHEN_TIMER_TONES[0];
+}
+
+/** Converts a 0..100 volume percentage into a perceptual Web Audio gain value. */
+export function volumeToGain(volume: number, maxGain = 0.3): number {
+  const v = normalizeTimerVolume(volume) / 100;
+  if (v <= 0) return 0;
+  return Math.min(maxGain, Math.pow(v, 1.4) * maxGain);
+}
+
 export function normalizeTimerDurationMs(durationMs: number): number {
   if (!Number.isFinite(durationMs)) return 0;
   return Math.max(0, Math.min(MAX_TIMER_DURATION_MS, Math.round(durationMs)));

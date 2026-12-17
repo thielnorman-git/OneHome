@@ -711,24 +711,17 @@ export interface ProfileAdminOverrides {
   lockCameraAccess?: boolean;
 }
 
-export type ProfileDefaultView =
-  | 'overview'
-  | 'smarthome'
-  | 'calendars'
-  | 'timetables'
-  | 'transit'
-  | 'meals'
-  | 'shopping'
-  | 'todos'
-  | 'media'
-  | 'services'
-  | 'cameras';
+export type ProfileCalendarView = 'week' | 'five_day' | 'month' | 'profiles' | 'day' | 'agenda';
+
+export type ProfileWebUntisView = 'week_matrix' | 'profiles' | 'day';
 
 export interface ProfileUserPreferences {
   /** Modules the profile owner chose to hide (only applies to Admin-allowed, non-enforced modules) */
   hiddenModules?: ProfileModuleKey[];
-  /** Optional default start view opened when loading the app or switching to this profile */
-  defaultView?: ProfileDefaultView;
+  /** Optional default layout mode in CalendarsView for this profile */
+  defaultCalendarView?: ProfileCalendarView;
+  /** Optional default layout mode in TimetablesView (WebUntis) for this profile */
+  defaultWebUntisView?: ProfileWebUntisView;
 }
 
 export interface FamilyPermissions {

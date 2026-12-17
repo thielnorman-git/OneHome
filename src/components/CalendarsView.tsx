@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import type { CalendarEvent, CalendarSource, FamilyProfile } from '@shared/types';
+import { resolveProfileCalendarView } from '@shared/profilePermissions';
 import { createCalendarEventApi, createGoogleCalendarSourceApi } from '../api';
 import {
   type CalendarLayoutMode,
@@ -56,6 +57,7 @@ interface CalendarsViewProps {
   events: CalendarEvent[];
   sources: CalendarSource[];
   profiles?: FamilyProfile[];
+  activeProfile?: FamilyProfile | null;
   canManageCalendars?: boolean;
   visibleCalendarIds?: string[];
   onToggleCalendarVisibility?: (sourceId: string) => void;
@@ -78,6 +80,7 @@ export function CalendarsView({
   events,
   sources: rawSources,
   profiles = [],
+  activeProfile,
   canManageCalendars = false,
   visibleCalendarIds,
   onToggleCalendarVisibility,
@@ -109,7 +112,16 @@ export function CalendarsView({
     [rawSources]
   );
   const enabledSourceIdSet = useMemo(() => new Set(sources.map((s) => s.id)), [sources]);
-  const [layout, setLayout] = useState<CalendarLayoutMode>('week');
+  const [layout, setLayout] = useState<CalendarLayoutMode>(() => resolveProfileCalendarView(activeProfile));
+  const lastProfileLayoutKeyRef = useRef<string>(
+    `${activeProfile?.id ?? ''}:${activeProfile?.userPreferences?.defaultCalendarView ?? ''}`
+  );
+  useEffect(() => {
+    const nextKey = `${activeProfile?.id ?? ''}:${activeProfile?.userPreferences?.defaultCalendarView ?? ''}`;
+    if (nextKey === lastProfileLayoutKeyRef.current) return;
+    lastProfileLayoutKeyRef.current = nextKey;
+    setLayout(resolveProfileCalendarView(activeProfile));
+  }, [activeProfile?.id, activeProfile?.userPreferences?.defaultCalendarView]);
   const [anchorDate, setAnchorDate] = useState<Date>(() => atLocalNoon(new Date()));
   const [selectedInstanceId, setSelectedInstanceId] = useState<string>('ALL');
   const [hiddenSourceIds, setHiddenSourceIds] = useState<Set<string>>(() => new Set());

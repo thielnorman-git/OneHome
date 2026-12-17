@@ -25,16 +25,19 @@ import {
 import type {
   CalendarSource,
   FamilyProfile,
-  ProfileDefaultView,
+  ProfileCalendarView,
   ProfileModuleKey,
+  ProfileWebUntisView,
   TodoList,
   TransitDeparture,
   TransitStopConfig,
 } from '@shared/types';
 import {
-  ALL_PROFILE_DEFAULT_VIEWS,
+  ALL_PROFILE_CALENDAR_VIEWS,
   ALL_PROFILE_MODULES,
-  isDefaultViewAllowed,
+  ALL_PROFILE_WEBUNTIS_VIEWS,
+  normalizeProfileCalendarView,
+  normalizeProfileWebUntisView,
   resolveEffectiveProfileModules,
 } from '@shared/profilePermissions';
 import {
@@ -72,18 +75,19 @@ const PROVIDER_LABELS: Record<string, string> = {
   spotify: 'Spotify',
 };
 
-export const DEFAULT_VIEW_LABELS: Record<ProfileDefaultView, { de: string; en: string }> = {
-  overview: { de: 'Übersicht (Standard)', en: 'Overview (Default)' },
-  calendars: { de: 'Kalender & Termine', en: 'Calendars & Events' },
-  todos: { de: 'Aufgaben', en: 'Tasks' },
-  meals: { de: 'Essen & Rezepte', en: 'Meals & Recipes' },
-  shopping: { de: 'Vorräte & Einkauf', en: 'Pantry & Shopping' },
-  smarthome: { de: 'Smart Home', en: 'Smart Home' },
-  timetables: { de: 'Stundenplan (WebUntis)', en: 'Timetable (WebUntis)' },
-  media: { de: 'Media', en: 'Media' },
-  transit: { de: 'ÖPNV & Feeds', en: 'Transit & Feeds' },
-  services: { de: 'Dienste & LAN', en: 'Services & LAN' },
-  cameras: { de: 'Kameras', en: 'Cameras' },
+export const CALENDAR_VIEW_LABELS: Record<ProfileCalendarView, { de: string; en: string }> = {
+  day: { de: 'Tag', en: 'Day' },
+  five_day: { de: '5 Tage', en: '5 Days' },
+  week: { de: 'Woche', en: 'Week' },
+  month: { de: 'Monat', en: 'Month' },
+  profiles: { de: 'Profile', en: 'Profiles' },
+  agenda: { de: 'Agenda', en: 'Agenda' },
+};
+
+export const WEBUNTIS_VIEW_LABELS: Record<ProfileWebUntisView, { de: string; en: string }> = {
+  day: { de: 'Tag', en: 'Day' },
+  week_matrix: { de: 'Wochenplan', en: 'Week' },
+  profiles: { de: 'Profile', en: 'Profiles' },
 };
 
 const MEAL_SUGGESTIONS_DE = ['Spaghetti Bolognese', 'Pfannkuchen', 'Selbstgemachte Pizza', 'Lasagne', 'Ramen', 'Kartoffelbrei', 'Tacos', 'Currywurst'];
@@ -120,7 +124,8 @@ export function MyProfileView({
   const [mealInput, setMealInput] = useState('');
   const [assignedTodoIds, setAssignedTodoIds] = useState<string[]>([]);
   const [hiddenModules, setHiddenModules] = useState<ProfileModuleKey[]>([]);
-  const [defaultView, setDefaultView] = useState<ProfileDefaultView>('overview');
+  const [defaultCalendarView, setDefaultCalendarView] = useState<ProfileCalendarView | ''>('');
+  const [defaultWebUntisView, setDefaultWebUntisView] = useState<ProfileWebUntisView | ''>('');
   const [newPin, setNewPin] = useState('');
   const [pinMsg, setPinMsg] = useState<string | null>(null);
   const [newTodoListName, setNewTodoListName] = useState('');
@@ -149,7 +154,8 @@ export function MyProfileView({
     setMealWishes(activeProfile.mealWishes ?? []);
     setAssignedTodoIds(activeProfile.assignedTodoListIds ?? []);
     setHiddenModules(activeProfile.userPreferences?.hiddenModules ?? []);
-    setDefaultView(activeProfile.userPreferences?.defaultView ?? 'overview');
+    setDefaultCalendarView(normalizeProfileCalendarView(activeProfile.userPreferences?.defaultCalendarView) ?? '');
+    setDefaultWebUntisView(normalizeProfileWebUntisView(activeProfile.userPreferences?.defaultWebUntisView) ?? '');
     setSavedBanner(false);
     setErrorMsg(null);
     setLoginFeedback(null);
@@ -261,7 +267,8 @@ export function MyProfileView({
     mealWishes?: string[];
     assignedTodoIds?: string[];
     hiddenModules?: ProfileModuleKey[];
-    defaultView?: ProfileDefaultView;
+    defaultCalendarView?: ProfileCalendarView | '';
+    defaultWebUntisView?: ProfileWebUntisView | '';
   }) => {
     setSaving(true);
     setErrorMsg(null);
@@ -284,7 +291,14 @@ export function MyProfileView({
         assignedTodoListIds: overrides?.assignedTodoIds ?? assignedTodoIds,
         userPreferences: {
           hiddenModules: overrides?.hiddenModules ?? hiddenModules,
-          defaultView: overrides?.defaultView ?? defaultView,
+          defaultCalendarView:
+            overrides && 'defaultCalendarView' in overrides
+              ? normalizeProfileCalendarView(overrides.defaultCalendarView)
+              : normalizeProfileCalendarView(defaultCalendarView),
+          defaultWebUntisView:
+            overrides && 'defaultWebUntisView' in overrides
+              ? normalizeProfileWebUntisView(overrides.defaultWebUntisView)
+              : normalizeProfileWebUntisView(defaultWebUntisView),
         },
       });
       if (!res.ok) {
@@ -434,10 +448,7 @@ export function MyProfileView({
       ? hiddenModules.filter((m) => m !== mod)
       : [...hiddenModules, mod];
     setHiddenModules(next);
-    const nextVisible = { ...effectiveModules.visible, [mod]: !next.includes(mod) };
-    const nextDefaultView = isDefaultViewAllowed(defaultView, nextVisible) ? defaultView : 'overview';
-    if (nextDefaultView !== defaultView) setDefaultView(nextDefaultView);
-    void persistPersonal({ hiddenModules: next, defaultView: nextDefaultView });
+    void persistPersonal({ hiddenModules: next });
   };
 
   const handleSaveOwnPin = async (pinValue: string) => {
@@ -593,36 +604,73 @@ export function MyProfileView({
 
       <ProfileMediaCard key={activeProfile.id} profile={activeProfile} onProfilesChanged={onProfilesChanged} />
 
-      {/* Personal Default Start View & Module Visibility (strictly within Admin-allowed modules) */}
-      <section className="np-card rounded-2xl border border-slate-800 p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* Personal Default Calendar & WebUntis Sub-Views + Optional Start View */}
+      <section className="np-card space-y-4 rounded-2xl border border-slate-800 p-5">
+        <div>
+          <h3 className="text-sm font-bold text-white">
+            {lang === 'de' ? 'Standard-Ansichten' : 'Default Views'}
+          </h3>
+          <p className="mt-0.5 text-xs text-slate-400">
+            {lang === 'de'
+              ? 'Legt fest, in welcher Ansicht Kalender und WebUntis beim Öffnen oder Profilwechsel starten. Manuelles Umschalten bleibt jederzeit möglich.'
+              : 'Sets the initial layout for Calendars and WebUntis when opening or switching profiles. Manual switching remains possible anytime.'}
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
-            <h3 className="text-sm font-bold text-white">
-              {lang === 'de' ? 'Standard-Startansicht' : 'Default Start View'}
-            </h3>
-            <p className="mt-0.5 text-xs text-slate-400">
-              {lang === 'de'
-                ? 'Wird beim Laden der App und beim Wechsel zu diesem Profil automatisch geöffnet.'
-                : 'Opened automatically when loading the app or switching to this profile.'}
-            </p>
+            <label
+              htmlFor="profile-default-calendar-view"
+              className="mb-1 block text-xs font-medium text-slate-300"
+            >
+              {lang === 'de' ? 'Standard-Kalenderansicht' : 'Default Calendar View'}
+            </label>
+            <select
+              id="profile-default-calendar-view"
+              data-testid="profile-default-calendar-view-select"
+              value={defaultCalendarView}
+              onChange={(e) => {
+                const next = e.target.value as ProfileCalendarView | '';
+                setDefaultCalendarView(next);
+                void persistPersonal({ defaultCalendarView: next });
+              }}
+              className="min-h-[44px] w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-medium text-white"
+            >
+              <option value="">{lang === 'de' ? 'Standard (Woche)' : 'Default (Week)'}</option>
+              {ALL_PROFILE_CALENDAR_VIEWS.map((view) => (
+                <option key={view} value={view}>
+                  {CALENDAR_VIEW_LABELS[view][lang]}
+                </option>
+              ))}
+            </select>
           </div>
-          <select
-            data-testid="profile-default-view-select"
-            aria-label={lang === 'de' ? 'Standard-Startansicht' : 'Default Start View'}
-            value={defaultView}
-            onChange={(e) => {
-              const next = e.target.value as ProfileDefaultView;
-              setDefaultView(next);
-              void persistPersonal({ defaultView: next });
-            }}
-            className="min-h-[44px] min-w-[220px] rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-medium text-white"
-          >
-            {ALL_PROFILE_DEFAULT_VIEWS.filter((v) => isDefaultViewAllowed(v, effectiveModules.visible)).map((view) => (
-              <option key={view} value={view}>
-                {DEFAULT_VIEW_LABELS[view][lang]}
-              </option>
-            ))}
-          </select>
+
+          <div>
+            <label
+              htmlFor="profile-default-webuntis-view"
+              className="mb-1 block text-xs font-medium text-slate-300"
+            >
+              {lang === 'de' ? 'Standard-WebUntis-Ansicht' : 'Default WebUntis View'}
+            </label>
+            <select
+              id="profile-default-webuntis-view"
+              data-testid="profile-default-webuntis-view-select"
+              value={defaultWebUntisView}
+              onChange={(e) => {
+                const next = e.target.value as ProfileWebUntisView | '';
+                setDefaultWebUntisView(next);
+                void persistPersonal({ defaultWebUntisView: next });
+              }}
+              className="min-h-[44px] w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-medium text-white"
+            >
+              <option value="">{lang === 'de' ? 'Standard (Wochenplan)' : 'Default (Week)'}</option>
+              {ALL_PROFILE_WEBUNTIS_VIEWS.map((view) => (
+                <option key={view} value={view}>
+                  {WEBUNTIS_VIEW_LABELS[view][lang]}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
       </section>
 

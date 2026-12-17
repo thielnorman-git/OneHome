@@ -143,6 +143,66 @@ describe('selectKioskDay', () => {
     expect(day.upcomingAppointments.map((a) => [a.day, a.event.id])).toEqual([['tomorrow', 'tomorrow-only']]);
   });
 
+  it('merges and sorts calendar and WebUntis highlights chronologically within each day (all-day first, then start, end, title)', () => {
+    const day = select([
+      // Ended WebUntis highlight today (08:00-08:45 < NOW 10:00) -> must be excluded from upcomingItems
+      lesson('wu-past', 8, { subject: 'Alt-Mathe', code: 'cancelled' }),
+      // Regular WebUntis lesson today -> excluded from highlights
+      lesson('wu-regular', 11, { subject: 'Musik', code: 'regular' }),
+      // Timed calendar at 10:30-11:30
+      event('cal-1030-long', 'fam', at(16, 10, 30), at(16, 11, 30), { title: 'Arzt' }),
+      // Timed WebUntis highlight at 10:30-11:15 (same start, earlier end -> comes BEFORE cal-1030-long)
+      event('wu-1030-short', 'wu-max', at(16, 10, 30), at(16, 11, 15), {
+        meta: { entryType: 'lesson', subject: 'Physik', code: 'cancelled' },
+      }),
+      // Calendar at 12:00
+      event('cal-1200', 'fam', at(16, 12, 0), at(16, 13, 0), { title: 'Mittagessen' }),
+      // WebUntis exam at 11:15 (between 10:30 and 12:00)
+      event('wu-1115', 'wu-ben', at(16, 11, 15), at(16, 12, 0), {
+        meta: { entryType: 'exam', subject: 'Englisch-Test' },
+      }),
+      // All-day calendar today -> must appear FIRST (alphabetical tie-breaker)
+      event('cal-allday-b', 'fam', '2026-12-16', '2026-12-17', { allDay: true, title: 'Sperrmüll' }),
+      event('cal-allday-a', 'papa-cal', '2026-12-16', '2026-12-17', { allDay: true, title: 'Homeoffice' }),
+      // Tomorrow: WebUntis at 09:00 interleaved between calendar 08:00 and 14:00
+      event('cal-tmr-14', 'fam', at(17, 14, 0), at(17, 15, 0), { title: 'Training' }),
+      event('wu-tmr-09', 'wu-max', at(17, 9, 0), at(17, 9, 45), {
+        meta: { entryType: 'lesson', subject: 'Deutsch', code: 'irregular', substText: 'Vertretung' },
+      }),
+      event('cal-tmr-08', 'fam', at(17, 8, 0), at(17, 8, 30), { title: 'Bäcker' }),
+    ]);
+
+    expect(day.usingFutureFallback).toBe(false);
+    expect(day.upcomingItems.map((i) => [i.day, i.kind, i.title])).toEqual([
+      ['today', 'appointment', 'Homeoffice'],
+      ['today', 'appointment', 'Sperrmüll'],
+      ['today', 'school', 'Physik'],
+      ['today', 'appointment', 'Arzt'],
+      ['today', 'school', 'Englisch-Test'],
+      ['today', 'appointment', 'Mittagessen'],
+      ['tomorrow', 'appointment', 'Bäcker'],
+      ['tomorrow', 'school', 'Deutsch'],
+      ['tomorrow', 'appointment', 'Training'],
+    ]);
+  });
+
+  it('merges future fallback calendar and WebUntis items before slicing to limit', () => {
+    const day = select([
+      event('f-cal-1', 'fam', at(20, 10), at(20, 11), { title: 'Cal 1' }),
+      event('f-cal-2', 'fam', at(20, 14), at(20, 15), { title: 'Cal 2' }),
+      event('f-cal-3', 'fam', at(21, 10), at(21, 11), { title: 'Cal 3' }),
+      event('f-cal-4', 'fam', at(22, 10), at(22, 11), { title: 'Cal 4' }),
+      event('f-cal-5', 'fam', at(23, 10), at(23, 11), { title: 'Cal 5' }),
+      event('f-wu-early', 'wu-max', at(19, 8), at(19, 8, 45), {
+        meta: { entryType: 'exam', subject: 'Bio-Arbeit' },
+      }),
+    ]);
+
+    expect(day.usingFutureFallback).toBe(true);
+    expect(day.upcomingItems).toHaveLength(5);
+    expect(day.upcomingItems.map((i) => i.title)).toEqual(['Bio-Arbeit', 'Cal 1', 'Cal 2', 'Cal 3', 'Cal 4']);
+  });
+
   it('does not truncate when there are many remaining appointments across today and tomorrow', () => {
     const many = [
       ...Array.from({ length: 5 }, (_, i) => event(`today-${i}`, 'fam', at(16, 11 + i), at(16, 12 + i))),

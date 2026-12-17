@@ -1,17 +1,28 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_TIMER_RING_DURATION_SEC,
+  DEFAULT_TIMER_TONE,
+  DEFAULT_TIMER_VOLUME,
+  KITCHEN_TIMER_RING_DURATIONS,
+  KITCHEN_TIMER_TONES,
   acknowledgeKitchenTimer,
   adjustKitchenTimer,
   createKitchenTimer,
   formatTimerClock,
+  getKitchenTimerTone,
   getTimerProgress,
   getTimerRemainingMs,
   isTimerFinished,
+  normalizeTimerRingDuration,
+  normalizeTimerSoundSettings,
+  normalizeTimerTone,
+  normalizeTimerVolume,
   pauseKitchenTimer,
   reconcileKitchenTimers,
   resetKitchenTimer,
   resumeKitchenTimer,
   sortKitchenTimers,
+  volumeToGain,
 } from '../../shared/kitchenTimer.js';
 
 describe('kitchenTimer pure logic', () => {
@@ -97,5 +108,79 @@ describe('kitchenTimer pure logic', () => {
 
     const ordered = sortKitchenTimers([acked, later, paused, soon, ringing], T0 + 6_000);
     expect(ordered.map((x) => x.id)).toEqual(['ring', 'soon', 'later', 'pause', 'ack']);
+  });
+});
+
+describe('kitchenTimer sound settings & normalization', () => {
+  it('exposes expected defaults and options', () => {
+    expect(DEFAULT_TIMER_TONE).toBe('classic');
+    expect(DEFAULT_TIMER_VOLUME).toBe(75);
+    expect(DEFAULT_TIMER_RING_DURATION_SEC).toBe(20);
+    expect(KITCHEN_TIMER_TONES.length).toBeGreaterThanOrEqual(5);
+    expect(KITCHEN_TIMER_TONES.map((t) => t.id)).toEqual(['classic', 'bell', 'double', 'melody', 'digital']);
+    expect([...KITCHEN_TIMER_RING_DURATIONS]).toEqual([10, 20, 30, 0]);
+  });
+
+  it('normalizes tone IDs with fallback to default', () => {
+    expect(normalizeTimerTone('bell')).toBe('bell');
+    expect(normalizeTimerTone('melody')).toBe('melody');
+    expect(normalizeTimerTone('unknown')).toBe(DEFAULT_TIMER_TONE);
+    expect(normalizeTimerTone(null)).toBe(DEFAULT_TIMER_TONE);
+    expect(normalizeTimerTone(42)).toBe(DEFAULT_TIMER_TONE);
+    expect(getKitchenTimerTone('double').loopIntervalMs).toBeGreaterThan(0);
+  });
+
+  it('normalizes and clamps volume into 0..100', () => {
+    expect(normalizeTimerVolume(0)).toBe(0);
+    expect(normalizeTimerVolume(50)).toBe(50);
+    expect(normalizeTimerVolume(100)).toBe(100);
+    expect(normalizeTimerVolume(-15)).toBe(0);
+    expect(normalizeTimerVolume(150)).toBe(100);
+    expect(normalizeTimerVolume(42.6)).toBe(43);
+    expect(normalizeTimerVolume('')).toBe(DEFAULT_TIMER_VOLUME);
+    expect(normalizeTimerVolume(undefined)).toBe(DEFAULT_TIMER_VOLUME);
+    expect(normalizeTimerVolume(Number.NaN)).toBe(DEFAULT_TIMER_VOLUME);
+  });
+
+  it('normalizes ring duration to allowed values (10, 20, 30, 0)', () => {
+    expect(normalizeTimerRingDuration(10)).toBe(10);
+    expect(normalizeTimerRingDuration(20)).toBe(20);
+    expect(normalizeTimerRingDuration(30)).toBe(30);
+    expect(normalizeTimerRingDuration(0)).toBe(0);
+    expect(normalizeTimerRingDuration(15)).toBe(DEFAULT_TIMER_RING_DURATION_SEC);
+    expect(normalizeTimerRingDuration(-5)).toBe(DEFAULT_TIMER_RING_DURATION_SEC);
+    expect(normalizeTimerRingDuration('abc')).toBe(DEFAULT_TIMER_RING_DURATION_SEC);
+  });
+
+  it('normalizes partial or malformed sound settings objects', () => {
+    expect(normalizeTimerSoundSettings(null)).toEqual({
+      enabled: true,
+      tone: 'classic',
+      volume: 75,
+      ringDurationSec: 20,
+    });
+    expect(
+      normalizeTimerSoundSettings({ enabled: false, tone: 'melody', volume: 90, ringDurationSec: 0 })
+    ).toEqual({
+      enabled: false,
+      tone: 'melody',
+      volume: 90,
+      ringDurationSec: 0,
+    });
+    expect(
+      normalizeTimerSoundSettings({ enabled: 'yes', tone: 'invalid', volume: 999, ringDurationSec: 99 })
+    ).toEqual({
+      enabled: true,
+      tone: 'classic',
+      volume: 100,
+      ringDurationSec: 20,
+    });
+  });
+
+  it('maps volume to gain monotonically and respects maxGain', () => {
+    expect(volumeToGain(0)).toBe(0);
+    expect(volumeToGain(100, 0.3)).toBeCloseTo(0.3, 5);
+    expect(volumeToGain(30)).toBeLessThan(volumeToGain(70));
+    expect(volumeToGain(70)).toBeLessThan(volumeToGain(100));
   });
 });

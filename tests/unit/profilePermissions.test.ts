@@ -1,8 +1,17 @@
 import { describe, it, expect } from 'vitest';
 import {
+  ALL_PROFILE_CALENDAR_VIEWS,
   ALL_PROFILE_MODULES,
+  ALL_PROFILE_WEBUNTIS_VIEWS,
+  DEFAULT_CALENDAR_VIEW,
+  DEFAULT_WEBUNTIS_VIEW,
   canEditDomain,
+  clampUserPreferences,
+  normalizeProfileCalendarView,
+  normalizeProfileWebUntisView,
   resolveEffectiveProfileModules,
+  resolveProfileCalendarView,
+  resolveProfileWebUntisView,
 } from '../../shared/profilePermissions.js';
 import type { FamilyProfile } from '../../shared/types.js';
 
@@ -105,5 +114,68 @@ describe('server/hubStore normalizeProfile — canEditInventory migration', () =
       permissions: { canEditShopping: true, canEditInventory: false } as FamilyProfile['permissions'],
     });
     expect(explicit.permissions.canEditInventory).toBe(false);
+  });
+});
+
+describe('profile default calendar & WebUntis sub-views', () => {
+  it('validates and resolves defaultCalendarView with fallback to week', () => {
+    expect(DEFAULT_CALENDAR_VIEW).toBe('week');
+    for (const v of ALL_PROFILE_CALENDAR_VIEWS) {
+      expect(normalizeProfileCalendarView(v)).toBe(v);
+      expect(resolveProfileCalendarView({ userPreferences: { defaultCalendarView: v } })).toBe(v);
+    }
+    expect(normalizeProfileCalendarView('')).toBeUndefined();
+    expect(normalizeProfileCalendarView('year')).toBeUndefined();
+    expect(normalizeProfileCalendarView(null)).toBeUndefined();
+    expect(resolveProfileCalendarView(null)).toBe('week');
+    expect(resolveProfileCalendarView({ userPreferences: {} })).toBe('week');
+    expect(resolveProfileCalendarView({ userPreferences: { defaultCalendarView: 'invalid' as never } })).toBe('week');
+  });
+
+  it('validates and resolves defaultWebUntisView with fallback to week_matrix', () => {
+    expect(DEFAULT_WEBUNTIS_VIEW).toBe('week_matrix');
+    for (const v of ALL_PROFILE_WEBUNTIS_VIEWS) {
+      expect(normalizeProfileWebUntisView(v)).toBe(v);
+      expect(resolveProfileWebUntisView({ userPreferences: { defaultWebUntisView: v } })).toBe(v);
+    }
+    expect(normalizeProfileWebUntisView('')).toBeUndefined();
+    expect(normalizeProfileWebUntisView('month')).toBeUndefined();
+    expect(normalizeProfileWebUntisView(123)).toBeUndefined();
+    expect(resolveProfileWebUntisView(undefined)).toBe('week_matrix');
+    expect(resolveProfileWebUntisView({ userPreferences: {} })).toBe('week_matrix');
+    expect(resolveProfileWebUntisView({ userPreferences: { defaultWebUntisView: 'invalid' as never } })).toBe(
+      'week_matrix'
+    );
+  });
+
+  it('preserves valid sub-views and drops invalid ones in clampUserPreferences', () => {
+    const profile = {
+      id: 'p1',
+      name: 'Anna',
+      role: 'parent',
+      permissions: { canViewCalendars: true, canViewTimetables: true },
+    } as unknown as FamilyProfile;
+
+    expect(
+      clampUserPreferences(profile, {
+        hiddenModules: [],
+        defaultCalendarView: 'month',
+        defaultWebUntisView: 'day',
+      })
+    ).toEqual({
+      hiddenModules: [],
+      defaultCalendarView: 'month',
+      defaultWebUntisView: 'day',
+    });
+
+    expect(
+      clampUserPreferences(profile, {
+        hiddenModules: [],
+        defaultCalendarView: 'bogus' as never,
+        defaultWebUntisView: 'bogus' as never,
+      })
+    ).toEqual({
+      hiddenModules: [],
+    });
   });
 });

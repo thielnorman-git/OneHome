@@ -66,6 +66,33 @@ export interface KioskAppointment {
   event: CalendarEvent;
 }
 
+export type KioskTimelineItem =
+  | {
+      kind: 'appointment';
+      key: string;
+      day: KioskAppointmentDay;
+      date: string;
+      allDay: boolean;
+      startMs: number;
+      endMs: number;
+      title: string;
+      sourceName: string;
+      event: CalendarEvent;
+    }
+  | {
+      kind: 'school';
+      key: string;
+      day: KioskAppointmentDay;
+      date: string;
+      allDay: boolean;
+      startMs: number;
+      endMs: number;
+      title: string;
+      sourceName: string;
+      profile: FamilyProfile;
+      lesson: KioskLesson;
+    };
+
 export interface KioskDay {
   /** Local YYYY-MM-DD (today) */
   date: string;
@@ -75,9 +102,11 @@ export interface KioskDay {
   appointments: CalendarEvent[];
   /** Tomorrow's regular events of all visible calendars (excluding WebUntis, holidays & birthdays); all-day first, then by start */
   tomorrowAppointments: CalendarEvent[];
-  /** Remaining appointments for today followed by tomorrow; falls back to the next future appointment(s) when both are empty */
+  /** Remaining regular calendar appointments for today followed by tomorrow; falls back to the next future appointment(s) when both are empty */
   upcomingAppointments: KioskAppointment[];
-  /** True when `upcomingAppointments` contains fallback events beyond tomorrow */
+  /** Unified chronological list of regular calendar appointments AND WebUntis lesson highlights (merged before sorting and fallback limiting) */
+  upcomingItems: KioskTimelineItem[];
+  /** True when `upcomingAppointments` / `upcomingItems` contains fallback events beyond tomorrow */
   usingFutureFallback: boolean;
   /** Today's holidays and birthdays, separated from regular appointments */
   specialDays: KioskSpecialDay[];
@@ -166,12 +195,38 @@ function isOnDay(event: CalendarEvent, dayStart: number, nextDay: number): boole
   return start >= dayStart || end > dayStart;
 }
 
+function resolveEndMs(startMs: number, rawEnd?: string): number {
+  const parsedEnd = rawEnd ? parseEventTimestamp(rawEnd) : Number.NaN;
+  return Number.isNaN(parsedEnd) ? startMs : parsedEnd;
+}
+
 function compareDayEvents(a: CalendarEvent, b: CalendarEvent): number {
-  return (
-    Number(Boolean(b.allDay)) - Number(Boolean(a.allDay)) ||
-    parseEventTimestamp(a.start) - parseEventTimestamp(b.start) ||
-    a.title.localeCompare(b.title)
-  );
+  const aAllDay = Boolean(a.allDay);
+  const bAllDay = Boolean(b.allDay);
+  if (aAllDay !== bAllDay) return Number(bAllDay) - Number(aAllDay);
+  if (!aAllDay) {
+    const aStart = parseEventTimestamp(a.start);
+    const bStart = parseEventTimestamp(b.start);
+    if (aStart !== bStart) return aStart - bStart;
+    const aEnd = resolveEndMs(aStart, a.end);
+    const bEnd = resolveEndMs(bStart, b.end);
+    if (aEnd !== bEnd) return aEnd - bEnd;
+  }
+  return a.title.localeCompare(b.title) || (a.sourceName ?? '').localeCompare(b.sourceName ?? '');
+}
+
+/**
+ * Strictly chronological comparator for merged calendar and WebUntis entries within the same day:
+ * all-day first (title, source), then timed entries by startMs, endMs, title, source.
+ */
+export function compareKioskTimelineItems(a: KioskTimelineItem, b: KioskTimelineItem): number {
+  if (a.date !== b.date) return a.date.localeCompare(b.date);
+  if (a.allDay !== b.allDay) return Number(b.allDay) - Number(a.allDay);
+  if (!a.allDay) {
+    if (a.startMs !== b.startMs) return a.startMs - b.startMs;
+    if (a.endMs !== b.endMs) return a.endMs - b.endMs;
+  }
+  return a.title.localeCompare(b.title) || a.sourceName.localeCompare(b.sourceName) || a.key.localeCompare(b.key);
 }
 
 function dedupeById(events: CalendarEvent[]): CalendarEvent[] {
@@ -260,7 +315,88 @@ export function selectKioskDay({ events, webUntisData, calendarSources, profiles
   );
   const specialDays = [...specialDayMap.values()];
 
+  const childTimetables = profiles.flatMap((profile) => {
+    if (profile.role !== 'member') return [];
+    const sourceIds = (profile.assignedTimetableIds ?? []).filter((id) => untisIds.has(id));
+    return sourceIds.length > 0 ? [{ profile, sourceIds }] : [];
+  });
+
+  const isLessonEvent = (e: CalendarEvent) =>
+    e.sourceType === 'webuntis' && e.meta?.entryType !== 'homework' && e.meta?.entryType !== 'message';
+
+  const makeAppointmentItem = (
+    event: CalendarEvent,
+    day: KioskAppointmentDay,
+    itemDate: string
+  ): KioskTimelineItem => {
+    const startMs = parseEventTimestamp(event.start);
+    return {
+      kind: 'appointment',
+      key: `appt::${itemDate}::${event.id}`,
+      day,
+      date: itemDate,
+      allDay: Boolean(event.allDay),
+      startMs,
+      endMs: resolveEndMs(startMs, event.end),
+      title: event.title,
+      sourceName: event.sourceName || sourceById.get(event.sourceId)?.name || '',
+      event,
+    };
+  };
+
+  const collectSchoolHighlights = (
+    pool: CalendarEvent[],
+    day: KioskAppointmentDay,
+    resolveDate: (ev: CalendarEvent) => string,
+    excludeEnded: boolean
+  ): KioskTimelineItem[] => {
+    const out: KioskTimelineItem[] = [];
+    const seen = new Set<string>();
+    for (const { profile, sourceIds } of childTimetables) {
+      for (const ev of pool) {
+        if (!isLessonEvent(ev) || !sourceIds.includes(ev.sourceId)) continue;
+        if (excludeEnded && isKioskEventEnded(ev, nowMs)) continue;
+        const lesson = toLesson(ev);
+        if (lesson.status === 'regular' && !lesson.isExam) continue;
+        const itemDate = resolveDate(ev);
+        const dedupeKey = `${itemDate}::${profile.id}::${ev.id}`;
+        if (seen.has(dedupeKey)) continue;
+        seen.add(dedupeKey);
+        const startMs = parseEventTimestamp(ev.start);
+        out.push({
+          kind: 'school',
+          key: `school::${dedupeKey}`,
+          day,
+          date: itemDate,
+          allDay: Boolean(ev.allDay),
+          startMs,
+          endMs: resolveEndMs(startMs, ev.end),
+          title: lesson.subject,
+          sourceName: profile.displayName || profile.name || ev.sourceName || '',
+          profile,
+          lesson,
+        });
+      }
+    }
+    return out;
+  };
+
+  const tomorrowsAll = events.filter((e) => isOnDay(e, nextDay, dayAfterTomorrow));
+  const todaySchoolItems = collectSchoolHighlights(todays, 'today', () => date, true);
+  const tomorrowSchoolItems = collectSchoolHighlights(tomorrowsAll, 'tomorrow', () => tomorrowDate, false);
+
+  const todayMerged = [
+    ...appointments.map((ev) => makeAppointmentItem(ev, 'today', date)),
+    ...todaySchoolItems,
+  ].sort(compareKioskTimelineItems);
+
+  const tomorrowMerged = [
+    ...tomorrowAppointments.map((ev) => makeAppointmentItem(ev, 'tomorrow', tomorrowDate)),
+    ...tomorrowSchoolItems,
+  ].sort(compareKioskTimelineItems);
+
   let usingFutureFallback = false;
+  let upcomingItems: KioskTimelineItem[] = [...todayMerged, ...tomorrowMerged];
   let upcomingAppointments: KioskAppointment[] = [
     ...appointments.map((event) => ({
       key: `${date}::${event.id}`,
@@ -276,53 +412,49 @@ export function selectKioskDay({ events, webUntisData, calendarSources, profiles
     })),
   ];
 
-  if (upcomingAppointments.length === 0) {
-    const futureCandidates = dedupeById(
-      events
-        .filter((ev) => {
-          if (!isVisibleCalendarEvent(ev)) return false;
-          if (classifySpecialDay(ev, sourceById.get(ev.sourceId))) return false;
-          const start = parseEventTimestamp(ev.start);
-          if (Number.isNaN(start)) return false;
-          if (start >= dayAfterTomorrow) return true;
-          const parsedEnd = ev.end ? parseEventTimestamp(ev.end) : start;
-          const end = Number.isNaN(parsedEnd) ? start : parsedEnd;
-          return end > dayAfterTomorrow;
-        })
-        .sort((a, b) => {
-          const aStart = Math.max(parseEventTimestamp(a.start), dayAfterTomorrow);
-          const bStart = Math.max(parseEventTimestamp(b.start), dayAfterTomorrow);
-          const aDay = localDateKey(new Date(aStart));
-          const bDay = localDateKey(new Date(bStart));
-          return aDay.localeCompare(bDay) || compareDayEvents(a, b);
-        })
-    ).slice(0, FUTURE_FALLBACK_LIMIT);
+  if (upcomingItems.length === 0) {
+    const isFutureEvent = (ev: CalendarEvent) => {
+      const start = parseEventTimestamp(ev.start);
+      if (Number.isNaN(start)) return false;
+      if (start >= dayAfterTomorrow) return true;
+      const parsedEnd = ev.end ? parseEventTimestamp(ev.end) : start;
+      const end = Number.isNaN(parsedEnd) ? start : parsedEnd;
+      return end > dayAfterTomorrow;
+    };
+    const futureDateOf = (ev: CalendarEvent) =>
+      localDateKey(new Date(Math.max(parseEventTimestamp(ev.start), dayAfterTomorrow)));
 
-    if (futureCandidates.length > 0) {
+    const futureEvents = events.filter(isFutureEvent);
+    const futureCalendarItems = dedupeById(
+      futureEvents.filter((ev) => isVisibleCalendarEvent(ev) && !classifySpecialDay(ev, sourceById.get(ev.sourceId)))
+    ).map((ev) => makeAppointmentItem(ev, 'future', futureDateOf(ev)));
+
+    const futureSchoolItems = collectSchoolHighlights(futureEvents, 'future', futureDateOf, false);
+
+    // Merge calendar and WebUntis items BEFORE sorting and slicing to FUTURE_FALLBACK_LIMIT
+    const mergedFuture = [...futureCalendarItems, ...futureSchoolItems]
+      .sort(compareKioskTimelineItems)
+      .slice(0, FUTURE_FALLBACK_LIMIT);
+
+    if (mergedFuture.length > 0) {
       usingFutureFallback = true;
-      upcomingAppointments = futureCandidates.map((event) => {
-        const effectiveStart = Math.max(parseEventTimestamp(event.start), dayAfterTomorrow);
-        const eventDate = localDateKey(new Date(effectiveStart));
-        return {
-          key: `${eventDate}::${event.id}`,
+      upcomingItems = mergedFuture;
+      upcomingAppointments = mergedFuture
+        .filter((item): item is Extract<KioskTimelineItem, { kind: 'appointment' }> => item.kind === 'appointment')
+        .map((item) => ({
+          key: `${item.date}::${item.event.id}`,
           day: 'future' as const,
-          date: eventDate,
-          event,
-        };
-      });
+          date: item.date,
+          event: item.event,
+        }));
     }
   }
 
-  const children: KioskChildDay[] = profiles.flatMap((profile) => {
-    if (profile.role !== 'member') return [];
-    const sourceIds = (profile.assignedTimetableIds ?? []).filter((id) => untisIds.has(id));
-    // Without a visible timetable nothing can be said about the day, so no "free day" is claimed
-    if (sourceIds.length === 0) return [];
+  const children: KioskChildDay[] = childTimetables.map(({ profile, sourceIds }) => {
     const lessons = todays
-      .filter((e) => e.sourceType === 'webuntis' && sourceIds.includes(e.sourceId))
-      .filter((e) => e.meta?.entryType !== 'homework' && e.meta?.entryType !== 'message')
+      .filter((e) => isLessonEvent(e) && sourceIds.includes(e.sourceId))
       .map(toLesson);
-    return [{ profile, sourceIds, lessons, hasChanges: lessons.some((l) => l.status !== 'regular') }];
+    return { profile, sourceIds, lessons, hasChanges: lessons.some((l) => l.status !== 'regular') };
   });
 
   // The same notice reaches every child of a school: listed once, with all who got it
@@ -369,6 +501,7 @@ export function selectKioskDay({ events, webUntisData, calendarSources, profiles
     appointments,
     tomorrowAppointments,
     upcomingAppointments,
+    upcomingItems,
     usingFutureFallback,
     specialDays,
     children,

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   canReviewShoppingSuggestions,
   resolveEffectiveProfileModules,
-  resolveProfileDefaultView,
   canProfileViewCamera,
   hasSelectedCamera,
   restrictPinlessProfile,
@@ -1164,7 +1163,6 @@ export default function App() {
   };
 
   const selectTab = (next: NavTab) => {
-    initialDefaultViewAppliedRef.current = activeProfileId || '__manual__';
     setEmbeddedTarget(null);
     if (next === 'media') setMediaMounted(true);
     if (ADMIN_SUBTAB_IDS.has(next)) {
@@ -1233,8 +1231,6 @@ export default function App() {
 
   /** Counts profile switches, so a session check started before one cannot undo it. */
   const profileSwitchSeqRef = useRef(0);
-  /** Tracks which profile's saved default start view has already been applied on initial load or switch. */
-  const initialDefaultViewAppliedRef = useRef<string | null>(null);
 
   const handleSelectActiveProfile = async (profileId: string | '', pin?: string) => {
     const targetProf = familyProfiles.find((p) => p.id === profileId);
@@ -1283,35 +1279,24 @@ export default function App() {
       setIsAdmin(false);
     }
 
-    // Redirect to the profile's saved default start view if set; otherwise fall back to overview when current tab is forbidden
+    // Redirect cleanly to overview if current tab is not permitted for the newly selected profile (or guest)
     const nextEff = resolveEffectiveProfileModules(targetProf ?? null, nextIsAdmin);
-    const configuredDefault = targetProf?.userPreferences?.defaultView;
-    initialDefaultViewAppliedRef.current = profileId || '__guest__';
-    if (configuredDefault) {
-      const resolvedDefault = resolveProfileDefaultView(targetProf ?? null, nextIsAdmin, {
-        cameraSelected: hasSelectedCamera(settings?.cameras, targetProf ?? null),
-        accessibleCamerasCount,
-      });
-      if (resolvedDefault === 'media') setMediaMounted(true);
-      setTab(resolvedDefault);
-    } else {
-      const tabForbidden =
-        (tab === 'admin' && !nextIsAdmin && !targetProf?.permissions.canAccessAdmin) ||
-        (tab === 'profile' && !targetProf) ||
-        (tab === 'smarthome' && !nextEff.visible.smarthome) ||
-        (tab === 'services' && !nextEff.visible.services) ||
-        (tab === 'media' && !nextEff.visible.media) ||
-        (tab === 'calendars' && !nextEff.visible.calendars) ||
-        (tab === 'timetables' && !nextEff.visible.timetables) ||
-        (tab === 'transit' && !nextEff.visible.transit) ||
-        tab === 'cameras' ||
-        (tab === 'todos' && !nextEff.visible.todos) ||
-        (tab === 'meals' && !nextEff.visible.meals) ||
-        (tab === 'shopping' && !nextEff.visible.shopping) ||
-        (tab === 'inventory' && !nextEff.visible.inventory);
-      if (tabForbidden) {
-        setTab('overview');
-      }
+    const tabForbidden =
+      (tab === 'admin' && !nextIsAdmin && !targetProf?.permissions.canAccessAdmin) ||
+      (tab === 'profile' && !targetProf) ||
+      (tab === 'smarthome' && !nextEff.visible.smarthome) ||
+      (tab === 'services' && !nextEff.visible.services) ||
+      (tab === 'media' && !nextEff.visible.media) ||
+      (tab === 'calendars' && !nextEff.visible.calendars) ||
+      (tab === 'timetables' && !nextEff.visible.timetables) ||
+      (tab === 'transit' && !nextEff.visible.transit) ||
+      tab === 'cameras' ||
+      (tab === 'todos' && !nextEff.visible.todos) ||
+      (tab === 'meals' && !nextEff.visible.meals) ||
+      (tab === 'shopping' && !nextEff.visible.shopping) ||
+      (tab === 'inventory' && !nextEff.visible.inventory);
+    if (tabForbidden) {
+      setTab('overview');
     }
 
     // Bind active profile to server session cookie + reset in-memory calendar filter + reload profile-scoped data
@@ -1727,24 +1712,6 @@ export default function App() {
     [activeProfile, isAdmin, cameraSelected]
   );
 
-  // Apply the active profile's configured default start view once on initial app hydration
-  useEffect(() => {
-    if (!activeProfile) return;
-    if (initialDefaultViewAppliedRef.current !== null) return;
-    initialDefaultViewAppliedRef.current = activeProfile.id;
-    if (tab !== 'overview') return;
-    const configured = activeProfile.userPreferences?.defaultView;
-    if (!configured || configured === 'overview') return;
-    const resolved = resolveProfileDefaultView(activeProfile, isAdmin, {
-      cameraSelected,
-      accessibleCamerasCount,
-    });
-    if (resolved !== 'overview') {
-      if (resolved === 'media') setMediaMounted(true);
-      setTab(resolved);
-    }
-  }, [activeProfile, isAdmin, cameraSelected, accessibleCamerasCount, tab]);
-
   // Parents and admins see on every page that children wait for an approval
   const openSuggestions = useOpenSuggestionCount(
     effectiveModules.visible.shopping && canReviewShoppingSuggestions(activeProfile, isAdmin),
@@ -2071,6 +2038,7 @@ export default function App() {
                     )}
                     sources={enabledCalendarSources.filter((s) => s.type !== 'webuntis')}
                     profiles={familyProfiles}
+                    activeProfile={activeProfile}
                     canManageCalendars={
                       isAdmin ||
                       activeProfile?.role === 'admin' ||
