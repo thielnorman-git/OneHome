@@ -47,7 +47,24 @@ export function createKioskMediaRouter({ requireAdminProfile, broadcastKioskMedi
     }
   });
 
-  router.post('/api/kiosk/media', express.json({ limit: '16mb' }), async (req, res) => {
+  const uploadJsonParser = express.json({ limit: '20mb' });
+  const parseUploadBody: express.RequestHandler = (req, res, next) => {
+    uploadJsonParser(req, res, (err: unknown) => {
+      if (!err) {
+        next();
+        return;
+      }
+      const status = typeof (err as { status?: unknown }).status === 'number' ? (err as { status: number }).status : 400;
+      const type = typeof (err as { type?: unknown }).type === 'string' ? (err as { type: string }).type : '';
+      if (status === 413 || type === 'entity.too.large') {
+        res.status(413).json({ ok: false, error: 'Bild ist zu groß (maximal 10 MB).' });
+        return;
+      }
+      res.status(400).json({ ok: false, error: 'Ungültige Upload-Daten.' });
+    });
+  };
+
+  router.post('/api/kiosk/media', parseUploadBody, async (req, res) => {
     if (!requireAdminProfile(req, res)) return;
     const body = (req.body ?? {}) as { dataUrl?: unknown; name?: unknown; frameEnabled?: unknown };
     const result = await createKioskMediaItem({

@@ -50,6 +50,56 @@ export const DEFAULT_KIOSK_MOTIFS: KioskDefaultMotif[] = [
 export const DEFAULT_KIOSK_ROTATION_SEC = 30;
 export const MIN_KIOSK_ROTATION_SEC = 5;
 export const MAX_KIOSK_ROTATION_SEC = 3600;
+export const MAX_KIOSK_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB
+
+export type KioskUploadKind = 'supported' | 'heic' | 'convertible' | 'unsupported';
+
+const DIRECT_MIME = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
+const HEIC_MIME = new Set(['image/heic', 'image/heif', 'image/heic-sequence', 'image/heif-sequence']);
+const CONVERTIBLE_MIME = new Set(['image/gif', 'image/bmp', 'image/avif', 'image/tiff', 'image/x-ms-bmp']);
+
+/** Infers an image MIME type from the filename extension when the browser omits `File.type` (common on iOS). */
+export function inferKioskMimeFromFilename(name?: string): string {
+  const lower = String(name ?? '').trim().toLowerCase();
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.heic')) return 'image/heic';
+  if (lower.endsWith('.heif')) return 'image/heif';
+  if (lower.endsWith('.gif')) return 'image/gif';
+  if (lower.endsWith('.bmp')) return 'image/bmp';
+  if (lower.endsWith('.avif')) return 'image/avif';
+  if (lower.endsWith('.tif') || lower.endsWith('.tiff')) return 'image/tiff';
+  if (lower.endsWith('.svg')) return 'image/svg+xml';
+  return '';
+}
+
+/**
+ * Classifies a selected file for kiosk wallpaper upload.
+ * Handles missing `File.type` and `application/octet-stream` from iOS Files/iCloud, as well as HEIC/HEIF.
+ */
+export function classifyKioskUploadFile(file: { name?: string; type?: string }): {
+  kind: KioskUploadKind;
+  mime: string;
+} {
+  const rawType = String(file.type ?? '').trim().toLowerCase().split(';')[0].trim();
+  const inferred = inferKioskMimeFromFilename(file.name);
+  const mime = !rawType || rawType === 'application/octet-stream' ? inferred : rawType;
+
+  if (!mime || mime === 'image/svg+xml') {
+    return { kind: 'unsupported', mime };
+  }
+  if (DIRECT_MIME.has(mime)) {
+    return { kind: 'supported', mime: mime === 'image/jpg' ? 'image/jpeg' : mime };
+  }
+  if (HEIC_MIME.has(mime)) {
+    return { kind: 'heic', mime };
+  }
+  if (CONVERTIBLE_MIME.has(mime)) {
+    return { kind: 'convertible', mime };
+  }
+  return { kind: 'unsupported', mime };
+}
 
 export function normalizeKioskRotationInterval(raw?: number): number {
   if (typeof raw !== 'number' || !Number.isFinite(raw)) return DEFAULT_KIOSK_ROTATION_SEC;

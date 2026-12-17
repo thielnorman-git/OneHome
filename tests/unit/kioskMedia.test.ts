@@ -4,6 +4,8 @@ import type { KioskMediaItem } from '../../shared/types.js';
 import {
   DEFAULT_KIOSK_MOTIFS,
   buildKioskRotationPool,
+  classifyKioskUploadFile,
+  inferKioskMimeFromFilename,
   normalizeKioskDisplayMode,
   normalizeKioskRotationInterval,
 } from '../../shared/kioskMedia.js';
@@ -99,9 +101,59 @@ describe('kioskMedia server path & name sanitization', () => {
 
   it('sanitizes display names safely', () => {
     expect(sanitizeKioskMediaName('Urlaub_2026.JPG')).toBe('Urlaub_2026');
+    expect(sanitizeKioskMediaName('IMG_1234.HEIC')).toBe('IMG_1234');
+    expect(sanitizeKioskMediaName('photo.heif')).toBe('photo');
     expect(sanitizeKioskMediaName('../../secret.png')).toBe('.. .. secret');
     expect(sanitizeKioskMediaName('   ', 'Fallback')).toBe('Fallback');
     expect(sanitizeKioskMediaName('..', 'Fallback')).toBe('Fallback');
     expect(sanitizeKioskMediaName('a'.repeat(120)).length).toBe(80);
+  });
+
+  it('classifies upload files across desktop and iOS Safari edge cases', () => {
+    expect(classifyKioskUploadFile({ name: 'a.jpg', type: 'image/jpeg' })).toEqual({
+      kind: 'supported',
+      mime: 'image/jpeg',
+    });
+    expect(classifyKioskUploadFile({ name: 'a.jpg', type: 'image/jpg' })).toEqual({
+      kind: 'supported',
+      mime: 'image/jpeg',
+    });
+    expect(classifyKioskUploadFile({ name: 'a.png', type: 'image/png' })).toEqual({
+      kind: 'supported',
+      mime: 'image/png',
+    });
+    expect(classifyKioskUploadFile({ name: 'a.webp', type: 'image/webp' })).toEqual({
+      kind: 'supported',
+      mime: 'image/webp',
+    });
+    // iOS Files/iCloud often omits File.type or uses application/octet-stream
+    expect(classifyKioskUploadFile({ name: 'IMG_0001.JPG', type: '' })).toEqual({
+      kind: 'supported',
+      mime: 'image/jpeg',
+    });
+    expect(classifyKioskUploadFile({ name: 'scan.png', type: 'application/octet-stream' })).toEqual({
+      kind: 'supported',
+      mime: 'image/png',
+    });
+    // HEIC / HEIF from iPhone camera
+    expect(classifyKioskUploadFile({ name: 'IMG_0002.HEIC', type: 'image/heic' })).toEqual({
+      kind: 'heic',
+      mime: 'image/heic',
+    });
+    expect(classifyKioskUploadFile({ name: 'IMG_0003.HEIF', type: '' })).toEqual({
+      kind: 'heic',
+      mime: 'image/heif',
+    });
+    // Convertible raster
+    expect(classifyKioskUploadFile({ name: 'anim.gif', type: 'image/gif' })).toEqual({
+      kind: 'convertible',
+      mime: 'image/gif',
+    });
+    // Rejected formats
+    expect(classifyKioskUploadFile({ name: 'vector.svg', type: 'image/svg+xml' }).kind).toBe('unsupported');
+    expect(classifyKioskUploadFile({ name: 'vector.svg', type: '' }).kind).toBe('unsupported');
+    expect(classifyKioskUploadFile({ name: 'notes.txt', type: 'text/plain' }).kind).toBe('unsupported');
+    expect(classifyKioskUploadFile({ name: 'unknown', type: '' }).kind).toBe('unsupported');
+    expect(inferKioskMimeFromFilename('PHOTO.JPEG')).toBe('image/jpeg');
   });
 });

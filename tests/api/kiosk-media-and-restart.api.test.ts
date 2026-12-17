@@ -74,11 +74,15 @@ describe('kiosk media library and system restart API', () => {
     });
     expect(spoofed.status).toBe(400);
 
-    // Oversized image (> 10 MB)
+    // Oversized image (> 10 MB) returns JSON error (never an HTML page)
     const huge = await call('/api/kiosk/media', adminCookie, 'POST', {
       dataUrl: `data:image/jpeg;base64,${fakeJpeg(10 * 1024 * 1024 + 32).toString('base64')}`,
     });
     expect([400, 413]).toContain(huge.status);
+    expect(huge.headers.get('content-type') ?? '').toContain('application/json');
+    const hugeJson = (await huge.json()) as { ok: boolean; error?: string };
+    expect(hugeJson.ok).toBe(false);
+    expect(hugeJson.error).toBeTruthy();
   });
 
   it('supports upload, serve, path-traversal protection, frame toggle, rename, reorder and delete', async () => {

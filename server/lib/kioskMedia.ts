@@ -23,7 +23,7 @@ export function getKioskMediaDir(): string {
 export function sanitizeKioskMediaName(raw: unknown, fallback = 'Bild'): string {
   if (typeof raw !== 'string') return fallback;
   const base = raw.replace(/[\\/]/g, ' ').replace(/[\u0000-\u001f\u007f]/g, '').trim();
-  const withoutExt = base.replace(/\.(jpe?g|png|webp)$/i, '').trim();
+  const withoutExt = base.replace(/\.(jpe?g|png|webp|heic|heif)$/i, '').trim();
   const collapsed = withoutExt.replace(/\s+/g, ' ').slice(0, 80).trim();
   if (!collapsed || collapsed === '.' || collapsed === '..') return fallback;
   return collapsed;

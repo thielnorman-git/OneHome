@@ -1296,12 +1296,30 @@ export async function uploadKioskMediaApi(
 ): Promise<{ ok: boolean; item?: KioskMediaItem; items?: KioskMediaItem[]; error?: string }> {
   const res = await fetch('/api/kiosk/media', {
     method: 'POST',
+    credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ dataUrl, name, frameEnabled: true }),
   });
-  const json = (await res.json()) as { ok: boolean; item?: KioskMediaItem; items?: KioskMediaItem[]; error?: string };
-  if (json.ok) window.dispatchEvent(new Event(KIOSK_MEDIA_CHANGED_EVENT));
-  return json;
+  let json: { ok?: boolean; item?: KioskMediaItem; items?: KioskMediaItem[]; error?: string } | null = null;
+  try {
+    json = (await res.json()) as { ok?: boolean; item?: KioskMediaItem; items?: KioskMediaItem[]; error?: string };
+  } catch {
+    json = null;
+  }
+  if (!res.ok || !json?.ok) {
+    if (res.status === 401 || res.status === 403) {
+      window.dispatchEvent(new Event(ADMIN_REQUIRED_EVENT));
+    }
+    const fallbackError =
+      res.status === 413
+        ? 'Bild ist zu groß (maximal 10 MB).'
+        : res.status === 401 || res.status === 403
+          ? 'Admin-Sitzung erforderlich oder abgelaufen. Bitte erneut entsperren.'
+          : `Upload fehlgeschlagen (HTTP ${res.status}).`;
+    return { ok: false, error: json?.error || fallbackError };
+  }
+  window.dispatchEvent(new Event(KIOSK_MEDIA_CHANGED_EVENT));
+  return { ok: true, item: json.item, items: json.items };
 }
 
 export async function updateKioskMediaApi(
