@@ -1,21 +1,30 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FamilyProfile, NetworkSnapshot } from '@shared/types';
-import { localDateKey, selectKioskDay, type KioskDay } from '../kioskDay';
+import { selectKioskDay, type KioskDay } from '../kioskDay';
 
 /**
- * Today's family-wide ("Alle") kiosk data from the live snapshot; rolls over at midnight while
- * mounted. Prefers `snapshot.familyCalendarData` so the kiosk always reflects all visible family
- * calendars and all children's timetables, regardless of which profile was last active.
+ * Family-wide ("Alle") kiosk data from the live snapshot; updates with the current time so ended
+ * appointments drop off automatically and rolls over at midnight while mounted. Prefers
+ * `snapshot.familyCalendarData` so the kiosk always reflects all visible family calendars and all
+ * children's timetables, regardless of which profile was last active.
  */
-export function useKioskDay(snapshot: NetworkSnapshot | null, profiles: FamilyProfile[]): KioskDay {
-  const [date, setDate] = useState(() => localDateKey(new Date()));
+export function useKioskDay(
+  snapshot: NetworkSnapshot | null,
+  profiles: FamilyProfile[],
+  externalNow?: Date
+): KioskDay {
+  const [internalNow, setInternalNow] = useState(() => new Date());
 
   useEffect(() => {
-    const tick = () => setDate(localDateKey(new Date()));
+    if (externalNow) return;
+    const tick = () => setInternalNow(new Date());
     const id = window.setInterval(tick, 30_000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [externalNow]);
 
+  const effectiveNow = externalNow ?? internalNow;
+  // Bucket by minute so we avoid unnecessary recalculations between rapid clock updates
+  const nowMinute = Math.floor(effectiveNow.getTime() / 60_000);
   const familyBundle = snapshot?.familyCalendarData;
 
   return useMemo(
@@ -25,7 +34,7 @@ export function useKioskDay(snapshot: NetworkSnapshot | null, profiles: FamilyPr
         webUntisData: familyBundle?.webUntisData ?? snapshot?.webUntisData ?? [],
         calendarSources: familyBundle?.calendarSources ?? snapshot?.calendarSources ?? [],
         profiles,
-        now: new Date(`${date}T12:00:00`),
+        now: effectiveNow,
       }),
     [
       familyBundle?.calendarEvents,
@@ -35,7 +44,7 @@ export function useKioskDay(snapshot: NetworkSnapshot | null, profiles: FamilyPr
       snapshot?.webUntisData,
       snapshot?.calendarSources,
       profiles,
-      date,
+      nowMinute,
     ]
   );
 }

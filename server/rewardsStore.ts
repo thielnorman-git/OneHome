@@ -13,6 +13,12 @@ import type {
 } from '../shared/types.js';
 import { openDatabase } from './db/connection.js';
 import { readRewards, writeRewards } from './db/repo.js';
+import {
+  calculateNextDueDate,
+  isRecurringRecurrence,
+  normalizeRecurrenceIntervalDays,
+  parseIsoDateOnly,
+} from '../shared/taskRules.js';
 
 export const DEFAULT_FAMILY_TASK_TEMPLATES: TodoTaskTemplate[] = [
   {
@@ -504,6 +510,28 @@ export function resetRecurringTasksForToday(
             lastResetDate: today,
           };
         }
+      } else if (it.recurrence === 'monthly' || it.recurrence === 'yearly' || it.recurrence === 'custom') {
+        const nextDue =
+          parseIsoDateOnly(it.dueDate)
+            ? it.dueDate!.trim()
+            : last
+              ? calculateNextDueDate({ ...it, dueDate: undefined }, last)
+              : undefined;
+        if (last && last < today && nextDue && nextDue <= today) {
+          changed = true;
+          return {
+            ...releaseTemporaryAssignee(it),
+            done: false,
+            status: 'open' as const,
+            completedAt: undefined,
+            completedByProfileId: undefined,
+            completedByName: undefined,
+            approvedAt: undefined,
+            approvedByProfileId: undefined,
+            completionsByUser: undefined,
+            lastResetDate: today,
+          };
+        }
       }
       return it;
     });
@@ -519,6 +547,14 @@ export function resetRecurringTasksForToday(
  */
 export function rewardCycleKey(item: TodoItem, completedAt: Date): string {
   if (item.recurrence === 'daily' || item.recurrence === 'bonus') return todayDateIso(completedAt);
+  if (item.recurrence === 'monthly') return todayDateIso(completedAt).slice(0, 7);
+  if (item.recurrence === 'yearly') return todayDateIso(completedAt).slice(0, 4);
+  if (item.recurrence === 'custom') {
+    const interval = normalizeRecurrenceIntervalDays(item.recurrenceIntervalDays);
+    const dayKey = todayDateIso(completedAt);
+    const anchor = parseIsoDateOnly(item.dueDate) ? item.dueDate!.trim() : dayKey;
+    return `custom:${interval}:${anchor}`;
+  }
   if (item.recurrence !== 'weekly') return 'once';
   const days = Array.isArray(item.recurrenceDays) && item.recurrenceDays.length > 0 ? item.recurrenceDays : [6];
   const weekStart = startOfIsoWeekIso(completedAt);
@@ -631,7 +667,7 @@ export function evaluateMemberStreak(params: {
     dayQualified = allItems.some(
       (it) =>
         isDoneForProfileToday(it) &&
-        (it.recurrence === 'daily' || it.recurrence === 'weekly' || !it.recurrence)
+        (isRecurringRecurrence(it.recurrence) || !it.recurrence)
     );
   } else {
     dayQualified = allItems.some((it) => isDoneForProfileToday(it));

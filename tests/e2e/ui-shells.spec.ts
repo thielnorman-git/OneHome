@@ -439,7 +439,7 @@ test.describe.serial('3×2×3 Designs, Card Board & Bildschirmschoner (E2E)', ()
     await page.keyboard.press('Escape');
   });
 
-  test('Bildschirmschoner-Kiosk: ruhiger Listen-Stil strikt für HEUTE, Stundenplan-Highlights, Feiertage/Geburtstage & freie Oberhälfte', async ({ page }) => {
+  test('Bildschirmschoner-Kiosk: ruhiger Listen-Stil für HEUTE (verbleibend) & MORGEN, Stundenplan-Highlights, Feiertage/Geburtstage & freie Oberhälfte', async ({ page }) => {
     const now = new Date();
     const localIso = (d: Date, hour: number, min = 0) =>
       new Date(d.getFullYear(), d.getMonth(), d.getDate(), hour, min, 0, 0).toISOString();
@@ -488,13 +488,24 @@ test.describe.serial('3×2×3 Designs, Card Board & Bildschirmschoner (E2E)', ()
           color: '#ec4899',
         },
         {
+          id: 'kiosk-today-past',
+          sourceId: 'cal-family-test',
+          sourceName: 'Familie',
+          sourceType: 'google_ics',
+          title: 'Frühstück vorbei',
+          start: localIso(now, 0, 1),
+          end: localIso(now, 0, 2),
+          color: '#2563eb',
+        },
+        {
           id: 'kiosk-today-1',
           sourceId: 'cal-family-test',
           sourceName: 'Familie',
           sourceType: 'google_ics',
           title: 'Zahnarzt heute',
-          start: localIso(now, 15, 0),
-          end: localIso(now, 16, 0),
+          start: todayKey,
+          end: tomorrowKey,
+          allDay: true,
           color: '#2563eb',
         },
         {
@@ -587,13 +598,16 @@ test.describe.serial('3×2×3 Designs, Card Board & Bildschirmschoner (E2E)', ()
     // Keine großen Kasten-Blöcke oben im Bildschirmschoner
     await expect(page.getByTestId('screensaver-school-area')).toHaveCount(0);
 
-    // Strikt nur HEUTIGE Familientermine (keine Termine von morgen, keine Feiertage/Geburtstage)
+    // Verbleibende heutige Familientermine (ganztägig bleibt sichtbar, vergangener ausgeblendet) + Vorschau auf morgen (keine Feiertage/Geburtstage)
     const eventItems = page.getByTestId('screensaver-event-item');
-    await expect(eventItems).toHaveCount(1);
+    await expect(eventItems).toHaveCount(3);
     await expect(eventItems.nth(0)).toContainText('Heute');
     await expect(eventItems.nth(0)).toContainText('Zahnarzt heute');
-    await expect(page.getByTestId('screensaver-events')).not.toContainText('Wandertag morgen');
-    await expect(page.getByTestId('screensaver-events')).not.toContainText('Elternabend morgen');
+    await expect(eventItems.nth(1)).toContainText('Morgen');
+    await expect(eventItems.nth(1)).toContainText('Wandertag morgen');
+    await expect(eventItems.nth(2)).toContainText('Morgen');
+    await expect(eventItems.nth(2)).toContainText('Elternabend morgen');
+    await expect(page.getByTestId('screensaver-events')).not.toContainText('Frühstück vorbei');
     await expect(page.getByTestId('screensaver-events')).not.toContainText('Oma Hilde');
 
     // Kompaktes heutiges Stundenplan-Highlight in der ruhigen Liste links unten
@@ -663,8 +677,8 @@ test.describe.serial('3×2×3 Designs, Card Board & Bildschirmschoner (E2E)', ()
         sourceName: 'Familie',
         sourceType: 'google_ics',
         title: `Familientermin ${idx + 1}`,
-        start: localIso(now, 8 + idx, 0),
-        end: localIso(now, 8 + idx, 45),
+        start: localIso(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1), 8 + idx, 0),
+        end: localIso(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1), 8 + idx, 45),
         color: '#2563eb',
       })),
       {

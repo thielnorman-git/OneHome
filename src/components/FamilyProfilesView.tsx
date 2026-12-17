@@ -27,15 +27,20 @@ import type {
   FamilyProfile,
   FamilyProfilePayload,
   FamilyRole,
+  ProfileDefaultView,
   ProfileModuleKey,
   TodoCategory,
   TodoItem,
   TodoList,
 } from '@shared/types';
 import {
+  ALL_PROFILE_DEFAULT_VIEWS,
   ALL_PROFILE_MODULES,
   ADMIN_EXCLUSIVE_MODULES,
+  isDefaultViewAllowed,
+  resolveEffectiveProfileModules,
 } from '@shared/profilePermissions';
+import { DEFAULT_VIEW_LABELS } from './MyProfileView';
 import {
   createGoogleCalendarSourceApi,
   deleteGoogleCalendarSourceApi,
@@ -177,6 +182,7 @@ function createBlankForm(): ProfileFormState {
     assignedTodoListIds: [],
     assignedTaskIds: [],
     mealWishes: [],
+    userPreferences: { hiddenModules: [] },
     adminOverrides: {
       lockedModules: [],
       enforcedModules: [],
@@ -489,6 +495,10 @@ export function FamilyProfilesView({
         enforcedCalendarIds: [...(profile.parentOverrides?.enforcedCalendarIds ?? [])],
         enforcedTodoListIds: [...(profile.parentOverrides?.enforcedTodoListIds ?? [])],
       },
+      userPreferences: {
+        hiddenModules: [...(profile.userPreferences?.hiddenModules ?? [])],
+        ...(profile.userPreferences?.defaultView ? { defaultView: profile.userPreferences.defaultView } : {}),
+      },
     };
     setInitialForm(JSON.parse(JSON.stringify(nextState)) as ProfileFormState);
     setForm(nextState);
@@ -627,6 +637,14 @@ export function FamilyProfilesView({
       if (JSON.stringify(form.parentOverrides ?? {}) !== JSON.stringify(initialForm.parentOverrides ?? {})) {
         editPayload.parentOverrides = form.parentOverrides;
       }
+      if ((form.userPreferences?.defaultView ?? 'overview') !== (initialForm.userPreferences?.defaultView ?? 'overview')) {
+        editPayload.userPreferences = {
+          hiddenModules: form.userPreferences?.hiddenModules ?? [],
+          ...(form.userPreferences?.defaultView && form.userPreferences.defaultView !== 'overview'
+            ? { defaultView: form.userPreferences.defaultView }
+            : {}),
+        };
+      }
       if (isStrictAdmin) {
         if (!sameList(form.assignedTodoListIds, initialForm.assignedTodoListIds)) {
           editPayload.assignedTodoListIds = form.assignedTodoListIds;
@@ -660,6 +678,9 @@ export function FamilyProfilesView({
       mealWishes: form.mealWishes,
       adminOverrides: form.adminOverrides,
       parentOverrides: form.parentOverrides,
+      ...(form.userPreferences?.defaultView && form.userPreferences.defaultView !== 'overview'
+        ? { userPreferences: { hiddenModules: [], defaultView: form.userPreferences.defaultView } }
+        : {}),
       ...(form.pinAction === 'set'
         ? { pin: (form.pin ?? '').trim() }
         : form.pinAction === 'clear'
@@ -1150,6 +1171,56 @@ export function FamilyProfilesView({
                         className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-cyan-500/60 focus:outline-none"
                       />
                     </div>
+                  </div>
+
+                  {/* Default Start View */}
+                  <div>
+                    <label className="mb-1.5 block text-[11px] font-semibold text-slate-400 uppercase">
+                      {lang === 'de' ? 'Standard-Startansicht' : 'Default Start View'}
+                    </label>
+                    <select
+                      data-testid="admin-profile-default-view-select"
+                      value={form.userPreferences?.defaultView ?? 'overview'}
+                      onChange={(e) => {
+                        const next = e.target.value as ProfileDefaultView;
+                        setForm({
+                          ...form,
+                          userPreferences: {
+                            hiddenModules: form.userPreferences?.hiddenModules ?? [],
+                            ...(next !== 'overview' ? { defaultView: next } : {}),
+                          },
+                        });
+                      }}
+                      className="min-h-[44px] w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-cyan-500/60 focus:outline-none"
+                    >
+                      {ALL_PROFILE_DEFAULT_VIEWS.filter((v) =>
+                        isDefaultViewAllowed(
+                          v,
+                          resolveEffectiveProfileModules(
+                            {
+                              id: form.id ?? 'draft',
+                              name: form.name,
+                              displayName: form.displayName || form.name,
+                              color: form.color,
+                              role: form.role,
+                              permissions: form.permissions,
+                              assignedCalendarIds: form.assignedCalendarIds,
+                              assignedTimetableIds: form.assignedTimetableIds,
+                              assignedTodoListIds: form.assignedTodoListIds,
+                              mealWishes: form.mealWishes,
+                              adminOverrides: form.adminOverrides,
+                              parentOverrides: form.parentOverrides,
+                              userPreferences: form.userPreferences,
+                            },
+                            false
+                          ).visible
+                        )
+                      ).map((view) => (
+                        <option key={view} value={view}>
+                          {DEFAULT_VIEW_LABELS[view][lang]}
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
                   {/* Role Selector */}

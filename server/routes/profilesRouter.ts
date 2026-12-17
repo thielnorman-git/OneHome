@@ -104,6 +104,7 @@ export function createProfilesRouter(
       assignedTodoListIds: payload.assignedTodoListIds ?? [],
       mealWishes: payload.mealWishes ?? [],
       personalSettings: payload.personalSettings,
+      ...(payload.userPreferences ? { userPreferences: payload.userPreferences } : {}),
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     });

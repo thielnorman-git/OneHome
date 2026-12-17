@@ -52,12 +52,14 @@ const select = (events: CalendarEvent[], webUntisData: WebUntisSourceExtras[] = 
   selectKioskDay({ events, webUntisData, calendarSources, profiles, now: NOW });
 
 describe('selectKioskDay', () => {
-  it('captures all appointments for today AND tomorrow (all-day, multi-day, all visible calendars, no WebUntis duplicates)', () => {
+  it('hides ended timed events today, keeps all-day/remaining today AND tomorrow (no WebUntis duplicates)', () => {
     const day = select([
       event('later', 'fam', at(16, 18), at(16, 19)),
       event('yesterday-allday', 'fam', at(15, 0), at(16, 0), { allDay: true }),
       event('holiday', 'fam', at(15, 0), at(18, 0), { allDay: true }),
       event('early', 'papa-cal', at(16, 8), at(16, 9)),
+      event('exact-end', 'papa-cal', at(16, 9), at(16, 10)),
+      event('ongoing', 'papa-cal', at(16, 9, 30), at(16, 10, 30)),
       event('today-date-only', 'fam', '2026-12-16', '2026-12-17', { allDay: true }),
       event('tomorrow-early', 'fam', at(17, 7, 30), at(17, 8, 30)),
       event('tomorrow-late', 'papa-cal', at(17, 19), at(17, 20)),
@@ -70,7 +72,8 @@ describe('selectKioskDay', () => {
 
     expect(day.date).toBe('2026-12-16');
     expect(day.tomorrowDate).toBe('2026-12-17');
-    expect(day.appointments.map((e) => e.id)).toEqual(['holiday', 'today-date-only', 'early', 'later']);
+    expect(day.usingFutureFallback).toBe(false);
+    expect(day.appointments.map((e) => e.id)).toEqual(['holiday', 'today-date-only', 'ongoing', 'later']);
     expect(day.tomorrowAppointments.map((e) => e.id)).toEqual([
       'holiday',
       'tomorrow-allday',
@@ -80,7 +83,7 @@ describe('selectKioskDay', () => {
     expect(day.upcomingAppointments.map((a) => [a.day, a.date, a.event.id])).toEqual([
       ['today', '2026-12-16', 'holiday'],
       ['today', '2026-12-16', 'today-date-only'],
-      ['today', '2026-12-16', 'early'],
+      ['today', '2026-12-16', 'ongoing'],
       ['today', '2026-12-16', 'later'],
       ['tomorrow', '2026-12-17', 'holiday'],
       ['tomorrow', '2026-12-17', 'tomorrow-allday'],
@@ -89,9 +92,60 @@ describe('selectKioskDay', () => {
     ]);
   });
 
-  it('does not truncate when there are many appointments across today and tomorrow', () => {
+  it('keeps today all-day events visible until midnight and hides them the next day', () => {
+    const ev = event('allday', 'fam', '2026-12-16', '2026-12-17', { allDay: true });
+    const lateToday = selectKioskDay({
+      events: [ev],
+      webUntisData: [],
+      calendarSources: sources,
+      profiles,
+      now: new Date(2026, 11, 16, 23, 59, 59),
+    });
+    expect(lateToday.appointments.map((e) => e.id)).toEqual(['allday']);
+
+    const nextMorning = selectKioskDay({
+      events: [ev],
+      webUntisData: [],
+      calendarSources: sources,
+      profiles,
+      now: new Date(2026, 11, 17, 0, 0, 0),
+    });
+    expect(nextMorning.appointments).toEqual([]);
+    expect(nextMorning.upcomingAppointments).toEqual([]);
+  });
+
+  it('falls back to the next future appointment(s) when neither today (remaining) nor tomorrow has any', () => {
+    const day = select([
+      event('past-today', 'fam', at(16, 7), at(16, 8)),
+      event('future-2', 'fam', at(22, 14), at(22, 15), { title: 'Zahnarzt' }),
+      event('future-1', 'papa-cal', at(19, 10), at(19, 11), { title: 'Fußball' }),
+      event('future-hidden', 'hidden-cal', at(18, 10), at(18, 11), { title: 'Versteckt' }),
+      event('future-bday', 'fam', '2026-12-18', '2026-12-19', { allDay: true, title: 'Oma Geburtstag' }),
+    ]);
+
+    expect(day.appointments).toEqual([]);
+    expect(day.tomorrowAppointments).toEqual([]);
+    expect(day.usingFutureFallback).toBe(true);
+    expect(day.upcomingAppointments.map((a) => [a.day, a.date, a.event.id])).toEqual([
+      ['future', '2026-12-19', 'future-1'],
+      ['future', '2026-12-22', 'future-2'],
+    ]);
+  });
+
+  it('does not trigger future fallback when tomorrow has an appointment', () => {
+    const day = select([
+      event('past-today', 'fam', at(16, 7), at(16, 8)),
+      event('tomorrow-only', 'fam', at(17, 10), at(17, 11)),
+      event('future-later', 'fam', at(20, 10), at(20, 11)),
+    ]);
+
+    expect(day.usingFutureFallback).toBe(false);
+    expect(day.upcomingAppointments.map((a) => [a.day, a.event.id])).toEqual([['tomorrow', 'tomorrow-only']]);
+  });
+
+  it('does not truncate when there are many remaining appointments across today and tomorrow', () => {
     const many = [
-      ...Array.from({ length: 5 }, (_, i) => event(`today-${i}`, 'fam', at(16, 8 + i), at(16, 9 + i))),
+      ...Array.from({ length: 5 }, (_, i) => event(`today-${i}`, 'fam', at(16, 11 + i), at(16, 12 + i))),
       ...Array.from({ length: 5 }, (_, i) => event(`tomorrow-${i}`, 'papa-cal', at(17, 8 + i), at(17, 9 + i))),
     ];
     const day = select(many);

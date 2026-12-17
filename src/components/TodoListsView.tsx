@@ -44,7 +44,11 @@ import {
   reopenTodoItemApi,
 } from '../api';
 import { getFullTodoListIds } from '@shared/profilePermissions';
-import { needsApproval } from '@shared/taskRules';
+import {
+  formatRecurrenceLabel,
+  needsApproval,
+  normalizeRecurrenceIntervalDays,
+} from '@shared/taskRules';
 import { useI18n } from '../i18n';
 import { recentReview, TaskFeedback } from './TaskFeedback';
 import { Confetti } from './Confetti';
@@ -89,9 +93,12 @@ const CATEGORY_META: Record<TodoCategory, { de: string; en: string; cls: string 
 };
 
 const RECURRENCE_META: Record<TodoRecurrence, { de: string; en: string }> = {
-  once: { de: 'Einmalig', en: 'Once' },
+  once: { de: 'Keine (einmalig)', en: 'None (once)' },
   daily: { de: 'Täglich', en: 'Daily' },
   weekly: { de: 'Wöchentlich', en: 'Weekly' },
+  monthly: { de: 'Monatlich', en: 'Monthly' },
+  yearly: { de: 'Jährlich', en: 'Yearly' },
+  custom: { de: 'Alle X Tage', en: 'Every X days' },
   bonus: { de: 'Bei Bedarf / Bonus', en: 'On demand / Bonus' },
 };
 
@@ -138,6 +145,7 @@ interface TaskFormState {
   points: number;
   recurrence: TodoRecurrence;
   recurrenceDays: number[];
+  recurrenceIntervalDays: number;
   assignedUserIds: string[];
   assignmentMode: TodoAssignmentMode;
   /** 
@@ -485,6 +493,7 @@ export function TodoListsView({
       points: quickPoints,
       recurrence: quickRecurrence,
       recurrenceDays: [1, 2, 3, 4, 5],
+      recurrenceIntervalDays: 3,
       assignedUserIds: [],
       assignmentMode: 'individual',
       requiresApproval: quickApproval ? null : false,
@@ -506,6 +515,7 @@ export function TodoListsView({
       points: isAdminUser ? item.points ?? 10 : 0,
       recurrence: isAdminUser ? item.recurrence ?? 'once' : 'once',
       recurrenceDays: item.recurrenceDays ?? [6],
+      recurrenceIntervalDays: normalizeRecurrenceIntervalDays(item.recurrenceIntervalDays ?? 3),
       assignedUserIds: isAdminUser ? existingIds : activeProfile ? [activeProfile.id] : [],
       assignmentMode: isAdminUser ? getTaskMode(item) : 'first_wins',
       requiresApproval: !isAdminUser
@@ -544,6 +554,7 @@ export function TodoListsView({
                 points: 0,
                 recurrence: 'once' as const,
                 recurrenceDays: undefined,
+                recurrenceIntervalDays: undefined,
                 assignedToProfileId: activeProfile?.id,
                 assignedUserIds: activeProfile ? [activeProfile.id] : undefined,
                 assignmentMode: undefined,
@@ -561,6 +572,10 @@ export function TodoListsView({
               recurrenceDays:
                 taskModal.recurrence === 'weekly' || taskModal.recurrence === 'daily'
                   ? taskModal.recurrenceDays
+                  : undefined,
+              recurrenceIntervalDays:
+                taskModal.recurrence === 'custom'
+                  ? normalizeRecurrenceIntervalDays(taskModal.recurrenceIntervalDays)
                   : undefined,
               assignedUserIds: normalizedAssigneeIds.length > 0 ? normalizedAssigneeIds : undefined,
               assignedToProfileId: normalizedAssigneeIds.length === 1 ? normalizedAssigneeIds[0] : undefined,
@@ -584,6 +599,10 @@ export function TodoListsView({
         recurrence: taskModal.recurrence,
         recurrenceDays:
           taskModal.recurrence === 'weekly' ? taskModal.recurrenceDays : undefined,
+        recurrenceIntervalDays:
+          taskModal.recurrence === 'custom'
+            ? normalizeRecurrenceIntervalDays(taskModal.recurrenceIntervalDays)
+            : undefined,
         assignedUserIds: normalizedAssigneeIds.length > 0 ? normalizedAssigneeIds : undefined,
         assignedToProfileId: normalizedAssigneeIds.length === 1 ? normalizedAssigneeIds[0] : undefined,
         assignmentMode: effectiveMode,
@@ -1392,7 +1411,6 @@ export function TodoListsView({
                     !activeProfile ||
                     itemAssignees.includes(activeProfile.id);
                   const cat = CATEGORY_META[item.category ?? 'household'] ?? CATEGORY_META.household;
-                  const rec = RECURRENCE_META[item.recurrence ?? 'once'] ?? RECURRENCE_META.once;
                   const targetChest = item.linkedChestId ? chestMap.get(item.linkedChestId) : undefined;
                   const bonusChest = item.unlocksBonusChestId ? chestMap.get(item.unlocksBonusChestId) : undefined;
                   const pendingMemberIds = individualMulti
@@ -1524,9 +1542,9 @@ export function TodoListsView({
                               </span>
                             )}
                             {item.recurrence && item.recurrence !== 'once' && (
-                              <span className="inline-flex items-center gap-1">
+                              <span className="inline-flex items-center gap-1" data-testid="todo-recurrence-label">
                                 <Repeat className="h-3 w-3" />
-                                {lang === 'de' ? rec.de : rec.en}
+                                {formatRecurrenceLabel(item, lang)}
                               </span>
                             )}
                             {item.category && item.category !== 'household' && !webUntisOrigin && (
@@ -2096,22 +2114,71 @@ export function TodoListsView({
 
               {isAdminUser && (
                 <>
-                  <div>
-                    <label className="mb-1 block text-[11px] font-medium text-slate-300">
-                      {lang === 'de' ? 'Wiederholung' : 'Recurrence'}
-                    </label>
-                    <select
-                      value={taskModal.recurrence}
-                      onChange={(e) => setTaskModal({ ...taskModal, recurrence: e.target.value as TodoRecurrence })}
-                      className="w-full rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"
-                    >
-                      {(Object.keys(RECURRENCE_META) as TodoRecurrence[]).map((r) => (
-                        <option key={r} value={r}>
-                          {lang === 'de' ? RECURRENCE_META[r].de : RECURRENCE_META[r].en}
-                        </option>
-                      ))}
-                    </select>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-300">
+                        {lang === 'de' ? 'Wiederholung' : 'Recurrence'}
+                      </label>
+                      <select
+                        data-testid="todo-recurrence-select"
+                        value={taskModal.recurrence}
+                        onChange={(e) => setTaskModal({ ...taskModal, recurrence: e.target.value as TodoRecurrence })}
+                        className="min-h-[44px] w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"
+                      >
+                        {(Object.keys(RECURRENCE_META) as TodoRecurrence[]).map((r) => (
+                          <option key={r} value={r}>
+                            {lang === 'de' ? RECURRENCE_META[r].de : RECURRENCE_META[r].en}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-300">
+                        {lang === 'de' ? 'Fällig am (optional)' : 'Due date (optional)'}
+                      </label>
+                      <input
+                        type="date"
+                        data-testid="todo-due-date-input"
+                        value={taskModal.dueDate}
+                        onChange={(e) => setTaskModal({ ...taskModal, dueDate: e.target.value })}
+                        className="min-h-[44px] w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"
+                      />
+                    </div>
                   </div>
+
+                  {taskModal.recurrence === 'custom' && (
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-300">
+                        {lang === 'de' ? 'Intervall (alle X Tage)' : 'Interval (every X days)'}
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number"
+                          min={1}
+                          max={3650}
+                          step={1}
+                          data-testid="todo-recurrence-interval-input"
+                          value={taskModal.recurrenceIntervalDays}
+                          onChange={(e) =>
+                            setTaskModal({
+                              ...taskModal,
+                              recurrenceIntervalDays: normalizeRecurrenceIntervalDays(e.target.value),
+                            })
+                          }
+                          className="min-h-[44px] w-28 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono tabular-nums text-white"
+                        />
+                        <span className="text-xs text-slate-400">
+                          {lang === 'de'
+                            ? taskModal.recurrenceIntervalDays === 1
+                              ? 'Tag'
+                              : 'Tage'
+                            : taskModal.recurrenceIntervalDays === 1
+                              ? 'day'
+                              : 'days'}
+                        </span>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Admin-Only Multi-Select Assignment */}
                   <div className="space-y-2 rounded-2xl border border-slate-800 bg-slate-950/60 p-3">
@@ -2280,7 +2347,7 @@ export function TodoListsView({
                                     : [...taskModal.recurrenceDays, jsDay],
                                 })
                               }
-                              className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
+                              className={`min-h-[44px] min-w-[44px] rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
                                 active
                                   ? 'border-cyan-500/60 bg-cyan-500/20 text-cyan-200'
                                   : 'border-slate-800 bg-slate-950 text-slate-400'

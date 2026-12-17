@@ -45,7 +45,7 @@ export interface KioskMessage {
   profileIds: string[];
 }
 
-export type KioskAppointmentDay = 'today' | 'tomorrow';
+export type KioskAppointmentDay = 'today' | 'tomorrow' | 'future';
 
 export type KioskSpecialDayKind = 'holiday' | 'birthday';
 
@@ -71,12 +71,14 @@ export interface KioskDay {
   date: string;
   /** Local YYYY-MM-DD (tomorrow) */
   tomorrowDate: string;
-  /** Today's regular events of all visible calendars (excluding WebUntis, holidays & birthdays); all-day first, then by start */
+  /** Remaining regular events for today (excluding ended events, WebUntis, holidays & birthdays); all-day first, then by start */
   appointments: CalendarEvent[];
   /** Tomorrow's regular events of all visible calendars (excluding WebUntis, holidays & birthdays); all-day first, then by start */
   tomorrowAppointments: CalendarEvent[];
-  /** All regular appointments for today followed by tomorrow, tagged by day */
+  /** Remaining appointments for today followed by tomorrow; falls back to the next future appointment(s) when both are empty */
   upcomingAppointments: KioskAppointment[];
+  /** True when `upcomingAppointments` contains fallback events beyond tomorrow */
+  usingFutureFallback: boolean;
   /** Today's holidays and birthdays, separated from regular appointments */
   specialDays: KioskSpecialDay[];
   children: KioskChildDay[];
@@ -137,6 +139,22 @@ export function parseEventTimestamp(raw: string): number {
     return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 0, 0, 0, 0).getTime();
   }
   return new Date(trimmed).getTime();
+}
+
+/** Maximum number of future fallback appointments shown when neither today nor tomorrow has any. */
+const FUTURE_FALLBACK_LIMIT = 5;
+
+/**
+ * Returns true if a timed calendar event has completely ended (`end <= nowMs`).
+ * All-day events stay visible for the entire day and are only removed once the next day begins.
+ */
+export function isKioskEventEnded(event: CalendarEvent, nowMs: number): boolean {
+  if (event.allDay) return false;
+  const parsedEnd = event.end ? parseEventTimestamp(event.end) : Number.NaN;
+  const parsedStart = parseEventTimestamp(event.start);
+  const end = Number.isNaN(parsedEnd) ? parsedStart : parsedEnd;
+  if (Number.isNaN(end)) return false;
+  return end <= nowMs;
 }
 
 function isOnDay(event: CalendarEvent, dayStart: number, nextDay: number): boolean {
@@ -217,6 +235,7 @@ export function selectKioskDay({ events, webUntisData, calendarSources, profiles
   );
 
   const specialDayMap = new Map<string, KioskSpecialDay>();
+  const nowMs = now.getTime();
   const appointments: CalendarEvent[] = [];
   for (const ev of todaysNonUntis) {
     const specialKind = classifySpecialDay(ev, sourceById.get(ev.sourceId));
@@ -231,7 +250,7 @@ export function selectKioskDay({ events, webUntisData, calendarSources, profiles
           sourceName: ev.sourceName,
         });
       }
-    } else {
+    } else if (!isKioskEventEnded(ev, nowMs)) {
       appointments.push(ev);
     }
   }
@@ -241,7 +260,8 @@ export function selectKioskDay({ events, webUntisData, calendarSources, profiles
   );
   const specialDays = [...specialDayMap.values()];
 
-  const upcomingAppointments: KioskAppointment[] = [
+  let usingFutureFallback = false;
+  let upcomingAppointments: KioskAppointment[] = [
     ...appointments.map((event) => ({
       key: `${date}::${event.id}`,
       day: 'today' as const,
@@ -255,6 +275,43 @@ export function selectKioskDay({ events, webUntisData, calendarSources, profiles
       event,
     })),
   ];
+
+  if (upcomingAppointments.length === 0) {
+    const futureCandidates = dedupeById(
+      events
+        .filter((ev) => {
+          if (!isVisibleCalendarEvent(ev)) return false;
+          if (classifySpecialDay(ev, sourceById.get(ev.sourceId))) return false;
+          const start = parseEventTimestamp(ev.start);
+          if (Number.isNaN(start)) return false;
+          if (start >= dayAfterTomorrow) return true;
+          const parsedEnd = ev.end ? parseEventTimestamp(ev.end) : start;
+          const end = Number.isNaN(parsedEnd) ? start : parsedEnd;
+          return end > dayAfterTomorrow;
+        })
+        .sort((a, b) => {
+          const aStart = Math.max(parseEventTimestamp(a.start), dayAfterTomorrow);
+          const bStart = Math.max(parseEventTimestamp(b.start), dayAfterTomorrow);
+          const aDay = localDateKey(new Date(aStart));
+          const bDay = localDateKey(new Date(bStart));
+          return aDay.localeCompare(bDay) || compareDayEvents(a, b);
+        })
+    ).slice(0, FUTURE_FALLBACK_LIMIT);
+
+    if (futureCandidates.length > 0) {
+      usingFutureFallback = true;
+      upcomingAppointments = futureCandidates.map((event) => {
+        const effectiveStart = Math.max(parseEventTimestamp(event.start), dayAfterTomorrow);
+        const eventDate = localDateKey(new Date(effectiveStart));
+        return {
+          key: `${eventDate}::${event.id}`,
+          day: 'future' as const,
+          date: eventDate,
+          event,
+        };
+      });
+    }
+  }
 
   const children: KioskChildDay[] = profiles.flatMap((profile) => {
     if (profile.role !== 'member') return [];
@@ -312,6 +369,7 @@ export function selectKioskDay({ events, webUntisData, calendarSources, profiles
     appointments,
     tomorrowAppointments,
     upcomingAppointments,
+    usingFutureFallback,
     specialDays,
     children,
     messages: [...messages.values()],

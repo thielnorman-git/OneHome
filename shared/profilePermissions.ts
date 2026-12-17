@@ -3,9 +3,24 @@ import type {
   CameraSettings,
   FamilyProfile,
   ProfileAdminOverrides,
+  ProfileDefaultView,
   ProfileModuleKey,
   ProfileUserPreferences,
 } from './types.js';
+
+export const ALL_PROFILE_DEFAULT_VIEWS: readonly ProfileDefaultView[] = [
+  'overview',
+  'smarthome',
+  'calendars',
+  'timetables',
+  'transit',
+  'meals',
+  'shopping',
+  'todos',
+  'media',
+  'services',
+  'cameras',
+];
 
 export const ALL_PROFILE_MODULES: ProfileModuleKey[] = [
   'calendars',
@@ -268,6 +283,37 @@ export function canManageTargetProfile(
   return false;
 }
 
+export function isDefaultViewAllowed(
+  view: ProfileDefaultView,
+  visible: Record<ProfileModuleKey, boolean>,
+  options: { accessibleCamerasCount?: number } = {}
+): boolean {
+  if (view === 'overview') return true;
+  if (view === 'shopping') return visible.shopping || visible.inventory;
+  if (view === 'cameras') {
+    const camCount = options.accessibleCamerasCount ?? 1;
+    return !visible.smarthome && visible.cameras && camCount > 0;
+  }
+  return Boolean(visible[view]);
+}
+
+/**
+ * Resolves a profile's preferred start view, falling back to `'overview'` when unset or not
+ * currently accessible/visible for the profile.
+ */
+export function resolveProfileDefaultView(
+  profile: FamilyProfile | null,
+  isAdmin: boolean,
+  options: { cameraSelected?: boolean; accessibleCamerasCount?: number } = {}
+): ProfileDefaultView {
+  const raw = profile?.userPreferences?.defaultView;
+  if (!raw || raw === 'overview' || !ALL_PROFILE_DEFAULT_VIEWS.includes(raw)) {
+    return 'overview';
+  }
+  const eff = resolveEffectiveProfileModules(profile, isAdmin, { cameraSelected: options.cameraSelected });
+  return isDefaultViewAllowed(raw, eff.visible, options) ? raw : 'overview';
+}
+
 /**
  * Sanitizes a profile owner's userPreferences so that Admin & Parent locks/enforcements
  * can NEVER be bypassed or overridden by client requests.
@@ -289,8 +335,23 @@ export function clampUserPreferences(
       )
     )
   );
+  const hiddenSet = new Set(validHidden);
+  const nextVisible = {} as Record<ProfileModuleKey, boolean>;
+  for (const m of ALL_PROFILE_MODULES) {
+    nextVisible[m] =
+      eff.allowed[m] && (eff.enforcedByAdmin[m] || eff.enforcedByParent[m] || !hiddenSet.has(m));
+  }
+  const rawDefault = incoming?.defaultView;
+  const validDefault =
+    rawDefault &&
+    ALL_PROFILE_DEFAULT_VIEWS.includes(rawDefault) &&
+    rawDefault !== 'overview' &&
+    isDefaultViewAllowed(rawDefault, nextVisible)
+      ? rawDefault
+      : undefined;
   return {
     hiddenModules: validHidden,
+    ...(validDefault ? { defaultView: validDefault } : {}),
   };
 }
 

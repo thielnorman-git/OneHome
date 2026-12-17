@@ -1,5 +1,5 @@
 import express from 'express';
-import { needsApproval } from '../../shared/taskRules.js';
+import { calculateNextDueDate, isRecurringRecurrence, needsApproval } from '../../shared/taskRules.js';
 import type { AppContext } from '../context.js';
 import { sanitizeHubForClient, saveHubData } from '../hubStore.js';
 import type { createRewardsAward } from '../lib/rewardsAward.js';
@@ -147,6 +147,9 @@ export function createTodosRouter(ctx: AppContext, { broadcastHubChanged, awardC
         needsApproval(item) ? { status: 'approved', at: nowIso, byName: reviewerName(session.profile) } : null
       );
       syncAggregateIndividualStatus(item);
+      if (item.done && isRecurringRecurrence(item.recurrence)) {
+        item.dueDate = calculateNextDueDate(item, today);
+      }
       state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
       broadcastHubChanged();
 
@@ -202,6 +205,9 @@ export function createTodosRouter(ctx: AppContext, { broadcastHubChanged, awardC
       item.approvedAt = nowIso;
     }
     const payOut = completerId ? claimTaskReward(item, '*', nowIso) : false;
+    if (isRecurringRecurrence(item.recurrence)) {
+      item.dueDate = calculateNextDueDate(item, today);
+    }
     // Somebody who had handed it in but did not get the credit keeps no open review
     for (const [profileId, review] of Object.entries(item.reviews ?? {})) {
       if (review.status === 'submitted' && profileId !== completerId) setTaskReview(item, profileId, null);
@@ -280,6 +286,9 @@ export function createTodosRouter(ctx: AppContext, { broadcastHubChanged, awardC
       if (recipientId !== targetId) setTaskReview(item, targetId, null);
       setTaskReview(item, recipientId, { status: 'approved', at: nowIso, byName: reviewerName(session.profile) });
       syncAggregateIndividualStatus(item);
+      if (item.done && isRecurringRecurrence(item.recurrence)) {
+        item.dueDate = calculateNextDueDate(item, todayDateIso());
+      }
       state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
       broadcastHubChanged();
 
@@ -315,6 +324,9 @@ export function createTodosRouter(ctx: AppContext, { broadcastHubChanged, awardC
     item.approvedAt = nowIso;
     item.lastResetDate = todayDateIso();
     const payOut = memberId ? claimTaskReward(item, '*', item.completedAt) : false;
+    if (isRecurringRecurrence(item.recurrence)) {
+      item.dueDate = calculateNextDueDate(item, todayDateIso());
+    }
     setTaskReview(item, memberId, { status: 'approved', at: nowIso, byName: reviewerName(session.profile) });
     state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
     broadcastHubChanged();
@@ -383,7 +395,7 @@ export function createTodosRouter(ctx: AppContext, { broadcastHubChanged, awardC
         item.assignedToProfileId = completerId;
       }
       // Recurring duties go back to everyone at the next reset, another rejection restarts that period
-      const recurring = item.recurrence === 'daily' || item.recurrence === 'weekly';
+      const recurring = isRecurringRecurrence(item.recurrence);
       if (recurring && (openToAll || item.temporaryAssignee?.profileId === completerId)) {
         item.temporaryAssignee = { profileId: completerId, since: todayDateIso() };
       }

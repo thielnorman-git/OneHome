@@ -5,12 +5,15 @@ import './shells.css';
 import App from './App';
 import { MediaPlaybackProvider } from './context/MediaPlaybackContext';
 import { LayoutConfigProvider } from './context/LayoutConfigContext';
+import { KitchenTimerProvider } from './context/KitchenTimerContext';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <LayoutConfigProvider>
       <MediaPlaybackProvider>
-        <App />
+        <KitchenTimerProvider>
+          <App />
+        </KitchenTimerProvider>
       </MediaPlaybackProvider>
     </LayoutConfigProvider>
   </StrictMode>

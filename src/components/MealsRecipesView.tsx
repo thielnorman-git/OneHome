@@ -20,6 +20,7 @@ import {
   Search,
   Send,
   ShoppingCart,
+  Timer,
   Trash2,
   Users,
   UtensilsCrossed,
@@ -51,6 +52,8 @@ import {
   toLocalDateKey,
 } from './calendar/calendarUtils';
 import { useI18n } from '../i18n';
+import { useKitchenTimers } from '../context/KitchenTimerContext';
+import { KitchenTimerPanel } from './KitchenTimerPanel';
 import { ToolbarDrawerPortal, useContextualFab, useToolbarDrawer } from '../context/ToolbarDrawerContext';
 import { useLayoutConfig } from '../context/LayoutConfigContext';
 import { canEditDomain } from '@shared/profilePermissions';
@@ -168,8 +171,10 @@ export function MealsRecipesView({
   const isCardTabs = Boolean(toolbarDrawer?.isCardTabs);
   const isSwiss = true;
 
-  // Only 2 clean sub-tabs: Weekly/Monthly Meal Plan & Recipes/Chefkoch (legacy dummy weekly template removed)
-  const [subTab, setSubTab] = useState<'planner' | 'recipes'>('planner');
+  const { activeCount: activeTimerCount, finishedCount: finishedTimerCount } = useKitchenTimers();
+
+  // Sub-tabs: Weekly/Monthly Meal Plan, Recipes/Chefkoch & Kitchen Timers
+  const [subTab, setSubTab] = useState<'planner' | 'recipes' | 'timers'>('planner');
   const [calendarView, setCalendarView] = useState<'week' | 'month'>('week');
   const [weekAnchor, setWeekAnchor] = useState<Date>(() => atLocalNoon(new Date()));
   const [selectedDateKey, setSelectedDateKey] = useState<string>(() => toLocalDateKey(new Date()));
@@ -1325,18 +1330,34 @@ export function MealsRecipesView({
                   icon: BookOpen,
                   label: `${lang === 'de' ? 'Rezepte' : 'Recipes'} (${savedRecipes.length})`,
                 },
+                {
+                  id: 'timers' as const,
+                  icon: Timer,
+                  label:
+                    activeTimerCount > 0
+                      ? `${lang === 'de' ? 'Kochtimer' : 'Timers'} (${activeTimerCount})`
+                      : lang === 'de'
+                        ? 'Kochtimer'
+                        : 'Timers',
+                  alert: finishedTimerCount > 0,
+                },
               ] as const
-            ).map(({ id, icon: Icon, label }) => {
+            ).map((item) => {
+              const { id, icon: Icon, label } = item;
+              const alert = 'alert' in item && item.alert;
               const active = subTab === id;
               return (
                 <button
                   key={id}
                   type="button"
+                  data-testid={`meals-subtab-${id}`}
                   onClick={() => setSubTab(id)}
                   className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition ${
-                    active
-                      ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
-                      : 'border-slate-800/60 bg-slate-900/70 text-slate-300 hover:border-slate-700'
+                    alert
+                      ? 'animate-pulse border-amber-400/80 bg-amber-500/20 text-amber-200'
+                      : active
+                        ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                        : 'border-slate-800/60 bg-slate-900/70 text-slate-300 hover:border-slate-700'
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5" />
@@ -1437,18 +1458,34 @@ export function MealsRecipesView({
                 icon: BookOpen,
                 label: `${lang === 'de' ? 'Rezepte & Chefkoch' : 'Recipes & Chefkoch'} (${savedRecipes.length})`,
               },
+              {
+                id: 'timers' as const,
+                icon: Timer,
+                label:
+                  activeTimerCount > 0
+                    ? `${lang === 'de' ? 'Kochtimer' : 'Timers'} (${activeTimerCount})`
+                    : lang === 'de'
+                      ? 'Kochtimer'
+                      : 'Timers',
+                alert: finishedTimerCount > 0,
+              },
             ] as const
-          ).map(({ id, icon: Icon, label }) => {
+          ).map((item) => {
+            const { id, icon: Icon, label } = item;
+            const alert = 'alert' in item && item.alert;
             const active = subTab === id;
             return (
               <button
                 key={id}
                 type="button"
+                data-testid={`meals-subtab-${id}`}
                 onClick={() => setSubTab(id)}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-semibold transition ${
-                  active
-                    ? 'border-amber-400/60 bg-slate-950 text-amber-400'
-                    : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-semibold transition ${
+                  alert
+                    ? 'animate-pulse border-amber-400/80 bg-amber-500/20 text-amber-200'
+                    : active
+                      ? 'border-amber-400/60 bg-slate-950 text-amber-400'
+                      : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:border-slate-700 hover:text-slate-200'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" />
@@ -2952,6 +2989,8 @@ export function MealsRecipesView({
       )}
 
       {/* ── SUB-TAB 2: RECIPES (CHEFKOCH IMPORT + OWN RECIPE BOOK) ──────────── */}
+      {subTab === 'timers' && <KitchenTimerPanel />}
+
       {subTab === 'recipes' && (
         <div className="space-y-5">
           {/* Chefkoch Search & URL Import */}

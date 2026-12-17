@@ -1754,6 +1754,16 @@
   text-shadow: none;
 }
 
+.oh-screensaver-day-tag.is-tomorrow {
+  background: rgba(56, 189, 248, 0.28);
+  color: #e0f2fe;
+}
+
+.oh-screensaver-day-tag.is-future {
+  background: rgba(251, 191, 36, 0.26);
+  color: #fef3c7;
+}
+
 .oh-screensaver-status-tag {
   display: inline-flex;
   align-items: center;

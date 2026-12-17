@@ -711,9 +711,24 @@ export interface ProfileAdminOverrides {
   lockCameraAccess?: boolean;
 }
 
+export type ProfileDefaultView =
+  | 'overview'
+  | 'smarthome'
+  | 'calendars'
+  | 'timetables'
+  | 'transit'
+  | 'meals'
+  | 'shopping'
+  | 'todos'
+  | 'media'
+  | 'services'
+  | 'cameras';
+
 export interface ProfileUserPreferences {
   /** Modules the profile owner chose to hide (only applies to Admin-allowed, non-enforced modules) */
   hiddenModules?: ProfileModuleKey[];
+  /** Optional default start view opened when loading the app or switching to this profile */
+  defaultView?: ProfileDefaultView;
 }
 
 export interface FamilyPermissions {
@@ -1047,7 +1062,7 @@ export interface MediaPreset {
 }
 
 export type TodoCategory = 'household' | 'kitchen' | 'school' | 'personal' | 'special';
-export type TodoRecurrence = 'once' | 'daily' | 'weekly' | 'bonus';
+export type TodoRecurrence = 'once' | 'daily' | 'weekly' | 'monthly' | 'yearly' | 'custom' | 'bonus';
 export type TodoTaskStatus = 'open' | 'pending_approval' | 'done';
 
 export type TodoAssignmentMode = 'individual' | 'first_wins';
@@ -1097,6 +1112,8 @@ export interface TodoItem {
   recurrence?: TodoRecurrence;
   /** Weekdays 0 (Sun) .. 6 (Sat) when recurrence === 'weekly' */
   recurrenceDays?: number[];
+  /** Custom interval in days (>= 1) when recurrence === 'custom' */
+  recurrenceIntervalDays?: number;
   /** Legacy single assignee (kept synced when assignedUserIds has 1 entry) */
   assignedToProfileId?: string;
   /** Multi-assignee profile IDs (empty/undefined = All / open to everyone) */
@@ -1266,6 +1283,7 @@ export interface TodoTaskTemplate {
   points: number;
   recurrence: TodoRecurrence;
   recurrenceDays?: number[];
+  recurrenceIntervalDays?: number;
   requiresApproval?: boolean;
   linkedChestId?: string;
 }

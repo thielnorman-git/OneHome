@@ -3,6 +3,7 @@ import { type FamilyProfile, type HubData, type TodoReview } from '../../shared/
 import { getTaskAssignedUserIds, getTaskAssignmentMode } from '../rewardsStore.js';
 import { isStrictAdminSession } from '../middleware/sessionGuards.js';
 import { getFullTodoListIds } from '../../shared/profilePermissions.js';
+import { normalizeRecurrenceIntervalDays } from '../../shared/taskRules.js';
 
 export function sameStringList(a: string[], b: string[]): boolean {
   const sa = [...a].sort();
@@ -82,6 +83,7 @@ export function isTodoItemUnchanged(
     (prev.category ?? 'household') === (next.category ?? 'household') &&
     (prev.recurrence ?? 'once') === (next.recurrence ?? 'once') &&
     sameTodoDays(prev.recurrenceDays, next.recurrenceDays) &&
+    (prev.recurrenceIntervalDays ?? 0) === (next.recurrenceIntervalDays ?? 0) &&
     sameStringList(getTaskAssignedUserIds(prev), getTaskAssignedUserIds(next)) &&
     getTaskAssignmentMode(prev) === getTaskAssignmentMode(next) &&
     JSON.stringify(prev.completionsByUser ?? {}) === JSON.stringify(next.completionsByUser ?? {}) &&
@@ -107,6 +109,8 @@ export function validateTodoListsWrite(
       ...list,
       items: (list.items ?? []).map((it) => ({
         ...normalizeTodoItemAssignments(it),
+        recurrenceIntervalDays:
+          it.recurrence === 'custom' ? normalizeRecurrenceIntervalDays(it.recurrenceIntervalDays) : undefined,
         reviews: storedItems.get(it.id)?.reviews,
         temporaryAssignee: storedItems.get(it.id)?.temporaryAssignee,
         awards: storedItems.get(it.id)?.awards,
@@ -222,6 +226,7 @@ export function validateTodoListsWrite(
           points: 0,
           recurrence: 'once',
           recurrenceDays: undefined,
+          recurrenceIntervalDays: undefined,
           requiresApproval: false,
           linkedChestId: undefined,
           unlocksBonusChestId: undefined,
@@ -267,6 +272,7 @@ export function validateTodoListsWrite(
           category: next.category ?? 'personal',
           points: 0,
           recurrence: 'once',
+          recurrenceIntervalDays: undefined,
           requiresApproval: false,
           assignedToProfileId: profile.id,
           assignedUserIds: [profile.id],

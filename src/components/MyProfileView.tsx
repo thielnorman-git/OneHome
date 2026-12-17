@@ -25,12 +25,18 @@ import {
 import type {
   CalendarSource,
   FamilyProfile,
+  ProfileDefaultView,
   ProfileModuleKey,
   TodoList,
   TransitDeparture,
   TransitStopConfig,
 } from '@shared/types';
-import { ALL_PROFILE_MODULES, resolveEffectiveProfileModules } from '@shared/profilePermissions';
+import {
+  ALL_PROFILE_DEFAULT_VIEWS,
+  ALL_PROFILE_MODULES,
+  isDefaultViewAllowed,
+  resolveEffectiveProfileModules,
+} from '@shared/profilePermissions';
 import {
   disconnectSpotifyApi,
   fetchStopDeparturesApi,
@@ -64,6 +70,20 @@ const PROVIDER_LABELS: Record<string, string> = {
   apple: 'Apple-ID',
   facebook: 'Facebook',
   spotify: 'Spotify',
+};
+
+export const DEFAULT_VIEW_LABELS: Record<ProfileDefaultView, { de: string; en: string }> = {
+  overview: { de: 'Übersicht (Standard)', en: 'Overview (Default)' },
+  calendars: { de: 'Kalender & Termine', en: 'Calendars & Events' },
+  todos: { de: 'Aufgaben', en: 'Tasks' },
+  meals: { de: 'Essen & Rezepte', en: 'Meals & Recipes' },
+  shopping: { de: 'Vorräte & Einkauf', en: 'Pantry & Shopping' },
+  smarthome: { de: 'Smart Home', en: 'Smart Home' },
+  timetables: { de: 'Stundenplan (WebUntis)', en: 'Timetable (WebUntis)' },
+  media: { de: 'Media', en: 'Media' },
+  transit: { de: 'ÖPNV & Feeds', en: 'Transit & Feeds' },
+  services: { de: 'Dienste & LAN', en: 'Services & LAN' },
+  cameras: { de: 'Kameras', en: 'Cameras' },
 };
 
 const MEAL_SUGGESTIONS_DE = ['Spaghetti Bolognese', 'Pfannkuchen', 'Selbstgemachte Pizza', 'Lasagne', 'Ramen', 'Kartoffelbrei', 'Tacos', 'Currywurst'];
@@ -100,6 +120,7 @@ export function MyProfileView({
   const [mealInput, setMealInput] = useState('');
   const [assignedTodoIds, setAssignedTodoIds] = useState<string[]>([]);
   const [hiddenModules, setHiddenModules] = useState<ProfileModuleKey[]>([]);
+  const [defaultView, setDefaultView] = useState<ProfileDefaultView>('overview');
   const [newPin, setNewPin] = useState('');
   const [pinMsg, setPinMsg] = useState<string | null>(null);
   const [newTodoListName, setNewTodoListName] = useState('');
@@ -128,6 +149,7 @@ export function MyProfileView({
     setMealWishes(activeProfile.mealWishes ?? []);
     setAssignedTodoIds(activeProfile.assignedTodoListIds ?? []);
     setHiddenModules(activeProfile.userPreferences?.hiddenModules ?? []);
+    setDefaultView(activeProfile.userPreferences?.defaultView ?? 'overview');
     setSavedBanner(false);
     setErrorMsg(null);
     setLoginFeedback(null);
@@ -239,6 +261,7 @@ export function MyProfileView({
     mealWishes?: string[];
     assignedTodoIds?: string[];
     hiddenModules?: ProfileModuleKey[];
+    defaultView?: ProfileDefaultView;
   }) => {
     setSaving(true);
     setErrorMsg(null);
@@ -261,6 +284,7 @@ export function MyProfileView({
         assignedTodoListIds: overrides?.assignedTodoIds ?? assignedTodoIds,
         userPreferences: {
           hiddenModules: overrides?.hiddenModules ?? hiddenModules,
+          defaultView: overrides?.defaultView ?? defaultView,
         },
       });
       if (!res.ok) {
@@ -410,7 +434,10 @@ export function MyProfileView({
       ? hiddenModules.filter((m) => m !== mod)
       : [...hiddenModules, mod];
     setHiddenModules(next);
-    void persistPersonal({ hiddenModules: next });
+    const nextVisible = { ...effectiveModules.visible, [mod]: !next.includes(mod) };
+    const nextDefaultView = isDefaultViewAllowed(defaultView, nextVisible) ? defaultView : 'overview';
+    if (nextDefaultView !== defaultView) setDefaultView(nextDefaultView);
+    void persistPersonal({ hiddenModules: next, defaultView: nextDefaultView });
   };
 
   const handleSaveOwnPin = async (pinValue: string) => {
@@ -565,6 +592,39 @@ export function MyProfileView({
       {activeProfile.role === 'member' && <TaskFeedback todoLists={todoLists} profileId={activeProfile.id} />}
 
       <ProfileMediaCard key={activeProfile.id} profile={activeProfile} onProfilesChanged={onProfilesChanged} />
+
+      {/* Personal Default Start View & Module Visibility (strictly within Admin-allowed modules) */}
+      <section className="np-card rounded-2xl border border-slate-800 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-bold text-white">
+              {lang === 'de' ? 'Standard-Startansicht' : 'Default Start View'}
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-400">
+              {lang === 'de'
+                ? 'Wird beim Laden der App und beim Wechsel zu diesem Profil automatisch geöffnet.'
+                : 'Opened automatically when loading the app or switching to this profile.'}
+            </p>
+          </div>
+          <select
+            data-testid="profile-default-view-select"
+            aria-label={lang === 'de' ? 'Standard-Startansicht' : 'Default Start View'}
+            value={defaultView}
+            onChange={(e) => {
+              const next = e.target.value as ProfileDefaultView;
+              setDefaultView(next);
+              void persistPersonal({ defaultView: next });
+            }}
+            className="min-h-[44px] min-w-[220px] rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-medium text-white"
+          >
+            {ALL_PROFILE_DEFAULT_VIEWS.filter((v) => isDefaultViewAllowed(v, effectiveModules.visible)).map((view) => (
+              <option key={view} value={view}>
+                {DEFAULT_VIEW_LABELS[view][lang]}
+              </option>
+            ))}
+          </select>
+        </div>
+      </section>
 
       {/* Personal Module Visibility (strictly within Admin-allowed modules; Admin-locked modules are never shown) */}
       {adminAllowedModules.length > 0 && (

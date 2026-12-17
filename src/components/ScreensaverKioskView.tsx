@@ -114,7 +114,7 @@ export function ScreensaverKioskView({
   const [prevSlide, setPrevSlide] = useState<KioskRotationSlide | null>(null);
   const prevFadeTimerRef = useRef<number | null>(null);
 
-  const kioskDay = useKioskDay(snapshot, profiles);
+  const kioskDay = useKioskDay(snapshot, profiles, now);
   const effectiveBg = (backgroundUrl?.trim() || activeProfile?.backgroundImageUrl?.trim() || '').trim();
   const normalizedMode = normalizeKioskDisplayMode(displayMode);
   const intervalMs = normalizeKioskRotationInterval(rotationIntervalSec) * 1000;
@@ -238,8 +238,9 @@ export function ScreensaverKioskView({
     month: 'long',
   });
 
-  const todayDateFormatted = formatDateKeyLabel(kioskDay.date, locale);
   const todayWord = lang === 'de' ? 'Heute' : 'Today';
+  const tomorrowWord = lang === 'de' ? 'Morgen' : 'Tomorrow';
+  const futureWord = lang === 'de' ? 'Demnächst' : 'Upcoming';
   const visibleMessages = kioskDay.messages;
 
   return (
@@ -296,22 +297,26 @@ export function ScreensaverKioskView({
       {/* Ruhiger unterer Bereich: links tagesaktuelle Liste (HEUTE), rechts Wetter + Uhrzeit + Datum + Feiertage/Geburtstage */}
       <div className="oh-screensaver-content">
         <div className="oh-screensaver-events" data-testid="screensaver-events">
-          {/* 1. Alle heutigen regulären Familientermine (ohne Feiertage/Geburtstage, keine Folgetage) */}
-          {kioskDay.appointments.map((ev) => {
+          {/* 1. Verbleibende heutige Termine + Vorschau auf morgen (Fallback: nächste zukünftige Termine) */}
+          {kioskDay.upcomingAppointments.map(({ key, day, date: eventDate, event: ev }) => {
             const prof = findProfileForEvent(ev);
             const accent = ev.color || prof?.color || '#38bdf8';
-            const isPastToday =
-              !ev.allDay &&
-              !Number.isNaN(new Date(ev.end || ev.start).getTime()) &&
-              new Date(ev.end || ev.start).getTime() < now.getTime();
+            const dayTag = day === 'today' ? todayWord : day === 'tomorrow' ? tomorrowWord : futureWord;
+            const dateLabel = formatDateKeyLabel(eventDate, locale);
+            const dayTagClass =
+              day === 'tomorrow'
+                ? 'oh-screensaver-day-tag is-tomorrow'
+                : day === 'future'
+                  ? 'oh-screensaver-day-tag is-future'
+                  : 'oh-screensaver-day-tag';
 
             return (
               <div
-                key={`appt-${ev.id}`}
+                key={`appt-${key}`}
                 data-testid="screensaver-event-item"
                 data-kind="appointment"
-                data-day="today"
-                className={`oh-screensaver-event ${isPastToday ? 'is-past' : ''}`}
+                data-day={day}
+                className="oh-screensaver-event"
               >
                 {prof ? (
                   <ProfileAvatar profile={prof} size="md" />
@@ -323,8 +328,8 @@ export function ScreensaverKioskView({
                 <span className="oh-screensaver-bar" style={{ backgroundColor: accent }} aria-hidden="true" />
                 <div className="oh-screensaver-event-body">
                   <span className="oh-screensaver-event-date">
-                    <span className="oh-screensaver-day-tag">{todayWord}</span>
-                    <span>{todayDateFormatted}</span>
+                    <span className={dayTagClass}>{dayTag}</span>
+                    <span>{dateLabel}</span>
                   </span>
                   <span className="oh-screensaver-event-title">{ev.title}</span>
                   <span className="oh-screensaver-event-time">
