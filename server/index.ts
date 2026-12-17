@@ -115,6 +115,7 @@ const {
   requireInventoryWrite,
   requireAdminProfile,
   canUseLanProxy,
+  getLanProxyAccess,
   extractCameraAuthCtx,
 } = createSessionGuards(ctx);
 
@@ -245,7 +246,7 @@ if (fs.existsSync(path.join(distDir, 'index.html'))) {
   app.use(express.static(distDir));
 }
 
-const lanProxy = createLanProxyRouter(ctx, { canUseLanProxy });
+const lanProxy = createLanProxyRouter(ctx, { canUseLanProxy, getLanProxyAccess });
 app.use(lanProxy.router);
 
 if (fs.existsSync(path.join(distDir, 'index.html'))) {

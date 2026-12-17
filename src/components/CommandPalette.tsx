@@ -18,6 +18,7 @@ interface CommandPaletteProps {
   onWakeOnLan: (id: string) => void;
   onEnterScreensaver?: () => void;
   onOpenUpdateModal?: () => void;
+  onOpenInApp?: (url: string, title: string) => void;
 }
 
 const ADMIN_TABS = new Set<NavTab>(['admin', 'family', 'devices', 'automations', 'logs', 'settings']);
@@ -45,6 +46,7 @@ export function CommandPalette({
   onWakeOnLan,
   onEnterScreensaver,
   onOpenUpdateModal,
+  onOpenInApp,
 }: CommandPaletteProps) {
   const { lang, t } = useI18n();
   const [query, setQuery] = useState('');
@@ -199,23 +201,42 @@ export function CommandPalette({
               <div className="px-3 py-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
                 {lang === 'de' ? 'Dashboard / Dienst öffnen' : 'Open Dashboard / Service'}
               </div>
-              {results.matchedServices.map((s) => (
-                <a
-                  key={s.id}
-                  href={s.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  onClick={onClose}
-                  className="flex items-center justify-between rounded-xl px-3 py-2 text-xs hover:bg-slate-800"
-                >
-                  <span className="flex items-center gap-2 text-slate-100">
-                    <LayoutDashboard className="h-3.5 w-3.5 text-indigo-400" />
-                    <span>{s.name}</span>
-                    <span className="font-mono text-slate-500">{s.url}</span>
-                  </span>
-                  <ExternalLink className="h-3.5 w-3.5 text-slate-500" />
-                </a>
-              ))}
+              {results.matchedServices.map((s) =>
+                onOpenInApp ? (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => {
+                      onOpenInApp(s.url, s.name);
+                      onClose();
+                    }}
+                    className="flex min-h-[44px] w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs hover:bg-slate-800"
+                  >
+                    <span className="flex min-w-0 items-center gap-2 text-slate-100">
+                      <LayoutDashboard className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
+                      <span className="truncate">{s.name}</span>
+                      <span className="truncate font-mono text-slate-500">{s.url}</span>
+                    </span>
+                    <ExternalLink className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                  </button>
+                ) : (
+                  <a
+                    key={s.id}
+                    href={s.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    onClick={onClose}
+                    className="flex min-h-[44px] items-center justify-between rounded-xl px-3 py-2 text-xs hover:bg-slate-800"
+                  >
+                    <span className="flex items-center gap-2 text-slate-100">
+                      <LayoutDashboard className="h-3.5 w-3.5 text-indigo-400" />
+                      <span>{s.name}</span>
+                      <span className="font-mono text-slate-500">{s.url}</span>
+                    </span>
+                    <ExternalLink className="h-3.5 w-3.5 text-slate-500" />
+                  </a>
+                )
+              )}
             </div>
           )}
 

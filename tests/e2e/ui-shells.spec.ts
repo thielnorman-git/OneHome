@@ -821,4 +821,123 @@ test.describe.serial('3×2×3 Designs, Card Board & Bildschirmschoner (E2E)', ()
     expect(settingsPutCount).toBe(0);
     await ctxA.close();
   });
+
+  test('Eingebetteter Proxy-Browser: externe Webseite öffnet im Web-Proxy mit >= 44px Toolbar ohne Doppel-Scrollbar', async ({ page }) => {
+    await page.setViewportSize({ width: 1366, height: 768 });
+
+    // SSE-Snapshot-Push für diesen Test deaktivieren, damit unser injizierter Dienst im Snapshot bleibt
+    await page.route('**/api/events', (r) => r.abort());
+
+    // Externen Dienst im Snapshot einspielen (CommandPalette liest snapshot.services)
+    await page.route('**/api/snapshot**', async (route) => {
+      const res = await route.fetch();
+      const json = await res.json();
+      json.services = [
+        ...(Array.isArray(json.services) ? json.services : []),
+        {
+          id: 'svc-ext-demo',
+          name: 'Demo Webportal',
+          url: 'https://demo.example.org/start',
+          category: 'Web',
+          status: 'online',
+          tags: ['web', 'demo'],
+          canEmbed: true,
+        },
+      ];
+      await route.fulfill({ response: res, body: JSON.stringify(json) });
+    });
+
+    await page.route('**/api/settings', async (route) => {
+      if (route.request().method() !== 'GET') {
+        await route.continue();
+        return;
+      }
+      const res = await route.fetch();
+      const json = await res.json();
+      json.dashboardPrefs = {
+        ...json.dashboardPrefs,
+        designPreset: 'card_board',
+        navLayout: 'left',
+        colorMode: 'light',
+      };
+      await route.fulfill({ response: res, body: JSON.stringify(json) });
+    });
+
+    await page.route('**/api/weather**', (r) =>
+      r.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ ok: true, weather: auditWeather() }),
+      })
+    );
+
+    await page.route('**/api/lan-proxy/**', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'text/html; charset=utf-8',
+        body: `<!doctype html><html><head><title>Demo Portal Start</title><script>
+          window.addEventListener('load', function () {
+            try {
+              window.parent.postMessage({ type: 'oh-embedded-nav', url: 'https://demo.example.org/start', title: 'Demo Portal Start' }, window.location.origin);
+            } catch (e) {}
+          });
+        </script></head><body><h1>Demo Portal</h1></body></html>`,
+      });
+    });
+
+    await page.goto(srv.baseUrl, { waitUntil: 'domcontentloaded' });
+    const gate = page.getByRole('dialog', { name: /Profil auswählen|Select profile/i });
+    await expect(gate).toBeVisible({ timeout: 10_000 });
+    await gate.getByRole('button', { name: /Norman Admin/ }).first().click();
+    await expect(gate).toBeHidden({ timeout: 10_000 });
+    await expect(page.locator('[data-shell="card-board"]')).toBeVisible({ timeout: 10_000 });
+
+    // Über Schnellaktions-Palette nach dem externen Dienst suchen und eingebettet öffnen
+    await page.getByTestId('shell-fab').click();
+    const palette = page.getByRole('dialog', { name: /Befehlspalette|Command Palette/i });
+    await expect(palette).toBeVisible();
+    const searchInput = palette.getByRole('textbox');
+    await expect(searchInput).toBeVisible();
+    await searchInput.fill('Demo Webportal');
+    await palette.getByRole('button', { name: /Demo Webportal/ }).first().click();
+
+    const viewer = page.getByTestId('embedded-web-viewer');
+    await expect(viewer).toBeVisible();
+    await expect(viewer).toContainText('Web-Proxy');
+
+    const iframe = viewer.locator('iframe');
+    await expect(iframe).toHaveAttribute('src', /\/api\/lan-proxy\/.+\/start/);
+
+    // Touch-Targets >= 44px prüfen
+    for (const id of [
+      'embedded-back',
+      'embedded-forward',
+      'embedded-reload',
+      'embedded-proxy-toggle',
+      'embedded-open-external',
+      'embedded-close',
+    ]) {
+      const box = await page.getByTestId(id).boundingBox();
+      expect(box, `boundingBox for ${id}`).not.toBeNull();
+      expect(box!.height, `height >= 44 for ${id}`).toBeGreaterThanOrEqual(44);
+    }
+
+    // Kein horizontales Überlaufen und keine äußere Dokument-Scrollbar
+    const overflow = await page.evaluate(() => ({
+      x: document.documentElement.scrollWidth - window.innerWidth,
+      y: document.documentElement.scrollHeight - window.innerHeight,
+    }));
+    expect(overflow.x).toBeLessThanOrEqual(1);
+    expect(overflow.y).toBeLessThanOrEqual(1);
+
+    // Umschalten Direkt <-> Proxy
+    await page.getByTestId('embedded-proxy-toggle').click();
+    await expect(iframe).toHaveAttribute('src', 'https://demo.example.org/start');
+    await page.getByTestId('embedded-proxy-toggle').click();
+    await expect(iframe).toHaveAttribute('src', /\/api\/lan-proxy\/.+\/start/);
+
+    // Schließen kehrt sauber zur Anwendung zurück
+    await page.getByTestId('embedded-close').click();
+    await expect(viewer).toHaveCount(0);
+  });
 });

@@ -2043,6 +2043,7 @@ export default function App() {
                     }
                     onPantryChanged={setPantryItems}
                     onOpenShoppingList={() => selectTab('shopping')}
+                    onOpenInApp={(url, title) => setEmbeddedTarget({ url, title })}
                   />
                 )}
                 {(tab === 'shopping' || tab === 'inventory') &&
@@ -2734,6 +2735,7 @@ export default function App() {
           onWakeOnLan={handleWakeOnLan}
           onEnterScreensaver={() => setScreensaverOpen(true)}
           onOpenUpdateModal={() => setUpdateModalOpen(true)}
+          onOpenInApp={(url, title) => setEmbeddedTarget({ url, title })}
         />
       </div>
 

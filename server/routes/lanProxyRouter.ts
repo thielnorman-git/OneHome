@@ -10,17 +10,29 @@ import {
   handleLanProxyUpgrade,
 } from '../lanProxy.js';
 
+export interface LanProxyAccess {
+  authenticated: boolean;
+  canAccessLanServices: boolean;
+}
+
 interface Deps {
   canUseLanProxy: (req: http.IncomingMessage) => boolean;
+  getLanProxyAccess?: (req: http.IncomingMessage) => LanProxyAccess;
 }
 
 /**
- * Same-window LAN reverse proxy. The router must be mounted after all `/api/*` routes and after
- * `express.static(dist)`, because its Referer and Cookie fallbacks catch any other path.
+ * Same-window LAN & embedded web reverse proxy. The router must be mounted after all `/api/*`
+ * routes and after `express.static(dist)`, because its Referer and Cookie fallbacks catch any other path.
  */
-export function createLanProxyRouter(ctx: AppContext, { canUseLanProxy }: Deps) {
+export function createLanProxyRouter(ctx: AppContext, { canUseLanProxy, getLanProxyAccess }: Deps) {
   const { state } = ctx;
   const router = express.Router();
+
+  const resolveAccess = (req: http.IncomingMessage): LanProxyAccess => {
+    if (getLanProxyAccess) return getLanProxyAccess(req);
+    const lanOk = canUseLanProxy(req);
+    return { authenticated: lanOk, canAccessLanServices: lanOk };
+  };
 
   function getAllowedProxyOrigins(): Set<string> {
     const allowed = new Set<string>();
@@ -42,14 +54,18 @@ export function createLanProxyRouter(ctx: AppContext, { canUseLanProxy }: Deps) 
     return allowed;
   }
 
-  // ── Safe Same-Window LAN Reverse Proxy (bypasses X-Frame-Options, gzip, WS & LAN self-signed certs) ─
+  // ── Safe Same-Window LAN & Embedded Web Reverse Proxy (bypasses X-Frame-Options, CSP frame-ancestors, gzip & WS) ─
 
   router.use('/api/lan-proxy/:encodedOrigin', (req, res) => {
-    if (!canUseLanProxy(req)) {
+    const access = resolveAccess(req);
+    if (!access.authenticated) {
       res.status(403).json({ ok: false, error: 'Forbidden: authentication required for LAN proxy.' });
       return;
     }
-    void handleLanProxyRequest(req, res, getAllowedProxyOrigins(), state.snapshot.devices);
+    void handleLanProxyRequest(req, res, getAllowedProxyOrigins(), state.snapshot.devices, undefined, undefined, {
+      allowExternalPublic: true,
+      canAccessLanServices: access.canAccessLanServices,
+    });
   });
 
   // Referer-based fallback (mounted AFTER all /api/* routes so it never intercepts OneHome APIs)
@@ -57,7 +73,8 @@ export function createLanProxyRouter(ctx: AppContext, { canUseLanProxy }: Deps) 
     if (req.path.startsWith('/api/')) return next();
     const refOrigin = extractProxyOriginFromReferer(req.headers.referer);
     if (!refOrigin) return next();
-    if (!canUseLanProxy(req)) {
+    const access = resolveAccess(req);
+    if (!access.authenticated) {
       res.status(403).json({ ok: false, error: 'Forbidden: authentication required for LAN proxy.' });
       return;
     }
@@ -71,7 +88,11 @@ export function createLanProxyRouter(ctx: AppContext, { canUseLanProxy }: Deps) 
       getAllowedProxyOrigins(),
       state.snapshot.devices,
       refOrigin,
-      req.originalUrl
+      req.originalUrl,
+      {
+        allowExternalPublic: true,
+        canAccessLanServices: access.canAccessLanServices,
+      }
     );
   });
 
@@ -81,7 +102,8 @@ export function createLanProxyRouter(ctx: AppContext, { canUseLanProxy }: Deps) 
     if (req.headers['sec-fetch-dest'] === 'document') return next();
     const cookieOrigin = extractProxyOriginFromCookie(req.headers.cookie);
     if (!cookieOrigin) return next();
-    if (!canUseLanProxy(req)) {
+    const access = resolveAccess(req);
+    if (!access.authenticated) {
       res.status(403).json({ ok: false, error: 'Forbidden: authentication required for LAN proxy.' });
       return;
     }
@@ -95,19 +117,27 @@ export function createLanProxyRouter(ctx: AppContext, { canUseLanProxy }: Deps) 
       getAllowedProxyOrigins(),
       state.snapshot.devices,
       cookieOrigin,
-      req.originalUrl
+      req.originalUrl,
+      {
+        allowExternalPublic: true,
+        canAccessLanServices: access.canAccessLanServices,
+      }
     );
   });
 
   function handleUpgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer): void {
     const urlStr = req.url ?? '';
+    const access = resolveAccess(req);
     if (
       (urlStr.startsWith('/api/lan-proxy/') ||
         extractProxyOriginFromReferer(req.headers.referer) ||
         extractProxyOriginFromCookie(req.headers.cookie)) &&
-      canUseLanProxy(req)
+      access.authenticated
     ) {
-      void handleLanProxyUpgrade(req, socket, head, getAllowedProxyOrigins(), state.snapshot.devices);
+      void handleLanProxyUpgrade(req, socket, head, getAllowedProxyOrigins(), state.snapshot.devices, {
+        allowExternalPublic: true,
+        canAccessLanServices: access.canAccessLanServices,
+      });
       return;
     }
     socket.destroy();

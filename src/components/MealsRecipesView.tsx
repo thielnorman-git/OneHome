@@ -80,6 +80,7 @@ interface MealsRecipesViewProps {
   onRecipesHydrated?: (recipes: MealRecipe[]) => void;
   onPantryChanged?: (next: PantryItem[]) => void;
   onOpenShoppingList?: () => void;
+  onOpenInApp?: (url: string, title: string) => void;
 }
 
 type MealSlotKey = 'breakfast' | 'lunch' | 'dinner';
@@ -108,6 +109,7 @@ export function MealsRecipesView({
   onRecipesHydrated,
   onPantryChanged,
   onOpenShoppingList,
+  onOpenInApp,
 }: MealsRecipesViewProps) {
   const [recipePortions, setRecipePortions] = useState<Record<string, number>>({});
   const [modalPortions, setModalPortions] = useState<number>(2);
@@ -3129,17 +3131,32 @@ export function MealsRecipesView({
                       {lang === 'de' ? 'Portionen' : 'servings'}
                     </span>
                   )}
-                  {activeRecipeModal.recipe.url && (
-                    <a
-                      href={activeRecipeModal.recipe.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:border-cyan-400/50 hover:text-cyan-300"
-                    >
-                      <ExternalLink className="h-3 w-3 text-cyan-400" />
-                      <span>{lang === 'de' ? 'Originalrezept' : 'Source Recipe'}</span>
-                    </a>
-                  )}
+                  {activeRecipeModal.recipe.url &&
+                    (onOpenInApp ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const url = activeRecipeModal.recipe.url!;
+                          const title = activeRecipeModal.recipe.title;
+                          setActiveRecipeModal(null);
+                          onOpenInApp(url, title);
+                        }}
+                        className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1 text-xs font-medium text-slate-200 hover:border-cyan-400/50 hover:text-cyan-300"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5 text-cyan-400" />
+                        <span>{lang === 'de' ? 'Originalrezept' : 'Source Recipe'}</span>
+                      </button>
+                    ) : (
+                      <a
+                        href={activeRecipeModal.recipe.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1 text-xs font-medium text-slate-200 hover:border-cyan-400/50 hover:text-cyan-300"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5 text-cyan-400" />
+                        <span>{lang === 'de' ? 'Originalrezept' : 'Source Recipe'}</span>
+                      </a>
+                    ))}
                   {activeRecipeModal.mode !== 'book' && (
                     <button
                       type="button"
@@ -3459,18 +3476,34 @@ export function MealsRecipesView({
               )}
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
-              {previewRecipe.recipe.url && (
-                <a
-                  href={previewRecipe.recipe.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label={lang === 'de' ? 'Auf Chefkoch öffnen' : 'Open on Chefkoch'}
-                  title={lang === 'de' ? 'Auf Chefkoch öffnen' : 'Open on Chefkoch'}
-                  className="rounded-lg border border-slate-700 bg-slate-950 p-1.5 text-slate-400 hover:border-slate-500 hover:text-white"
-                >
-                  <ExternalLink className="h-4 w-4" />
-                </a>
-              )}
+              {previewRecipe.recipe.url &&
+                (onOpenInApp ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const url = previewRecipe.recipe.url!;
+                      const title = previewRecipe.recipe.title;
+                      setPreviewRecipe(null);
+                      onOpenInApp(url, title);
+                    }}
+                    aria-label={lang === 'de' ? 'Auf Chefkoch öffnen' : 'Open on Chefkoch'}
+                    title={lang === 'de' ? 'Auf Chefkoch öffnen' : 'Open on Chefkoch'}
+                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-slate-700 bg-slate-950 text-slate-400 hover:border-slate-500 hover:text-white"
+                  >
+                    <ExternalLink className="h-4 w-4" />
+                  </button>
+                ) : (
+                  <a
+                    href={previewRecipe.recipe.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={lang === 'de' ? 'Auf Chefkoch öffnen' : 'Open on Chefkoch'}
+                    title={lang === 'de' ? 'Auf Chefkoch öffnen' : 'Open on Chefkoch'}
+                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-slate-700 bg-slate-950 text-slate-400 hover:border-slate-500 hover:text-white"
+                  >
+                    <ExternalLink className="h-4 w-4" />
+                  </a>
+                ))}
               <button
                 type="button"
                 aria-label={lang === 'de' ? 'Vorschau schließen' : 'Close preview'}

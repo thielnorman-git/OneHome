@@ -27,34 +27,157 @@ const STRIPPED_REWRITTEN_HEADERS = new Set([
 
 export const LAN_PROXY_COOKIE_NAME = 'onehome_lan_proxy';
 
-function isBlockedProxyHostname(hostname: string): boolean {
-  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (
-    h === 'localhost' ||
-    h === '0.0.0.0' ||
-    h === '::1' ||
-    h === '::' ||
-    h.endsWith('.localhost') ||
-    /^127\./.test(h) ||
-    /^169\.254\./.test(h) || // Cloud metadata & link-local IPv4
-    /^fe80:/i.test(h) || // Link-local IPv6
-    /^::ffff:127\./i.test(h) ||
-    /^::ffff:169\.254\./i.test(h)
-  ) {
-    return true;
+export interface LanProxyPolicyOptions {
+  /** Allow verified public external HTTP(S) origins (for authenticated embedded browsing). */
+  allowExternalPublic?: boolean;
+  /** Whether the caller may access configured private LAN services (admin/services right). */
+  canAccessLanServices?: boolean;
+  /** Optional DNS lookup override (unit testing only). */
+  dnsLookup?: (hostname: string) => Promise<string[]>;
+  /** Strictly for isolated unit tests against localhost mock servers — never enabled in production. */
+  allowLoopbackForTest?: boolean;
+}
+
+export interface ProxyTargetClassification {
+  allowed: boolean;
+  kind: 'lan' | 'external' | 'blocked';
+  reason?: string;
+}
+
+function stripIpv6Brackets(raw: string): string {
+  return raw.trim().toLowerCase().replace(/^\[|\]$/g, '');
+}
+
+/** Extracts IPv4 from IPv4-mapped IPv6 addresses (`::ffff:127.0.0.1` or `::ffff:7f00:1`). */
+function unwrapIpv4Mapped(ip: string): string {
+  const lower = stripIpv6Brackets(ip);
+  const dotted = /^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(lower);
+  if (dotted) return dotted[1];
+  const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(lower);
+  if (hex) {
+    const hi = parseInt(hex[1], 16);
+    const lo = parseInt(hex[2], 16);
+    return `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+  }
+  return lower;
+}
+
+/** True for loopback, unspecified, link-local / cloud metadata, and multicast/reserved IPs. */
+export function isBlockedIpAddress(rawIp: string): boolean {
+  const ip = unwrapIpv4Mapped(rawIp);
+  if (net.isIPv4(ip)) {
+    const [a, b] = ip.split('.').map(Number);
+    if (a === 0) return true; // 0.0.0.0/8
+    if (a === 127) return true; // 127.0.0.0/8 loopback
+    if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local & cloud metadata
+    if (a >= 224) return true; // multicast & reserved
+    return false;
+  }
+  if (net.isIPv6(ip)) {
+    if (ip === '::' || ip === '::1') return true;
+    if (/^fe[89ab][0-9a-f]:/.test(ip)) return true; // fe80::/10 link-local
+    if (/^ff[0-9a-f]{2}:/.test(ip)) return true; // ff00::/8 multicast
+    return false;
   }
   return false;
 }
 
-export function isAllowedProxyOrigin(origin: string, allowedOrigins: Set<string>): boolean {
-  try {
-    const u = new URL(origin);
-    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
-    if (isBlockedProxyHostname(u.hostname)) return false;
-    return allowedOrigins.has(u.origin);
-  } catch {
+/** True for RFC1918 private IPv4, CGNAT 100.64.0.0/10, and IPv6 ULA fc00::/7. */
+export function isPrivateIpAddress(rawIp: string): boolean {
+  const ip = unwrapIpv4Mapped(rawIp);
+  if (net.isIPv4(ip)) {
+    const [a, b] = ip.split('.').map(Number);
+    if (a === 10) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT / Tailscale
     return false;
   }
+  if (net.isIPv6(ip)) {
+    return /^f[cd][0-9a-f]{2}:/.test(ip); // fc00::/7 ULA
+  }
+  return false;
+}
+
+export function isBlockedProxyHostname(hostname: string): boolean {
+  const h = stripIpv6Brackets(hostname);
+  if (!h) return true;
+  if (h === 'localhost' || h.endsWith('.localhost')) return true;
+  if (isBlockedIpAddress(h)) return true;
+  return false;
+}
+
+export function isPrivateOrLanHostname(hostname: string): boolean {
+  const h = stripIpv6Brackets(hostname);
+  if (!h) return true;
+  if (isPrivateIpAddress(h)) return true;
+  if (net.isIP(h)) return false;
+  if (h === 'fritz.box') return true;
+  if (!h.includes('.') && /^[a-z0-9-]+$/.test(h)) return true;
+  return (
+    h.endsWith('.local') ||
+    h.endsWith('.lan') ||
+    h.endsWith('.home') ||
+    h.endsWith('.box') ||
+    h.endsWith('.internal') ||
+    h.endsWith('.home.arpa')
+  );
+}
+
+/**
+ * Classifies a requested proxy origin against SSRF and authorization guardrails:
+ * - Only `http:` / `https:` protocols are ever permitted.
+ * - Loopback, unspecified, link-local and cloud metadata hosts are unconditionally blocked.
+ * - Private/LAN hosts are only allowed when explicitly listed in `allowedOrigins` AND caller has
+ *   LAN-service access (`canAccessLanServices`).
+ * - Public external origins are allowed when `allowExternalPublic` is enabled (and post-DNS
+ *   resolution verifies the resolved IP is strictly public).
+ */
+export function classifyProxyTarget(
+  origin: string,
+  allowedOrigins: Set<string>,
+  options: Pick<LanProxyPolicyOptions, 'allowExternalPublic' | 'canAccessLanServices' | 'allowLoopbackForTest'> = {}
+): ProxyTargetClassification {
+  try {
+    const u = new URL(origin);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+      return { allowed: false, kind: 'blocked', reason: 'unsupported_protocol' };
+    }
+    const isTestLoopback =
+      Boolean(options.allowLoopbackForTest) &&
+      allowedOrigins.has(u.origin) &&
+      (u.hostname === '127.0.0.1' || u.hostname === '[::1]' || u.hostname === '::1');
+    if (!isTestLoopback && isBlockedProxyHostname(u.hostname)) {
+      return { allowed: false, kind: 'blocked', reason: 'blocked_host' };
+    }
+    const isLanHost = isPrivateOrLanHostname(u.hostname);
+    if (allowedOrigins.has(u.origin)) {
+      if (isLanHost) {
+        if (options.canAccessLanServices === false) {
+          return { allowed: false, kind: 'blocked', reason: 'lan_permission_required' };
+        }
+        return { allowed: true, kind: 'lan' };
+      }
+      return { allowed: true, kind: 'external' };
+    }
+    if (isLanHost) {
+      return { allowed: false, kind: 'blocked', reason: 'unconfigured_lan_host' };
+    }
+    if (options.allowExternalPublic) {
+      return { allowed: true, kind: 'external' };
+    }
+    return { allowed: false, kind: 'blocked', reason: 'external_not_enabled' };
+  } catch {
+    return { allowed: false, kind: 'blocked', reason: 'invalid_url' };
+  }
+}
+
+export function isAllowedProxyOrigin(
+  origin: string,
+  allowedOrigins: Set<string>,
+  options?: Pick<LanProxyPolicyOptions, 'allowExternalPublic' | 'canAccessLanServices' | 'allowLoopbackForTest'>
+): boolean {
+  return classifyProxyTarget(origin, allowedOrigins, options).allowed;
 }
 
 export function encodeProxyOrigin(origin: string): string {
@@ -118,6 +241,63 @@ async function resolveLanHostIp(
   return hostname;
 }
 
+/**
+ * Resolves the target IP and enforces post-DNS SSRF checks:
+ * - For external targets, EVERY resolved IP must be strictly public (blocks DNS-rebinding to localhost or RFC1918).
+ * - For configured LAN targets, loopback / link-local / cloud metadata IPs remain blocked.
+ */
+async function resolveValidatedConnectHost(
+  hostname: string,
+  port: number,
+  kind: 'lan' | 'external',
+  devices: NetworkDevice[],
+  options: LanProxyPolicyOptions
+): Promise<{ ok: true; connectHost: string } | { ok: false; error: string }> {
+  const cleanHost = stripIpv6Brackets(hostname);
+  if (kind === 'lan') {
+    const resolved = await resolveLanHostIp(cleanHost, port, devices);
+    if (!options.allowLoopbackForTest && net.isIP(resolved) && isBlockedIpAddress(resolved)) {
+      return { ok: false, error: 'Resolved LAN host points to a blocked loopback or link-local address.' };
+    }
+    return { ok: true, connectHost: resolved };
+  }
+
+  // External target: verify resolved IP(s) are strictly public (no SSRF via DNS rebinding)
+  if (net.isIP(cleanHost)) {
+    if (!options.allowLoopbackForTest && (isBlockedIpAddress(cleanHost) || isPrivateIpAddress(cleanHost))) {
+      return { ok: false, error: 'External proxy target resolves to a non-public IP address.' };
+    }
+    return { ok: true, connectHost: cleanHost };
+  }
+
+  let addresses: string[] = [];
+  try {
+    if (options.dnsLookup) {
+      addresses = await options.dnsLookup(cleanHost);
+    } else {
+      const results = await dns.lookup(cleanHost, { all: true });
+      addresses = results.map((r) => r.address);
+    }
+  } catch {
+    return { ok: false, error: `DNS lookup failed for "${cleanHost}".` };
+  }
+
+  if (addresses.length === 0) {
+    return { ok: false, error: `DNS lookup returned no addresses for "${cleanHost}".` };
+  }
+
+  if (!options.allowLoopbackForTest) {
+    for (const ip of addresses) {
+      if (isBlockedIpAddress(ip) || isPrivateIpAddress(ip)) {
+        return { ok: false, error: 'External hostname resolves to a blocked private or local IP address.' };
+      }
+    }
+  }
+
+  const ipv4 = addresses.find((a) => net.isIPv4(a));
+  return { ok: true, connectHost: ipv4 ?? addresses[0] };
+}
+
 function renderDiagnosticHtml(title: string, messageDe: string, targetUrl: string, detail?: string): string {
   const esc = (s: string) =>
     s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -131,7 +311,7 @@ function renderDiagnosticHtml(title: string, messageDe: string, targetUrl: strin
   h1{margin:0 0 8px;font-size:18px;color:#fff}
   p{margin:0 0 12px;font-size:13px;line-height:1.5;color:#cbd5e1}
   code{display:block;background:#020617;border:1px solid #1e293b;border-radius:10px;padding:10px;font-size:11px;color:#38bdf8;word-break:break-all;margin-bottom:14px;white-space:pre-wrap}
-  a{display:inline-block;background:#06b6d4;color:#020617;font-weight:700;font-size:12px;text-decoration:none;padding:9px 16px;border-radius:10px}
+  a{display:inline-flex;align-items:center;min-height:44px;background:#06b6d4;color:#020617;font-weight:700;font-size:13px;text-decoration:none;padding:0 16px;border-radius:10px}
 </style>
 </head>
 <body>
@@ -139,30 +319,68 @@ function renderDiagnosticHtml(title: string, messageDe: string, targetUrl: strin
     <h1>${esc(title)}</h1>
     <p>${esc(messageDe)}</p>
     <code>${esc(targetUrl)}${detail ? `\n${esc(detail)}` : ''}</code>
-    <a href="${esc(targetUrl)}" target="_blank" rel="noreferrer">Direkt im neuen Tab öffnen</a>
+    <a href="${esc(targetUrl)}" target="_blank" rel="noopener noreferrer">Direkt im neuen Tab öffnen</a>
   </div>
 </body>
 </html>`;
 }
 
 /**
- * Injected as the very first script inside proxied LAN HTML pages so SPAs
- * (FRITZ!Box JS3/Lua, Dreambox WebControl/OpenWebif, Home Assistant, Proxmox, Pi-hole)
- * route root-relative fetch/XHR/WebSocket/DOM asset URLs through `/api/lan-proxy/<id>/`.
+ * Injected as the very first script inside proxied HTML pages so SPAs and external sites
+ * route root-relative fetch/XHR/WebSocket/DOM asset URLs and link clicks through `/api/lan-proxy/<id>/`
+ * and notify the parent EmbeddedWebViewer toolbar about URL & title updates.
  */
 function buildProxyClientShim(proxyPrefix: string, origin: string): string {
   const safePrefix = JSON.stringify(proxyPrefix);
   const safeOrigin = JSON.stringify(origin);
   return `<script data-onehome-proxy-shim="1">(function(){
 var P=${safePrefix},O=${safeOrigin};
+function b64u(s){
+  try{
+    var bytes=new TextEncoder().encode(s),bin='';
+    for(var i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');
+  }catch(e){return '';}
+}
 function rw(u){
   if(typeof u!=='string'||!u)return u;
   if(u.indexOf(P)===0||u.indexOf('/api/lan-proxy/')===0)return u;
-  if(u.indexOf('data:')===0||u.indexOf('blob:')===0||u.indexOf('javascript:')===0||u.indexOf('mailto:')===0||u.indexOf('#')===0)return u;
+  if(u.indexOf('data:')===0||u.indexOf('blob:')===0||u.indexOf('javascript:')===0||u.indexOf('mailto:')===0||u.indexOf('tel:')===0||u.indexOf('#')===0)return u;
   if(u.indexOf(O+'/')===0)return P+u.slice(O.length);
   if(u===O)return P+'/';
   if(u.charAt(0)==='/'&&u.charAt(1)!=='/')return P+u;
   return u;
+}
+function rwNav(u){
+  if(typeof u!=='string'||!u)return u;
+  if(u.indexOf('/api/lan-proxy/')===0)return u;
+  if(u.indexOf('data:')===0||u.indexOf('blob:')===0||u.indexOf('javascript:')===0||u.indexOf('mailto:')===0||u.indexOf('tel:')===0||u.indexOf('#')===0)return u;
+  try{
+    var resolved=new URL(u,O+currentPath());
+    if(resolved.protocol!=='http:'&&resolved.protocol!=='https:')return u;
+    var enc=b64u(resolved.origin);
+    if(!enc)return u;
+    return '/api/lan-proxy/'+enc+(resolved.pathname||'/')+resolved.search+resolved.hash;
+  }catch(e){return rw(u);}
+}
+function currentPath(){
+  var p=location.pathname||'';
+  if(p.indexOf(P)===0){
+    var rest=p.slice(P.length);
+    return rest&&rest.charAt(0)==='/'?rest:'/'+rest;
+  }
+  return p||'/';
+}
+function notifyParent(){
+  try{
+    if(window.parent&&window.parent!==window){
+      window.parent.postMessage({
+        type:'oh-embedded-nav',
+        url:O+currentPath()+location.search+location.hash,
+        title:document.title||''
+      },location.origin);
+    }
+  }catch(e){}
 }
 function rwWs(u){
   if(typeof u!=='string')return u;
@@ -234,9 +452,30 @@ if(OrigES){
   if(!orig)return;
   history[fn]=function(st,t,u){
     if(typeof u==='string')u=rw(u);
-    return orig.call(this,st,t,u);
+    var res=orig.call(this,st,t,u);
+    notifyParent();
+    return res;
   };
 });
+document.addEventListener('click',function(ev){
+  if(ev.defaultPrevented||ev.button!==0||ev.metaKey||ev.ctrlKey||ev.shiftKey||ev.altKey)return;
+  var el=ev.target;
+  while(el&&el.tagName!=='A')el=el.parentElement;
+  if(!el)return;
+  var rawHref=el.getAttribute('href');
+  if(!rawHref||rawHref.charAt(0)==='#')return;
+  if(rawHref.indexOf('http://')===0||rawHref.indexOf('https://')===0||rawHref.indexOf('//')===0){
+    var targetHref=rwNav(rawHref);
+    if(targetHref&&targetHref.indexOf('/api/lan-proxy/')===0){
+      ev.preventDefault();
+      location.assign(targetHref);
+    }
+  }
+},true);
+window.addEventListener('DOMContentLoaded',notifyParent);
+window.addEventListener('load',notifyParent);
+window.addEventListener('hashchange',notifyParent);
+window.addEventListener('popstate',notifyParent);
 })();</script>`;
 }
 
@@ -304,10 +543,25 @@ export function rewriteHtmlForProxy(html: string, proxyPrefix: string, origin: s
   const safeOrigin = origin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   let out = html;
 
-  // 1. Rewrite root-relative attributes: href="/foo", src="/bar", action="/baz", data-src="/qux"
+  // 0. Strip meta CSP / X-Frame-Options tags that block embedding inside OneHome
   out = out.replace(
-    /\b(href|src|action|data-src)=(["'])\/(?!\/|api\/lan-proxy\/)/gi,
+    /<meta[^>]+http-equiv\s*=\s*["']?\s*(?:content-security-policy|x-frame-options)\s*["']?[^>]*>/gi,
+    ''
+  );
+
+  // 0b. Strip SRI integrity attributes so rewritten scripts/stylesheets execute cleanly
+  out = out.replace(/\s+integrity\s*=\s*(?:"[^"]*"|'[^']*')/gi, '');
+
+  // 1. Rewrite root-relative attributes: href="/foo", src="/bar", action="/baz", data-src="/qux", poster="/img"
+  out = out.replace(
+    /\b(href|src|action|data-src|poster)=(["'])\/(?!\/|api\/lan-proxy\/)/gi,
     `$1=$2${proxyPrefix}/`
+  );
+
+  // 1b. Keep link/form navigation inside the embedded iframe instead of escaping to top/new tab
+  out = out.replace(
+    /(<(?:a|form)\b[^>]*?\btarget=)(["'])(?:_top|_parent|_blank)\2/gi,
+    '$1$2_self$2'
   );
 
   // 2. Rewrite meta http-equiv="refresh" URL=/...
@@ -335,15 +589,20 @@ export async function handleLanProxyRequest(
   allowedOrigins: Set<string>,
   devices: NetworkDevice[] = [],
   overrideEncodedOrigin?: string,
-  overridePath?: string
+  overridePath?: string,
+  policyOptions: LanProxyPolicyOptions = {}
 ): Promise<void> {
   const rawParam = overrideEncodedOrigin ?? req.params.encodedOrigin;
   const encodedOrigin = Array.isArray(rawParam) ? rawParam[0] ?? '' : String(rawParam ?? '');
   const origin = decodeProxyOrigin(encodedOrigin);
-  if (!origin || !isAllowedProxyOrigin(origin, allowedOrigins)) {
+  const targetClass = origin
+    ? classifyProxyTarget(origin, allowedOrigins, policyOptions)
+    : ({ allowed: false, kind: 'blocked', reason: 'invalid_origin' } as const);
+
+  if (!origin || !targetClass.allowed || targetClass.kind === 'blocked') {
     res.status(403).json({
       ok: false,
-      error: 'Proxy target is not an allowed local LAN address or configured service.',
+      error: 'Proxy target is not an allowed local LAN service or public HTTP(S) website.',
     });
     return;
   }
@@ -357,7 +616,20 @@ export async function handleLanProxyRequest(
     : targetUrl.protocol === 'https:'
       ? 443
       : 80;
-  const connectHost = await resolveLanHostIp(targetUrl.hostname, targetPort, devices);
+
+  const resolved = await resolveValidatedConnectHost(
+    targetUrl.hostname,
+    targetPort,
+    targetClass.kind,
+    devices,
+    policyOptions
+  );
+  if (!resolved.ok) {
+    res.status(403).json({ ok: false, error: resolved.error });
+    return;
+  }
+
+  const connectHost = resolved.connectHost;
   const client = targetUrl.protocol === 'https:' ? https : http;
 
   const forwardHeaders: Record<string, string | string[]> = {};
@@ -368,7 +640,10 @@ export async function handleLanProxyRequest(
       lk === 'host' ||
       lk === 'connection' ||
       lk === 'accept-encoding' ||
-      lk === 'content-length'
+      lk === 'content-length' ||
+      lk === 'sec-fetch-site' ||
+      lk === 'sec-fetch-mode' ||
+      lk === 'sec-fetch-dest'
     ) {
       continue;
     }
@@ -431,13 +706,42 @@ export async function handleLanProxyRequest(
       method: req.method,
       headers: forwardHeaders,
       servername: net.isIP(targetUrl.hostname) ? undefined : targetUrl.hostname,
-      rejectUnauthorized: false,
+      // Strict TLS verification for public external HTTPS; self-signed certs allowed only for configured LAN devices
+      rejectUnauthorized: targetClass.kind === 'external',
       timeout: 12000,
     },
     (upstreamRes) => {
       const status = upstreamRes.statusCode ?? 200;
       const contentType = String(upstreamRes.headers['content-type'] ?? '').toLowerCase();
       const upstreamEncoding = String(upstreamRes.headers['content-encoding'] ?? '').toLowerCase();
+
+      // Guard against redirects to blocked SSRF targets (localhost, metadata, non-HTTP, unconfigured LAN)
+      const rawLocation = upstreamRes.headers['location'];
+      if (typeof rawLocation === 'string' && status >= 300 && status < 400) {
+        try {
+          const locUrl = new URL(rawLocation, targetUrl);
+          if (locUrl.origin !== origin) {
+            const locClass = classifyProxyTarget(locUrl.origin, allowedOrigins, policyOptions);
+            if (!locClass.allowed) {
+              upstreamRes.resume();
+              res
+                .status(403)
+                .setHeader('content-type', 'text/html; charset=utf-8')
+                .send(
+                  renderDiagnosticHtml(
+                    'Weiterleitung aus Sicherheitsgründen blockiert',
+                    'Die Zielseite versucht eine Weiterleitung auf ein nicht freigegebenes internes oder unsicheres Ziel.',
+                    targetUrl.toString(),
+                    `Blocked redirect target: ${locUrl.origin}`
+                  )
+                );
+              return;
+            }
+          }
+        } catch {
+          // Non-URL location header ignored below
+        }
+      }
 
       const isHtml =
         contentType.includes('text/html') || contentType.includes('application/xhtml+xml');
@@ -459,15 +763,13 @@ export async function handleLanProxyRequest(
           try {
             const locUrl = new URL(v, targetUrl);
             if (locUrl.origin === origin) {
-              res.setHeader('location', `${proxyPrefix}${locUrl.pathname}${locUrl.search}`);
-            } else if (isAllowedProxyOrigin(locUrl.origin, allowedOrigins)) {
+              res.setHeader('location', `${proxyPrefix}${locUrl.pathname}${locUrl.search}${locUrl.hash}`);
+            } else if (isAllowedProxyOrigin(locUrl.origin, allowedOrigins, policyOptions)) {
               const nextEnc = encodeProxyOrigin(locUrl.origin);
-              res.setHeader('location', `/api/lan-proxy/${nextEnc}${locUrl.pathname}${locUrl.search}`);
-            } else {
-              res.setHeader('location', v);
+              res.setHeader('location', `/api/lan-proxy/${nextEnc}${locUrl.pathname}${locUrl.search}${locUrl.hash}`);
             }
           } catch {
-            res.setHeader('location', v);
+            // Omit malformed redirect locations
           }
           continue;
         }
@@ -556,8 +858,8 @@ export async function handleLanProxyRequest(
         .setHeader('content-type', 'text/html; charset=utf-8')
         .send(
           renderDiagnosticHtml(
-            'Zeitüberschreitung beim Laden des LAN-Dashboards',
-            'Das Zielgerät hat innerhalb von 12 Sekunden nicht geantwortet. Prüfe, ob das Gerät online ist und der Port korrekt ist.',
+            'Zeitüberschreitung beim Laden der Webseite',
+            'Die Zielseite hat innerhalb von 12 Sekunden nicht geantwortet. Du kannst es erneut versuchen oder die Seite direkt im Browser öffnen.',
             targetUrl.toString()
           )
         );
@@ -571,8 +873,8 @@ export async function handleLanProxyRequest(
         .setHeader('content-type', 'text/html; charset=utf-8')
         .send(
           renderDiagnosticHtml(
-            'LAN-Dashboard nicht erreichbar',
-            'Die Verbindung zum Gerät im Heimnetz konnte nicht hergestellt werden (z. B. Hostname nicht auflösbar, falscher Port oder Dienst gestoppt). Tipp: Bei Home Assistant kannst du statt homeassistant.local auch direkt die IP-Adresse (z. B. http://192.168.1.x:8123) verwenden.',
+            'Webseite nicht über Proxy erreichbar',
+            'Die Verbindung zur Zielseite konnte nicht hergestellt werden (z. B. Hostname nicht auflösbar, Zertifikatsfehler oder Dienst nicht erreichbar). Öffne die Seite bei Bedarf direkt im Browser.',
             targetUrl.toString(),
             `${err.message}${connectHost !== targetUrl.hostname ? ` (aufgelöst: ${connectHost})` : ''}`
           )
@@ -591,14 +893,15 @@ export async function handleLanProxyRequest(
 
 /**
  * WebSocket Upgrade Tunnel for `/api/lan-proxy/:encodedOrigin/...`
- * (and cookie/referer-matched LAN SPA WebSockets like Home Assistant `/api/websocket`).
+ * (and cookie/referer-matched SPA WebSockets like Home Assistant `/api/websocket`).
  */
 export async function handleLanProxyUpgrade(
   req: http.IncomingMessage,
   socket: Duplex,
   head: Buffer,
   allowedOrigins: Set<string>,
-  devices: NetworkDevice[] = []
+  devices: NetworkDevice[] = [],
+  policyOptions: LanProxyPolicyOptions = {}
 ): Promise<void> {
   const urlStr = req.url ?? '';
   let encodedOrigin: string | null = null;
@@ -620,7 +923,11 @@ export async function handleLanProxyUpgrade(
   }
 
   const origin = decodeProxyOrigin(encodedOrigin);
-  if (!origin || !isAllowedProxyOrigin(origin, allowedOrigins)) {
+  const targetClass = origin
+    ? classifyProxyTarget(origin, allowedOrigins, policyOptions)
+    : ({ allowed: false, kind: 'blocked' } as const);
+
+  if (!origin || !targetClass.allowed || targetClass.kind === 'blocked') {
     socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
     socket.destroy();
     return;
@@ -632,7 +939,19 @@ export async function handleLanProxyUpgrade(
     : targetUrl.protocol === 'https:'
       ? 443
       : 80;
-  const connectHost = await resolveLanHostIp(targetUrl.hostname, targetPort, devices);
+  const resolved = await resolveValidatedConnectHost(
+    targetUrl.hostname,
+    targetPort,
+    targetClass.kind,
+    devices,
+    policyOptions
+  );
+  if (!resolved.ok) {
+    socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+    socket.destroy();
+    return;
+  }
+  const connectHost = resolved.connectHost;
 
   const isHttps = targetUrl.protocol === 'https:';
   const upstream: Duplex = isHttps
@@ -640,7 +959,7 @@ export async function handleLanProxyUpgrade(
         host: connectHost,
         port: targetPort,
         servername: net.isIP(targetUrl.hostname) ? undefined : targetUrl.hostname,
-        rejectUnauthorized: false,
+        rejectUnauthorized: targetClass.kind === 'external',
       })
     : net.connect(targetPort, connectHost);
 
@@ -653,6 +972,20 @@ export async function handleLanProxyUpgrade(
         headerLines.push(`Host: ${targetUrl.host}`);
       } else if (lk === 'origin') {
         headerLines.push(`Origin: ${origin}`);
+      } else if (lk === 'cookie' && typeof v === 'string') {
+        const cleaned = v
+          .split(';')
+          .map((part) => part.trim())
+          .filter(
+            (part) =>
+              part &&
+              !part.startsWith(`${LAN_PROXY_COOKIE_NAME}=`) &&
+              !part.startsWith('oh_active_profile=') &&
+              !part.startsWith('oh_profile_session=') &&
+              !part.startsWith('oh_admin_session=')
+          )
+          .join('; ');
+        if (cleaned) headerLines.push(`Cookie: ${cleaned}`);
       } else if (Array.isArray(v)) {
         for (const item of v) headerLines.push(`${k}: ${item}`);
       } else {

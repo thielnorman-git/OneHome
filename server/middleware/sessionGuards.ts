@@ -112,17 +112,31 @@ export function createSessionGuards(ctx: AppContext) {
     return true;
   }
 
-  function canUseLanProxy(req: http.IncomingMessage): boolean {
+  function getLanProxyAccess(req: http.IncomingMessage): {
+    authenticated: boolean;
+    canAccessLanServices: boolean;
+  } {
     const session = extractRequestSession(
       req as express.Request,
       state.hub.familyProfiles ?? [],
       sessionAuth
     );
-    if (session.isAdmin) return true;
-    if (!session.profile) return false;
-    return Boolean(
-      session.profile.permissions.canAccessAdmin || session.profile.permissions.canViewServices
-    );
+    if (session.isAdmin) {
+      return { authenticated: true, canAccessLanServices: true };
+    }
+    if (!session.profile) {
+      return { authenticated: false, canAccessLanServices: false };
+    }
+    return {
+      authenticated: true,
+      canAccessLanServices: Boolean(
+        session.profile.permissions.canAccessAdmin || session.profile.permissions.canViewServices
+      ),
+    };
+  }
+
+  function canUseLanProxy(req: http.IncomingMessage): boolean {
+    return getLanProxyAccess(req).canAccessLanServices;
   }
 
   function extractCameraAuthCtx(
@@ -140,6 +154,7 @@ export function createSessionGuards(ctx: AppContext) {
     requireInventoryWrite,
     requireAdminProfile,
     canUseLanProxy,
+    getLanProxyAccess,
     extractCameraAuthCtx,
   };
 }
