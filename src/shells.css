@@ -472,12 +472,16 @@
   position: absolute;
   top: 4px;
   right: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   margin-left: 0;
   min-width: 17px;
   height: 17px;
   padding: 0 4px;
   font-size: 10px;
-  line-height: 17px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
   background: var(--accent-today);
   color: var(--accent-today-fg);
 }
@@ -835,20 +839,14 @@
 
 .card-profile-badge {
   position: absolute;
-  right: -2px;
-  bottom: -2px;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 4px;
+  right: 1px;
+  bottom: 1px;
+  width: 11px;
+  height: 11px;
   border-radius: 9999px;
   border: 2px solid var(--surface-active);
-  background: var(--surface-card);
-  color: var(--text-primary);
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 14px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
+  background: var(--accent-today);
+  pointer-events: none;
 }
 
 /* ── Kontextbezogener +-Button (OneHome-Tokens, kein Glassmorphism, >= 48×48 px Touch-Target) ── */
@@ -1893,6 +1891,9 @@
   position: absolute;
   top: 2px;
   right: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-width: 17px;
   height: 17px;
   padding: 0 4px;
@@ -1902,8 +1903,7 @@
   color: var(--accent-today-fg);
   font-size: 10px;
   font-weight: 700;
-  line-height: 13px;
-  text-align: center;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
 }
 

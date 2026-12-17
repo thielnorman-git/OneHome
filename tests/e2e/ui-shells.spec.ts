@@ -184,8 +184,16 @@ test.describe.serial('3×2×3 Designs, Card Board & Bildschirmschoner (E2E)', ()
     await expect(page.getByTestId('shell-profiles')).toBeVisible();
     await expect(page.getByTestId('shell-active-profile-pill')).toContainText('Norman Admin');
     await expect(page.getByTestId('shell-profile-profile-admin')).toHaveAttribute('data-active', 'true');
-    await expect(page.getByTestId('shell-profile-badge-profile-kid')).toHaveText('2');
-    await expect(page.getByTestId('shell-profile-badge-profile-admin')).toHaveText('1');
+    const kidBadge = page.getByTestId('shell-profile-badge-profile-kid');
+    const adminBadge = page.getByTestId('shell-profile-badge-profile-admin');
+    await expect(kidBadge).toBeVisible();
+    await expect(kidBadge).toHaveText('');
+    await expect(kidBadge).toHaveAttribute('data-open-tasks', '2');
+    await expect(page.getByTestId('shell-profile-profile-kid')).toHaveAttribute('aria-label', /2 offene Aufgaben/);
+    await expect(adminBadge).toBeVisible();
+    await expect(adminBadge).toHaveText('');
+    await expect(adminBadge).toHaveAttribute('data-open-tasks', '1');
+    await expect(page.getByTestId('shell-profile-profile-admin')).toHaveAttribute('aria-label', /1 offene Aufgabe/);
 
     // Darkmode-Logo: kein weißer Kasten, helle "1", oranger Hausrahmen erhalten
     const darkLogoStyle = await page.getByTestId('shell-brand-update').evaluate((btn) => {

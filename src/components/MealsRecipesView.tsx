@@ -1268,7 +1268,10 @@ export function MealsRecipesView({
                 >
                   <ShoppingCart className="h-4 w-4" />
                   <span>
-                    {t('nav.shopping')} ({hub.shoppingList.filter((i) => !i.checked).length})
+                    {t('nav.shopping')}
+{hub.shoppingList.filter((i) => !i.checked).length > 0
+  ? ` (${hub.shoppingList.filter((i) => !i.checked).length})`
+  : ''}
                   </span>
                 </button>
               )}
@@ -1463,7 +1466,10 @@ export function MealsRecipesView({
           >
             <ShoppingCart className="h-3.5 w-3.5" />
             <span>
-              {t('nav.shopping')} ({hub.shoppingList.filter((i) => !i.checked).length})
+              {t('nav.shopping')}
+{hub.shoppingList.filter((i) => !i.checked).length > 0
+  ? ` (${hub.shoppingList.filter((i) => !i.checked).length})`
+  : ''}
             </span>
           </button>
         )}
@@ -1869,7 +1875,10 @@ export function MealsRecipesView({
                 >
                   <ShoppingCart className="h-4 w-4" />
                   <span>
-                    {t('nav.shopping')} ({hub.shoppingList.filter((i) => !i.checked).length})
+                    {t('nav.shopping')}
+{hub.shoppingList.filter((i) => !i.checked).length > 0
+  ? ` (${hub.shoppingList.filter((i) => !i.checked).length})`
+  : ''}
                   </span>
                 </button>
               ) : null}

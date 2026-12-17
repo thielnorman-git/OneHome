@@ -578,9 +578,11 @@ export function CalendarsView({
               {src.createdByName && (
                 <span className="text-[10px] text-slate-400">· {src.createdByName}</span>
               )}
-              <span className="rounded-md bg-slate-900/90 px-1.5 py-0.5 font-mono text-[10px] text-slate-300 tabular-nums">
-                {count}
-              </span>
+              {count > 0 && (
+                <span className="rounded-md bg-slate-900/90 px-1.5 py-0.5 font-mono text-[10px] text-slate-300 tabular-nums">
+                  {count}
+                </span>
+              )}
               {src.error && <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-400" />}
             </button>
           </div>
@@ -1535,9 +1537,11 @@ export function CalendarsView({
                           <span>{formatRelativeAge(src.lastSynced)}</span>
                         </div>
                       </div>
-                      <span className="rounded-md bg-slate-800/90 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-300 tabular-nums">
-                        {count}
-                      </span>
+                      {count > 0 && (
+                        <span className="rounded-md bg-slate-800/90 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-300 tabular-nums">
+                          {count}
+                        </span>
+                      )}
                     </button>
                   );
                 })}

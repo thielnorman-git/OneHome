@@ -129,10 +129,12 @@ export function CardBoardWeekGrid({
               )}
             </div>
 
-            {/* Zähler-Zeile */}
-            <div className="shrink-0 px-1.5 pt-1.5 pb-1 text-[11px] font-medium text-slate-400 tabular-nums">
-              {countLabel}
-            </div>
+            {/* Zähler-Zeile nur bei tatsächlich vorhandenen Terminen */}
+            {dayEvents.length > 0 && (
+              <div className="shrink-0 px-1.5 pt-1.5 pb-1 text-[11px] font-medium text-slate-400 tabular-nums">
+                {countLabel}
+              </div>
+            )}
 
             {/* Kompakte Termin-Karten */}
             <div className="flex-1 space-y-1.5 px-0.5 pb-0.5">

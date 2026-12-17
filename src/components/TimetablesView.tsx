@@ -1470,7 +1470,7 @@ export function TimetablesView({
                   id: 'timetable',
                   label: lang === 'de' ? 'Wochenplan' : 'Timetable',
                   icon: CalendarIcon,
-                  badge: weekEventCount,
+                  badge: 0,
                 },
                 {
                   id: 'exams_hw',
@@ -1513,9 +1513,11 @@ export function TimetablesView({
                 >
                   <Icon className="h-3.5 w-3.5 shrink-0" />
                   <span>{item.label}</span>
-                  <span className="rounded-md bg-slate-950/70 px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums">
-                    {item.badge}
-                  </span>
+                  {item.badge > 0 && (
+                    <span className="rounded-md bg-slate-950/70 px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums">
+                      {item.badge}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -1893,7 +1895,10 @@ export function TimetablesView({
                         : 'text-slate-400 hover:text-slate-100'
                     }`}
                   >
-                    {lang === 'de' ? 'Posteingang' : 'Inbox'} [{scopeFilter === 'week' ? weekMessages.length : allMessages.length}]
+                    {lang === 'de' ? 'Posteingang' : 'Inbox'}
+                    {(scopeFilter === 'week' ? weekMessages.length : allMessages.length) > 0
+                      ? ` (${scopeFilter === 'week' ? weekMessages.length : allMessages.length})`
+                      : ''}
                   </button>
                   <button
                     type="button"
@@ -1904,7 +1909,10 @@ export function TimetablesView({
                         : 'text-slate-400 hover:text-slate-100'
                     }`}
                   >
-                    {lang === 'de' ? 'Gesendet' : 'Sent'} [{scopeFilter === 'week' ? weekSentMessages.length : allSentMessages.length}]
+                    {lang === 'de' ? 'Gesendet' : 'Sent'}
+                    {(scopeFilter === 'week' ? weekSentMessages.length : allSentMessages.length) > 0
+                      ? ` (${scopeFilter === 'week' ? weekSentMessages.length : allSentMessages.length})`
+                      : ''}
                   </button>
                 </div>
               }

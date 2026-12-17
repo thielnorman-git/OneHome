@@ -482,26 +482,23 @@ export function TimetableWeekMatrixGrid({
                   <div className="flex items-center justify-between gap-1.5">
                     <div className="flex items-baseline gap-1.5">
                       <span
-                        className={`font-mono text-base font-bold leading-none tabular-nums ${
-                          isToday ? 'text-amber-400' : isPast ? 'text-slate-500' : 'text-slate-100'
-                        }`}
-                      >
-                        {String(day.getDate()).padStart(2, '0')}
-                      </span>
-                      <span
                         className={`text-xs font-semibold tracking-wide uppercase ${
                           isToday ? 'text-slate-100' : isPast ? 'text-slate-500' : 'text-slate-300'
                         }`}
                       >
                         {day.toLocaleDateString(locale, { weekday: 'short' }).replace(/\.$/, '')}
                       </span>
-                      <span className="font-mono text-[10px] text-slate-500 tabular-nums">
-                        {day.toLocaleDateString(locale, { month: '2-digit' })}
+                      <span
+                        className={`font-mono text-sm font-bold leading-none tabular-nums ${
+                          isToday ? 'text-amber-400' : isPast ? 'text-slate-500' : 'text-slate-100'
+                        }`}
+                      >
+                        {day.toLocaleDateString(locale, { day: '2-digit', month: '2-digit' })}
                       </span>
                     </div>
                     {isToday && (
                       <span
-                        className="rounded-md px-1.5 py-0.5 font-mono text-[9.5px] font-bold uppercase"
+                        className="rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase"
                         style={{
                           backgroundColor: 'var(--accent-today, #c75320)',
                           color: 'var(--accent-today-fg, #ffffff)',
@@ -511,7 +508,7 @@ export function TimetableWeekMatrixGrid({
                       </span>
                     )}
                     {!isToday && dayHoliday && (
-                      <span className="truncate rounded-md border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-emerald-300">
+                      <span className="truncate rounded-md border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
                         {dayHoliday.name}
                       </span>
                     )}
@@ -522,7 +519,7 @@ export function TimetableWeekMatrixGrid({
                     summary.subst > 0 ||
                     dayHwCount > 0 ||
                     dayCbCount > 0) && (
-                    <div className="mt-1.5 flex flex-wrap items-center gap-1 font-mono text-[9px] font-semibold uppercase">
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1 font-mono text-[10px] font-semibold uppercase">
                       {dayExamCount > 0 && (
                         <span className="rounded-md border border-fuchsia-400/50 bg-fuchsia-500/15 px-1 py-0.5 text-fuchsia-300">
                           {dayExamCount} {lang === 'de' ? 'PRÜF' : 'EX'}
@@ -712,8 +709,8 @@ export function TimetableWeekMatrixGrid({
 
                     {/* Linke Zeit-Spalte */}
                     <div className="flex flex-col items-center justify-center bg-slate-950 px-1.5 py-2 text-center font-mono tabular-nums">
-                      <span className="text-[10px] font-semibold text-slate-500">
-                        {String(rowIdx + 1).padStart(2, '0')}
+                      <span className="text-[10px] font-semibold text-slate-400">
+                        {rowIdx + 1}.
                       </span>
                       <span className="mt-0.5 text-xs font-semibold text-slate-200">{slot.startLabel}</span>
                       <span className="text-[10px] text-slate-500">{slot.endLabel}</span>
