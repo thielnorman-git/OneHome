@@ -31,6 +31,7 @@ import {
   updateProductCatalogEntryApi,
 } from '../api';
 import { useI18n } from '../i18n';
+import { useContextualFab } from '../context/ToolbarDrawerContext';
 import { Dialog } from './ui/Dialog';
 import {
   convertIngredientQuantity,
@@ -414,6 +415,22 @@ export function InventoryView({
     setMinQuantity('');
     setEditorOpen(true);
   };
+
+  useContextualFab(
+    canEdit
+      ? showCatalog
+        ? {
+            id: 'catalog-add-product',
+            label: lang === 'de' ? 'Produkt hinzufügen' : 'Add product',
+            onClick: () => openCatalogCreate(),
+          }
+        : {
+            id: 'inventory-add-item',
+            label: lang === 'de' ? 'Zutat hinzufügen' : 'Add ingredient',
+            onClick: () => openCreate(),
+          }
+      : null
+  );
 
   const openEdit = (item: PantryItem) => {
     setEditId(item.id);

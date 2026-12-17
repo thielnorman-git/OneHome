@@ -3,6 +3,7 @@ import { Plus } from 'lucide-react';
 import { OneHomeMark } from '../ui/OneHomeLogo';
 import {
   ToolbarDrawerContext,
+  type ContextualFabAction,
   type ToolbarDrawerContextValue,
   type ToolbarDrawerMeta,
 } from '../../context/ToolbarDrawerContext';
@@ -127,7 +128,6 @@ export function CardTabsShell(props: ShellProps) {
     onChangeColorMode,
     onResetDeviceAppearance,
     children,
-    onOpenQuickAction,
     onOpenSettings,
     onOpenUpdateModal,
     updateAvailable = false,
@@ -141,6 +141,8 @@ export function CardTabsShell(props: ShellProps) {
   const [portalTarget, setPortalTarget] = useState<HTMLDivElement | null>(null);
   const [toolbarMeta, setToolbarMeta] = useState<ToolbarDrawerMeta>({});
   const [hasViewToolbar, setHasViewToolbar] = useState(false);
+  const [fabAction, setFabAction] = useState<ContextualFabAction | null>(null);
+  const fabTokenRef = useRef(0);
   const mainRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -158,6 +160,16 @@ export function CardTabsShell(props: ShellProps) {
     };
   }, []);
 
+  const registerFabAction = useCallback((action: ContextualFabAction | null) => {
+    const token = ++fabTokenRef.current;
+    setFabAction(action);
+    return () => {
+      if (fabTokenRef.current === token) {
+        setFabAction(null);
+      }
+    };
+  }, []);
+
   const closeToolbar = useCallback(() => setToolbarOpen(false), []);
 
   const toolbarCtx = useMemo<ToolbarDrawerContextValue>(
@@ -170,8 +182,10 @@ export function CardTabsShell(props: ShellProps) {
       meta: toolbarMeta,
       hasViewToolbar,
       registerMeta,
+      fabAction,
+      registerFabAction,
     }),
-    [toolbarOpen, closeToolbar, portalTarget, toolbarMeta, hasViewToolbar, registerMeta]
+    [toolbarOpen, closeToolbar, portalTarget, toolbarMeta, hasViewToolbar, registerMeta, fabAction, registerFabAction]
   );
 
   const brandButton = (
@@ -204,7 +218,8 @@ export function CardTabsShell(props: ShellProps) {
 
   const showSideRail = !drawer && navLayout === 'left';
   const showTopRail = !drawer && navLayout === 'top';
-  const showFloatingFab = drawer || showTopRail;
+  const showFloatingFab = (drawer || showTopRail) && Boolean(fabAction);
+  const FabIcon = fabAction?.icon ?? Plus;
 
   return (
     <ToolbarDrawerContext.Provider value={toolbarCtx}>
@@ -214,6 +229,7 @@ export function CardTabsShell(props: ShellProps) {
         data-nav={navLayout}
         data-device-class={deviceClass}
         data-drawer={drawer ? 'true' : 'false'}
+        data-has-fab={fabAction ? 'true' : 'false'}
       >
         {showSideRail && (
           <aside className="card-rail" data-testid="shell-rail">
@@ -229,16 +245,19 @@ export function CardTabsShell(props: ShellProps) {
               </nav>
             </div>
             <div className="card-rail-footer">
-              <button
-                type="button"
-                onClick={onOpenQuickAction}
-                aria-label={lang === 'de' ? 'Schnellaktion öffnen' : 'Open quick action'}
-                title={lang === 'de' ? 'Schnellaktion' : 'Quick action'}
-                data-testid="shell-fab"
-                className="card-fab"
-              >
-                <Plus className="h-5 w-5" />
-              </button>
+              {fabAction && (
+                <button
+                  type="button"
+                  onClick={fabAction.onClick}
+                  aria-label={fabAction.label}
+                  title={fabAction.label}
+                  data-testid="shell-fab"
+                  data-fab-action={fabAction.id}
+                  className="card-fab"
+                >
+                  <FabIcon className="h-5 w-5" aria-hidden="true" />
+                </button>
+              )}
             </div>
           </aside>
         )}
@@ -273,16 +292,17 @@ export function CardTabsShell(props: ShellProps) {
           </div>
         </div>
 
-        {showFloatingFab && (
+        {showFloatingFab && fabAction && (
           <button
             type="button"
-            onClick={onOpenQuickAction}
-            aria-label={lang === 'de' ? 'Schnellaktion öffnen' : 'Open quick action'}
-            title={lang === 'de' ? 'Schnellaktion' : 'Quick action'}
+            onClick={fabAction.onClick}
+            aria-label={fabAction.label}
+            title={fabAction.label}
             data-testid="shell-fab"
+            data-fab-action={fabAction.id}
             className="card-fab card-fab--floating"
           >
-            <Plus className="h-5 w-5" />
+            <FabIcon className="h-5 w-5" aria-hidden="true" />
           </button>
         )}
 

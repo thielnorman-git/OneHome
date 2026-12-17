@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Calendar,
@@ -45,6 +45,7 @@ import { Dialog } from './ui/Dialog';
 import { SurfaceCard } from './ui/Primitives';
 import { atLocalNoon, getWeekDays, startOfIsoWeek, toLocalDateKey } from './calendar/calendarUtils';
 import { useI18n } from '../i18n';
+import { useContextualFab } from '../context/ToolbarDrawerContext';
 import { canEditDomain, canSuggestShopping, canViewOtherBringLists } from '@shared/profilePermissions';
 import {
   FOOD_CATALOG,
@@ -153,6 +154,7 @@ export function ShoppingListView({
 
   // Quick-add input + autocomplete
   const [newItemName, setNewItemName] = useState('');
+  const addItemInputRef = useRef<HTMLInputElement | null>(null);
   const [newItemQty, setNewItemQty] = useState('');
   const [newItemCat, setNewItemCat] = useState<ShoppingCategory | 'AUTO'>('AUTO');
   const [showSuggestions, setShowSuggestions] = useState(false);
@@ -190,6 +192,20 @@ export function ShoppingListView({
   const canEdit = canEditDomain(activeProfile, isAdmin, 'shopping');
   // Children with access to the shopping module suggest catalog items instead of adding them
   const canSuggest = !canEdit && canSuggestShopping(activeProfile);
+
+  useContextualFab(
+    canEdit
+      ? {
+          id: 'shopping-add-item',
+          label: lang === 'de' ? 'Eintrag hinzufügen' : 'Add item',
+          onClick: () => {
+            addItemInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            addItemInputRef.current?.focus();
+            setShowSuggestions(true);
+          },
+        }
+      : null
+  );
   const [suggestNote, setSuggestNote] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
@@ -956,7 +972,9 @@ export function ShoppingListView({
             <div className="grid grid-cols-12 gap-2">
               <div className="relative col-span-12 sm:col-span-5">
                 <input
+                  ref={addItemInputRef}
                   type="text"
+                  data-testid="shopping-add-input"
                   value={newItemName}
                   onFocus={() => setShowSuggestions(true)}
                   onBlur={() => setTimeout(() => setShowSuggestions(false), 160)}

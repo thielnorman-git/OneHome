@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRightLeft,
   BookOpen,
@@ -51,7 +51,7 @@ import {
   toLocalDateKey,
 } from './calendar/calendarUtils';
 import { useI18n } from '../i18n';
-import { ToolbarDrawerPortal, useToolbarDrawer } from '../context/ToolbarDrawerContext';
+import { ToolbarDrawerPortal, useContextualFab, useToolbarDrawer } from '../context/ToolbarDrawerContext';
 import { useLayoutConfig } from '../context/LayoutConfigContext';
 import { canEditDomain } from '@shared/profilePermissions';
 import { evaluateRecipeMatch } from './InventoryView';
@@ -186,6 +186,7 @@ export function MealsRecipesView({
   // Own Recipe Book state
   const [recipeSearch, setRecipeSearch] = useState('');
   const [showNewRecipeForm, setShowNewRecipeForm] = useState(false);
+  const newRecipeInputRef = useRef<HTMLInputElement | null>(null);
   const [newRecipe, setNewRecipe] = useState<MealRecipe>({
     title: '',
     ingredients: [],
@@ -1142,6 +1143,24 @@ export function MealsRecipesView({
     `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}.`;
 
   const isCardBoardWeek = isCardTabs && !layoutDrawer && subTab === 'planner' && calendarView === 'week';
+
+  useContextualFab(
+    canEditMeals
+      ? {
+          id: 'meals-new-recipe',
+          label: lang === 'de' ? 'Rezept hinzufügen' : 'Add recipe',
+          onClick: () => {
+            toolbarDrawer?.close();
+            setSubTab('recipes');
+            setShowNewRecipeForm(true);
+            window.setTimeout(() => {
+              newRecipeInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              newRecipeInputRef.current?.focus();
+            }, 60);
+          },
+        }
+      : null
+  );
 
   return (
     <div className={isCardBoardWeek ? 'oh-fill-view' : 'space-y-5'}>
@@ -3110,9 +3129,13 @@ export function MealsRecipesView({
             </div>
 
             {showNewRecipeForm && (
-              <div className="space-y-3 rounded-xl border border-amber-400/40 bg-slate-950 p-4">
+              <div
+                data-testid="new-recipe-form"
+                className="space-y-3 rounded-xl border border-amber-400/40 bg-slate-950 p-4"
+              >
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                   <input
+                    ref={newRecipeInputRef}
                     type="text"
                     value={newRecipe.title}
                     onChange={(e) => setNewRecipe({ ...newRecipe, title: e.target.value })}

@@ -48,7 +48,7 @@ import { ProfileColumnsView } from './calendar/ProfileColumnsView';
 import { EventDetailModal } from './calendar/EventDetailModal';
 import { Dialog } from './ui/Dialog';
 import { useI18n } from '../i18n';
-import { ToolbarDrawerPortal, useToolbarDrawer } from '../context/ToolbarDrawerContext';
+import { ToolbarDrawerPortal, useContextualFab, useToolbarDrawer } from '../context/ToolbarDrawerContext';
 import { useLayoutConfig } from '../context/LayoutConfigContext';
 import { placePopover } from '../popoverPlacement';
 
@@ -642,6 +642,19 @@ export function CalendarsView({
   }, [anchorDate, locale]);
 
   const isCardBoardFullHeight = isCardTabs && !layoutDrawer;
+
+  useContextualFab(
+    writableGoogleSources.length > 0
+      ? {
+          id: 'calendar-new-event',
+          label: lang === 'de' ? 'Termin hinzufügen' : 'Add event',
+          onClick: () => {
+            toolbarDrawer?.close();
+            openNewEventModal();
+          },
+        }
+      : null
+  );
   const hasActiveSearch = searchQuery.trim().length > 0;
 
   const searchTriggerButton = (

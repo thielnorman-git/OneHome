@@ -51,6 +51,7 @@ import {
   toLocalDateKey,
 } from './calendar/calendarUtils';
 import { EventDetailModal } from './calendar/EventDetailModal';
+import { Dialog } from './ui/Dialog';
 import { SchoolRankingCard } from './webuntis/SchoolRankingCard';
 import { extractHolidayInfo, extractSchoolExtras, findProfileForUntisSource } from './webuntis/webUntisHelpers';
 import { TimetableWeekMatrixGrid } from './webuntis/TimetableWeekMatrixGrid';
@@ -59,7 +60,7 @@ import { TimetableDayView } from './webuntis/TimetableDayView';
 import { SwissBadge, SwissMetricCell, SwissSection } from './ui/SwissLayout';
 import { useI18n } from '../i18n';
 import { compareNewestFirst, isExamDone } from '../schoolEntries';
-import { ToolbarDrawerPortal, useToolbarDrawer } from '../context/ToolbarDrawerContext';
+import { ToolbarDrawerPortal, useContextualFab, useToolbarDrawer } from '../context/ToolbarDrawerContext';
 import { useLayoutConfig } from '../context/LayoutConfigContext';
 import { placePopover } from '../popoverPlacement';
 
@@ -71,6 +72,7 @@ interface TimetablesViewProps {
   activeProfile?: FamilyProfile | null;
   familyAllView?: boolean;
   onSyncCalendars: () => Promise<void>;
+  onOpenInApp?: (url: string, title: string) => void;
 }
 
 type SchoolSubTab = 'timetable' | 'exams_hw' | 'messages' | 'classbook';
@@ -112,12 +114,18 @@ export function TimetablesView({
   activeProfile,
   familyAllView = false,
   onSyncCalendars,
+  onOpenInApp,
 }: TimetablesViewProps) {
   const { lang, locale } = useI18n();
   const { drawer: layoutDrawer } = useLayoutConfig();
   const toolbarDrawer = useToolbarDrawer();
   const isCardTabs = Boolean(toolbarDrawer?.isCardTabs);
   const isCardBoardFullHeight = isCardTabs && !layoutDrawer;
+  const [composeMsgOpen, setComposeMsgOpen] = useState(false);
+  const [composeRecipient, setComposeRecipient] = useState('');
+  const [composeSubject, setComposeSubject] = useState('');
+  const [composeBody, setComposeBody] = useState('');
+  const [composeCopied, setComposeCopied] = useState(false);
 
   const [anchorDate, setAnchorDate] = useState<Date>(() => atLocalNoon(new Date()));
   const [layout, setLayout] = useState<TimetableLayoutMode>('week_matrix');
@@ -658,6 +666,33 @@ export function TimetablesView({
     }
     return DEFAULT_UNTIS_WEB_URL;
   }, [activeSources, untisSources]);
+
+  const knownTeachers = useMemo(() => {
+    const set = new Set<string>();
+    for (const m of allMessages) {
+      const s = (m.sender ?? '').trim();
+      if (s && s.length <= 60) set.add(s);
+    }
+    for (const ev of untisEvents) {
+      const t = ((ev as CalendarEvent & { teacher?: string }).teacher ?? '').trim();
+      if (t && t.length <= 60) set.add(t);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, locale)).slice(0, 16);
+  }, [allMessages, untisEvents, locale]);
+
+  useContextualFab(
+    untisSources.length > 0
+      ? {
+          id: 'webuntis-new-message',
+          label: lang === 'de' ? 'Nachricht an Lehrer' : 'Message teacher',
+          onClick: () => {
+            toolbarDrawer?.close();
+            setComposeCopied(false);
+            setComposeMsgOpen(true);
+          },
+        }
+      : null
+  );
 
   const handleSync = async () => {
     setSyncing(true);
@@ -2171,6 +2206,145 @@ export function TimetablesView({
           source={sources.find((s) => s.id === inspectedEvent.sourceId)}
           onClose={() => setInspectedEvent(null)}
         />
+      )}
+
+      {composeMsgOpen && (
+        <Dialog
+          open={true}
+          onClose={() => setComposeMsgOpen(false)}
+          ariaLabel={lang === 'de' ? 'Nachricht an Lehrer' : 'Message teacher'}
+          panelClassName="np-card max-h-[88vh] w-full max-w-lg overflow-y-auto rounded-2xl p-5 space-y-4"
+        >
+          <div data-testid="webuntis-compose-dialog" className="space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Send className="h-4 w-4 text-cyan-400" aria-hidden="true" />
+                <h3 className="text-base font-bold text-white">
+                  {lang === 'de' ? 'Nachricht an Lehrer' : 'Message teacher'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setComposeMsgOpen(false)}
+                aria-label={lang === 'de' ? 'Schließen' : 'Close'}
+                className="inline-flex h-[44px] w-[44px] items-center justify-center rounded-xl text-slate-400 hover:bg-slate-800 hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-slate-300">
+                  {lang === 'de' ? 'Lehrkraft / Empfänger' : 'Teacher / Recipient'}
+                </label>
+                <input
+                  type="text"
+                  autoFocus
+                  value={composeRecipient}
+                  onChange={(e) => setComposeRecipient(e.target.value)}
+                  placeholder={lang === 'de' ? 'z. B. Frau Müller' : 'e.g. Ms. Smith'}
+                  className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
+                />
+                {knownTeachers.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {knownTeachers.slice(0, 8).map((teacher) => (
+                      <button
+                        key={teacher}
+                        type="button"
+                        onClick={() => setComposeRecipient(teacher)}
+                        className="rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1 text-[11px] text-slate-300 hover:border-cyan-500/50 hover:text-white"
+                      >
+                        {teacher}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-slate-300">
+                  {lang === 'de' ? 'Betreff' : 'Subject'}
+                </label>
+                <input
+                  type="text"
+                  value={composeSubject}
+                  onChange={(e) => setComposeSubject(e.target.value)}
+                  placeholder={lang === 'de' ? 'Kurzer Betreff…' : 'Short subject…'}
+                  className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-slate-300">
+                  {lang === 'de' ? 'Nachricht' : 'Message'}
+                </label>
+                <textarea
+                  rows={4}
+                  value={composeBody}
+                  onChange={(e) => setComposeBody(e.target.value)}
+                  placeholder={lang === 'de' ? 'Nachrichtentext verfassen…' : 'Write your message…'}
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 p-3 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <p className="text-[11px] text-slate-400">
+              {lang === 'de'
+                ? 'WebUntis bietet keine direkte Drittanbieter-Sende-API. Kopiere deinen Entwurf und sende ihn direkt im eingebetteten WebUntis-Portal.'
+                : 'WebUntis does not expose a direct third-party send API. Copy your draft and send it directly in the embedded WebUntis portal.'}
+            </p>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={!composeSubject.trim() && !composeBody.trim()}
+                onClick={async () => {
+                  const text = [
+                    composeRecipient.trim() ? `An: ${composeRecipient.trim()}` : '',
+                    composeSubject.trim() ? `Betreff: ${composeSubject.trim()}` : '',
+                    composeBody.trim(),
+                  ]
+                    .filter(Boolean)
+                    .join('\n\n');
+                  try {
+                    await navigator.clipboard.writeText(text);
+                    setComposeCopied(true);
+                  } catch {
+                    setComposeCopied(false);
+                  }
+                }}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-700 px-3.5 text-xs font-semibold text-slate-200 hover:text-white disabled:opacity-40"
+              >
+                {composeCopied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                <span>
+                  {composeCopied
+                    ? lang === 'de'
+                      ? 'Kopiert'
+                      : 'Copied'
+                    : lang === 'de'
+                      ? 'Entwurf kopieren'
+                      : 'Copy draft'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setComposeMsgOpen(false);
+                  if (onOpenInApp) {
+                    onOpenInApp(liveFrameUrl, 'WebUntis');
+                  } else {
+                    window.open(liveFrameUrl, '_blank', 'noopener,noreferrer');
+                  }
+                }}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-cyan-500 px-4 text-xs font-bold text-slate-950 hover:bg-cyan-400"
+              >
+                <Globe className="h-4 w-4" />
+                <span>{lang === 'de' ? 'In WebUntis öffnen' : 'Open in WebUntis'}</span>
+              </button>
+            </div>
+          </div>
+        </Dialog>
       )}
     </div>
   );
