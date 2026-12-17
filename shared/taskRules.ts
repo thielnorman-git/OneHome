@@ -163,3 +163,65 @@ export function formatRecurrenceLabel(
   if (rec === 'bonus') return lang === 'de' ? 'Bei Bedarf / Bonus' : 'On demand / Bonus';
   return lang === 'de' ? 'Einmalig' : 'Once';
 }
+
+export interface TodoCalendarOccurrence {
+  /** Local ISO date `YYYY-MM-DD`. */
+  date: string;
+  /** False for the task's actual current `dueDate`; true for future projected recurrences. */
+  isProjected: boolean;
+}
+
+/**
+ * Projects a task's actual due date and future recurring preview occurrences within the inclusive
+ * ISO date range `[rangeStartIso, rangeEndIso]`. Tasks without a valid `dueDate` return `[]`.
+ * For `monthly` and `yearly` tasks, projection anchors to the original `dueDate` so month-end dates
+ * (e.g. Jan 31 -> Feb 28 -> Mar 31) do not drift downward across months.
+ */
+export function projectTaskOccurrencesInRange(
+  item: Pick<TodoItem, 'recurrence' | 'recurrenceDays' | 'recurrenceIntervalDays' | 'dueDate'>,
+  rangeStartIso: string,
+  rangeEndIso: string
+): TodoCalendarOccurrence[] {
+  if (!parseIsoDateOnly(rangeStartIso) || !parseIsoDateOnly(rangeEndIso)) return [];
+  const start = rangeStartIso.trim();
+  const end = rangeEndIso.trim();
+  if (start > end) return [];
+
+  const due = parseIsoDateOnly(item.dueDate) ? item.dueDate!.trim() : '';
+  if (!due) return [];
+
+  const out: TodoCalendarOccurrence[] = [];
+  const seen = new Set<string>();
+  const push = (date: string, isProjected: boolean) => {
+    if (date < start || date > end || seen.has(date)) return;
+    seen.add(date);
+    out.push({ date, isProjected });
+  };
+
+  push(due, false);
+
+  const rec = item.recurrence ?? 'once';
+  if (!isRecurringRecurrence(rec) || due >= end) {
+    return out;
+  }
+
+  if (rec === 'monthly' || rec === 'yearly') {
+    const monthStep = rec === 'monthly' ? 1 : 12;
+    for (let k = 1; k <= 1200; k++) {
+      const candidate = addMonthsClampedIso(due, k * monthStep);
+      if (candidate > end) break;
+      push(candidate, true);
+    }
+    return out;
+  }
+
+  let cursor = due;
+  for (let step = 0; step < 1000; step++) {
+    const next = calculateNextDueDate({ ...item, dueDate: undefined }, cursor);
+    if (!next || next <= cursor || next > end) break;
+    push(next, true);
+    cursor = next;
+  }
+
+  return out;
+}

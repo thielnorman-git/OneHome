@@ -1,16 +1,20 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
+  Calendar as CalendarIcon,
+  CalendarDays,
   Check,
   CheckCircle2,
   CheckSquare,
   Clock,
   Coins,
+  Columns3,
   Edit3,
   Flame,
   Gift,
   GraduationCap,
   History,
+  List,
   Package,
   Plus,
   Repeat,
@@ -22,6 +26,7 @@ import {
 } from 'lucide-react';
 import type {
   FamilyProfile,
+  ProfileTodoView,
   TodoAssignmentMode,
   TodoCategory,
   TodoItem,
@@ -29,6 +34,7 @@ import type {
   TodoRecurrence,
   TodoTaskStatus,
   TodoTaskTemplate,
+  TodoTimeOfDay,
   TreasureChestConfig,
 } from '@shared/types';
 import type { RewardsView } from '@shared/rewardsVisibility';
@@ -43,13 +49,16 @@ import {
   rejectTodoItemApi,
   reopenTodoItemApi,
 } from '../api';
-import { getFullTodoListIds } from '@shared/profilePermissions';
+import { getFullTodoListIds, resolveProfileTodoView } from '@shared/profilePermissions';
 import {
   formatRecurrenceLabel,
   needsApproval,
   normalizeRecurrenceIntervalDays,
 } from '@shared/taskRules';
 import { useI18n } from '../i18n';
+import { useContextualFab } from '../context/ToolbarDrawerContext';
+import { TodoBoardView } from './TodoBoardView';
+import { TodoCalendarView } from './TodoCalendarView';
 import { recentReview, TaskFeedback } from './TaskFeedback';
 import { Confetti } from './Confetti';
 import { ChestOpeningDialog, type ChestReveal } from './ChestOpeningDialog';
@@ -142,6 +151,7 @@ interface TaskFormState {
   listId: string;
   title: string;
   category: TodoCategory;
+  timeOfDay: TodoTimeOfDay;
   points: number;
   recurrence: TodoRecurrence;
   recurrenceDays: number[];
@@ -205,6 +215,18 @@ export function TodoListsView({
   const [statusFilter, setStatusFilter] = useState<'all' | 'mine' | 'open' | 'approval' | 'done'>('open');
   const [categoryFilter, setCategoryFilter] = useState<TodoCategory | 'all'>('all');
   const [profileOnly, setProfileOnly] = useState(false);
+  const [taskLayout, setTaskLayout] = useState<ProfileTodoView>(() => resolveProfileTodoView(activeProfile));
+  const lastProfileLayoutKeyRef = useRef<string>(
+    `${activeProfile?.id ?? ''}:${activeProfile?.userPreferences?.defaultTodoView ?? ''}`
+  );
+  const quickInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const nextKey = `${activeProfile?.id ?? ''}:${activeProfile?.userPreferences?.defaultTodoView ?? ''}`;
+    if (nextKey === lastProfileLayoutKeyRef.current) return;
+    lastProfileLayoutKeyRef.current = nextKey;
+    setTaskLayout(resolveProfileTodoView(activeProfile));
+  }, [activeProfile?.id, activeProfile?.userPreferences?.defaultTodoView]);
 
   useEffect(() => {
     if (familyAllView) setProfileOnly(false);
@@ -484,25 +506,43 @@ export function TodoListsView({
     setQuickRecurrence(tpl.recurrence);
   };
 
-  const openNewTaskModal = () => {
+  const openNewTaskModal = (presetDueDate = '', presetAssigneeIds: string[] = []) => {
     if (!activeList || !isAdminUser) return;
     setTaskModal({
       listId: activeList.id,
       title: quickTitle.trim(),
       category: quickCategory,
+      timeOfDay: 'anytime',
       points: quickPoints,
       recurrence: quickRecurrence,
       recurrenceDays: [1, 2, 3, 4, 5],
       recurrenceIntervalDays: 3,
-      assignedUserIds: [],
+      assignedUserIds: presetAssigneeIds,
       assignmentMode: 'individual',
       requiresApproval: quickApproval ? null : false,
       priority: 'normal',
-      dueDate: '',
+      dueDate: presetDueDate,
       linkedChestId: '',
       unlocksBonusChestId: '',
     });
   };
+
+  useContextualFab(
+    viewMode === 'tasks' && canCreatePersonalNote && activeList && isWritableList(activeList.id)
+      ? {
+          id: 'todos-new-task',
+          label: lang === 'de' ? 'Aufgabe hinzufügen' : 'Add task',
+          onClick: () => {
+            if (isAdminUser) {
+              openNewTaskModal();
+            } else {
+              quickInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              quickInputRef.current?.focus();
+            }
+          },
+        }
+      : null
+  );
 
   const openEditTaskModal = (listId: string, item: TodoItem) => {
     if (!canModifyTask(item)) return;
@@ -512,6 +552,7 @@ export function TodoListsView({
       listId,
       title: item.title,
       category: item.category ?? 'household',
+      timeOfDay: item.timeOfDay ?? 'anytime',
       points: isAdminUser ? item.points ?? 10 : 0,
       recurrence: isAdminUser ? item.recurrence ?? 'once' : 'once',
       recurrenceDays: item.recurrenceDays ?? [6],
@@ -567,6 +608,7 @@ export function TodoListsView({
               ...it,
               title: taskModal.title.trim(),
               category: taskModal.category,
+              timeOfDay: taskModal.timeOfDay === 'anytime' ? undefined : taskModal.timeOfDay,
               points: Math.max(0, Math.round(taskModal.points)),
               recurrence: taskModal.recurrence,
               recurrenceDays:
@@ -595,6 +637,7 @@ export function TodoListsView({
         done: false,
         status: 'open',
         category: taskModal.category,
+        timeOfDay: taskModal.timeOfDay === 'anytime' ? undefined : taskModal.timeOfDay,
         points: Math.max(0, Math.round(taskModal.points)),
         recurrence: taskModal.recurrence,
         recurrenceDays:
@@ -1092,7 +1135,8 @@ export function TodoListsView({
         />
       ) : viewMode === 'tasks' ? (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
-          {/* Left: Lists & Family Points Overview */}
+          {/* Left: Lists & Family Points Overview (hidden in full-width Family Board mode) */}
+          {taskLayout !== 'board' && (
           <aside className="contents lg:col-span-4 lg:block lg:space-y-4">
             <div className="np-card order-1 space-y-3 rounded-3xl p-3.5 lg:order-none">
               <div className="flex items-center justify-between">
@@ -1253,9 +1297,10 @@ export function TodoListsView({
               </div>
             )}
           </aside>
+          )}
 
           {/* Right: Task Filters, Quick-Add & Task List */}
-          <section className="np-card order-2 space-y-3 rounded-3xl p-3.5 lg:order-none lg:col-span-8">
+          <section className={`np-card order-2 space-y-3 rounded-3xl p-3.5 lg:order-none ${taskLayout === 'board' ? 'lg:col-span-12' : 'lg:col-span-8'}`}>
             {/* Compact Filter Tabs & Category Dropdown */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1 rounded-2xl border border-slate-800 bg-slate-950 p-1">
@@ -1285,18 +1330,54 @@ export function TodoListsView({
                 ))}
               </div>
 
-              <select
-                value={categoryFilter}
-                onChange={(e) => setCategoryFilter(e.target.value as TodoCategory | 'all')}
-                className="rounded-xl border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200"
-              >
-                <option value="all">{lang === 'de' ? 'Alle Kategorien' : 'All categories'}</option>
-                {(Object.keys(CATEGORY_META) as TodoCategory[]).map((cat) => (
-                  <option key={cat} value={cat}>
-                    {lang === 'de' ? CATEGORY_META[cat].de : CATEGORY_META[cat].en}
-                  </option>
-                ))}
-              </select>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <div
+                  role="group"
+                  aria-label={lang === 'de' ? 'Aufgaben-Ansicht' : 'Task view'}
+                  className="inline-flex items-center gap-0.5 rounded-xl border border-slate-800 bg-slate-950 p-1"
+                >
+                  {(
+                    [
+                      { id: 'board' as const, icon: Columns3, de: 'Board', en: 'Board' },
+                      { id: 'list' as const, icon: List, de: 'Liste', en: 'List' },
+                      { id: 'week' as const, icon: CalendarDays, de: 'Woche', en: 'Week' },
+                      { id: 'month' as const, icon: CalendarIcon, de: 'Monat', en: 'Month' },
+                    ] as const
+                  ).map(({ id, icon: Icon, de, en }) => {
+                    const active = taskLayout === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        data-testid={`todo-view-${id}`}
+                        aria-pressed={active}
+                        onClick={() => setTaskLayout(id)}
+                        className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition ${
+                          active
+                            ? 'bg-cyan-500/20 text-cyan-200'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        <Icon className="h-3.5 w-3.5 shrink-0" />
+                        <span>{lang === 'de' ? de : en}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <select
+                  value={categoryFilter}
+                  onChange={(e) => setCategoryFilter(e.target.value as TodoCategory | 'all')}
+                  className="min-h-[44px] rounded-xl border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200"
+                >
+                  <option value="all">{lang === 'de' ? 'Alle Kategorien' : 'All categories'}</option>
+                  {(Object.keys(CATEGORY_META) as TodoCategory[]).map((cat) => (
+                    <option key={cat} value={cat}>
+                      {lang === 'de' ? CATEGORY_META[cat].de : CATEGORY_META[cat].en}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
 
             {/* Quick-Add Bar (Admins: full task + coins; Non-Admins with canEditTodos: 0-pt personal note only) */}
@@ -1304,6 +1385,7 @@ export function TodoListsView({
               <div className="space-y-2 rounded-2xl border border-slate-800/80 bg-slate-950/60 p-3">
                 <div className="flex flex-col gap-2 sm:flex-row">
                   <input
+                    ref={quickInputRef}
                     type="text"
                     value={quickTitle}
                     onChange={(e) => setQuickTitle(e.target.value)}
@@ -1356,7 +1438,7 @@ export function TodoListsView({
                     {isAdminUser && (
                       <button
                         type="button"
-                        onClick={openNewTaskModal}
+                        onClick={() => openNewTaskModal()}
                         className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-300 hover:border-cyan-500/40 hover:text-white"
                       >
                         {lang === 'de' ? 'Details' : 'Details'}
@@ -1386,7 +1468,52 @@ export function TodoListsView({
               </div>
             )}
 
-            {/* Task Rows */}
+            {/* Task Board, Calendar or List Rows */}
+            {taskLayout === 'board' ? (
+              <TodoBoardView
+                tasks={displayedTasks}
+                todoLists={todoLists}
+                activeListId={activeList?.id ?? ''}
+                onSelectList={(id) => {
+                  setActiveListId(id);
+                  if (statusFilter === 'approval') setStatusFilter('open');
+                }}
+                profiles={profiles}
+                activeProfile={activeProfile}
+                statusFilter={statusFilter}
+                isManager={isManager}
+                isAdminUser={isAdminUser}
+                canCreateInActiveList={Boolean(activeList && isWritableList(activeList.id))}
+                busyId={busyId}
+                pointsByProfileId={Object.fromEntries(
+                  Object.entries(rewardsData?.accounts ?? {}).map(([pid, acc]) => [pid, acc.points ?? 0])
+                )}
+                canModifyTask={canModifyTask}
+                onToggleTask={(listId, item, explicitProfileId) =>
+                  void handleToggleTask(listId, item, explicitProfileId)
+                }
+                onEditTask={openEditTaskModal}
+                onCreateTask={({ assigneeIds, dueDate }) => openNewTaskModal(dueDate ?? '', assigneeIds ?? [])}
+              />
+            ) : taskLayout === 'week' || taskLayout === 'month' ? (
+              <TodoCalendarView
+                mode={taskLayout}
+                tasks={displayedTasks}
+                profiles={profiles}
+                activeProfile={activeProfile}
+                isManager={isManager}
+                busyId={busyId}
+                canModifyTask={canModifyTask}
+                getEffectiveStatus={(item) => getEffectiveTaskStatus(item, activeProfile?.id, isManager)}
+                onToggleTask={(listId, item) => void handleToggleTask(listId, item)}
+                onEditTask={openEditTaskModal}
+                onCreateTaskOnDate={
+                  isAdminUser && activeList && isWritableList(activeList.id)
+                    ? (dateIso) => openNewTaskModal(dateIso)
+                    : undefined
+                }
+              />
+            ) : (
             <div className="space-y-2">
               {displayedTasks.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-slate-800 p-8 text-center text-xs text-slate-500">
@@ -1695,6 +1822,7 @@ export function TodoListsView({
                 })
               )}
             </div>
+            )}
           </section>
         </div>
       ) : (
@@ -2143,6 +2271,21 @@ export function TodoListsView({
                         onChange={(e) => setTaskModal({ ...taskModal, dueDate: e.target.value })}
                         className="min-h-[44px] w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"
                       />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-300">
+                        {lang === 'de' ? 'Tageszeit (Board)' : 'Time of day (Board)'}
+                      </label>
+                      <select
+                        data-testid="todo-time-of-day-select"
+                        value={taskModal.timeOfDay}
+                        onChange={(e) => setTaskModal({ ...taskModal, timeOfDay: e.target.value as TodoTimeOfDay })}
+                        className="min-h-[44px] w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"
+                      >
+                        <option value="morning">{lang === 'de' ? 'Morgens' : 'Morning'}</option>
+                        <option value="anytime">{lang === 'de' ? 'Tagsüber / Jederzeit' : 'Anytime'}</option>
+                        <option value="evening">{lang === 'de' ? 'Abends' : 'Evening'}</option>
+                      </select>
                     </div>
                   </div>
 

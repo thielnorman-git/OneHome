@@ -7,6 +7,7 @@ import {
   clampUserPreferences,
   needsPinForElevatedRights,
   normalizeProfileCalendarView,
+  normalizeProfileTodoView,
   normalizeProfileWebUntisView,
 } from '../../shared/profilePermissions.js';
 import { saveSettings } from '../configStore.js';
@@ -51,10 +52,12 @@ export function createProfilesRouter(
     if (!raw) return undefined;
     const validCalendarView = normalizeProfileCalendarView(raw.defaultCalendarView);
     const validWebUntisView = normalizeProfileWebUntisView(raw.defaultWebUntisView);
+    const validTodoView = normalizeProfileTodoView(raw.defaultTodoView);
     return {
       ...(Array.isArray(raw.hiddenModules) ? { hiddenModules: raw.hiddenModules } : { hiddenModules: [] }),
       ...(validCalendarView ? { defaultCalendarView: validCalendarView } : {}),
       ...(validWebUntisView ? { defaultWebUntisView: validWebUntisView } : {}),
+      ...(validTodoView ? { defaultTodoView: validTodoView } : {}),
     };
   };
 

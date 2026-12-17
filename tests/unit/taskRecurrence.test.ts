@@ -4,6 +4,7 @@ import {
   calculateNextDueDate,
   formatRecurrenceLabel,
   normalizeRecurrenceIntervalDays,
+  projectTaskOccurrencesInRange,
 } from '../../shared/taskRules.js';
 import { resetRecurringTasksForToday, rewardCycleKey } from '../../server/rewardsStore.js';
 import type { TodoItem, TodoList } from '../../shared/types.js';
@@ -125,5 +126,78 @@ describe('task recurrence calculation', () => {
     expect(rewardCycleKey(baseTask({ recurrence: 'custom', recurrenceIntervalDays: 5, dueDate: '2026-05-15' }), d)).toBe(
       'custom:5:2026-05-15'
     );
+  });
+
+  it('projects one-off, undated, daily, weekly, and custom tasks into a date range', () => {
+    expect(projectTaskOccurrencesInRange(baseTask({}), '2026-05-01', '2026-05-31')).toEqual([]);
+    expect(projectTaskOccurrencesInRange(baseTask({ dueDate: '2026-05-10' }), '2026-05-01', '2026-05-31')).toEqual([
+      { date: '2026-05-10', isProjected: false },
+    ]);
+    expect(projectTaskOccurrencesInRange(baseTask({ dueDate: '2026-04-10' }), '2026-05-01', '2026-05-31')).toEqual([]);
+
+    // Daily: due May 10, range May 10..12
+    expect(
+      projectTaskOccurrencesInRange(baseTask({ recurrence: 'daily', dueDate: '2026-05-10' }), '2026-05-10', '2026-05-12')
+    ).toEqual([
+      { date: '2026-05-10', isProjected: false },
+      { date: '2026-05-11', isProjected: true },
+      { date: '2026-05-12', isProjected: true },
+    ]);
+
+    // Weekly on Wed (3) and Sat (6) starting Wed 2026-12-16
+    expect(
+      projectTaskOccurrencesInRange(
+        baseTask({ recurrence: 'weekly', recurrenceDays: [3, 6], dueDate: '2026-12-16' }),
+        '2026-12-14',
+        '2026-12-27'
+      )
+    ).toEqual([
+      { date: '2026-12-16', isProjected: false },
+      { date: '2026-12-19', isProjected: true },
+      { date: '2026-12-23', isProjected: true },
+      { date: '2026-12-26', isProjected: true },
+    ]);
+
+    // Custom every 4 days starting May 2, projected into May 10..20
+    expect(
+      projectTaskOccurrencesInRange(
+        baseTask({ recurrence: 'custom', recurrenceIntervalDays: 4, dueDate: '2026-05-02' }),
+        '2026-05-10',
+        '2026-05-20'
+      )
+    ).toEqual([
+      { date: '2026-05-10', isProjected: true },
+      { date: '2026-05-14', isProjected: true },
+      { date: '2026-05-18', isProjected: true },
+    ]);
+  });
+
+  it('projects monthly and yearly tasks preserving month-end anchor (Jan 31 -> Feb 28 -> Mar 31, leap year)', () => {
+    expect(
+      projectTaskOccurrencesInRange(
+        baseTask({ recurrence: 'monthly', dueDate: '2026-01-31' }),
+        '2026-01-01',
+        '2026-04-30'
+      )
+    ).toEqual([
+      { date: '2026-01-31', isProjected: false },
+      { date: '2026-02-28', isProjected: true },
+      { date: '2026-03-31', isProjected: true },
+      { date: '2026-04-30', isProjected: true },
+    ]);
+
+    expect(
+      projectTaskOccurrencesInRange(
+        baseTask({ recurrence: 'yearly', dueDate: '2024-02-29' }),
+        '2024-01-01',
+        '2028-12-31'
+      )
+    ).toEqual([
+      { date: '2024-02-29', isProjected: false },
+      { date: '2025-02-28', isProjected: true },
+      { date: '2026-02-28', isProjected: true },
+      { date: '2027-02-28', isProjected: true },
+      { date: '2028-02-29', isProjected: true },
+    ]);
   });
 });

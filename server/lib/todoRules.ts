@@ -81,6 +81,7 @@ export function isTodoItemUnchanged(
     prev.title === next.title &&
     (prev.points ?? 0) === (next.points ?? 0) &&
     (prev.category ?? 'household') === (next.category ?? 'household') &&
+    (prev.timeOfDay ?? 'anytime') === (next.timeOfDay ?? 'anytime') &&
     (prev.recurrence ?? 'once') === (next.recurrence ?? 'once') &&
     sameTodoDays(prev.recurrenceDays, next.recurrenceDays) &&
     (prev.recurrenceIntervalDays ?? 0) === (next.recurrenceIntervalDays ?? 0) &&

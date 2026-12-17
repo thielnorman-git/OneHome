@@ -2,15 +2,19 @@ import { describe, it, expect } from 'vitest';
 import {
   ALL_PROFILE_CALENDAR_VIEWS,
   ALL_PROFILE_MODULES,
+  ALL_PROFILE_TODO_VIEWS,
   ALL_PROFILE_WEBUNTIS_VIEWS,
   DEFAULT_CALENDAR_VIEW,
+  DEFAULT_TODO_VIEW,
   DEFAULT_WEBUNTIS_VIEW,
   canEditDomain,
   clampUserPreferences,
   normalizeProfileCalendarView,
+  normalizeProfileTodoView,
   normalizeProfileWebUntisView,
   resolveEffectiveProfileModules,
   resolveProfileCalendarView,
+  resolveProfileTodoView,
   resolveProfileWebUntisView,
 } from '../../shared/profilePermissions.js';
 import type { FamilyProfile } from '../../shared/types.js';
@@ -161,11 +165,13 @@ describe('profile default calendar & WebUntis sub-views', () => {
         hiddenModules: [],
         defaultCalendarView: 'month',
         defaultWebUntisView: 'day',
+        defaultTodoView: 'week',
       })
     ).toEqual({
       hiddenModules: [],
       defaultCalendarView: 'month',
       defaultWebUntisView: 'day',
+      defaultTodoView: 'week',
     });
 
     expect(
@@ -173,9 +179,18 @@ describe('profile default calendar & WebUntis sub-views', () => {
         hiddenModules: [],
         defaultCalendarView: 'bogus' as never,
         defaultWebUntisView: 'bogus' as never,
+        defaultTodoView: 'bogus' as never,
       })
     ).toEqual({
       hiddenModules: [],
     });
+
+    expect(DEFAULT_TODO_VIEW).toBe('list');
+    for (const v of ALL_PROFILE_TODO_VIEWS) {
+      expect(normalizeProfileTodoView(v)).toBe(v);
+      expect(resolveProfileTodoView({ userPreferences: { defaultTodoView: v } })).toBe(v);
+    }
+    expect(resolveProfileTodoView(null)).toBe('list');
+    expect(resolveProfileTodoView({ userPreferences: { defaultTodoView: 'invalid' as never } })).toBe('list');
   });
 });

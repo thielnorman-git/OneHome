@@ -27,6 +27,7 @@ import type {
   FamilyProfile,
   ProfileCalendarView,
   ProfileModuleKey,
+  ProfileTodoView,
   ProfileWebUntisView,
   TodoList,
   TransitDeparture,
@@ -35,8 +36,10 @@ import type {
 import {
   ALL_PROFILE_CALENDAR_VIEWS,
   ALL_PROFILE_MODULES,
+  ALL_PROFILE_TODO_VIEWS,
   ALL_PROFILE_WEBUNTIS_VIEWS,
   normalizeProfileCalendarView,
+  normalizeProfileTodoView,
   normalizeProfileWebUntisView,
   resolveEffectiveProfileModules,
 } from '@shared/profilePermissions';
@@ -90,6 +93,13 @@ export const WEBUNTIS_VIEW_LABELS: Record<ProfileWebUntisView, { de: string; en:
   profiles: { de: 'Profile', en: 'Profiles' },
 };
 
+export const TODO_VIEW_LABELS: Record<ProfileTodoView, { de: string; en: string }> = {
+  board: { de: 'Familien-Board', en: 'Family Board' },
+  list: { de: 'Liste', en: 'List' },
+  week: { de: 'Woche', en: 'Week' },
+  month: { de: 'Monat', en: 'Month' },
+};
+
 const MEAL_SUGGESTIONS_DE = ['Spaghetti Bolognese', 'Pfannkuchen', 'Selbstgemachte Pizza', 'Lasagne', 'Ramen', 'Kartoffelbrei', 'Tacos', 'Currywurst'];
 const MEAL_SUGGESTIONS_EN = ['Spaghetti Bolognese', 'Pancakes', 'Homemade Pizza', 'Lasagna', 'Ramen', 'Tacos', 'Mac & Cheese', 'Burgers'];
 
@@ -126,6 +136,7 @@ export function MyProfileView({
   const [hiddenModules, setHiddenModules] = useState<ProfileModuleKey[]>([]);
   const [defaultCalendarView, setDefaultCalendarView] = useState<ProfileCalendarView | ''>('');
   const [defaultWebUntisView, setDefaultWebUntisView] = useState<ProfileWebUntisView | ''>('');
+  const [defaultTodoView, setDefaultTodoView] = useState<ProfileTodoView | ''>('');
   const [newPin, setNewPin] = useState('');
   const [pinMsg, setPinMsg] = useState<string | null>(null);
   const [newTodoListName, setNewTodoListName] = useState('');
@@ -156,6 +167,7 @@ export function MyProfileView({
     setHiddenModules(activeProfile.userPreferences?.hiddenModules ?? []);
     setDefaultCalendarView(normalizeProfileCalendarView(activeProfile.userPreferences?.defaultCalendarView) ?? '');
     setDefaultWebUntisView(normalizeProfileWebUntisView(activeProfile.userPreferences?.defaultWebUntisView) ?? '');
+    setDefaultTodoView(normalizeProfileTodoView(activeProfile.userPreferences?.defaultTodoView) ?? '');
     setSavedBanner(false);
     setErrorMsg(null);
     setLoginFeedback(null);
@@ -269,6 +281,7 @@ export function MyProfileView({
     hiddenModules?: ProfileModuleKey[];
     defaultCalendarView?: ProfileCalendarView | '';
     defaultWebUntisView?: ProfileWebUntisView | '';
+    defaultTodoView?: ProfileTodoView | '';
   }) => {
     setSaving(true);
     setErrorMsg(null);
@@ -299,6 +312,10 @@ export function MyProfileView({
             overrides && 'defaultWebUntisView' in overrides
               ? normalizeProfileWebUntisView(overrides.defaultWebUntisView)
               : normalizeProfileWebUntisView(defaultWebUntisView),
+          defaultTodoView:
+            overrides && 'defaultTodoView' in overrides
+              ? normalizeProfileTodoView(overrides.defaultTodoView)
+              : normalizeProfileTodoView(defaultTodoView),
         },
       });
       if (!res.ok) {
@@ -617,7 +634,7 @@ export function MyProfileView({
           </p>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <div>
             <label
               htmlFor="profile-default-calendar-view"
@@ -667,6 +684,33 @@ export function MyProfileView({
               {ALL_PROFILE_WEBUNTIS_VIEWS.map((view) => (
                 <option key={view} value={view}>
                   {WEBUNTIS_VIEW_LABELS[view][lang]}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label
+              htmlFor="profile-default-todo-view"
+              className="mb-1 block text-xs font-medium text-slate-300"
+            >
+              {lang === 'de' ? 'Standard-Aufgabenansicht' : 'Default Tasks View'}
+            </label>
+            <select
+              id="profile-default-todo-view"
+              data-testid="profile-default-todo-view-select"
+              value={defaultTodoView}
+              onChange={(e) => {
+                const next = e.target.value as ProfileTodoView | '';
+                setDefaultTodoView(next);
+                void persistPersonal({ defaultTodoView: next });
+              }}
+              className="min-h-[44px] w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-medium text-white"
+            >
+              <option value="">{lang === 'de' ? 'Standard (Liste)' : 'Default (List)'}</option>
+              {ALL_PROFILE_TODO_VIEWS.map((view) => (
+                <option key={view} value={view}>
+                  {TODO_VIEW_LABELS[view][lang]}
                 </option>
               ))}
             </select>

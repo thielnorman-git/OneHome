@@ -1764,6 +1764,71 @@
   color: #fef3c7;
 }
 
+/* ── Family Todo Board (Skylight-style pastel profile columns) ─────────────── */
+@layer components {
+  .oh-todo-col {
+    --col-accent: #06b6d4;
+    background: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--col-accent) 18%, rgba(15, 23, 42, 0.92)) 0%,
+      color-mix(in srgb, var(--col-accent) 8%, rgba(15, 23, 42, 0.92)) 45%,
+      rgba(15, 23, 42, 0.88) 100%
+    );
+    border: 1px solid color-mix(in srgb, var(--col-accent) 28%, rgba(51, 65, 85, 0.7));
+  }
+
+  .oh-todo-col-pill {
+    background: color-mix(in srgb, var(--col-accent) 22%, rgba(15, 23, 42, 0.75));
+  }
+
+  .oh-todo-col-card {
+    background: color-mix(in srgb, var(--col-accent) 16%, rgba(15, 23, 42, 0.78));
+    border: 1px solid color-mix(in srgb, var(--col-accent) 28%, rgba(51, 65, 85, 0.6));
+  }
+
+  .oh-todo-col-card:hover {
+    border-color: color-mix(in srgb, var(--col-accent) 52%, rgba(148, 163, 184, 0.6));
+  }
+
+  .oh-todo-col-card.is-projected {
+    background: color-mix(in srgb, var(--col-accent) 8%, rgba(15, 23, 42, 0.5));
+    border-style: dashed;
+    border-color: color-mix(in srgb, var(--col-accent) 26%, rgba(71, 85, 105, 0.6));
+  }
+
+  .oh-todo-col-card.is-done {
+    opacity: 0.62;
+  }
+
+  html:not(.dark) .oh-todo-col {
+    background: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--col-accent) 22%, #ffffff) 0%,
+      color-mix(in srgb, var(--col-accent) 11%, #ffffff) 48%,
+      color-mix(in srgb, var(--col-accent) 5%, #f8fafc) 100%
+    );
+    border-color: color-mix(in srgb, var(--col-accent) 30%, #e2e8f0);
+  }
+
+  html:not(.dark) .oh-todo-col-pill {
+    background: color-mix(in srgb, var(--col-accent) 22%, #ffffff);
+  }
+
+  html:not(.dark) .oh-todo-col-card {
+    background: color-mix(in srgb, var(--col-accent) 16%, #ffffff);
+    border-color: color-mix(in srgb, var(--col-accent) 28%, #e2e8f0);
+  }
+
+  html:not(.dark) .oh-todo-col-card:hover {
+    border-color: color-mix(in srgb, var(--col-accent) 55%, #cbd5e1);
+  }
+
+  html:not(.dark) .oh-todo-col-card.is-projected {
+    background: color-mix(in srgb, var(--col-accent) 7%, #ffffff);
+    border-color: color-mix(in srgb, var(--col-accent) 28%, #cbd5e1);
+  }
+}
+
 .oh-screensaver-status-tag {
   display: inline-flex;
   align-items: center;

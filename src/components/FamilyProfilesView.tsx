@@ -29,6 +29,7 @@ import type {
   FamilyRole,
   ProfileCalendarView,
   ProfileModuleKey,
+  ProfileTodoView,
   ProfileWebUntisView,
   TodoCategory,
   TodoItem,
@@ -37,12 +38,14 @@ import type {
 import {
   ALL_PROFILE_CALENDAR_VIEWS,
   ALL_PROFILE_MODULES,
+  ALL_PROFILE_TODO_VIEWS,
   ALL_PROFILE_WEBUNTIS_VIEWS,
   ADMIN_EXCLUSIVE_MODULES,
   normalizeProfileCalendarView,
+  normalizeProfileTodoView,
   normalizeProfileWebUntisView,
 } from '@shared/profilePermissions';
-import { CALENDAR_VIEW_LABELS, WEBUNTIS_VIEW_LABELS } from './MyProfileView';
+import { CALENDAR_VIEW_LABELS, TODO_VIEW_LABELS, WEBUNTIS_VIEW_LABELS } from './MyProfileView';
 import {
   createGoogleCalendarSourceApi,
   deleteGoogleCalendarSourceApi,
@@ -505,6 +508,9 @@ export function FamilyProfilesView({
         ...(normalizeProfileWebUntisView(profile.userPreferences?.defaultWebUntisView)
           ? { defaultWebUntisView: normalizeProfileWebUntisView(profile.userPreferences?.defaultWebUntisView) }
           : {}),
+        ...(normalizeProfileTodoView(profile.userPreferences?.defaultTodoView)
+          ? { defaultTodoView: normalizeProfileTodoView(profile.userPreferences?.defaultTodoView) }
+          : {}),
       },
     };
     setInitialForm(JSON.parse(JSON.stringify(nextState)) as ProfileFormState);
@@ -646,14 +652,17 @@ export function FamilyProfilesView({
       }
       if (
         (form.userPreferences?.defaultCalendarView ?? '') !== (initialForm.userPreferences?.defaultCalendarView ?? '') ||
-        (form.userPreferences?.defaultWebUntisView ?? '') !== (initialForm.userPreferences?.defaultWebUntisView ?? '')
+        (form.userPreferences?.defaultWebUntisView ?? '') !== (initialForm.userPreferences?.defaultWebUntisView ?? '') ||
+        (form.userPreferences?.defaultTodoView ?? '') !== (initialForm.userPreferences?.defaultTodoView ?? '')
       ) {
         const calView = normalizeProfileCalendarView(form.userPreferences?.defaultCalendarView);
         const untisView = normalizeProfileWebUntisView(form.userPreferences?.defaultWebUntisView);
+        const todoView = normalizeProfileTodoView(form.userPreferences?.defaultTodoView);
         editPayload.userPreferences = {
           hiddenModules: form.userPreferences?.hiddenModules ?? [],
           ...(calView ? { defaultCalendarView: calView } : {}),
           ...(untisView ? { defaultWebUntisView: untisView } : {}),
+          ...(todoView ? { defaultTodoView: todoView } : {}),
         };
       }
       if (isStrictAdmin) {
@@ -689,7 +698,9 @@ export function FamilyProfilesView({
       mealWishes: form.mealWishes,
       adminOverrides: form.adminOverrides,
       parentOverrides: form.parentOverrides,
-      ...(form.userPreferences?.defaultCalendarView || form.userPreferences?.defaultWebUntisView
+      ...(form.userPreferences?.defaultCalendarView ||
+      form.userPreferences?.defaultWebUntisView ||
+      form.userPreferences?.defaultTodoView
         ? {
             userPreferences: {
               hiddenModules: [],
@@ -698,6 +709,9 @@ export function FamilyProfilesView({
                 : {}),
               ...(normalizeProfileWebUntisView(form.userPreferences?.defaultWebUntisView)
                 ? { defaultWebUntisView: normalizeProfileWebUntisView(form.userPreferences?.defaultWebUntisView) }
+                : {}),
+              ...(normalizeProfileTodoView(form.userPreferences?.defaultTodoView)
+                ? { defaultTodoView: normalizeProfileTodoView(form.userPreferences?.defaultTodoView) }
                 : {}),
             },
           }
@@ -1194,8 +1208,8 @@ export function FamilyProfilesView({
                     </div>
                   </div>
 
-                  {/* Default Calendar & WebUntis Sub-Views */}
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {/* Default Calendar, WebUntis & Tasks Sub-Views */}
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                     <div>
                       <label className="mb-1.5 block text-[11px] font-semibold text-slate-400 uppercase">
                         {lang === 'de' ? 'Standard-Kalenderansicht' : 'Default Calendar View'}
@@ -1212,6 +1226,9 @@ export function FamilyProfilesView({
                               ...(next ? { defaultCalendarView: next as ProfileCalendarView } : {}),
                               ...(form.userPreferences?.defaultWebUntisView
                                 ? { defaultWebUntisView: form.userPreferences.defaultWebUntisView }
+                                : {}),
+                              ...(form.userPreferences?.defaultTodoView
+                                ? { defaultTodoView: form.userPreferences.defaultTodoView }
                                 : {}),
                             },
                           });
@@ -1243,6 +1260,9 @@ export function FamilyProfilesView({
                                 ? { defaultCalendarView: form.userPreferences.defaultCalendarView }
                                 : {}),
                               ...(next ? { defaultWebUntisView: next as ProfileWebUntisView } : {}),
+                              ...(form.userPreferences?.defaultTodoView
+                                ? { defaultTodoView: form.userPreferences.defaultTodoView }
+                                : {}),
                             },
                           });
                         }}
@@ -1252,6 +1272,39 @@ export function FamilyProfilesView({
                         {ALL_PROFILE_WEBUNTIS_VIEWS.map((view) => (
                           <option key={view} value={view}>
                             {WEBUNTIS_VIEW_LABELS[view][lang]}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-[11px] font-semibold text-slate-400 uppercase">
+                        {lang === 'de' ? 'Standard-Aufgabenansicht' : 'Default Tasks View'}
+                      </label>
+                      <select
+                        data-testid="admin-profile-default-todo-view-select"
+                        value={form.userPreferences?.defaultTodoView ?? ''}
+                        onChange={(e) => {
+                          const next = normalizeProfileTodoView(e.target.value);
+                          setForm({
+                            ...form,
+                            userPreferences: {
+                              hiddenModules: form.userPreferences?.hiddenModules ?? [],
+                              ...(form.userPreferences?.defaultCalendarView
+                                ? { defaultCalendarView: form.userPreferences.defaultCalendarView }
+                                : {}),
+                              ...(form.userPreferences?.defaultWebUntisView
+                                ? { defaultWebUntisView: form.userPreferences.defaultWebUntisView }
+                                : {}),
+                              ...(next ? { defaultTodoView: next as ProfileTodoView } : {}),
+                            },
+                          });
+                        }}
+                        className="min-h-[44px] w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-cyan-500/60 focus:outline-none"
+                      >
+                        <option value="">{lang === 'de' ? 'Standard (Liste)' : 'Default (List)'}</option>
+                        {ALL_PROFILE_TODO_VIEWS.map((view) => (
+                          <option key={view} value={view}>
+                            {TODO_VIEW_LABELS[view][lang]}
                           </option>
                         ))}
                       </select>

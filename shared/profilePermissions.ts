@@ -5,6 +5,7 @@ import type {
   ProfileAdminOverrides,
   ProfileCalendarView,
   ProfileModuleKey,
+  ProfileTodoView,
   ProfileUserPreferences,
   ProfileWebUntisView,
 } from './types.js';
@@ -24,8 +25,11 @@ export const ALL_PROFILE_WEBUNTIS_VIEWS: readonly ProfileWebUntisView[] = [
   'profiles',
 ];
 
+export const ALL_PROFILE_TODO_VIEWS: readonly ProfileTodoView[] = ['board', 'list', 'week', 'month'];
+
 export const DEFAULT_CALENDAR_VIEW: ProfileCalendarView = 'week';
 export const DEFAULT_WEBUNTIS_VIEW: ProfileWebUntisView = 'week_matrix';
+export const DEFAULT_TODO_VIEW: ProfileTodoView = 'list';
 
 export function normalizeProfileCalendarView(value: unknown): ProfileCalendarView | undefined {
   if (typeof value === 'string' && (ALL_PROFILE_CALENDAR_VIEWS as readonly string[]).includes(value)) {
@@ -41,6 +45,13 @@ export function normalizeProfileWebUntisView(value: unknown): ProfileWebUntisVie
   return undefined;
 }
 
+export function normalizeProfileTodoView(value: unknown): ProfileTodoView | undefined {
+  if (typeof value === 'string' && (ALL_PROFILE_TODO_VIEWS as readonly string[]).includes(value)) {
+    return value as ProfileTodoView;
+  }
+  return undefined;
+}
+
 export function resolveProfileCalendarView(
   profile: Pick<FamilyProfile, 'userPreferences'> | null | undefined
 ): ProfileCalendarView {
@@ -51,6 +62,12 @@ export function resolveProfileWebUntisView(
   profile: Pick<FamilyProfile, 'userPreferences'> | null | undefined
 ): ProfileWebUntisView {
   return normalizeProfileWebUntisView(profile?.userPreferences?.defaultWebUntisView) ?? DEFAULT_WEBUNTIS_VIEW;
+}
+
+export function resolveProfileTodoView(
+  profile: Pick<FamilyProfile, 'userPreferences'> | null | undefined
+): ProfileTodoView {
+  return normalizeProfileTodoView(profile?.userPreferences?.defaultTodoView) ?? DEFAULT_TODO_VIEW;
 }
 
 export const ALL_PROFILE_MODULES: ProfileModuleKey[] = [
@@ -337,10 +354,12 @@ export function clampUserPreferences(
   );
   const validCalendarView = normalizeProfileCalendarView(incoming?.defaultCalendarView);
   const validWebUntisView = normalizeProfileWebUntisView(incoming?.defaultWebUntisView);
+  const validTodoView = normalizeProfileTodoView(incoming?.defaultTodoView);
   return {
     hiddenModules: validHidden,
     ...(validCalendarView ? { defaultCalendarView: validCalendarView } : {}),
     ...(validWebUntisView ? { defaultWebUntisView: validWebUntisView } : {}),
+    ...(validTodoView ? { defaultTodoView: validTodoView } : {}),
   };
 }
 

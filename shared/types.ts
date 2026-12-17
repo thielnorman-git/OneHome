@@ -715,6 +715,8 @@ export type ProfileCalendarView = 'week' | 'five_day' | 'month' | 'profiles' | '
 
 export type ProfileWebUntisView = 'week_matrix' | 'profiles' | 'day';
 
+export type ProfileTodoView = 'board' | 'list' | 'week' | 'month';
+
 export interface ProfileUserPreferences {
   /** Modules the profile owner chose to hide (only applies to Admin-allowed, non-enforced modules) */
   hiddenModules?: ProfileModuleKey[];
@@ -722,6 +724,8 @@ export interface ProfileUserPreferences {
   defaultCalendarView?: ProfileCalendarView;
   /** Optional default layout mode in TimetablesView (WebUntis) for this profile */
   defaultWebUntisView?: ProfileWebUntisView;
+  /** Optional default layout mode in TodoListsView for this profile */
+  defaultTodoView?: ProfileTodoView;
 }
 
 export interface FamilyPermissions {
@@ -1055,6 +1059,7 @@ export interface MediaPreset {
 }
 
 export type TodoCategory = 'household' | 'kitchen' | 'school' | 'personal' | 'special';
+export type TodoTimeOfDay = 'morning' | 'anytime' | 'evening';
 export type TodoRecurrence = 'once' | 'daily' | 'weekly' | 'monthly' | 'yearly' | 'custom' | 'bonus';
 export type TodoTaskStatus = 'open' | 'pending_approval' | 'done';
 
@@ -1101,6 +1106,8 @@ export interface TodoItem {
   status?: TodoTaskStatus;
   priority?: 'low' | 'normal' | 'high';
   category?: TodoCategory;
+  /** Optional time-of-day bucket for grouping in the Family Board view */
+  timeOfDay?: TodoTimeOfDay;
   points?: number;
   recurrence?: TodoRecurrence;
   /** Weekdays 0 (Sun) .. 6 (Sat) when recurrence === 'weekly' */
