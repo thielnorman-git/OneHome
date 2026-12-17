@@ -18,6 +18,8 @@ import { useKioskDay } from '../hooks/useKioskDay';
 import type { KioskLesson } from '../kioskDay';
 import { ProfileAvatar } from './ProfileSwitcher';
 import { WeatherGlyph } from './weatherUtils';
+import { KioskActivityDock } from './KioskActivityDock';
+import type { MediaPlaybackSnapshot } from './MediaPlayerView';
 
 export interface ScreensaverKioskViewProps {
   open: boolean;
@@ -31,6 +33,8 @@ export interface ScreensaverKioskViewProps {
   rotationIntervalSec?: number;
   /** Pauses timers/rotation while the deep-black sleep overlay is active. */
   paused?: boolean;
+  media?: MediaPlaybackSnapshot;
+  onToggleMedia?: () => void;
   lang: 'de' | 'en';
   /** Beendet den Bildschirmschoner ohne Passwort und öffnet den Profilwechsel. */
   onExit: () => void;
@@ -105,6 +109,8 @@ export function ScreensaverKioskView({
   displayMode = 'mixed',
   rotationIntervalSec = 30,
   paused = false,
+  media,
+  onToggleMedia,
   lang,
   onExit,
 }: ScreensaverKioskViewProps) {
@@ -425,6 +431,8 @@ export function ScreensaverKioskView({
         </div>
 
         <div className="oh-screensaver-clock-block">
+          {/* Hidden while the screen is off */}
+          {!paused && <KioskActivityDock media={media} onToggleMedia={onToggleMedia} lang={lang} />}
           <div className="oh-screensaver-clock-row">
             {weather && (
               <span className="oh-screensaver-weather" data-testid="screensaver-weather">

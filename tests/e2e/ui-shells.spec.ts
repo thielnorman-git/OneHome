@@ -323,6 +323,41 @@ test.describe.serial('3×2×3 Designs, Card Board & Bildschirmschoner (E2E)', ()
     await expect(page.getByTestId('screensaver-kiosk')).toBeVisible();
   });
 
+  test('Bildschirmschoner: laufender Kochtimer als Chip, Bedienen beendet den Schoner nicht', async ({ page }) => {
+    await page.addInitScript(() => {
+      const now = Date.now();
+      localStorage.setItem(
+        'oh-kitchen-timers-v1',
+        JSON.stringify([
+          { id: 'kt-1', name: 'Nudeln', durationMs: 600000, remainingMs: 600000, status: 'running', endsAtMs: now + 600000, createdAtMs: now },
+        ])
+      );
+    });
+    // open() signs in once; the second size reuses the running screensaver
+    await open(page, { width: 1920, height: 1080 }, { preset: 'card_board', nav: 'left', colorMode: 'light' }, auditWeather());
+      await expect(async () => {
+        if (!(await page.getByTestId('palette-kiosk-action').isVisible())) await page.keyboard.press('Control+k');
+        await page.getByTestId('palette-kiosk-action').click({ timeout: 2_000 });
+      }).toPass({ timeout: 10_000 });
+    for (const size of [{ width: 1920, height: 1080 }, { width: 390, height: 844 }]) {
+      await page.setViewportSize(size);
+      const chip = page.getByTestId('kiosk-timer-chip');
+      await expect(chip).toContainText('Nudeln');
+      const button = page.getByTestId('kiosk-timer-toggle');
+      const box = (await button.boundingBox())!;
+      expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(48);
+      const chipBox = (await chip.boundingBox())!;
+      const clockBox = (await page.getByTestId('screensaver-clock').boundingBox())!;
+      expect(chipBox.y + chipBox.height).toBeLessThanOrEqual(clockBox.y);
+      await button.click();
+      await expect(button).toHaveAccessibleName('Timer fortsetzen');
+      await button.press('Enter');
+      await expect(button).toHaveAccessibleName('Timer pausieren');
+      await expect(page.getByTestId('screensaver-kiosk')).toBeVisible();
+      await page.screenshot({ path: `test-results/kiosk-dock-${size.width}.png` });
+    }
+  });
+
   test('Swiss Grid & OneHome Klassisch unterstützen beide Navigations-Positionen (Seite & Oben)', async ({ page }) => {
     await open(page, { width: 1440, height: 900 }, { preset: 'swiss_grid', nav: 'left', colorMode: 'dark' });
     await expect(page.locator('html')).toHaveAttribute('data-theme-preset', 'swiss_grid');

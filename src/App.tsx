@@ -3356,6 +3356,8 @@ export default function App() {
         displayMode={settings?.dashboardPrefs?.kioskDisplayMode}
         rotationIntervalSec={settings?.dashboardPrefs?.kioskRotationIntervalSec}
         paused={sleepActive}
+        media={mediaPlayback}
+        onToggleMedia={mediaTogglePlay}
         lang={lang === 'de' ? 'de' : 'en'}
         onExit={handleExitScreensaver}
       />
