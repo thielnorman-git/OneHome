@@ -76,6 +76,23 @@ describe('Task recurrence and deleting (API)', () => {
     expect(old.recurrence).toBe('none');
   });
 
+  it('stores changed assignees and refuses unknown profiles', async () => {
+    const [, both] = await save({
+      plain: { assignedUserIds: ['profile-kid', 'profile-sibling'], assignmentMode: 'individual' },
+    });
+    expect(both).toMatchObject({ assignedUserIds: ['profile-kid', 'profile-sibling'], assignmentMode: 'individual' });
+    const [, family] = await save({ plain: { assignedUserIds: [], assignedToProfileId: undefined } });
+    expect(family.assignedUserIds).toBeUndefined();
+
+    const hub = await (await request('GET', '/api/hub', admin)).json();
+    const items = hub.todoLists[0].items.map((it: { id: string }) =>
+      it.id === 'plain' ? { ...it, assignedUserIds: ['profile-nobody'] } : it
+    );
+    const res = await request('PUT', '/api/hub', admin, { todoLists: [{ ...hub.todoLists[0], items }] });
+    expect(res.status).toBe(400);
+    expect((await storedItems())[1].assignedUserIds).toBeUndefined();
+  });
+
   it('refuses deleting for guests and members, then lets the admin delete the whole series', async () => {
     expect((await request('DELETE', '/api/todos/list/items/plain')).status).toBe(403);
     const kid = await loginAsProfile(srv, 'profile-kid', '1234');

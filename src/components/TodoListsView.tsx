@@ -64,6 +64,7 @@ import { recentReview, TaskFeedback } from './TaskFeedback';
 import { Confetti } from './Confetti';
 import { ChestOpeningDialog, type ChestReveal } from './ChestOpeningDialog';
 import { Dialog } from './ui/Dialog';
+import { TaskAssigneePicker } from './TaskAssigneePicker';
 import { TaskRecipientDialog, type RecipientRequest } from './TaskRecipientDialog';
 import { TaskDeleteDialog } from './TaskDeleteDialog';
 import { RewardsAdminView } from './RewardsAdminView';
@@ -2359,6 +2360,19 @@ export function TodoListsView({
                 />
               </div>
 
+              {profiles.length > 0 && (
+                <TaskAssigneePicker
+                  lang={lang}
+                  profiles={profiles}
+                  value={taskModal.assignedUserIds}
+                  mode={taskModal.assignmentMode}
+                  readOnly={!isAdminUser}
+                  onChange={(assignedUserIds, assignmentMode) =>
+                    setTaskModal({ ...taskModal, assignedUserIds, assignmentMode })
+                  }
+                />
+              )}
+
               {isAdminUser && todoLists.length > 1 && (
                 <div>
                   <label className="mb-1 block text-[11px] font-medium text-slate-300">
@@ -2412,8 +2426,8 @@ export function TodoListsView({
                   </div>
                   <p className="text-[11px] text-slate-400">
                     {lang === 'de'
-                      ? 'Wiederholung, Punkte, Zuweisung und Freigabe stellt die Verwaltung mit dem Admin-Passwort ein.'
-                      : 'Recurrence, points, assignees and approval need the admin password.'}
+                      ? 'Zuweisung, Wiederholung, Punkte und Freigabe ändert nur die Verwaltung mit dem Admin-Passwort.'
+                      : 'Only the administration (admin password) changes assignees, recurrence, points and approval.'}
                   </p>
                 </>
               )}
@@ -2546,153 +2560,6 @@ export function TodoListsView({
                         : 'Without a due date the task shows on no calendar day.'}
                     </p>
                   )}
-
-                  {/* Admin-Only Multi-Select Assignment */}
-                  <div className="space-y-2 rounded-2xl border border-slate-800 bg-slate-950/60 p-3">
-                    <div className="flex flex-wrap items-center justify-between gap-1.5">
-                      <label className="text-[11px] font-medium text-slate-300">
-                        {lang === 'de' ? 'Zuweisung (Mehrfachauswahl)' : 'Assignees (Multi-select)'}
-                      </label>
-                      <div className="flex flex-wrap items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setTaskModal({
-                              ...taskModal,
-                              assignedUserIds: [],
-                              assignmentMode: 'first_wins',
-                            })
-                          }
-                          className={`min-h-[44px] rounded-md border px-2.5 text-[11px] font-medium transition ${
-                            taskModal.assignedUserIds.length === 0
-                              ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
-                              : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-white'
-                          }`}
-                        >
-                          {lang === 'de' ? 'Alle (offen)' : 'All (open)'}
-                        </button>
-                        {profiles.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setTaskModal({
-                                ...taskModal,
-                                assignedUserIds: profiles.map((p) => p.id),
-                                assignmentMode: taskModal.assignedUserIds.length > 1 ? taskModal.assignmentMode : 'individual',
-                              })
-                            }
-                            className="min-h-[44px] rounded-md border border-slate-800 bg-slate-900 px-2.5 text-[11px] font-medium text-slate-300 hover:border-cyan-500/40 hover:text-white"
-                          >
-                            {lang === 'de' ? 'Alle Mitglieder' : 'All members'}
-                          </button>
-                        )}
-                        {profiles.some((p) => p.role === 'member') && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const kidIds = profiles.filter((p) => p.role === 'member').map((p) => p.id);
-                              setTaskModal({
-                                ...taskModal,
-                                assignedUserIds: kidIds,
-                                assignmentMode: kidIds.length > 1 ? 'individual' : 'first_wins',
-                              });
-                            }}
-                            className="min-h-[44px] rounded-md border border-slate-800 bg-slate-900 px-2.5 text-[11px] font-medium text-slate-300 hover:border-cyan-500/40 hover:text-white"
-                          >
-                            {lang === 'de' ? 'Alle Kinder' : 'All kids'}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap gap-1.5">
-                      {profiles.map((p) => {
-                        const selected = taskModal.assignedUserIds.includes(p.id);
-                        const label = p.displayName || p.name;
-                        return (
-                          <button
-                            key={p.id}
-                            type="button"
-                            onClick={() => {
-                              const nextIds = selected
-                                ? taskModal.assignedUserIds.filter((id) => id !== p.id)
-                                : [...taskModal.assignedUserIds, p.id];
-                              setTaskModal({
-                                ...taskModal,
-                                assignedUserIds: nextIds,
-                                assignmentMode:
-                                  nextIds.length > 1
-                                    ? taskModal.assignedUserIds.length <= 1
-                                      ? 'individual'
-                                      : taskModal.assignmentMode
-                                    : 'first_wins',
-                              });
-                            }}
-                            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition ${
-                              selected
-                                ? 'border-cyan-500/60 bg-cyan-500/15 text-cyan-200'
-                                : 'border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-700 hover:text-slate-200'
-                            }`}
-                          >
-                            <span
-                              className="flex h-4 w-4 items-center justify-center rounded-full text-[9px] font-bold text-slate-950"
-                              style={{ backgroundColor: p.color || '#06b6d4' }}
-                            >
-                              {p.avatar || label.slice(0, 1).toUpperCase()}
-                            </span>
-                            <span>{label}</span>
-                            {selected && <Check className="h-3 w-3 text-cyan-300" />}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {taskModal.assignedUserIds.length > 1 && (
-                      <div className="space-y-1.5 border-t border-slate-800/80 pt-2">
-                        <div className="text-[10px] font-medium text-slate-400">
-                          {lang === 'de' ? 'Erledigungs-Modus' : 'Completion mode'}
-                        </div>
-                        <div className="grid grid-cols-2 gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setTaskModal({ ...taskModal, assignmentMode: 'individual' })}
-                            className={`rounded-xl border px-2.5 py-2 text-left transition ${
-                              taskModal.assignmentMode === 'individual'
-                                ? 'border-cyan-500/60 bg-cyan-500/15 text-cyan-200'
-                                : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
-                            }`}
-                          >
-                            <div className="text-[11px] font-semibold">
-                              {lang === 'de' ? 'Jeder einzeln' : 'Each individually'}
-                            </div>
-                            <div className="text-[10px] opacity-75">
-                              {lang === 'de'
-                                ? 'Eigener Status & Münzen pro Mitglied'
-                                : 'Own status & coins per member'}
-                            </div>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setTaskModal({ ...taskModal, assignmentMode: 'first_wins' })}
-                            className={`rounded-xl border px-2.5 py-2 text-left transition ${
-                              taskModal.assignmentMode === 'first_wins'
-                                ? 'border-amber-500/60 bg-amber-500/15 text-amber-200'
-                                : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
-                            }`}
-                          >
-                            <div className="text-[11px] font-semibold">
-                              {lang === 'de' ? 'Wer zuerst schnappt' : 'First come'}
-                            </div>
-                            <div className="text-[10px] opacity-75">
-                              {lang === 'de'
-                                ? 'Einmal erledigt = für alle fertig'
-                                : 'Completed once = done for all'}
-                            </div>
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
 
                   {taskModal.recurrence === 'weekly' && (
                     <div>

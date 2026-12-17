@@ -128,6 +128,22 @@ export function sanitizeTodoSchedule(item: StoredTodoItem, prev?: StoredTodoItem
   return next;
 }
 
+/** First assignee a write adds that is no family profile; stored ones are left alone. */
+export function findUnknownAssignee(
+  existingLists: HubData['todoLists'],
+  incomingLists: HubData['todoLists'],
+  profileIds: string[]
+): string | null {
+  const known = new Set(profileIds);
+  const stored = new Map(existingLists.flatMap((l) => l.items.map((it) => [it.id, getTaskAssignedUserIds(it)] as const)));
+  for (const item of incomingLists.flatMap((l) => l.items ?? [])) {
+    const before = stored.get(item.id) ?? [];
+    const unknown = getTaskAssignedUserIds(item).find((id) => !known.has(id) && !before.includes(id));
+    if (unknown) return unknown;
+  }
+  return null;
+}
+
 export function validateTodoListsWrite(
   existingLists: HubData['todoLists'],
   incomingLists: HubData['todoLists'],

@@ -357,4 +357,36 @@ test.describe.serial('Task editing and calendar (E2E)', () => {
     expect(errors).toEqual([]);
     await context.close();
   });
+
+  test('the admin assigns a task, moves it to another profile and the board follows', async ({ browser }) => {
+    const { context, page, errors } = await openAsAdmin(browser, /^Aufgaben/);
+    await page.getByTestId('todo-view-board').click();
+    const column = (id: string) => page.getByTestId(`todo-board-col-${id}`);
+    const card = '[data-task="Müll rausbringen"]';
+
+    await page.getByRole('button', { name: 'Aufgabe für Familie hinzufügen' }).click();
+    const created = page.getByRole('dialog', { name: 'Neue Aufgabe' });
+    const picker = created.getByTestId('todo-assignees');
+    await expect(picker.getByRole('button', { name: /Familie/ })).toHaveAttribute('aria-pressed', 'true');
+    await expectTapTarget(picker.getByRole('button', { name: /Lina Kind/ }));
+    await picker.getByRole('button', { name: /Lina Kind/ }).click();
+    await created.getByTestId('todo-title-input').fill('Müll rausbringen');
+    await created.getByRole('button', { name: 'Speichern' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(column('profile-kid').locator(card)).toBeVisible();
+
+    await column('profile-kid').locator(card).getByText('Müll rausbringen').click();
+    const edited = page.getByRole('dialog', { name: 'Aufgabe bearbeiten' }).getByTestId('todo-assignees');
+    await edited.getByRole('button', { name: /Lina Kind/ }).click();
+    await edited.getByRole('button', { name: /Ben Kind/ }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Speichern' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(column('profile-sibling').locator(card)).toBeVisible();
+    await expect(column('profile-kid').locator(card)).toHaveCount(0);
+
+    const item = (await stored(page))[0].items.find((i) => i.title === 'Müll rausbringen');
+    expect(item?.assignedUserIds).toEqual(['profile-sibling']);
+    expect(errors).toEqual([]);
+    await context.close();
+  });
 });

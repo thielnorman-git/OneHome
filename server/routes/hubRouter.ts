@@ -4,7 +4,7 @@ import { canEditDomain, type EditDomain } from '../../shared/profilePermissions.
 import type { AppContext } from '../context.js';
 import { normalizeProfile, sanitizeHubForClient, saveHubData } from '../hubStore.js';
 import { learnProductsIntoCatalog, saveProductCatalogStore } from '../inventoryStore.js';
-import { validateTodoListsWrite } from '../lib/todoRules.js';
+import { findUnknownAssignee, validateTodoListsWrite } from '../lib/todoRules.js';
 import { extractRequestSession, filterHubForProfile, saveProfilesStore } from '../profileStore.js';
 import { resetRecurringTasksForToday } from '../rewardsStore.js';
 
@@ -105,6 +105,15 @@ export function createHubRouter(ctx: AppContext, { broadcastHubChanged, syncHome
       const validated = validateTodoListsWrite(state.hub.todoLists, body.todoLists, session);
       if (!validated.ok) {
         res.status(403).json({ ok: false, error: validated.error });
+        return;
+      }
+      const unknown = findUnknownAssignee(
+        state.hub.todoLists,
+        validated.todoLists,
+        nextProfiles.map((p) => p.id)
+      );
+      if (unknown) {
+        res.status(400).json({ ok: false, error: `Unbekanntes Profil in der Zuweisung: ${unknown}` });
         return;
       }
       nextTodoLists = validated.todoLists;
