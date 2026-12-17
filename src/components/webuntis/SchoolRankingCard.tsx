@@ -317,7 +317,7 @@ export function SchoolRankingCard({
                           : 'border-slate-700 bg-slate-950 text-slate-400'
                       }`}
                     >
-                      #{String(rank).padStart(2, '0')}
+                      #{rank}
                     </div>
 
                     <div className="min-w-0">
@@ -328,18 +328,18 @@ export function SchoolRankingCard({
                         />
                         <span className="truncate text-sm font-semibold text-slate-100">{row.name}</span>
                         {row.punctualStreakDays === null ? (
-                          <span className="rounded-md border border-emerald-400/40 bg-emerald-400/10 px-1.5 py-0.5 font-mono text-[9px] font-medium text-emerald-400 uppercase">
-                            0× LATE
+                          <span className="rounded-md border border-emerald-400/40 bg-emerald-400/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-400">
+                            {lang === 'de' ? 'Pünktlich' : 'On time'}
                           </span>
                         ) : row.punctualStreakDays >= 3 ? (
-                          <span className="inline-flex items-center gap-0.5 rounded-md border border-emerald-400/40 bg-emerald-400/10 px-1.5 py-0.5 font-mono text-[9px] font-medium text-emerald-400 uppercase tabular-nums">
+                          <span className="inline-flex items-center gap-0.5 rounded-md border border-emerald-400/40 bg-emerald-400/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-400 uppercase tabular-nums">
                             <Flame className="h-2.5 w-2.5" /> {row.punctualStreakDays}D
                           </span>
                         ) : null}
                       </div>
                       <div className="mt-1">
                         <span
-                          className={`inline-flex items-center rounded-md border px-1.5 py-0.5 font-mono text-[9px] font-medium tracking-wider uppercase ${row.mood.badgeClass}`}
+                          className={`inline-flex items-center rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-medium tracking-wider uppercase ${row.mood.badgeClass}`}
                         >
                           {lang === 'de' ? row.mood.labelDe : row.mood.labelEn}
                         </span>

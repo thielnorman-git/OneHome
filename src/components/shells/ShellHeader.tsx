@@ -189,19 +189,26 @@ export function CardTabsHeader({
                 aria-pressed={p.active}
                 aria-label={
                   lang === 'de'
-                    ? `${p.name}${p.openTasks > 0 ? `, ${p.openTasks} offene Aufgaben` : ''}`
-                    : `${p.name}${p.openTasks > 0 ? `, ${p.openTasks} open tasks` : ''}`
+                    ? `${p.name}${p.openTasks > 0 ? `, ${p.openTasks} ${p.openTasks === 1 ? 'offene Aufgabe' : 'offene Aufgaben'}` : ''}`
+                    : `${p.name}${p.openTasks > 0 ? `, ${p.openTasks} ${p.openTasks === 1 ? 'open task' : 'open tasks'}` : ''}`
                 }
-                title={p.name}
+                title={
+                  lang === 'de'
+                    ? `${p.name}${p.openTasks > 0 ? ` · ${p.openTasks} ${p.openTasks === 1 ? 'offene Aufgabe' : 'offene Aufgaben'}` : ''}`
+                    : `${p.name}${p.openTasks > 0 ? ` · ${p.openTasks} ${p.openTasks === 1 ? 'open task' : 'open tasks'}` : ''}`
+                }
                 style={{ '--profile-accent': p.color || '#64748b' } as CSSProperties}
                 onClick={() => (p.active ? onOpenProfile() : onSelectProfile?.(p.id))}
                 className="oh-shell-touch card-profile-btn"
               >
                 <span className="card-profile-ring">{p.avatar}</span>
                 {p.openTasks > 0 ? (
-                  <span className="card-profile-badge" data-testid={`shell-profile-badge-${p.id}`}>
-                    {p.openTasks > 99 ? '99+' : p.openTasks}
-                  </span>
+                  <span
+                    className="card-profile-badge"
+                    data-testid={`shell-profile-badge-${p.id}`}
+                    data-open-tasks={p.openTasks}
+                    aria-hidden="true"
+                  />
                 ) : null}
               </button>
             ))}

@@ -1076,7 +1076,7 @@ export function OverviewView({
                       <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] tabular-nums">
                         <span className="text-slate-400">{deviceLabel}</span>
                         <span
-                          className={`rounded-md border px-1.5 py-0.5 text-[9px] font-semibold ${
+                          className={`rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${
                             tile.active > 0
                               ? 'border-amber-500/35 bg-amber-500/15 text-amber-300'
                               : 'border-slate-800 bg-slate-950/70 text-slate-400'
@@ -1374,7 +1374,7 @@ export function OverviewView({
                         {new Date(ev.start).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}
                       </span>
                       {size === 'lg' && (cancelled || irregular) && (
-                        <div className={`text-[9px] uppercase ${cancelled ? 'text-rose-400' : 'text-amber-400'}`}>
+                        <div className={`text-[10px] uppercase ${cancelled ? 'text-rose-400' : 'text-amber-400'}`}>
                           {cancelled ? (lang === 'de' ? 'Entfall' : 'Canc.') : lang === 'de' ? 'Änderung' : 'Sub'}
                         </div>
                       )}
@@ -1567,7 +1567,13 @@ export function OverviewView({
       const limit = size === 'sm' ? 4 : size === 'md' ? 8 : 14;
       const items = openShoppingItems.slice(0, limit);
       content = renderCard(
-        lang === 'de' ? `Einkaufsliste (${openShoppingItems.length})` : `Shopping List (${openShoppingItems.length})`,
+        openShoppingItems.length > 0
+          ? lang === 'de'
+            ? `Einkaufsliste (${openShoppingItems.length})`
+            : `Shopping List (${openShoppingItems.length})`
+          : lang === 'de'
+            ? 'Einkaufsliste'
+            : 'Shopping List',
         <ShoppingCart className="h-4 w-4 text-emerald-400" />,
         items.length === 0 ? (
           <p className="text-xs text-slate-500">
@@ -1887,7 +1893,7 @@ export function OverviewView({
       {isCardTabs && (
         <ToolbarDrawerPortal
           title={lang === 'de' ? 'Startseite & Widgets' : 'Home & Widgets'}
-          badgeCount={customizeMode ? 1 : 0}
+          badgeCount={0}
         >
           {!effectiveModules.isGuest && (
             <>

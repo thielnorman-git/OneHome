@@ -1742,7 +1742,9 @@ export function SmartHomeView({
                     }`}
                   >
                     <span>{domainLabel(d, lang)}</span>
-                    <span className="font-mono text-[10px] opacity-75 tabular-nums">{count}</span>
+                    {count > 0 && (
+                      <span className="font-mono text-[10px] opacity-75 tabular-nums">{count}</span>
+                    )}
                   </button>
                 );
               })}
