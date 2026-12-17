@@ -12,6 +12,7 @@ import type {
   FamilyProfilePayload,
   HubData,
   IntegrationSettings,
+  KioskMediaItem,
   MediaLibraryResponse,
   MediaSearchResult,
   NetworkSnapshot,
@@ -85,6 +86,9 @@ export const SESSION_CHANGED_EVENT = 'oh:session-changed';
 
 /** Fired when the server signals that tasks or lists changed, or the live stream reconnected. */
 export const HUB_CHANGED_EVENT = 'oh:hub-changed';
+
+/** Fired when the kiosk screensaver image library changed (upload, rename, frame toggle, reorder, delete). */
+export const KIOSK_MEDIA_CHANGED_EVENT = 'oh:kiosk-media-changed';
 
 function announceSessionChanged(): void {
   window.dispatchEvent(new Event(SESSION_CHANGED_EVENT));
@@ -1216,6 +1220,126 @@ export async function fetchSystemUpdateProgressApi(): Promise<UpdateProgress | n
   } catch {
     return null;
   }
+}
+
+export async function fetchHealthApi(): Promise<{
+  ok: boolean;
+  commit?: string;
+  startedAt?: string;
+} | null> {
+  try {
+    const res = await fetch('/api/health', { cache: 'no-store' });
+    if (!res.ok) return null;
+    return (await res.json()) as { ok: boolean; commit?: string; startedAt?: string };
+  } catch {
+    return null;
+  }
+}
+
+export async function triggerSystemRestartApi(): Promise<{
+  ok: boolean;
+  restarting?: boolean;
+  mode?: 'container' | 'process';
+  startedAt?: string;
+  message?: string;
+  error?: string;
+}> {
+  const res = await fetch('/api/system/restart', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ confirm: true }),
+  });
+  return (await res.json()) as {
+    ok: boolean;
+    restarting?: boolean;
+    mode?: 'container' | 'process';
+    startedAt?: string;
+    message?: string;
+    error?: string;
+  };
+}
+
+/** Updates any registered service workers (best-effort) and reloads the frontend. */
+export async function reloadClientApp(): Promise<void> {
+  try {
+    if ('serviceWorker' in navigator && navigator.serviceWorker?.getRegistrations) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(
+        regs.map(async (reg) => {
+          try {
+            await reg.update();
+            if (reg.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+          } catch {
+            // ignore update failure
+          }
+        })
+      );
+    }
+  } catch {
+    // ignore service worker errors
+  }
+  window.location.reload();
+}
+
+export async function fetchKioskMediaApi(
+  activeOnly = false
+): Promise<{ ok: boolean; items: KioskMediaItem[]; error?: string }> {
+  const res = await fetch(activeOnly ? '/api/kiosk/media?activeOnly=1' : '/api/kiosk/media', {
+    cache: 'no-store',
+  });
+  return (await res.json()) as { ok: boolean; items: KioskMediaItem[]; error?: string };
+}
+
+export async function uploadKioskMediaApi(
+  dataUrl: string,
+  name?: string
+): Promise<{ ok: boolean; item?: KioskMediaItem; items?: KioskMediaItem[]; error?: string }> {
+  const res = await fetch('/api/kiosk/media', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ dataUrl, name, frameEnabled: true }),
+  });
+  const json = (await res.json()) as { ok: boolean; item?: KioskMediaItem; items?: KioskMediaItem[]; error?: string };
+  if (json.ok) window.dispatchEvent(new Event(KIOSK_MEDIA_CHANGED_EVENT));
+  return json;
+}
+
+export async function updateKioskMediaApi(
+  id: string,
+  patch: { name?: string; frameEnabled?: boolean }
+): Promise<{ ok: boolean; item?: KioskMediaItem; items?: KioskMediaItem[]; error?: string }> {
+  const res = await fetch(`/api/kiosk/media/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+  const json = (await res.json()) as { ok: boolean; item?: KioskMediaItem; items?: KioskMediaItem[]; error?: string };
+  if (json.ok) window.dispatchEvent(new Event(KIOSK_MEDIA_CHANGED_EVENT));
+  return json;
+}
+
+export async function reorderKioskMediaApi(
+  orderedIds: string[]
+): Promise<{ ok: boolean; items?: KioskMediaItem[]; error?: string }> {
+  const res = await fetch('/api/kiosk/media/reorder', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ orderedIds }),
+  });
+  const json = (await res.json()) as { ok: boolean; items?: KioskMediaItem[]; error?: string };
+  if (json.ok) window.dispatchEvent(new Event(KIOSK_MEDIA_CHANGED_EVENT));
+  return json;
+}
+
+export async function deleteKioskMediaApi(
+  id: string
+): Promise<{ ok: boolean; items?: KioskMediaItem[]; error?: string }> {
+  const res = await fetch(`/api/kiosk/media/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+  const json = (await res.json()) as { ok: boolean; items?: KioskMediaItem[]; error?: string };
+  if (json.ok) window.dispatchEvent(new Event(KIOSK_MEDIA_CHANGED_EVENT));
+  return json;
 }
 
 export async function triggerSystemUpdateApi(targetCommit?: string): Promise<{

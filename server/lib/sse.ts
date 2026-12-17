@@ -46,9 +46,21 @@ export function createSseHub(ctx: AppContext) {
     }
   }
 
+  /** Tells every client to reload the kiosk screensaver image library. */
+  function broadcastKioskMediaChanged(): void {
+    for (const client of sseClients) {
+      try {
+        client.res.write('event: kiosk-media-changed\ndata: {}\n\n');
+      } catch {
+        sseClients.delete(client);
+      }
+    }
+  }
+
   return {
     sseClients,
     broadcastSnapshot,
     broadcastHubChanged,
+    broadcastKioskMediaChanged,
   };
 }

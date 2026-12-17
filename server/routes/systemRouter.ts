@@ -32,24 +32,74 @@ interface Deps {
   refreshHueLightsLive: () => Promise<unknown>;
   performFullRefresh: (force?: boolean) => Promise<void>;
   requireAdminProfile: (req: express.Request, res: express.Response) => boolean;
+  /** Gracefully terminates the running server/container so Docker or systemd restarts it. */
+  requestRestart?: () => void;
 }
 
 /** Health, in-app update, live stream, snapshot, scan and data cleanup. */
 export function createSystemRouter(ctx: AppContext, deps: Deps) {
   const { state, sessionAuth } = ctx;
-  const { sseClients, broadcastSnapshot, refreshHueLightsLive, performFullRefresh, requireAdminProfile } = deps;
+  const { sseClients, broadcastSnapshot, refreshHueLightsLive, performFullRefresh, requireAdminProfile, requestRestart } = deps;
   const router = express.Router();
 
   // Resolve once at startup, before a later `git pull` can move HEAD under the running process
   void getRunningCommit();
 
   router.get('/api/health', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     res.json({
       ok: true,
       mode: state.snapshot.mode,
       scanning: state.scanProgress.running,
       commit: await getRunningCommit(),
+      startedAt: SERVER_STARTED_AT,
     });
+  });
+
+  router.post('/api/system/restart', (req, res) => {
+    const session = extractRequestSession(
+      req,
+      state.hub.familyProfiles ?? [],
+      sessionAuth
+    );
+    if (!isStrictAdminSession(session)) {
+      res.status(403).json({
+        ok: false,
+        error: 'Forbidden: Nur ein entsperrter Administrator darf den Server oder Container neu starten.',
+      });
+      return;
+    }
+    if (req.body?.confirm !== true) {
+      res.status(400).json({
+        ok: false,
+        error: 'Neustart muss ausdrücklich bestätigt werden (confirm: true).',
+      });
+      return;
+    }
+    const isInsideDocker = fs.existsSync('/.dockerenv');
+    const mode: 'container' | 'process' = isInsideDocker ? 'container' : 'process';
+    const actor = session.profile?.displayName || 'Admin';
+    logEvent('info', 'system', `Admin "${actor}" requested ${mode} restart`);
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      restarting: true,
+      mode,
+      startedAt: SERVER_STARTED_AT,
+      message: isInsideDocker
+        ? 'OneHome-Container wird neu gestartet. Die Oberfläche verbindet sich automatisch wieder.'
+        : 'OneHome-Server wird neu gestartet. Die Oberfläche verbindet sich automatisch wieder.',
+    });
+
+    // Test-only guard so API tests can verify auth & response without terminating the isolated server
+    if (process.env.ONEHOME_DISABLE_PROCESS_EXIT === '1') return;
+
+    const timer = setTimeout(() => {
+      if (requestRestart) requestRestart();
+      else process.exit(0);
+    }, 350);
+    timer.unref();
   });
 
   // Polled while an update runs. Unlike update-status it never contacts GitHub, and it works without

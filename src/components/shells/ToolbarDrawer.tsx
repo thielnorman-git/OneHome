@@ -5,6 +5,7 @@ import {
   LayoutPanelTop,
   Monitor,
   Moon,
+  Power,
   RotateCcw,
   Settings,
   Sun,
@@ -30,6 +31,8 @@ interface ToolbarDrawerProps {
   onClose: () => void;
   onOpenSettings: () => void;
   onEnterScreensaver: () => void;
+  onEnterSleepMode?: () => void;
+  onOpenRestart?: () => void;
   onOpenUpdateModal: () => void;
   onPortalTarget: (el: HTMLDivElement | null) => void;
 }
@@ -56,6 +59,8 @@ export default function ToolbarDrawer({
   onClose,
   onOpenSettings,
   onEnterScreensaver,
+  onEnterSleepMode,
+  onOpenRestart,
   onOpenUpdateModal,
   onPortalTarget,
 }: ToolbarDrawerProps) {
@@ -157,6 +162,34 @@ export default function ToolbarDrawer({
                 </span>
                 {updateAvailable && <span className="oh-update-dot" aria-hidden="true" />}
               </button>
+              {onEnterSleepMode && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onEnterSleepMode();
+                  }}
+                  data-testid="toolbar-drawer-sleep"
+                  className="oh-toolbar-quick-tile"
+                >
+                  <Moon className="h-5 w-5" />
+                  <span>{lang === 'de' ? 'Ruhemodus' : 'Sleep mode'}</span>
+                </button>
+              )}
+              {onOpenRestart && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenRestart();
+                  }}
+                  data-testid="toolbar-drawer-restart"
+                  className="oh-toolbar-quick-tile"
+                >
+                  <Power className="h-5 w-5" />
+                  <span>{lang === 'de' ? 'Neustart' : 'Restart'}</span>
+                </button>
+              )}
             </div>
           </div>
 

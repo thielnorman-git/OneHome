@@ -1579,6 +1579,53 @@
   pointer-events: none;
 }
 
+.oh-screensaver-slide {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 1.1s ease-in-out;
+  will-change: opacity;
+}
+
+.oh-screensaver-slide.is-active {
+  opacity: 1;
+}
+
+.oh-screensaver-slide > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  display: block;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .oh-screensaver-slide {
+    transition: none;
+  }
+}
+
+/* ── Ruhemodus (Screen-off / Nachtmodus) ── */
+.oh-sleep-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: #000000;
+  color: transparent;
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+:root[data-sleep-mode="true"] *:not(.oh-sleep-overlay) {
+  animation-play-state: paused !important;
+  transition: none !important;
+}
+
 .oh-screensaver-fallback {
   position: fixed;
   inset: 0;

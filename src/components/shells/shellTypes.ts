@@ -66,5 +66,7 @@ export interface ShellProps {
   onOpenUpdateModal: () => void;
   updateAvailable?: boolean;
   onEnterScreensaver: () => void;
+  onEnterSleepMode?: () => void;
+  onOpenRestart?: () => void;
   children: ReactNode;
 }

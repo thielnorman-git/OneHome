@@ -603,6 +603,35 @@ export interface KioskModuleConfig {
   size?: WidgetSize;
 }
 
+export type KioskMediaDisplayMode = 'custom' | 'default' | 'mixed';
+
+export interface KioskMediaItem {
+  id: string;
+  filename: string;
+  name: string;
+  /** true = "Rahmen an" (visible in active kiosk rotation pool), false = "Rahmen aus" (hidden, kept for re-enabling). */
+  frameEnabled: boolean;
+  order: number;
+  mimeType: string;
+  sizeBytes: number;
+  uploadedAt: string;
+  url: string;
+}
+
+export interface KioskSleepSchedule {
+  enabled: boolean;
+  /** Start time in 24h HH:MM format (e.g. "23:00"). */
+  startTime: string;
+  /** End time in 24h HH:MM format (e.g. "06:00"). */
+  endTime: string;
+  /** Optional separate schedule for Saturday and Sunday. */
+  weekendSeparate?: boolean;
+  weekendStartTime?: string;
+  weekendEndTime?: string;
+  /** Grace period in minutes after waking via touch/key before sleep mode re-engages (default: 5). */
+  wakeGraceMinutes?: number;
+}
+
 export type MediaBackgroundMode = 'mini_player' | 'background_only' | 'stop_on_leave';
 export type DesignPreset = 'card_board' | 'swiss_grid' | 'classic';
 export type ColorMode = 'system' | 'light' | 'dark';
@@ -630,8 +659,14 @@ export interface DashboardPrefs {
   kioskHiddenRooms?: string[];
   /** Minutes of inactivity before the screensaver kiosk activates automatically (0 = disabled). */
   kioskIdleMinutes?: number;
-  /** Optional custom background image URL for the screensaver kiosk mode. */
+  /** Optional custom background image URL for the screensaver kiosk mode (fallback when no custom images are active). */
   kioskBackgroundUrl?: string;
+  /** Slideshow rotation interval in seconds for the screensaver kiosk (default: 30, 5..3600). */
+  kioskRotationIntervalSec?: number;
+  /** Source pool for the screensaver kiosk background: custom uploaded images, default ambient motifs, or mixed. */
+  kioskDisplayMode?: KioskMediaDisplayMode;
+  /** Optional scheduled sleep mode (deep-black screen-off overlay) for the kiosk/wall display. */
+  kioskSleepSchedule?: KioskSleepSchedule;
   /** Optional raw-room names hidden from the Dashboard Rooms widget */
   hiddenDashboardRooms?: string[];
   /** Optional raw-room -> display-name/merge-target overrides for Dashboard Rooms */

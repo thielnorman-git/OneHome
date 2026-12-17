@@ -19,6 +19,7 @@ import {
   Minimize,
   Minimize2,
   Minus,
+  Moon,
   Music,
   Pause,
   Play,
@@ -226,6 +227,7 @@ interface KioskViewProps {
   onOpenMediaFromKiosk?: () => void;
   onRequestSelectProfile: (profileId: string | '') => void;
   onOpenUpdateModal?: () => void;
+  onEnterSleepMode?: () => void;
   onUpdateKioskLayout?: (next: KioskModuleConfig[]) => Promise<void>;
   onUpdateKioskHiddenRooms?: (next: string[]) => Promise<void>;
   onToggleCalendarVisibility: (id: string) => void;
@@ -255,6 +257,7 @@ export function KioskView({
   onOpenMediaFromKiosk,
   onRequestSelectProfile,
   onOpenUpdateModal,
+  onEnterSleepMode,
   onUpdateKioskLayout,
   onUpdateKioskHiddenRooms,
   onToggleCalendarVisibility,
@@ -621,6 +624,17 @@ export function KioskView({
             >
               {autoHideControls ? <EyeOff className="h-3.5 w-3.5" aria-hidden="true" /> : <Eye className="h-3.5 w-3.5" aria-hidden="true" />}
             </button>
+            {onEnterSleepMode && (
+              <button
+                type="button"
+                onClick={onEnterSleepMode}
+                aria-label={lang === 'de' ? 'Ruhemodus aktivieren' : 'Activate sleep mode'}
+                data-testid="kiosk-sleep-btn"
+                className="inline-flex min-h-[48px] min-w-[48px] items-center justify-center rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-300 hover:bg-slate-800"
+              >
+                <Moon className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
             <button
               type="button"
               onClick={toggleFullscreen}

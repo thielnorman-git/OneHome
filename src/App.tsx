@@ -48,6 +48,7 @@ import type {
   FamilyProfile,
   HubData,
   IntegrationSettings,
+  KioskMediaItem,
   KioskModuleConfig,
   NavLayout,
   NetworkSnapshot,
@@ -62,6 +63,7 @@ import {
   activateHueSceneApi,
   fetchAdminAuthStatusApi,
   fetchHubDataApi,
+  fetchKioskMediaApi,
   fetchSettings,
   fetchSnapshot,
   fetchSystemUpdateStatusApi,
@@ -73,6 +75,7 @@ import {
   ADMIN_REQUIRED_EVENT,
   SESSION_CHANGED_EVENT,
   HUB_CHANGED_EVENT,
+  KIOSK_MEDIA_CHANGED_EVENT,
   SHOPPING_SUGGESTIONS_CHANGED_EVENT,
   refreshHueLiveApi,
   setBatteryReplacedApi,
@@ -146,11 +149,14 @@ import { useLayoutConfig } from './context/LayoutConfigContext';
 import { countProfileTasks } from './profileTasks';
 import { KioskView } from './components/KioskView';
 import { ScreensaverKioskView } from './components/ScreensaverKioskView';
+import { SleepModeOverlay } from './components/SleepModeOverlay';
+import { SystemRestartDialog } from './components/SystemRestartDialog';
 import { SystemUpdateModal } from './components/SystemUpdateModal';
 import { ProfileSelfEditModal } from './components/ProfileSelfEditModal';
 import { Dialog } from './components/ui/Dialog';
 import { OneHomeMark, OneHomeWordmark } from './components/ui/OneHomeLogo';
 import { DeviceAppearanceMenu } from './components/DeviceAppearanceMenu';
+import { normalizeKioskSleepSchedule, shouldActivateSleepMode } from '@shared/kioskSleep';
 
 const PRIMARY_NAV_ITEMS: Array<{
   id: NavTab;
@@ -295,6 +301,12 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [headerWeatherOpen, setHeaderWeatherOpen] = useState(false);
+  const [kioskMediaItems, setKioskMediaItems] = useState<KioskMediaItem[]>([]);
+  const [manualSleep, setManualSleep] = useState(false);
+  const [sleepWokeUntilMs, setSleepWokeUntilMs] = useState<number | null>(null);
+  const [sleepActive, setSleepActive] = useState(false);
+  const [restartDialogOpen, setRestartDialogOpen] = useState(false);
+  const [restartDialogMode, setRestartDialogMode] = useState<'choose' | 'confirm-server'>('choose');
   const [kioskMode, setKioskModeState] = useState<boolean>(() => {
     try {
       return sessionStorage.getItem('oh-kiosk-mode') === '1';
@@ -428,8 +440,68 @@ export default function App() {
     void loadAuxData();
   }, [loadSnapshot, loadAuxData]);
 
-  // Lightweight update badge check on startup and every 30 minutes
+  // Load kiosk screensaver images on startup and whenever the library changes
   useEffect(() => {
+    let active = true;
+    const loadMedia = () => {
+      void fetchKioskMediaApi(false)
+        .then((res) => {
+          if (active && res.ok && Array.isArray(res.items)) setKioskMediaItems(res.items);
+        })
+        .catch(() => {
+          // ignore transient errors
+        });
+    };
+    loadMedia();
+    window.addEventListener(KIOSK_MEDIA_CHANGED_EVENT, loadMedia);
+    return () => {
+      active = false;
+      window.removeEventListener(KIOSK_MEDIA_CHANGED_EVENT, loadMedia);
+    };
+  }, []);
+
+  // Scheduled & manual sleep mode (deep-black screen-off overlay)
+  const sleepSchedule = useMemo(
+    () => normalizeKioskSleepSchedule(settings?.dashboardPrefs?.kioskSleepSchedule),
+    [settings?.dashboardPrefs?.kioskSleepSchedule]
+  );
+
+  useEffect(() => {
+    const evaluate = () => {
+      setSleepActive(shouldActivateSleepMode(sleepSchedule, new Date(), sleepWokeUntilMs, manualSleep));
+    };
+    evaluate();
+    const id = window.setInterval(evaluate, 15_000);
+    return () => window.clearInterval(id);
+  }, [sleepSchedule, sleepWokeUntilMs, manualSleep]);
+
+  useEffect(() => {
+    if (sleepActive) document.documentElement.setAttribute('data-sleep-mode', 'true');
+    else document.documentElement.removeAttribute('data-sleep-mode');
+    return () => document.documentElement.removeAttribute('data-sleep-mode');
+  }, [sleepActive]);
+
+  const handleEnterSleepMode = useCallback(() => {
+    setSleepWokeUntilMs(null);
+    setManualSleep(true);
+    setSleepActive(true);
+  }, []);
+
+  const handleWakeFromSleep = useCallback(() => {
+    const graceMs = (sleepSchedule.wakeGraceMinutes ?? 5) * 60_000;
+    setManualSleep(false);
+    setSleepWokeUntilMs(Date.now() + graceMs);
+    setSleepActive(false);
+  }, [sleepSchedule.wakeGraceMinutes]);
+
+  const handleOpenRestartDialog = useCallback((mode: 'choose' | 'confirm-server' = 'choose') => {
+    setRestartDialogMode(mode);
+    setRestartDialogOpen(true);
+  }, []);
+
+  // Lightweight update badge check on startup and every 30 minutes (paused while sleeping)
+  useEffect(() => {
+    if (sleepActive) return;
     let active = true;
     const probe = () => {
       void fetchSystemUpdateStatusApi()
@@ -446,13 +518,13 @@ export default function App() {
       active = false;
       window.clearInterval(id);
     };
-  }, []);
+  }, [sleepActive]);
 
   // Screensaver Kiosk auto-activation after configurable idle minutes
   const kioskIdleMinutes = settings?.dashboardPrefs?.kioskIdleMinutes ?? 5;
   useEffect(() => {
     if (!kioskIdleMinutes || kioskIdleMinutes <= 0) return;
-    if (screensaverOpen || kioskMode || profileGateOpen) return;
+    if (screensaverOpen || kioskMode || profileGateOpen || sleepActive) return;
     let timer: number | null = null;
     const resetTimer = () => {
       if (timer !== null) window.clearTimeout(timer);
@@ -467,7 +539,7 @@ export default function App() {
       if (timer !== null) window.clearTimeout(timer);
       for (const ev of events) window.removeEventListener(ev, resetTimer);
     };
-  }, [kioskIdleMinutes, screensaverOpen, kioskMode, profileGateOpen]);
+  }, [kioskIdleMinutes, screensaverOpen, kioskMode, profileGateOpen, sleepActive]);
 
   // The live stream keeps the rights it was opened with: reopen it after every sign-in or sign-out
   const [sessionEpoch, setSessionEpoch] = useState(0);
@@ -478,16 +550,24 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (sleepActive) return;
     const es = new EventSource('/api/events');
     const hubChanged = () => {
       window.dispatchEvent(new Event(HUB_CHANGED_EVENT));
       window.dispatchEvent(new Event(SHOPPING_SUGGESTIONS_CHANGED_EVENT));
     };
+    const kioskMediaChanged = () => {
+      window.dispatchEvent(new Event(KIOSK_MEDIA_CHANGED_EVENT));
+    };
     es.addEventListener('hub-changed', hubChanged);
+    es.addEventListener('kiosk-media-changed', kioskMediaChanged);
     // A reconnect (sleeping tablet, server restart) may have missed signals
     let connected = false;
     es.addEventListener('open', () => {
-      if (connected) hubChanged();
+      if (connected) {
+        hubChanged();
+        kioskMediaChanged();
+      }
       connected = true;
     });
     es.addEventListener('snapshot', (ev) => {
@@ -500,7 +580,7 @@ export default function App() {
       }
     });
     return () => es.close();
-  }, [sessionEpoch]);
+  }, [sessionEpoch, sleepActive]);
 
   // Trigger an immediate lightweight Hue bridge sync when opening Smart Home / Overview or waking the browser tab
   useEffect(() => {
@@ -2109,6 +2189,8 @@ export default function App() {
                     onSaveSettings={handleSaveSettings}
                     onBringSettingsChanged={handleBringSettingsChanged}
                     onUpdateAppearance={handleUpdateServerAppearanceDefaults}
+                    onEnterSleepMode={handleEnterSleepMode}
+                    onOpenRestartDialog={handleOpenRestartDialog}
                   />
                 )}
               </>
@@ -2148,6 +2230,7 @@ export default function App() {
           }}
           onRequestSelectProfile={requestSelectProfile}
           onOpenUpdateModal={() => setUpdateModalOpen(true)}
+          onEnterSleepMode={handleEnterSleepMode}
           onUpdateKioskLayout={handleUpdateKioskLayout}
           onUpdateKioskHiddenRooms={handleUpdateKioskHiddenRooms}
           onToggleCalendarVisibility={(id) => void handleToggleCalendarVisibility(id)}
@@ -2200,6 +2283,8 @@ export default function App() {
             onOpenUpdateModal={() => setUpdateModalOpen(true)}
             updateAvailable={updateAvailable}
             onEnterScreensaver={() => setScreensaverOpen(true)}
+            onEnterSleepMode={handleEnterSleepMode}
+            onOpenRestart={() => handleOpenRestartDialog('choose')}
             profiles={shellProfiles}
             onSelectProfile={handleSelectShellProfile}
           >
@@ -2282,6 +2367,7 @@ export default function App() {
                   lang={lang === 'de' ? 'de' : 'en'}
                   onChange={handleUpdateDeviceAppearance}
                   onReset={handleResetDeviceAppearance}
+                  onOpenRestart={() => handleOpenRestartDialog('choose')}
                 />
                 {/* Sun / Moon / Auto Color Mode Toggle */}
                 <button
@@ -2488,6 +2574,7 @@ export default function App() {
                 lang={lang === 'de' ? 'de' : 'en'}
                 onChange={handleUpdateDeviceAppearance}
                 onReset={handleResetDeviceAppearance}
+                onOpenRestart={() => handleOpenRestartDialog('choose')}
               />
               {/* Quick Color Mode Toggle (Sun / Moon / Auto) */}
               <button
@@ -2964,6 +3051,7 @@ export default function App() {
                 variant="inline"
                 onChange={handleUpdateDeviceAppearance}
                 onReset={handleResetDeviceAppearance}
+                onOpenRestart={() => handleOpenRestartDialog('choose')}
                 onAfterSelect={() => setMobileNavOpen(false)}
               />
             </div>
@@ -3246,8 +3334,27 @@ export default function App() {
         activeProfile={activeProfile}
         weather={weather}
         backgroundUrl={settings?.dashboardPrefs?.kioskBackgroundUrl}
+        mediaItems={kioskMediaItems}
+        displayMode={settings?.dashboardPrefs?.kioskDisplayMode}
+        rotationIntervalSec={settings?.dashboardPrefs?.kioskRotationIntervalSec}
+        paused={sleepActive}
         lang={lang === 'de' ? 'de' : 'en'}
         onExit={handleExitScreensaver}
+      />
+
+      {/* Zeitgesteuerter / manueller Ruhemodus (Screen off / Nachtmodus) */}
+      <SleepModeOverlay
+        open={sleepActive}
+        lang={lang === 'de' ? 'de' : 'en'}
+        onWake={handleWakeFromSleep}
+      />
+
+      {/* Neustart-Dialog (Client/App neu laden & Server/Container neu starten) */}
+      <SystemRestartDialog
+        open={restartDialogOpen}
+        isAdmin={isAdmin && !kioskMode}
+        initialMode={restartDialogMode}
+        onClose={() => setRestartDialogOpen(false)}
       />
 
       {/* OneHome Version & GitHub System Update Modal (No Backdrop Close) */}

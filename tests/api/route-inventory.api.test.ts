@@ -20,12 +20,19 @@ const KID = 'profile-kid';
 /** One row per route of `server/index.ts`, in the order of registration. */
 const ROUTES: Row[] = [
   ['GET', '/api/health', 200],
+  ['POST', '/api/system/restart', 403, {}],
   ['GET', '/api/system/update-progress', 200],
   ['GET', '/api/system/update-status', 200],
   ['POST', '/api/system/update', 403, {}],
   ['GET', '/api/events', 200],
   ['GET', '/api/snapshot', 200],
   ['POST', '/api/scan', 403, {}],
+  ['GET', '/api/kiosk/media', 200],
+  ['GET', '/api/kiosk/media/files/kiosk-nope.jpg', 404],
+  ['POST', '/api/kiosk/media', 403, {}],
+  ['PUT', '/api/kiosk/media/reorder', 403, { orderedIds: [] }],
+  ['PATCH', '/api/kiosk/media/nope', 403, {}],
+  ['DELETE', '/api/kiosk/media/nope', 403],
   ['POST', '/api/calendars/events', 403, {}],
   ['POST', '/api/calendars/sources', 403, {}],
   ['DELETE', '/api/calendars/sources/nope', 403],
@@ -196,8 +203,8 @@ describe('Route inventory of server/index.ts for guests', () => {
     return { status: res.status, detail };
   }
 
-  it('covers all 109 routes of server/index.ts', () => {
-    expect(ROUTES).toHaveLength(109);
+  it('covers all 116 routes of server/index.ts', () => {
+    expect(ROUTES).toHaveLength(116);
   });
 
   describe.each(GUESTS)('%s', (_label, headers) => {

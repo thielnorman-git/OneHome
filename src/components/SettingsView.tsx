@@ -14,7 +14,9 @@ import type {
   FamilyProfile,
   HueScene,
   IntegrationSettings,
+  KioskMediaDisplayMode,
   KioskModuleConfig,
+  KioskSleepSchedule,
   MediaBackgroundMode,
   NavLayout,
   ServiceKind,
@@ -35,7 +37,11 @@ import {
 } from '../api';
 import { applySavedBring, newBringPassword, omitUnchangedBringTokens } from '../bringSettings';
 import { useI18n } from '../i18n';
+import { DEFAULT_KIOSK_ROTATION_SEC, normalizeKioskDisplayMode } from '@shared/kioskMedia';
+import { DEFAULT_KIOSK_SLEEP_SCHEDULE, normalizeKioskSleepSchedule } from '@shared/kioskSleep';
 import { getKioskModuleLabel, normalizeKioskLayout } from './KioskView';
+import { KioskMediaManager } from './KioskMediaManager';
+import { SystemRestartCard } from './SystemRestartDialog';
 import { HuePairingWidget } from './HuePairingWidget';
 import { CleanupCenterCard } from './CleanupCenterCard';
 import { SmartHomeRoomAdmin } from './SmartHomeRoomAdmin';
@@ -65,6 +71,8 @@ interface SettingsViewProps {
     colorMode?: ColorMode;
     navLayout?: NavLayout;
   }) => Promise<void>;
+  onEnterSleepMode?: () => void;
+  onOpenRestartDialog?: (mode?: 'choose' | 'confirm-server') => void;
 }
 
 const COLORS = ['#06b6d4', '#10b981', '#f59e0b', '#a855f7', '#ec4899', '#3b82f6'];
@@ -88,6 +96,8 @@ export function SettingsView({
   onBringSettingsChanged,
   onSaveSettings,
   onUpdateAppearance,
+  onEnterSleepMode,
+  onOpenRestartDialog,
 }: SettingsViewProps) {
   const { lang, setLang } = useI18n();
   const [activeSettingsTab, setActiveSettingsTab] = useState<
@@ -933,6 +943,11 @@ export function SettingsView({
           </div>
         </div>
       </section>
+      )}
+
+      {/* ── App & System Restart (System Tab) ────────────────────────────────── */}
+      {activeSettingsTab === 'system' && onOpenRestartDialog && (
+        <SystemRestartCard onOpenRestartDialog={onOpenRestartDialog} />
       )}
 
       {/* ── 2. Smart Home & Router Integrations ──────────────────────────────── */}
@@ -1915,12 +1930,121 @@ export function SettingsView({
             </div>
           </div>
 
-          <div className="space-y-1.5">
+          <div className="space-y-2 border-t border-slate-800/80 pt-3">
+            <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+              {lang === 'de' ? 'Anzeigemodus für Hintergründe' : 'Background display mode'}
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3" role="group" aria-label={lang === 'de' ? 'Anzeigemodus' : 'Display mode'}>
+              {(
+                [
+                  {
+                    id: 'custom' as KioskMediaDisplayMode,
+                    labelDe: 'Eigene Bilder',
+                    labelEn: 'Custom images',
+                    descDe: 'Nur aktive („Rahmen an“) Uploads',
+                    descEn: 'Only active (Frame on) uploads',
+                  },
+                  {
+                    id: 'default' as KioskMediaDisplayMode,
+                    labelDe: 'Standard-Motive',
+                    labelEn: 'Default motifs',
+                    descDe: 'Ruhige integrierte Farbverläufe',
+                    descEn: 'Calm built-in ambient gradients',
+                  },
+                  {
+                    id: 'mixed' as KioskMediaDisplayMode,
+                    labelDe: 'Gemischt',
+                    labelEn: 'Mixed',
+                    descDe: 'Eigene Bilder & Standard-Motive',
+                    descEn: 'Custom images & default motifs',
+                  },
+                ] as const
+              ).map((opt) => {
+                const active = normalizeKioskDisplayMode(form.dashboardPrefs?.kioskDisplayMode) === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={active}
+                    data-testid={`kiosk-display-mode-${opt.id}`}
+                    onClick={() =>
+                      setForm({
+                        ...form,
+                        dashboardPrefs: { ...form.dashboardPrefs, kioskDisplayMode: opt.id },
+                      })
+                    }
+                    className={`flex min-h-[44px] flex-col items-start rounded-xl border px-3 py-2 text-left transition ${
+                      active
+                        ? 'border-cyan-500/70 bg-cyan-500/15 text-cyan-200'
+                        : 'border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700'
+                    }`}
+                  >
+                    <span className="text-xs font-semibold">{lang === 'de' ? opt.labelDe : opt.labelEn}</span>
+                    <span className="text-[10px] opacity-80">{lang === 'de' ? opt.descDe : opt.descEn}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <label
+              htmlFor="kiosk-rotation-sec"
+              className="block text-[11px] font-semibold tracking-wider text-slate-400 uppercase"
+            >
+              {lang === 'de' ? 'Wechselintervall (Sekunden)' : 'Rotation interval (seconds)'}
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              {[10, 20, 30, 60, 120, 300].map((secs) => {
+                const current = form.dashboardPrefs?.kioskRotationIntervalSec ?? DEFAULT_KIOSK_ROTATION_SEC;
+                const active = current === secs;
+                return (
+                  <button
+                    key={secs}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() =>
+                      setForm({
+                        ...form,
+                        dashboardPrefs: { ...form.dashboardPrefs, kioskRotationIntervalSec: secs },
+                      })
+                    }
+                    className={`min-h-[44px] rounded-xl border px-3 text-xs font-semibold transition ${
+                      active
+                        ? 'border-cyan-500/70 bg-cyan-500/15 text-cyan-200'
+                        : 'border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700'
+                    }`}
+                  >
+                    {secs >= 60 ? `${secs / 60} min` : `${secs} s`}
+                  </button>
+                );
+              })}
+              <input
+                id="kiosk-rotation-sec"
+                type="number"
+                min={5}
+                max={3600}
+                value={form.dashboardPrefs?.kioskRotationIntervalSec ?? DEFAULT_KIOSK_ROTATION_SEC}
+                onChange={(e) => {
+                  const val = Math.max(5, Math.min(3600, Number(e.target.value) || DEFAULT_KIOSK_ROTATION_SEC));
+                  setForm({
+                    ...form,
+                    dashboardPrefs: { ...form.dashboardPrefs, kioskRotationIntervalSec: val },
+                  });
+                }}
+                className="min-h-[44px] w-24 rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <KioskMediaManager />
+
+          <div className="space-y-1.5 border-t border-slate-800/80 pt-3">
             <label
               htmlFor="kiosk-bg-url"
               className="block text-[11px] font-semibold tracking-wider text-slate-400 uppercase"
             >
-              {lang === 'de' ? 'Hintergrundbild-URL (optional)' : 'Background image URL (optional)'}
+              {lang === 'de' ? 'Fallback-Hintergrundbild-URL (optional)' : 'Fallback background image URL (optional)'}
             </label>
             <input
               id="kiosk-bg-url"
@@ -1934,14 +2058,195 @@ export function SettingsView({
               }
               placeholder={
                 lang === 'de'
-                  ? 'Leer lassen für Profil-Hintergrund oder Ambient-Hintergrund'
-                  : 'Leave empty to use active profile wallpaper or ambient background'
+                  ? 'Leer lassen für hochgeladene Bilder, Profil-Hintergrund oder Standard-Motive'
+                  : 'Leave empty to use uploaded images, active profile wallpaper or default motifs'
               }
               className="min-h-[44px] w-full rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs text-white placeholder-slate-500 focus:border-cyan-500/60 focus:outline-none"
             />
           </div>
         </section>
       )}
+
+      {/* ── 3a-sleep. Zeitgesteuerter Ruhemodus (Screen off / Nachtmodus) ────── */}
+      {activeSettingsTab === 'design' && (() => {
+        const sleep = normalizeKioskSleepSchedule(form.dashboardPrefs?.kioskSleepSchedule ?? DEFAULT_KIOSK_SLEEP_SCHEDULE);
+        const patchSleep = (patch: Partial<KioskSleepSchedule>) =>
+          setForm({
+            ...form,
+            dashboardPrefs: {
+              ...form.dashboardPrefs,
+              kioskSleepSchedule: normalizeKioskSleepSchedule({ ...sleep, ...patch }),
+            },
+          });
+
+        return (
+          <section className="np-card space-y-4 rounded-2xl p-5" data-testid="sleep-mode-settings">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-white">
+                  {lang === 'de' ? 'Ruhemodus (Nachtmodus / Screen off)' : 'Sleep Mode (Night Mode / Screen off)'}
+                </h2>
+                <p className="text-xs text-slate-400">
+                  {lang === 'de'
+                    ? 'Schaltet den Bildschirm im gewählten Zeitfenster tiefschwarz und pausiert Polling & Animationen. Tippen oder eine Taste weckt sofort auf.'
+                    : 'Switches the display to pure black during the configured window and pauses polling & animations. Tap or press any key to wake immediately.'}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {onEnterSleepMode && (
+                  <button
+                    type="button"
+                    data-testid="sleep-mode-activate-now"
+                    onClick={onEnterSleepMode}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 text-xs font-semibold text-slate-200 transition hover:border-cyan-500/50 hover:text-white"
+                  >
+                    <Moon className="h-4 w-4 text-cyan-400" aria-hidden="true" />
+                    <span>{lang === 'de' ? 'Jetzt aktivieren' : 'Activate now'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={sleep.enabled}
+                  data-testid="sleep-mode-toggle"
+                  onClick={() => patchSleep({ enabled: !sleep.enabled })}
+                  className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3.5 text-xs font-semibold transition ${
+                    sleep.enabled
+                      ? 'border-emerald-500/55 bg-emerald-500/15 text-emerald-200'
+                      : 'border-slate-700 bg-slate-900 text-slate-300'
+                  }`}
+                >
+                  <span>{sleep.enabled ? (lang === 'de' ? 'Zeitplan aktiv' : 'Schedule active') : (lang === 'de' ? 'Aus' : 'Off')}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <label htmlFor="sleep-start-time" className="block text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+                  {sleep.weekendSeparate
+                    ? lang === 'de'
+                      ? 'Startzeit (Mo–Fr)'
+                      : 'Start time (Mon–Fri)'
+                    : lang === 'de'
+                      ? 'Startzeit (täglich)'
+                      : 'Start time (daily)'}
+                </label>
+                <input
+                  id="sleep-start-time"
+                  type="time"
+                  value={sleep.startTime}
+                  onChange={(e) => patchSleep({ startTime: e.target.value })}
+                  className="min-h-[44px] w-full rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
+                />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="sleep-end-time" className="block text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+                  {sleep.weekendSeparate
+                    ? lang === 'de'
+                      ? 'Endzeit (Mo–Fr)'
+                      : 'End time (Mon–Fri)'
+                    : lang === 'de'
+                      ? 'Endzeit (täglich)'
+                      : 'End time (daily)'}
+                </label>
+                <input
+                  id="sleep-end-time"
+                  type="time"
+                  value={sleep.endTime}
+                  onChange={(e) => patchSleep({ endTime: e.target.value })}
+                  className="min-h-[44px] w-full rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-3 border-t border-slate-800/80 pt-3">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={Boolean(sleep.weekendSeparate)}
+                data-testid="sleep-weekend-toggle"
+                onClick={() => patchSleep({ weekendSeparate: !sleep.weekendSeparate })}
+                className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3 text-xs font-medium transition ${
+                  sleep.weekendSeparate
+                    ? 'border-cyan-500/55 bg-cyan-500/15 text-cyan-200'
+                    : 'border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700'
+                }`}
+              >
+                <span>
+                  {lang === 'de'
+                    ? 'Wochenende (Sa/So) separat regeln'
+                    : 'Separate weekend schedule (Sat/Sun)'}
+                </span>
+              </button>
+
+              {sleep.weekendSeparate && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <label htmlFor="sleep-weekend-start" className="block text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+                      {lang === 'de' ? 'Startzeit (Sa–So)' : 'Start time (Sat–Sun)'}
+                    </label>
+                    <input
+                      id="sleep-weekend-start"
+                      type="time"
+                      value={sleep.weekendStartTime ?? '23:30'}
+                      onChange={(e) => patchSleep({ weekendStartTime: e.target.value })}
+                      className="min-h-[44px] w-full rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="sleep-weekend-end" className="block text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+                      {lang === 'de' ? 'Endzeit (Sa–So)' : 'End time (Sat–Sun)'}
+                    </label>
+                    <input
+                      id="sleep-weekend-end"
+                      type="time"
+                      value={sleep.weekendEndTime ?? '08:00'}
+                      onChange={(e) => patchSleep({ weekendEndTime: e.target.value })}
+                      className="min-h-[44px] w-full rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-2 border-t border-slate-800/80 pt-3">
+              <label htmlFor="sleep-wake-grace" className="block text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+                {lang === 'de' ? 'Schonzeit nach Aufwecken (Minuten)' : 'Wake grace period (minutes)'}
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                {[1, 2, 5, 10, 15].map((mins) => {
+                  const active = (sleep.wakeGraceMinutes ?? 5) === mins;
+                  return (
+                    <button
+                      key={mins}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => patchSleep({ wakeGraceMinutes: mins })}
+                      className={`min-h-[44px] rounded-xl border px-3 text-xs font-semibold transition ${
+                        active
+                          ? 'border-cyan-500/70 bg-cyan-500/15 text-cyan-200'
+                          : 'border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700'
+                      }`}
+                    >
+                      {mins} min
+                    </button>
+                  );
+                })}
+                <input
+                  id="sleep-wake-grace"
+                  type="number"
+                  min={1}
+                  max={120}
+                  value={sleep.wakeGraceMinutes ?? 5}
+                  onChange={(e) => patchSleep({ wakeGraceMinutes: Number(e.target.value) || 5 })}
+                  className="min-h-[44px] w-24 rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
+                />
+              </div>
+            </div>
+          </section>
+        );
+      })()}
 
       {/* ── 3a-kiosk. Kiosk Mode Widgets & Visible Rooms ────────────────────── */}
       {activeSettingsTab === 'design' && (() => {

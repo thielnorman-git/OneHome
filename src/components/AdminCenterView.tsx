@@ -9,6 +9,7 @@ import {
   Globe,
   LayoutGrid,
   LogOut,
+  Power,
   RefreshCw,
   Server,
   Settings,
@@ -95,6 +96,8 @@ interface AdminCenterViewProps {
     colorMode?: ColorMode;
     navLayout?: NavLayout;
   }) => Promise<void>;
+  onEnterSleepMode?: () => void;
+  onOpenRestartDialog?: (mode?: 'choose' | 'confirm-server') => void;
 }
 
 export function AdminCenterView({
@@ -131,6 +134,8 @@ export function AdminCenterView({
   onSaveSettings,
   onBringSettingsChanged,
   onUpdateAppearance,
+  onEnterSleepMode,
+  onOpenRestartDialog,
 }: AdminCenterViewProps) {
   const { lang, t } = useI18n();
   const [pwd, setPwd] = useState('');
@@ -505,6 +510,17 @@ export function AdminCenterView({
               <Calendar className={`h-3.5 w-3.5 text-cyan-400 ${syncingCal ? 'animate-spin' : ''}`} />
               <span>{lang === 'de' ? 'Kalender sync' : 'Sync Calendars'}</span>
             </button>
+            {onOpenRestartDialog && (
+              <button
+                type="button"
+                onClick={() => onOpenRestartDialog('choose')}
+                data-testid="admin-restart-btn"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25"
+              >
+                <Power className="h-3.5 w-3.5" />
+                <span>{lang === 'de' ? 'Neustart' : 'Restart'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onLock}
@@ -774,6 +790,8 @@ export function AdminCenterView({
           onSaveSettings={onSaveSettings}
           onBringSettingsChanged={onBringSettingsChanged}
           onUpdateAppearance={onUpdateAppearance}
+          onEnterSleepMode={onEnterSleepMode}
+          onOpenRestartDialog={onOpenRestartDialog}
         />
       )}
     </div>

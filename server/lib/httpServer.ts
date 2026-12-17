@@ -21,7 +21,11 @@ interface Deps {
   handleUpgrade: (req: http.IncomingMessage, socket: Duplex, head: Buffer) => void;
 }
 
-export function startHttpServer(app: express.Express, ctx: AppContext, deps: Deps): void {
+export interface HttpServerHandle {
+  shutdown: (exitCode?: number) => void;
+}
+
+export function startHttpServer(app: express.Express, ctx: AppContext, deps: Deps): HttpServerHandle {
   const { state, httpsEnabled: HTTPS_ENABLED } = ctx;
   const {
     port: PORT,
@@ -81,12 +85,22 @@ export function startHttpServer(app: express.Express, ctx: AppContext, deps: Dep
 
   httpServer.on('upgrade', handleUpgrade);
 
-  const handleServerShutdown = () => {
+  let shuttingDown = false;
+  const handleServerShutdown = (exitCode = 0) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     stopHueLiveMonitor();
     shutdownAllCameraStreams();
     closeDatabases();
-    process.exit(0);
+    try {
+      httpServer.close();
+    } catch {
+      // ignore close errors during shutdown
+    }
+    process.exit(exitCode);
   };
-  process.once('SIGINT', handleServerShutdown);
-  process.once('SIGTERM', handleServerShutdown);
+  process.once('SIGINT', () => handleServerShutdown(0));
+  process.once('SIGTERM', () => handleServerShutdown(0));
+
+  return { shutdown: handleServerShutdown };
 }

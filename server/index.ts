@@ -32,6 +32,7 @@ import { createCalendarRouter } from './routes/calendarRouter.js';
 import { createCamerasRouter } from './routes/camerasRouter.js';
 import { createDevicesRouter } from './routes/devicesRouter.js';
 import { createHubRouter } from './routes/hubRouter.js';
+import { createKioskMediaRouter } from './routes/kioskMediaRouter.js';
 import { createLanProxyRouter } from './routes/lanProxyRouter.js';
 import { createMediaRouter } from './routes/mediaRouter.js';
 import { createProfilesRouter } from './routes/profilesRouter.js';
@@ -48,11 +49,12 @@ import { createTransitRouter } from './routes/transitRouter.js';
 const PORT = Number(process.env.PORT) || 3100;
 const HTTPS_ENABLED = isHttpsEnabled();
 const app = express();
-// Profile photos bring their own larger parser; the global 1 MB limit would reject them first
+// Profile photos and kiosk wallpapers bring their own larger parser; the global 1 MB limit would reject them first
 const PROFILE_MEDIA_UPLOAD = /^\/api\/profiles\/[^/]+\/(avatar|background)\/?$/i;
+const KIOSK_MEDIA_UPLOAD = /^\/api\/kiosk\/media\/?$/i;
 const defaultJsonParser = express.json({ limit: '1mb' });
 app.use((req, res, next) => {
-  if (req.method === 'POST' && PROFILE_MEDIA_UPLOAD.test(req.path)) next();
+  if (req.method === 'POST' && (PROFILE_MEDIA_UPLOAD.test(req.path) || KIOSK_MEDIA_UPLOAD.test(req.path))) next();
   else defaultJsonParser(req, res, next);
 });
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
@@ -79,7 +81,7 @@ const ctx: AppContext = {
 };
 
 // Services in dependency order: each one only needs the ones above it
-const { sseClients, broadcastSnapshot, broadcastHubChanged } = createSseHub(ctx);
+const { sseClients, broadcastSnapshot, broadcastHubChanged, broadcastKioskMediaChanged } = createSseHub(ctx);
 const { refreshHueLightsLive, scheduleHueLiveRefresh, stopHueLiveMonitor, syncHueLiveMonitor } =
   createHueLiveMonitor(ctx, { sseClients, broadcastSnapshot });
 const { performEntityActionOnSnapshot, dimHueScene, setBatteryReplaced } = createEntityActions(ctx, {
@@ -124,6 +126,8 @@ app.use(createProfileSessionRenewal(ctx));
 // Resolve once at startup, before a later `git pull` can move HEAD under the running process
 void getRunningCommit();
 
+let shutdownServer: ((exitCode?: number) => void) | null = null;
+
 // ── API routes (server/routes/) ─────────────────────────────────────────────
 app.use(
   createSystemRouter(ctx, {
@@ -132,8 +136,13 @@ app.use(
     refreshHueLightsLive,
     performFullRefresh,
     requireAdminProfile,
+    requestRestart: () => {
+      if (shutdownServer) shutdownServer(0);
+      else process.exit(0);
+    },
   })
 );
+app.use(createKioskMediaRouter({ requireAdminProfile, broadcastKioskMediaChanged }));
 app.use(createCalendarRouter(ctx, {
     broadcastSnapshot,
     runAutomationPass,
@@ -255,7 +264,7 @@ if (fs.existsSync(path.join(distDir, 'index.html'))) {
   });
 }
 
-startHttpServer(app, ctx, {
+const serverHandle = startHttpServer(app, ctx, {
   port: PORT,
   rescheduleAutoScan,
   syncHueLiveMonitor,
@@ -264,3 +273,4 @@ startHttpServer(app, ctx, {
   startBringAutoSyncTimers,
   handleUpgrade: lanProxy.handleUpgrade,
 });
+shutdownServer = serverHandle.shutdown;

@@ -73,6 +73,17 @@ export const DEFAULT_SETTINGS: IntegrationSettings = {
     navLayout: 'left',
     kioskIdleMinutes: 5,
     kioskBackgroundUrl: '',
+    kioskRotationIntervalSec: 30,
+    kioskDisplayMode: 'mixed',
+    kioskSleepSchedule: {
+      enabled: false,
+      startTime: '23:00',
+      endTime: '06:00',
+      weekendSeparate: false,
+      weekendStartTime: '23:30',
+      weekendEndTime: '08:00',
+      wakeGraceMinutes: 5,
+    },
     hiddenDeviceCategories: [],
     kioskHiddenRooms: [],
     kioskLayout: [

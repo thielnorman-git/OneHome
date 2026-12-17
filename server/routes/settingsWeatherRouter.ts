@@ -1,5 +1,7 @@
 import express from 'express';
 import type { IntegrationSettings, ProfileOverviewLayout, WidgetSize } from '../../shared/types.js';
+import { normalizeKioskDisplayMode, normalizeKioskRotationInterval } from '../../shared/kioskMedia.js';
+import { normalizeKioskSleepSchedule } from '../../shared/kioskSleep.js';
 import { sanitizeRoomlessAssignments } from '../../shared/roomName.js';
 import { syncMotionDetectors } from '../cameras.js';
 import { isRedactedOrEmptySecret, preserveExistingSecrets, saveSettings } from '../configStore.js';
@@ -107,6 +109,21 @@ export function createSettingsWeatherRouter(ctx: AppContext, deps: SettingsWeath
           ...(body.dashboardPrefs?.profileOverviewLayouts ?? {}),
         },
         adminPasswordHash: state.settings.dashboardPrefs.adminPasswordHash,
+        kioskRotationIntervalSec:
+          body.dashboardPrefs?.kioskRotationIntervalSec !== undefined
+            ? normalizeKioskRotationInterval(body.dashboardPrefs.kioskRotationIntervalSec)
+            : state.settings.dashboardPrefs.kioskRotationIntervalSec,
+        kioskDisplayMode:
+          body.dashboardPrefs?.kioskDisplayMode !== undefined
+            ? normalizeKioskDisplayMode(body.dashboardPrefs.kioskDisplayMode)
+            : state.settings.dashboardPrefs.kioskDisplayMode,
+        kioskSleepSchedule:
+          body.dashboardPrefs?.kioskSleepSchedule !== undefined
+            ? normalizeKioskSleepSchedule({
+                ...state.settings.dashboardPrefs.kioskSleepSchedule,
+                ...body.dashboardPrefs.kioskSleepSchedule,
+              })
+            : state.settings.dashboardPrefs.kioskSleepSchedule,
         mediaAccounts: {
           ...state.settings.dashboardPrefs.mediaAccounts,
           ...body.dashboardPrefs?.mediaAccounts,

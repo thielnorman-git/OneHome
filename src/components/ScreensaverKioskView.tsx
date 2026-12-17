@@ -1,6 +1,19 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Cake, CalendarDays, Mail, Megaphone, Sparkles, Users } from 'lucide-react';
-import type { CalendarEvent, FamilyProfile, NetworkSnapshot, WeatherForecastData } from '@shared/types';
+import type {
+  CalendarEvent,
+  FamilyProfile,
+  KioskMediaDisplayMode,
+  KioskMediaItem,
+  NetworkSnapshot,
+  WeatherForecastData,
+} from '@shared/types';
+import {
+  buildKioskRotationPool,
+  normalizeKioskDisplayMode,
+  normalizeKioskRotationInterval,
+  type KioskRotationSlide,
+} from '@shared/kioskMedia';
 import { useKioskDay } from '../hooks/useKioskDay';
 import type { KioskLesson } from '../kioskDay';
 import { ProfileAvatar } from './ProfileSwitcher';
@@ -13,6 +26,11 @@ export interface ScreensaverKioskViewProps {
   activeProfile: FamilyProfile | null;
   weather: WeatherForecastData | null;
   backgroundUrl?: string;
+  mediaItems?: KioskMediaItem[];
+  displayMode?: KioskMediaDisplayMode;
+  rotationIntervalSec?: number;
+  /** Pauses timers/rotation while the deep-black sleep overlay is active. */
+  paused?: boolean;
   lang: 'de' | 'en';
   /** Beendet den Bildschirmschoner ohne Passwort und öffnet den Profilwechsel. */
   onExit: () => void;
@@ -83,35 +101,94 @@ export function ScreensaverKioskView({
   activeProfile,
   weather,
   backgroundUrl,
+  mediaItems = [],
+  displayMode = 'mixed',
+  rotationIntervalSec = 30,
+  paused = false,
   lang,
   onExit,
 }: ScreensaverKioskViewProps) {
   const [now, setNow] = useState(() => new Date());
-  const [imgError, setImgError] = useState(false);
+  const [failedIds, setFailedIds] = useState<Set<string>>(() => new Set());
+  const [slideIndex, setSlideIndex] = useState(0);
+  const [prevSlide, setPrevSlide] = useState<KioskRotationSlide | null>(null);
+  const prevFadeTimerRef = useRef<number | null>(null);
 
   const kioskDay = useKioskDay(snapshot, profiles);
   const effectiveBg = (backgroundUrl?.trim() || activeProfile?.backgroundImageUrl?.trim() || '').trim();
+  const normalizedMode = normalizeKioskDisplayMode(displayMode);
+  const intervalMs = normalizeKioskRotationInterval(rotationIntervalSec) * 1000;
+
+  const slides = useMemo(() => {
+    const pool = buildKioskRotationPool(mediaItems, normalizedMode, effectiveBg, lang);
+    return pool.filter((slide) => !failedIds.has(slide.id));
+  }, [mediaItems, normalizedMode, effectiveBg, lang, failedIds]);
+
+  const currentSlide = slides.length > 0 ? slides[slideIndex % slides.length] : null;
+  const currentSlideId = currentSlide?.id ?? '';
+
+  // Keep slide index within bounds when the pool shrinks
+  useEffect(() => {
+    if (slides.length === 0) {
+      setSlideIndex(0);
+      setPrevSlide(null);
+      return;
+    }
+    setSlideIndex((idx) => idx % slides.length);
+  }, [slides.length]);
+
+  // Clear previously failed IDs if fallback URL or media list changes
+  useEffect(() => {
+    setFailedIds(new Set());
+  }, [effectiveBg, mediaItems]);
+
+  // Smooth crossfade rotation (paused during sleep mode)
+  useEffect(() => {
+    if (!open || paused || slides.length <= 1) return;
+    const id = window.setInterval(() => {
+      setSlideIndex((idx) => {
+        const nextIdx = (idx + 1) % slides.length;
+        setPrevSlide(slides[idx % slides.length] ?? null);
+        if (prevFadeTimerRef.current !== null) window.clearTimeout(prevFadeTimerRef.current);
+        prevFadeTimerRef.current = window.setTimeout(() => setPrevSlide(null), 1300);
+        return nextIdx;
+      });
+    }, intervalMs);
+    return () => {
+      window.clearInterval(id);
+      if (prevFadeTimerRef.current !== null) {
+        window.clearTimeout(prevFadeTimerRef.current);
+        prevFadeTimerRef.current = null;
+      }
+    };
+  }, [open, paused, slides, intervalMs]);
+
+  // Preload next image slide
+  useEffect(() => {
+    if (!open || paused || slides.length <= 1) return;
+    const next = slides[(slideIndex + 1) % slides.length];
+    if (next?.kind === 'image' && next.url) {
+      const preload = new Image();
+      preload.src = next.url;
+    }
+  }, [open, paused, slides, slideIndex]);
 
   useEffect(() => {
-    setImgError(false);
-  }, [effectiveBg]);
-
-  useEffect(() => {
-    if (!open) return;
+    if (!open || paused) return;
     setNow(new Date());
     const id = window.setInterval(() => setNow(new Date()), 15_000);
     return () => window.clearInterval(id);
-  }, [open]);
+  }, [open, paused]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || paused) return;
     const onKeyDown = (e: KeyboardEvent) => {
       e.preventDefault();
       onExit();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onExit]);
+  }, [open, paused, onExit]);
 
   const locale = lang === 'de' ? 'de-DE' : 'en-GB';
 
@@ -178,14 +255,39 @@ export function ScreensaverKioskView({
       onClick={onExit}
       className="oh-screensaver"
     >
-      {effectiveBg && !imgError ? (
-        <img
-          src={effectiveBg}
-          alt=""
+      {prevSlide && prevSlide.id !== currentSlideId && (
+        <div
+          key={`prev-${prevSlide.id}`}
+          className="oh-screensaver-slide"
           aria-hidden="true"
-          className="oh-screensaver-bg"
-          onError={() => setImgError(true)}
-        />
+          style={prevSlide.kind === 'motif' ? { background: prevSlide.backgroundCss } : undefined}
+        >
+          {prevSlide.kind === 'image' && prevSlide.url && <img src={prevSlide.url} alt="" />}
+        </div>
+      )}
+      {currentSlide ? (
+        <div
+          key={`cur-${currentSlide.id}`}
+          className="oh-screensaver-slide is-active"
+          data-testid="screensaver-active-slide"
+          data-slide-kind={currentSlide.kind}
+          aria-hidden="true"
+          style={currentSlide.kind === 'motif' ? { background: currentSlide.backgroundCss } : undefined}
+        >
+          {currentSlide.kind === 'image' && currentSlide.url && (
+            <img
+              src={currentSlide.url}
+              alt=""
+              onError={() =>
+                setFailedIds((prev) => {
+                  const next = new Set(prev);
+                  next.add(currentSlide.id);
+                  return next;
+                })
+              }
+            />
+          )}
+        </div>
       ) : (
         <div className="oh-screensaver-fallback" aria-hidden="true" />
       )}

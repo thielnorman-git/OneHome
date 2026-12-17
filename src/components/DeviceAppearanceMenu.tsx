@@ -6,6 +6,7 @@ import {
   LayoutPanelTop,
   Monitor,
   Moon,
+  Power,
   RotateCcw,
   SlidersHorizontal,
   Sun,
@@ -25,6 +26,7 @@ interface DeviceAppearanceMenuProps {
   variant?: 'popover' | 'inline';
   onChange: (patch: DeviceAppearanceOverrides) => void;
   onReset: () => void;
+  onOpenRestart?: () => void;
   onAfterSelect?: () => void;
 }
 
@@ -65,6 +67,7 @@ export function DeviceAppearanceMenu({
   variant = 'popover',
   onChange,
   onReset,
+  onOpenRestart,
   onAfterSelect,
 }: DeviceAppearanceMenuProps) {
   const [open, setOpen] = useState(false);
@@ -241,6 +244,24 @@ export function DeviceAppearanceMenu({
           <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>{lang === 'de' ? 'Server-Standard nutzen' : 'Use server default'}</span>
         </button>
+      )}
+
+      {onOpenRestart && (
+        <div className="border-t border-slate-800 pt-2.5">
+          <button
+            type="button"
+            data-testid="device-menu-restart"
+            onClick={() => {
+              setOpen(false);
+              onAfterSelect?.();
+              onOpenRestart();
+            }}
+            className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950/70 px-3 text-xs font-medium text-slate-200 transition hover:border-amber-500/50 hover:text-white"
+          >
+            <Power className="h-3.5 w-3.5 shrink-0 text-amber-400" aria-hidden="true" />
+            <span>{lang === 'de' ? 'Neustart / Neu laden' : 'Restart / Reload'}</span>
+          </button>
+        </div>
       )}
     </div>
   );
