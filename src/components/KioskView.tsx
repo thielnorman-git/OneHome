@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Activity,
   ArrowDown,
   ArrowLeft,
   ArrowRight,
@@ -57,6 +56,7 @@ import { TransitAlertsCompactWidget } from './TransitAlertsView';
 import type { MediaPlaybackSnapshot } from './MediaPlayerView';
 import { EventDetailModal } from './calendar/EventDetailModal';
 import { Dialog } from './ui/Dialog';
+import { OneHomeMark, OneHomeWordmark } from './ui/OneHomeLogo';
 import { CalendarFilterDropdown } from './CalendarFilterDropdown';
 import { EmbeddedWebViewer } from './EmbeddedWebViewer';
 import { ProfileSwitcher } from './ProfileSwitcher';
@@ -533,9 +533,9 @@ export function KioskView({
             type="button"
             onClick={() => onOpenUpdateModal?.()}
             title="OneHome · System & Updates"
-            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-cyan-400 to-indigo-500 text-slate-950 shadow-lg shadow-cyan-500/20 transition hover:brightness-110"
+            className="oh-brand-mark-box flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl transition hover:opacity-90"
           >
-            <Activity className="h-6 w-6" />
+            <OneHomeMark className="h-8 w-8" />
           </button>
           <div>
             <div className="font-mono text-4xl font-bold tracking-tight text-white tabular-nums sm:text-5xl">
@@ -545,7 +545,7 @@ export function KioskView({
               </span>
             </div>
             <div className="mt-0.5 text-sm text-slate-400">
-              <strong className="font-semibold text-white">OneHome</strong> · ... just another Family Hub ·{' '}
+              <OneHomeWordmark className="font-semibold" /> · ... just another Family Hub ·{' '}
               {now.toLocaleDateString(locale, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}
             </div>
           </div>

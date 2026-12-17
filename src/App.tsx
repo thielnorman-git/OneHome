@@ -2720,11 +2720,13 @@ export default function App() {
           {/* Drawer Header */}
           <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
             <div className="flex items-center gap-2.5">
-              <span className="flex h-8 w-8 items-center justify-center rounded-xl border border-amber-500/60 bg-slate-900 text-amber-400">
-                <Activity className="h-4 w-4" />
+              <span className="oh-brand-mark-box flex h-9 w-9 shrink-0 items-center justify-center rounded-xl">
+                <OneHomeMark className="h-6 w-6" />
               </span>
               <div>
-                <div className="text-sm font-bold">OneHome</div>
+                <div className="text-sm font-bold">
+                  <OneHomeWordmark className="text-sm font-bold" />
+                </div>
                 <div className="text-[10px] text-slate-400">
                   {activeProfile
                     ? activeProfile.displayName || activeProfile.name

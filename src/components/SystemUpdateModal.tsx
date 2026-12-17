@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, Check, CheckCircle2, Copy, DownloadCloud, Lock, RefreshCw, Shield, X } from 'lucide-react';
+import { Check, CheckCircle2, Copy, DownloadCloud, Lock, RefreshCw, Shield, X } from 'lucide-react';
 import {
   fetchSystemUpdateProgressApi,
   fetchSystemUpdateStatusApi,
@@ -9,6 +9,7 @@ import {
 import { useI18n } from '../i18n';
 import { evaluateUpdateProgress, type UpdateBaseline } from '../updateProgress';
 import { Dialog } from './ui/Dialog';
+import { OneHomeMark, OneHomeWordmark } from './ui/OneHomeLogo';
 
 interface SystemUpdateModalProps {
   open: boolean;
@@ -161,11 +162,16 @@ export function SystemUpdateModal({
     >
         <div className="flex items-center justify-between gap-3 border-b border-slate-800/80 px-5 py-4">
           <div className="flex items-center gap-3">
-            <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-cyan-400 to-indigo-500 text-slate-950 shadow-md">
-              <Activity className="h-5 w-5" />
+            <span
+              data-testid="system-update-logo"
+              className="oh-brand-mark-box flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
+            >
+              <OneHomeMark className="h-7 w-7" />
             </span>
             <div>
-              <h3 id="system-update-title" className="text-base font-bold text-white">OneHome</h3>
+              <h3 id="system-update-title" className="text-base font-bold">
+                <OneHomeWordmark className="text-base font-bold tracking-tight" />
+              </h3>
               <p className="text-[11px] text-slate-400">... just another Family Hub</p>
             </div>
           </div>

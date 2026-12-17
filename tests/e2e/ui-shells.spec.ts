@@ -157,6 +157,7 @@ test.describe.serial('3×2×3 Designs, Card Board & Bildschirmschoner (E2E)', ()
     expect(lightLogoStyle.orangeFill).toBe('rgb(255, 107, 53)');
     await brandBtn.click();
     await expect(page.getByRole('dialog')).toBeVisible();
+    await expect(page.getByTestId('system-update-logo').locator('svg path')).toHaveCount(3);
     await page.keyboard.press('Escape');
 
     // 100dvh ohne Seiten-Scroll
