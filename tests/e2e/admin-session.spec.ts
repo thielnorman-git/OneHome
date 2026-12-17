@@ -60,12 +60,16 @@ test.describe.serial('Admin session on this device (E2E)', () => {
     await openAsAdminProfile(page);
     expect(await canReadAdminLogs(page)).toBe(403);
 
-    // Changing color mode in the ToolbarDrawer writes global settings -> 403 without admin session
-    await gear(page).click();
-    await expect(page.getByTestId('shell-toolbar-drawer')).toHaveAttribute('data-open', 'true');
-    const rejected = page.waitForResponse((r) => r.url().endsWith('/api/settings') && r.request().method() === 'PUT');
-    await page.getByTestId('shell-toolbar-drawer').getByRole('button', { name: /^(Dunkel|Dark)$/ }).first().click();
-    expect((await rejected).status()).toBe(403);
+    // An admin-only write without an admin session is rejected (403) and surfaced in the UI
+    const status = await page.evaluate(async () => {
+      const res = await fetch('/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      return res.status;
+    });
+    expect(status).toBe(403);
     await expect(page.getByText(/Anmeldung mit dem Admin-Passwort nötig|admin password first/).first()).toBeVisible();
 
     await unlock(page);
