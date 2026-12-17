@@ -2424,7 +2424,7 @@ export default function App() {
               <nav
                 role="tablist"
                 aria-label="OneHome Daylight Navigation"
-                className="sticky top-[74px] flex max-h-[calc(100vh-5.5rem)] w-full flex-col items-center justify-between gap-2 overflow-y-auto pb-2"
+                className="sticky top-[74px] flex max-h-[calc(100dvh-5.5rem)] w-full flex-col items-center justify-between gap-2 overflow-y-auto pb-2"
               >
                 <div className="flex w-full flex-col items-center gap-1">
                   {visibleNavItems.map((item) => {
@@ -2482,7 +2482,7 @@ export default function App() {
               <nav
                 role="tablist"
                 aria-label="OneHome Sidebar Navigation"
-                className="sticky top-16 max-h-[calc(100vh-4.5rem)] space-y-0.5 overflow-y-auto pr-1"
+                className="sticky top-16 max-h-[calc(100dvh-4.5rem)] space-y-0.5 overflow-y-auto pr-1"
               >
                 {renderPrimaryTabItems('vertical')}
                 <div className="my-3 border-t border-slate-800 pt-3">

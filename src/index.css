@@ -554,6 +554,19 @@
     background-image: none;
   }
 
+  /* Main area of every shell: vertical is the page axis, nothing breaks out sideways. */
+  .oh-main-shell {
+    min-width: 0;
+    overflow-x: clip;
+    touch-action: pan-y pinch-zoom;
+  }
+
+  /* Horizontal strips and tables pan sideways; a vertical swipe on them still scrolls the page. */
+  .overflow-x-auto {
+    touch-action: pan-x pan-y pinch-zoom;
+    overscroll-behavior-x: contain;
+  }
+
   /* Single-line scrollable tab strip component */
   .oh-tab-strip {
     display: flex;

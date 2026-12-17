@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { GraduationCap, MapPin } from 'lucide-react';
 import type { CalendarEvent } from '@shared/types';
 import {
@@ -7,6 +7,7 @@ import {
   minutesSinceMidnight,
   toLocalDateKey,
 } from './calendarUtils';
+import { useFitsWidth } from '../../hooks/useFitsWidth';
 
 interface TimeGridViewProps {
   days: Date[];
@@ -16,10 +17,11 @@ interface TimeGridViewProps {
 }
 
 const HOUR_HEIGHT = 58; // px per hour
-const HOURS = Array.from({ length: 24 }, (_, i) => i);
+/** Shown without events; earlier or later entries widen the range. */
+const DEFAULT_FIRST_HOUR = 7;
+const DEFAULT_END_HOUR = 20;
 
 export function TimeGridView({ days, events, onSelectEvent, onSelectDay }: TimeGridViewProps) {
-  const scrollRef = useRef<HTMLDivElement>(null);
   const [now, setNow] = useState(() => new Date());
 
   // Live current-time needle updates every 30s
@@ -27,14 +29,6 @@ export function TimeGridView({ days, events, onSelectEvent, onSelectDay }: TimeG
     const t = setInterval(() => setNow(new Date()), 30_000);
     return () => clearInterval(t);
   }, []);
-
-  // Scroll to 07:15 (or 2h before current time if mid-day) on initial mount
-  useEffect(() => {
-    if (!scrollRef.current) return;
-    const currentHour = new Date().getHours();
-    const targetHour = currentHour >= 9 && currentHour <= 21 ? Math.max(7, currentHour - 2) : 7;
-    scrollRef.current.scrollTop = targetHour * HOUR_HEIGHT - 12;
-  }, [days.length]);
 
   const todayKey = toLocalDateKey(now);
   const nowMinutes = minutesSinceMidnight(now);
@@ -58,12 +52,33 @@ export function TimeGridView({ days, events, onSelectEvent, onSelectDay }: TimeG
   );
 
   const isSingleDay = days.length === 1;
+  const minGridWidth = isSingleDay ? 0 : 56 + days.length * 104;
+  const [widthRef, fitsWidth] = useFitsWidth(minGridWidth);
+
+  // The page scrolls, not the grid: only render the hours that are needed
+  const { startHour, hours } = useMemo(() => {
+    let first = DEFAULT_FIRST_HOUR;
+    let end = DEFAULT_END_HOUR;
+    for (const day of days) {
+      const timed = (eventsByDay.get(toLocalDateKey(day)) ?? []).filter((e) => !e.allDay);
+      for (const { startMin, endMin } of layoutDayTimedEvents(timed)) {
+        first = Math.min(first, Math.floor(startMin / 60));
+        end = Math.max(end, Math.min(24, Math.ceil(endMin / 60)));
+      }
+    }
+    return { startHour: first, hours: Array.from({ length: end - first }, (_, i) => first + i) };
+  }, [days, eventsByDay]);
+  const startMinutes = startHour * 60;
+  const endMinutes = startMinutes + hours.length * 60;
 
   return (
-    <div className="np-card flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl">
-      {/* Sticky Day Column Headers */}
+    <div className="np-card flex flex-[1_0_auto] flex-col overflow-clip rounded-2xl">
+      {/* Narrow screens: day columns keep a readable width and pan sideways */}
+      <div ref={widthRef} className={fitsWidth ? '' : 'overflow-x-auto'}>
+      <div style={{ minWidth: minGridWidth || undefined }}>
+      {/* Day Column Headers */}
       <div
-        className="grid border-b border-slate-800/90 bg-slate-950/80"
+        className="oh-sticky-head grid border-b border-slate-800/90 bg-slate-950"
         style={{ gridTemplateColumns: `56px repeat(${days.length}, minmax(0, 1fr))` }}
       >
         <div className="flex items-end justify-center pb-2 text-[10px] font-medium text-slate-500 uppercase">
@@ -146,24 +161,24 @@ export function TimeGridView({ days, events, onSelectEvent, onSelectDay }: TimeG
         </div>
       )}
 
-      {/* Scrollable 24h Time Grid */}
-      <div ref={scrollRef} className="relative min-h-[380px] max-h-[620px] flex-1 overflow-y-auto scroll-smooth">
+      {/* Time Grid (scrolls with the page) */}
+      <div className="relative">
         <div
           className="relative grid"
           style={{
-            height: `${24 * HOUR_HEIGHT}px`,
+            height: `${hours.length * HOUR_HEIGHT}px`,
             gridTemplateColumns: `56px repeat(${days.length}, minmax(0, 1fr))`,
           }}
         >
           {/* Left Hour Gutter */}
           <div className="relative select-none">
-            {HOURS.map((h) => (
+            {hours.map((h) => (
               <div
                 key={h}
                 className="relative pr-2 text-right font-mono text-[10px] text-slate-500 tabular-nums"
                 style={{ height: `${HOUR_HEIGHT}px` }}
               >
-                {h > 0 && (
+                {h > startHour && (
                   <span className="relative -top-2">
                     {String(h).padStart(2, '0')}:00
                   </span>
@@ -188,7 +203,7 @@ export function TimeGridView({ days, events, onSelectEvent, onSelectDay }: TimeG
                 }`}
               >
                 {/* Hour + Half-Hour Horizontal Hairlines */}
-                {HOURS.map((h) => (
+                {hours.map((h) => (
                   <div
                     key={h}
                     className="pointer-events-none border-b border-slate-800/60"
@@ -202,10 +217,10 @@ export function TimeGridView({ days, events, onSelectEvent, onSelectDay }: TimeG
                 ))}
 
                 {/* Live Current-Time Needle */}
-                {isToday && (
+                {isToday && nowMinutes >= startMinutes && nowMinutes <= endMinutes && (
                   <div
                     className="pointer-events-none absolute right-0 left-0 z-20 flex items-center"
-                    style={{ top: `${(nowMinutes / 60) * HOUR_HEIGHT}px` }}
+                    style={{ top: `${((nowMinutes - startMinutes) / 60) * HOUR_HEIGHT}px` }}
                   >
                     <span className="-ml-1.5 h-2.5 w-2.5 rounded-full bg-cyan-400 shadow-[0_0_8px_#22d3ee]" />
                     <div className="h-[2px] flex-1 bg-cyan-400 shadow-[0_0_6px_rgba(34,211,238,0.8)]" />
@@ -214,7 +229,7 @@ export function TimeGridView({ days, events, onSelectEvent, onSelectDay }: TimeG
 
                 {/* Positioned Event Blocks */}
                 {positioned.map(({ event: ev, startMin, endMin, col, totalCols }) => {
-                  const topPx = (startMin / 60) * HOUR_HEIGHT + 1;
+                  const topPx = ((startMin - startMinutes) / 60) * HOUR_HEIGHT + 1;
                   const heightPx = Math.max(24, ((endMin - startMin) / 60) * HOUR_HEIGHT - 2);
                   const widthPct = 100 / totalCols;
                   const leftPct = col * widthPct;
@@ -260,7 +275,7 @@ export function TimeGridView({ days, events, onSelectEvent, onSelectDay }: TimeG
                       </div>
 
                       {showDetails && (
-                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-300/90 tabular-nums">
+                        <div className="mt-0.5 flex items-center gap-1.5 overflow-hidden whitespace-nowrap text-[10px] text-slate-300/90 tabular-nums">
                           <span>
                             {formatTimeShort(startDate)}–{formatTimeShort(endDate)}
                           </span>
@@ -299,6 +314,8 @@ export function TimeGridView({ days, events, onSelectEvent, onSelectDay }: TimeG
             );
           })}
         </div>
+      </div>
+      </div>
       </div>
     </div>
   );

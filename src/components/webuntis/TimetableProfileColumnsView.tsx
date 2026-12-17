@@ -1,3 +1,4 @@
+import { useFitsWidth } from '../../hooks/useFitsWidth';
 import { useEffect, useMemo, useRef } from 'react';
 import { GraduationCap, MapPin } from 'lucide-react';
 import type {
@@ -50,7 +51,6 @@ export function TimetableProfileColumnsView({
   onSelectEvent,
   onOpenExamsHw,
 }: TimetableProfileColumnsViewProps) {
-  const scrollRef = useRef<HTMLDivElement>(null);
   const nowDate = new Date(nowMs);
   const dayKey = toLocalDateKey(day);
   const isToday = dayKey === toLocalDateKey(nowDate);
@@ -134,16 +134,12 @@ export function TimetableProfileColumnsView({
     return { startHour: minH, hours: list };
   }, [dayEvents]);
 
+  // Columns, 8px gaps and padding
+  const minGridWidth = 72 + columns.length * 178;
+  const [widthRef, fitsWidth] = useFitsWidth(minGridWidth);
+
   const startMinutes = startHour * 60;
   const endMinutes = (startHour + hours.length) * 60;
-
-  useEffect(() => {
-    if (!scrollRef.current) return;
-    const focusHour = isToday
-      ? Math.max(startHour, Math.min(startHour + hours.length - 4, new Date(nowMs).getHours() - 1))
-      : Math.max(startHour, 7);
-    scrollRef.current.scrollTop = Math.max(0, (focusHour - startHour) * HOUR_HEIGHT - 8);
-  }, [dayKey, startHour, hours.length, isToday]);
 
   if (columns.length === 0) {
     return (
@@ -164,12 +160,13 @@ export function TimetableProfileColumnsView({
   return (
     <div
       data-testid="timetable-profile-columns"
-      className="np-card flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl"
+      className="np-card flex flex-[1_0_auto] flex-col overflow-clip rounded-2xl"
     >
-      <div className="flex min-h-0 flex-1 flex-col overflow-x-auto">
+      <div ref={widthRef} className={`flex flex-col ${fitsWidth ? '' : 'overflow-x-auto'}`}>
+        <div style={{ minWidth: minGridWidth }}>
         {/* Farbige Schüler-/Profil-Spaltenköpfe */}
         <div
-          className="grid shrink-0 gap-2 border-b border-slate-800/70 px-2 py-2"
+          className="oh-sticky-head grid shrink-0 gap-2 border-b border-slate-800/70 bg-slate-950 px-2 py-2"
           style={{ gridTemplateColumns: gridTemplate }}
         >
           <div className="flex items-center justify-center text-[10px] font-semibold text-slate-400 uppercase">
@@ -259,7 +256,7 @@ export function TimetableProfileColumnsView({
         )}
 
         {/* Scrollbares Tages-Zeitraster mit aktueller Zeitlinie */}
-        <div ref={scrollRef} className="relative min-h-0 flex-1 overflow-y-auto px-2">
+        <div className="relative px-2 pt-2">
           <div
             className="relative grid gap-2"
             style={{
@@ -388,6 +385,7 @@ export function TimetableProfileColumnsView({
               );
             })}
           </div>
+        </div>
         </div>
       </div>
     </div>

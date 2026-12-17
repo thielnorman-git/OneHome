@@ -1827,7 +1827,7 @@ export function TodoListsView({
                     : 'No vouchers yet. Complete tasks and open your first chest!'}
                 </p>
               ) : (
-                <div className="max-h-[320px] space-y-2 overflow-y-auto pr-1">
+                <div className="space-y-2">
                   {memberVouchers.map((v) => (
                     <div
                       key={v.id}
@@ -1926,7 +1926,7 @@ export function TodoListsView({
                   {lang === 'de' ? 'Noch keine Punkte-Buchungen.' : 'No points activity yet.'}
                 </p>
               ) : (
-                <div className="max-h-[320px] space-y-1.5 overflow-y-auto pr-1">
+                <div className="space-y-1.5">
                   {memberLedger.map((entry) => (
                     <div
                       key={entry.id}

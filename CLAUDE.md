@@ -129,6 +129,7 @@
   - `TodoItem.origin` hält die Quellwerte des letzten Syncs und wird nur vom Server geschrieben (`PUT /api/hub` übernimmt es nie). Ein Feld wird nur überschrieben, wenn sich die Quelle geändert hat: manuelle Änderungen und Erledigt-Status bleiben. „Erledigt“ aus WebUntis bucht keine Punkte und lässt Aufgaben mit Punkten oder Freigabe unberührt.
   - `kv` `webuntis.homeworkTasks` merkt importierte IDs: gelöschte Aufgaben kommen nicht wieder.
 - **Kiosk-Tagesdaten (`src/kioskDay.ts`, Hook `src/hooks/useKioskDay.ts`):** reiner Selector über den rechtegefilterten Snapshot (heutige Termine, Stundenplan je Kind, Mitteilungen). Kein eigener Endpunkt; Gäste bekommen nichts. Noch in keiner Ansicht verwendet.
+- **Scroll-Muster (Card Board, `src/shells.css`):** Im Querformat scrollt nur `#onehome-main`, im Hochformat die Seite. Ansichten nutzen `.oh-fill-view` (füllt die Höhe und wächst mit); keine festen Höhen, kein `overflow: hidden` um Inhalte und keine eigenen `max-h`-Listen in Ansichten. Das frühere Blättern (`PagedGrid`) ist entfernt. Zeitraster werden nur bei zu wenig Breite seitlich scrollbar (`useFitsWidth`), Spaltenköpfe stehen im Querformat (`.oh-sticky-head`). Test: `Scroll standard` in `viewport-audit.spec.ts`.
 - **Signal `hub-changed`:** Ereignis auf `/api/events` **ohne Daten** (`broadcastHubChanged` in `server/lib/sse.ts`), nach Änderungen an Aufgaben und Einkaufsvorschlägen. Clients laden mit ihren eigenen Cookies neu (`HUB_CHANGED_EVENT`, `SHOPPING_SUGGESTIONS_CHANGED_EVENT`), auch nach einem Stream-Reconnect. Neue Routen, die Aufgaben ändern, rufen `broadcastHubChanged()` auf.
 - **SQLite (`server/db/`, `better-sqlite3` 13.2.0, Node >= 22):**
   - `connection.ts`: eine Verbindung je Datenverzeichnis, Datei `0600`, WAL, `foreign_keys=ON`, `busy_timeout=5000`, `synchronous=FULL`, Schema-Migrationen über `user_version` (neuere DB als der Code bricht ab). Shutdown ruft `closeDatabases()`.
@@ -233,6 +234,7 @@
 - **Drei Ebenen, nie tiefer:** (1) **Glance**: Status auf einen Blick, ohne Interaktion. (2) **Action**: die Hauptbedienung direkt auf der Karte, ein Tipp. (3) **Deep-Dive**: Popover/Sheet oder Drilldown für Selten-Gebrauchtes (Szenen, Einzellampen, Diagnose); nie nötig für den Alltag, keine vierte Ebene.
 - **Drei entkoppelte Layout-Shells** (unabhängig vom Design-Preset und von Hell/Dunkel):
   - `card-tabs`: 15,6"-Wanddisplay und iPad Querformat. Shell `100dvh` mit `overflow: hidden`, kein Seiten-Scroll; was nicht passt, wird **gepaget** statt abgeschnitten.
+    - Ist-Stand: Kein Paging mehr. Die Scroll-Regel aus §3 (vertikales Scrollen) geht diesem Punkt vor.
   - `bento-top` und `sidebar-classic`: Desktop ab 1440 px (Kopfleiste mit Bento-Raster bzw. linke Seitenleiste). Zuordnung zu `NavLayout` `top`/`left` ist bei der Umsetzung zu klären.
   - Hamburger-Drawer: iPhone und iPad Hochformat unter 1024 px (heutiges Mobilmenü).
 - **Abnahme je Shell:** `viewport-audit.spec.ts` um die Shells erweitern (390×844, 820×1180, 1180×820, 1440×900, 1920×1080); weder abgeschnittene Karten noch horizontales Scrollen.

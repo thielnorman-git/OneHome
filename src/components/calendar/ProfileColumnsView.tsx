@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useFitsWidth } from '../../hooks/useFitsWidth';
+import { useEffect, useMemo, useState } from 'react';
 import { Plus, Users } from 'lucide-react';
 import type { CalendarEvent, FamilyProfile } from '@shared/types';
 import { ProfileAvatar } from '../ProfileSwitcher';
@@ -35,7 +36,6 @@ export function ProfileColumnsView({
   onSelectEvent,
   onAddEventForDate,
 }: ProfileColumnsViewProps) {
-  const scrollRef = useRef<HTMLDivElement>(null);
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
@@ -107,24 +107,22 @@ export function ProfileColumnsView({
     return cols;
   }, [dayEvents, profiles, lang]);
 
-  useEffect(() => {
-    if (!scrollRef.current) return;
-    const currentHour = Math.max(6, Math.min(20, new Date().getHours() - 1));
-    scrollRef.current.scrollTop = Math.max(0, (currentHour - 6) * HOUR_HEIGHT - 12);
-  }, [dayKey]);
-
   const hasAllDay = columns.some((c) => c.events.some((e) => e.allDay));
   const gridTemplate = `52px repeat(${columns.length}, minmax(140px, 1fr))`;
+  // Columns, 8px gaps and padding
+  const minGridWidth = 68 + columns.length * 148;
+  const [widthRef, fitsWidth] = useFitsWidth(minGridWidth);
 
   return (
     <div
       data-testid="calendar-profile-columns"
-      className="np-card flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl"
+      className="np-card flex flex-[1_0_auto] flex-col overflow-clip rounded-2xl"
     >
-      <div className="min-h-0 flex-1 overflow-x-auto flex flex-col">
+      <div ref={widthRef} className={`flex flex-col ${fitsWidth ? '' : 'overflow-x-auto'}`}>
+        <div style={{ minWidth: minGridWidth }}>
         {/* Farbige Profil-Spaltenköpfe */}
         <div
-          className="grid shrink-0 gap-2 border-b border-slate-800/70 px-2 py-2"
+          className="oh-sticky-head grid shrink-0 gap-2 border-b border-slate-800/70 bg-slate-950 px-2 py-2"
           style={{ gridTemplateColumns: gridTemplate }}
         >
           <div className="flex items-center justify-center text-[10px] font-semibold text-slate-400 uppercase">
@@ -192,7 +190,7 @@ export function ProfileColumnsView({
         )}
 
         {/* Scrollbares Tages-Zeitraster (06:00–23:00) */}
-        <div ref={scrollRef} className="relative min-h-0 flex-1 overflow-y-auto px-2">
+        <div className="relative px-2 pt-2">
           <div
             className="relative grid gap-2"
             style={{
@@ -277,6 +275,7 @@ export function ProfileColumnsView({
               );
             })}
           </div>
+        </div>
         </div>
       </div>
     </div>

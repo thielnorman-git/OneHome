@@ -878,7 +878,7 @@ export function CamerasView({
                           : 'No motion screenshots saved yet. Detected motion will appear here automatically.'}
                       </p>
                     ) : (
-                      <div className="grid max-h-72 grid-cols-2 gap-2 overflow-y-auto pr-1 sm:grid-cols-3 md:grid-cols-4">
+                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
                         {(motionSnapsByCam[cam.id] ?? []).map((snap) => {
                           const snapUrl = `${snap.url}?${authQuery()}`;
                           return (
@@ -956,7 +956,7 @@ export function CamerasView({
                         {lang === 'de' ? 'Noch keine abgeschlossenen Aufnahmen.' : 'No recordings saved yet.'}
                       </p>
                     ) : (
-                      <div className="max-h-48 space-y-1 overflow-y-auto">
+                      <div className="space-y-1">
                         {(recordingsByCam[cam.id] ?? []).map((rec) => (
                           <div
                             key={rec.fileName}
@@ -1007,7 +1007,7 @@ export function CamerasView({
           onClose={() => setLightboxSnap(null)}
           ariaLabel={lightboxSnap.camName}
           backdropClassName="fixed inset-0 z-[60] flex items-center justify-center bg-black/90 p-4 backdrop-blur-sm"
-          panelClassName={`flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden ${radius.dialog} border border-slate-700 bg-slate-950`}
+          panelClassName={`flex max-h-[92dvh] w-full max-w-5xl flex-col overflow-y-auto ${radius.dialog} border border-slate-700 bg-slate-950`}
         >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-4 py-3">
               <div className="flex flex-wrap items-center gap-2 text-sm font-bold text-white">
@@ -1067,7 +1067,7 @@ export function CamerasView({
           onClose={() => setFullscreenCamId(null)}
           ariaLabel={fullscreenItem.config.name}
           backdropClassName="fixed inset-0 z-[60] flex items-center justify-center bg-black/90 p-4 backdrop-blur-sm"
-          panelClassName={`flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden ${radius.dialog} border border-slate-700 bg-slate-950`}
+          panelClassName={`flex max-h-[92dvh] w-full max-w-6xl flex-col overflow-y-auto ${radius.dialog} border border-slate-700 bg-slate-950`}
         >
             <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
               <div className="flex items-center gap-2 text-sm font-bold text-white">

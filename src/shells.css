@@ -295,6 +295,8 @@
 }
 
 .card-top-tabs {
+  touch-action: pan-x pan-y;
+  overscroll-behavior-x: contain;
   display: flex;
   min-width: 0;
   flex: 1;
@@ -351,6 +353,14 @@
   display: flex;
   align-items: center;
   padding-bottom: 6px;
+}
+
+/* Sehr niedrige Fenster: die Leiste scrollt, statt untere Einträge abzuschneiden. */
+@media (max-height: 640px) {
+  .card-rail {
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+  }
 }
 
 .card-rail-tabs {
@@ -472,8 +482,8 @@
   flex: 1;
 }
 
-/* Im Querformat (data-drawer="false") übernimmt genau EINE Ebene (#onehome-main) das Scrollen;
-   gepagete Ansichten (.oh-paged-view) erhalten overflow: hidden ohne äußere Scrollbar. */
+/* Im Querformat (data-drawer="false") übernimmt genau EINE Ebene (#onehome-main) das Scrollen.
+   Ansichten füllen die Fläche (.oh-fill-view) und wachsen darüber hinaus, statt Inhalte abzuschneiden. */
 .shell-card-tabs .oh-shell-main--card {
   display: flex;
   flex-direction: column;
@@ -503,10 +513,18 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior-y: contain;
 }
 
-.shell-card-tabs[data-drawer="false"] .oh-main-shell:has(> .oh-paged-view) {
-  overflow: hidden;
+.shell-card-tabs[data-drawer="false"] .oh-main-shell > * {
+  flex-shrink: 0;
+}
+
+/* Zeitraster: Spaltenköpfe bleiben beim Seiten-Scroll stehen */
+.shell-card-tabs[data-drawer="false"] .oh-sticky-head {
+  position: sticky;
+  top: 0;
+  z-index: 30;
 }
 
 .shell-card-tabs[data-drawer="true"] .oh-shell-main--card {
@@ -653,6 +671,8 @@
   align-items: center;
   gap: 8px;
   overflow-x: auto;
+  touch-action: pan-x pan-y;
+  overscroll-behavior-x: contain;
   padding: 9px 2px 2px;
   scrollbar-width: none;
 }
@@ -1356,10 +1376,12 @@
   z-index: 65;
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
   height: 100dvh;
-  width: 100vw;
-  overflow: hidden;
+  width: 100%;
+  overflow-x: clip;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y;
   background: #0b101b;
   color: #ffffff;
   cursor: pointer;
@@ -1368,7 +1390,7 @@
 }
 
 .oh-screensaver-bg {
-  position: absolute;
+  position: fixed;
   inset: 0;
   width: 100%;
   height: 100%;
@@ -1378,7 +1400,7 @@
 }
 
 .oh-screensaver-fallback {
-  position: absolute;
+  position: fixed;
   inset: 0;
   background:
     radial-gradient(ellipse 75% 55% at 62% 38%, rgba(217, 119, 6, 0.34), transparent 62%),
@@ -1388,7 +1410,7 @@
 }
 
 .oh-screensaver-scrim {
-  position: absolute;
+  position: fixed;
   inset: 0;
   pointer-events: none;
   background: linear-gradient(
@@ -1401,6 +1423,8 @@
 }
 
 .oh-screensaver-content {
+  flex-shrink: 0;
+  margin-top: auto;
   position: relative;
   z-index: 2;
   display: flex;
@@ -1806,101 +1830,15 @@
   background: var(--surface-pill);
 }
 
-/* ── Wiederverwendbares <PagedGrid> / <PagedList> für 100dvh ohne abgeschnittene Karten ── */
-.oh-paged-view {
+/* ── Flächenfüllende Ansicht: nutzt die ganze Höhe und wächst bei längeren Inhalten mit ── */
+.oh-fill-view {
   display: flex;
   flex-direction: column;
-  flex: 1 1 0%;
+  flex: 1 0 auto;
   width: 100%;
   max-width: 100%;
   min-width: 0;
-  min-height: 0;
-  overflow: hidden;
   gap: 10px;
-}
-
-.oh-paged-root {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 0%;
-  width: 100%;
-  max-width: 100%;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-  gap: 10px;
-}
-
-.oh-paged-grid {
-  display: grid;
-  flex: 1 1 0%;
-  width: 100%;
-  max-width: 100%;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-  align-items: stretch;
-}
-
-.oh-paged-cell {
-  min-width: 0;
-  min-height: 0;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.oh-paged-cell > * {
-  flex: 1 1 0%;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.oh-paged-cell section {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-}
-
-.oh-paged-controls {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  padding: 2px 0;
-}
-
-.oh-paged-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 9999px;
-  border: 1px solid var(--surface-border);
-  background: var(--surface-pill);
-  color: var(--text-primary);
-  cursor: pointer;
-  transition: background 0.15s ease, opacity 0.15s ease;
-}
-
-.oh-paged-btn:hover:not(:disabled) {
-  background: var(--surface-pill-hover);
-}
-
-.oh-paged-btn:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
-}
-
-.oh-paged-indicator {
-  min-width: 64px;
-  text-align: center;
-  font-size: 13px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-muted);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1915,11 +1853,4 @@
     transition: none;
   }
 }
-}
-
-/* SwissSection-Body trägt die Tailwind-Utility overflow-hidden; innerhalb gepageter Zellen darf er sauber intern scrollen. */
-.oh-paged-cell section > :last-child {
-  flex: 1 1 0%;
-  min-height: 0;
-  overflow-y: auto;
 }

@@ -1109,7 +1109,7 @@ export function TimetablesView({
   const pillRadius = isCardTabs ? 'rounded-full' : 'rounded-lg';
 
   return (
-    <div className={isCardBoardFullHeight ? 'oh-paged-view' : 'space-y-4'}>
+    <div className={isCardBoardFullHeight ? 'oh-fill-view' : 'space-y-4'}>
       {searchPopoverPortal}
       {viewDropdownPortal}
       {sourceDropdownPortal}
@@ -1541,11 +1541,11 @@ export function TimetablesView({
 
       {/* ═══ HAUPTBEREICH ═══ */}
       {showLiveFrame ? (
-        <div className="min-h-0 flex-1 overflow-hidden rounded-2xl border border-slate-800 bg-slate-950">
+        <div className="flex-[1_0_auto] overflow-hidden rounded-2xl border border-slate-800 bg-slate-950">
           <iframe title="Untis Timetable" src={liveFrameUrl} className="h-full min-h-[65vh] w-full border-0" />
         </div>
       ) : subTab === 'timetable' ? (
-        <div className="flex min-h-0 flex-1 flex-col gap-2">
+        <div className="flex flex-[1_0_auto] flex-col gap-2">
           {/* Kompakte Schul-Mitteilung des Tages */}
           {layout !== 'day' && (systemMessage || newsOfDay.length > 0) && (
             <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2 text-xs">
@@ -1622,7 +1622,7 @@ export function TimetablesView({
           )}
         </div>
       ) : (
-        <div className={isCardBoardFullHeight ? 'min-h-0 flex-1 overflow-y-auto pr-0.5' : ''}>
+        <div>
           {/* ═══ TAB 2: PRÜFUNGEN & HAUSAUFGABEN ═══ */}
           {subTab === 'exams_hw' && (
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -2102,7 +2102,7 @@ export function TimetablesView({
                       icon={<ClipboardList className="h-4 w-4 text-amber-400" />}
                       noPadding
                     >
-                      <div className="max-h-72 divide-y divide-slate-800 overflow-y-auto">
+                      <div className="divide-y divide-slate-800">
                         {visibleClassServices.slice(0, 20).map((svc) => (
                           <div
                             key={svc.id}

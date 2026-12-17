@@ -514,7 +514,7 @@ export function GoogleCalendarDialog({
                   </div>
                 </div>
 
-                <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
+                <div className="space-y-2">
                   {discoveredCals.map((cal) => {
                     const checked = selectedCalIds.has(cal.id);
                     const color = calColors[cal.id] || cal.backgroundColor || '#06b6d4';

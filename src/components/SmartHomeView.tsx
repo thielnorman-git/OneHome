@@ -59,7 +59,6 @@ import { resolveRooms } from '@shared/roomName';
 import { useI18n } from '../i18n';
 import { useLayoutConfig } from '../context/LayoutConfigContext';
 import { ToolbarDrawerPortal, useToolbarDrawer } from '../context/ToolbarDrawerContext';
-import { PagedGrid } from './shells/PagedGrid';
 
 export type SmartHomeDrillView =
   | { kind: 'overview' }
@@ -1067,7 +1066,7 @@ export function SmartHomeView({
   const isPagedSmartHomeRooms = isCardTabs && !layoutDrawer && drill.kind === 'overview' && roomTiles.length > 0;
 
   return (
-    <div className={isPagedSmartHomeRooms ? 'oh-paged-view' : 'space-y-3'}>
+    <div className={isPagedSmartHomeRooms ? 'oh-fill-view' : 'space-y-3'}>
       {/* In card-tabs wandern globale Licht-Aktionen & Verbundene Systeme in das Rechts-Drawer */}
       {isCardTabs && (
         <ToolbarDrawerPortal title={lang === 'de' ? 'Smart Home & Systeme' : 'Smart Home & Systems'}>
@@ -1308,7 +1307,7 @@ export function SmartHomeView({
 
       {/* ── VIEW 1: ROOMS OVERVIEW (Clean, calm, room-first layout) ───────────── */}
       {drill.kind === 'overview' && (
-        <div className={isPagedSmartHomeRooms ? 'oh-paged-view' : 'space-y-6'}>
+        <div className={isPagedSmartHomeRooms ? 'oh-fill-view' : 'space-y-6'}>
           {!hasHueLights && isAdmin && (
             <div className="np-card rounded-2xl p-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1359,23 +1358,8 @@ export function SmartHomeView({
                 : 'No Smart Home devices connected yet. Configure Philips Hue, Bosch Smart Home, or Home Assistant in the Admin Center.'}
             </div>
           ) : (
-            <PagedGrid
-              items={roomTiles}
-              getKey={(rt) => rt.room}
-              enabled={isPagedSmartHomeRooms}
-              minItemWidth={360}
-              itemHeight={252}
-              gap={10}
-              minColumns={1}
-              maxColumns={3}
-              fallbackPerPage={6}
-              fallbackColumns={3}
-              fallbackGridClassName="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3"
-              resetKey={drill.kind}
-              lang={lang === 'de' ? 'de' : 'en'}
-              ariaLabel={lang === 'de' ? 'Smart-Home-Räume' : 'Smart home rooms'}
-              testId="smarthome-paged-grid"
-              renderItem={(rt) => {
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3" data-testid="smarthome-room-grid">
+              {roomTiles.map((rt) => {
                 const anyLightOn = rt.lightsOnCount > 0;
                 const others = entities.filter(
                   (e) =>
@@ -1388,12 +1372,13 @@ export function SmartHomeView({
                 const moreOpen = Boolean(openRooms[moreKey]);
                 return (
                   <div
+                    key={rt.room}
                     className={`np-card flex h-full min-w-0 max-w-full flex-col rounded-2xl p-2.5 ${
                       anyLightOn ? 'border-amber-500/35 bg-amber-500/[0.03]' : ''
                     }`}
                   >
                     <div
-                      className={`flex min-w-0 flex-1 flex-col ${moreOpen ? 'overflow-y-auto' : 'overflow-hidden'}`}
+                      className="flex min-w-0 flex-1 flex-col"
                       data-testid="room-card-body"
                     >
                       <div className="flex min-h-[44px] min-w-0 items-center justify-between gap-1.5">
@@ -1478,8 +1463,8 @@ export function SmartHomeView({
                     </div>
                   </div>
                 );
-              }}
-            />
+              })}
+            </div>
           )}
 
           {/* Compact Connected Systems Bar (in card-tabs im Rechts-Drawer) */}

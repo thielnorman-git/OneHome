@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Stundenpläne (WebUntis-Hub):
  * - Tabellarisches 5-Tage-Schulwochenraster (Mo–Fr) ohne Sa/So, mit Zeitspalte, TAGESINFO, Pausen,
  *   Status-Badges und Zeitlinie (`time-ticker`)
@@ -185,16 +185,21 @@ test.describe.serial('Stundenpläne: Mo–Fr-Raster, Portal-Plan-Dropdown, dynam
     await expect(page.getByTestId('timetable-dayinfo-row')).toBeVisible();
     await expect(page.getByTestId('timetable-break-row').first()).toBeVisible();
 
-    // Kein äußeres Scrollen bei 1366×768
-    const overflow = await page.evaluate(() => ({
-      doc: document.documentElement.scrollHeight - window.innerHeight,
-      main: (() => {
-        const m = document.getElementById('onehome-main');
-        return m ? m.scrollHeight - m.clientHeight : 0;
-      })(),
-    }));
-    expect(overflow.doc).toBeLessThanOrEqual(1);
-    expect(overflow.main).toBeLessThanOrEqual(2);
+    // Genau ein vertikaler Scrollbereich: das Raster scrollt nicht selbst, die Kopfzeile bleibt stehen
+    const main = page.locator('#onehome-main');
+    const inner = await matrix.evaluate((m) =>
+      Array.from(m.querySelectorAll('*')).filter(
+        (el) => /(auto|scroll)/.test(getComputedStyle(el).overflowY) && el.scrollHeight - el.clientHeight > 4
+      ).length
+    );
+    expect(inner).toBe(0);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)).toBeLessThanOrEqual(1);
+    await main.evaluate((m) => m.scrollTo(0, m.scrollHeight));
+    const head = (await page.locator('[data-testid^="timetable-day-col-"]').first().boundingBox())!;
+    const mainBox = (await main.boundingBox())!;
+    expect(head.y).toBeGreaterThanOrEqual(mainBox.y - 1);
+    expect(head.y).toBeLessThan(mainBox.y + 80);
+    await main.evaluate((m) => m.scrollTo(0, 0));
 
     // Dynamische Teilung: 3 Pläne aktiv -> Drittelung (data-split-count="3")
     await expect(matrix).toHaveAttribute('data-split-count', '3');

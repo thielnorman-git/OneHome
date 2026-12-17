@@ -1,3 +1,4 @@
+import { useFitsWidth } from '../../hooks/useFitsWidth';
 import { useMemo } from 'react';
 import { Coffee, MapPin, Radio, User } from 'lucide-react';
 import type {
@@ -245,8 +246,8 @@ export function TimetableWeekMatrixGrid({
     );
   };
 
-  const minTableWidth =
-    subColumns.length >= 3 ? 'min-w-[1040px]' : subColumns.length === 2 ? 'min-w-[920px]' : 'min-w-[760px]';
+  const minGridWidth = subColumns.length >= 3 ? 1040 : subColumns.length === 2 ? 920 : 760;
+  const [widthRef, fitsWidth] = useFitsWidth(minGridWidth);
 
   const renderLessonCard = (ev: CalendarEvent, compact: boolean) => {
     const isCancelled = ev.meta?.code === 'cancelled';
@@ -434,15 +435,15 @@ export function TimetableWeekMatrixGrid({
     <div
       data-testid="timetable-week-matrix"
       data-split-count={subColumns.length}
-      className={`np-card flex min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-800 ${
-        isFullHeight ? 'min-h-0 flex-1' : ''
+      className={`np-card flex min-w-0 flex-col overflow-clip rounded-2xl border border-slate-800 ${
+        isFullHeight ? 'flex-[1_0_auto]' : ''
       }`}
     >
       {/* Genau EIN Scroll-Container für das 5-Tage-Raster (Mo–Fr) */}
-      <div className="min-h-0 flex-1 overflow-auto">
-        <div className={minTableWidth}>
+      <div ref={widthRef} className={fitsWidth ? '' : 'overflow-x-auto'}>
+        <div style={{ minWidth: minGridWidth }}>
           {/* Sticky Spaltenköpfe: ZEIT + Mo–Fr */}
-          <div className="sticky top-0 z-30 grid grid-cols-[72px_repeat(5,minmax(0,1fr))] gap-px border-b border-slate-800 bg-slate-800">
+          <div className="oh-sticky-head grid grid-cols-[72px_repeat(5,minmax(0,1fr))] gap-px border-b border-slate-800 bg-slate-800">
             <div className="flex flex-col items-center justify-center bg-slate-950 px-2 py-2 text-center font-mono">
               <span className="text-[10px] font-semibold tracking-wider text-amber-400 uppercase">
                 {lang === 'de' ? `KW ${kwNumber}` : `W${kwNumber}`}

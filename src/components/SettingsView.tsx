@@ -2377,7 +2377,7 @@ export function SettingsView({
                 </select>
               </div>
 
-              <div className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto pt-1">
+              <div className="flex flex-wrap gap-1.5 pt-1">
                 {transitCatalog.map((item) => {
                   const exists = ts.channels.some(
                     (c) => c.platform === item.platform && c.handle.toLowerCase() === item.handle.toLowerCase()

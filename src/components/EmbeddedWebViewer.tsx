@@ -69,7 +69,7 @@ export function EmbeddedWebViewer({ url, title, onClose }: EmbeddedWebViewerProp
   }, [url, useProxy, canUseProxy]);
 
   return (
-    <div className="flex h-[calc(100vh-8.5rem)] flex-col overflow-hidden rounded-3xl border border-slate-800 bg-slate-950">
+    <div className="flex h-[calc(100dvh-8.5rem)] min-h-[420px] flex-col overflow-hidden rounded-3xl border border-slate-800 bg-slate-950">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/90 px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-2.5">
           <button

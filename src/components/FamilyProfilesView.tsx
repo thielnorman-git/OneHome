@@ -2182,7 +2182,7 @@ export function FamilyProfilesView({
                         </div>
 
                         {/* Scrollable task checkboxes */}
-                        <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+                        <div className="space-y-1.5">
                           {filteredLiveTasks.length === 0 ? (
                             <p className="py-2 text-center text-[11px] text-slate-500">
                               {lang === 'de'

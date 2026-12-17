@@ -53,7 +53,6 @@ import { useI18n } from '../i18n';
 import { usePointerReorder } from '../hooks/usePointerReorder';
 import { useLayoutConfig } from '../context/LayoutConfigContext';
 import { ToolbarDrawerPortal, useToolbarDrawer } from '../context/ToolbarDrawerContext';
-import { PagedGrid } from './shells/PagedGrid';
 
 export type NavTab =
   | 'overview'
@@ -840,19 +839,17 @@ export function OverviewView({
   );
 
   // ── Adaptive Widget Renderer (sm = Simple, md = Normal, lg = Detailed) ─────
-  const renderWidget = (id: OverviewWidgetId, idx: number, paged = false) => {
+  const renderWidget = (id: OverviewWidgetId, idx: number) => {
     const size = sizesMap[id] ?? DEFAULT_WIDGET_SIZES[id];
     const isDraggingThis = draggingWidgetId === id;
     const isOverThis = overWidgetId === id;
-    const wrapClass = paged
-      ? 'flex h-full min-h-0 flex-col overflow-hidden'
-      : `${colSpanClass(size)} flex flex-col ${
-          isDraggingThis
-            ? 'opacity-65 scale-[0.99] ring-2 ring-amber-400/70 rounded-2xl'
-            : isOverThis
-              ? 'ring-2 ring-cyan-400/80 rounded-2xl'
-              : ''
-        }`;
+    const wrapClass = `${colSpanClass(size)} flex min-w-0 flex-col ${
+      isDraggingThis
+        ? 'opacity-65 scale-[0.99] ring-2 ring-amber-400/70 rounded-2xl'
+        : isOverThis
+          ? 'ring-2 ring-cyan-400/80 rounded-2xl'
+          : ''
+    }`;
     const dragProps = customizeMode ? getWidgetItemProps(id) : {};
 
     let content: React.ReactNode = null;
@@ -1758,12 +1755,10 @@ export function OverviewView({
         className={`${wrapClass} ${customizeMode ? 'transition-all' : ''}`}
       >
         {renderWidgetEditBar(id, idx, size)}
-        <div className={paged ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'flex-1'}>{content}</div>
+        <div className="flex-1">{content}</div>
       </div>
     );
   };
-
-  const isPagedOverview = isCardTabs && !layoutDrawer && !customizeMode;
 
   const layoutPresetsBlock = (
     <div className="space-y-3">
@@ -1833,7 +1828,7 @@ export function OverviewView({
   );
 
   return (
-    <div className={isPagedOverview ? 'oh-paged-view' : 'space-y-5'}>
+    <div className="space-y-5">
       {/* In card-tabs wandern Layout-Anpassung, Widget-Filter & Admin-Netzwerkstatus in das Rechts-Drawer ("View First"). */}
       {isCardTabs && (
         <ToolbarDrawerPortal
@@ -2047,50 +2042,29 @@ export function OverviewView({
         </div>
       )}
 
-      {/* In card-tabs Querformat: <PagedGrid> gegen halb abgeschnittene Karten; sonst 12-Spalten-Raster */}
-      {isPagedOverview ? (
-        <PagedGrid
-          items={visibleOrderedIds}
-          getKey={(id) => id}
-          renderItem={(id, idx) => renderWidget(id, idx, true)}
-          enabled={true}
-          minItemWidth={440}
-          itemHeight={280}
-          gap={16}
-          minColumns={1}
-          maxColumns={3}
-          fallbackPerPage={4}
-          fallbackColumns={2}
-          resetKey={`${activeProfile?.id ?? 'guest'}-${visibleOrderedIds.join(',')}`}
-          lang={lang === 'de' ? 'de' : 'en'}
-          ariaLabel={lang === 'de' ? 'Übersichtskarten' : 'Overview widgets'}
-          testId="overview-paged-grid"
-        />
-      ) : (
-        <div className="grid grid-cols-1 gap-5 md:grid-cols-12">
-          {visibleOrderedIds.map((id, idx) => {
-            const activeTabletId =
-              tabletTabId && visibleOrderedIds.includes(tabletTabId)
-                ? tabletTabId
-                : visibleOrderedIds[0];
-            const hiddenOnTablet = !isCardTabs && !customizeMode && id !== activeTabletId;
-            return (
-              <div
-                key={id}
-                className={
-                  hiddenOnTablet
-                    ? 'contents md:hidden min-[75rem]:contents'
-                    : !isCardTabs && !customizeMode
-                      ? 'contents md:col-span-12 md:block min-[75rem]:contents'
-                      : 'contents'
-                }
-              >
-                {renderWidget(id, idx)}
-              </div>
-            );
-          })}
-        </div>
-      )}
+      <div className="grid grid-cols-1 gap-5 md:grid-cols-12">
+        {visibleOrderedIds.map((id, idx) => {
+          const activeTabletId =
+            tabletTabId && visibleOrderedIds.includes(tabletTabId)
+              ? tabletTabId
+              : visibleOrderedIds[0];
+          const hiddenOnTablet = !isCardTabs && !customizeMode && id !== activeTabletId;
+          return (
+            <div
+              key={id}
+              className={
+                hiddenOnTablet
+                  ? 'contents md:hidden min-[75rem]:contents'
+                  : !isCardTabs && !customizeMode
+                    ? 'contents md:col-span-12 md:block min-[75rem]:contents'
+                    : 'contents'
+              }
+            >
+              {renderWidget(id, idx)}
+            </div>
+          );
+        })}
+      </div>
 
       {/* Admin Network Bar (in card-tabs im Rechts-Drawer) */}
       {isAdmin && !isCardTabs && (

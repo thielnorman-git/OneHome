@@ -1421,7 +1421,7 @@ export function ShoppingListView({
             )}
 
             {/* Bring!-Style 1-Click Tile Grid */}
-            <div className="grid max-h-[540px] grid-cols-2 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-3">
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
               {filteredCatalog.map((item) => {
                 const label = lang === 'de' ? item.nameDe : item.nameEn;
                 const onList = activeNamesLower.has(label.toLowerCase());
@@ -1560,7 +1560,7 @@ export function ShoppingListView({
                   {lang === 'de' ? 'Noch keine gespeicherten Rezepte mit Zutaten.' : 'No saved recipes with ingredients.'}
                 </p>
               ) : (
-                <div className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
+                <div className="space-y-1.5">
                   {savedRecipes
                     .filter((r) => r.ingredients.length > 0)
                     .map((rec, i) => (

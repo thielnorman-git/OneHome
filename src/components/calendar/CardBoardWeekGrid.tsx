@@ -83,7 +83,7 @@ export function CardBoardWeekGrid({
   return (
     <div
       data-testid="calendar-week-cards"
-      className="grid min-h-0 flex-1 grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4 lg:grid-rows-2"
+      className="grid flex-[1_0_auto] grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4 lg:auto-rows-fr"
     >
       {weekDays.map((day) => {
         const key = toLocalDateKey(day);
@@ -101,7 +101,7 @@ export function CardBoardWeekGrid({
             key={key}
             data-testid={`calendar-day-card-${key}`}
             data-today={isToday ? 'true' : 'false'}
-            className="np-card flex min-h-[180px] min-w-0 flex-col overflow-hidden rounded-2xl p-2 lg:min-h-0"
+            className="np-card flex min-h-[180px] min-w-0 flex-col rounded-2xl p-2"
           >
             {/* Tages-Kopfzeile (Heute im warmen Akzent hervorgehoben) */}
             <div
@@ -135,7 +135,7 @@ export function CardBoardWeekGrid({
             </div>
 
             {/* Kompakte Termin-Karten */}
-            <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-0.5 pb-0.5">
+            <div className="flex-1 space-y-1.5 px-0.5 pb-0.5">
               {dayEvents.map((ev) => {
                 const prof = findProfileForEvent(ev, profiles);
                 const isCancelled = ev.meta?.code === 'cancelled';
@@ -187,7 +187,7 @@ export function CardBoardWeekGrid({
         type="button"
         onClick={onNextWeek}
         data-testid="calendar-next-week-card"
-        className="np-card flex min-h-[180px] min-w-0 flex-col overflow-hidden rounded-2xl p-2 text-left transition hover:border-cyan-500/40 lg:min-h-0"
+        className="np-card flex min-h-[180px] min-w-0 flex-col rounded-2xl p-2 text-left transition hover:border-cyan-500/40"
       >
         <div
           className="flex min-h-[44px] shrink-0 items-center justify-between gap-2 rounded-xl px-3 py-1.5"
@@ -201,7 +201,7 @@ export function CardBoardWeekGrid({
         <div className="shrink-0 px-1.5 pt-1.5 pb-1 text-xs font-medium text-slate-400 tabular-nums">
           {fmtShortDate(nextWeekStart)} – {fmtShortDate(nextWeekEnd)}
         </div>
-        <div className="min-h-0 flex-1 space-y-1.5 overflow-hidden px-1 pt-0.5">
+        <div className="flex-1 space-y-1.5 px-1 pt-0.5">
           {nextWeekEvents.length === 0 ? (
             <p className="text-[11px] text-slate-400">
               {lang === 'de' ? 'Noch keine Termine eingetragen.' : 'No events scheduled yet.'}

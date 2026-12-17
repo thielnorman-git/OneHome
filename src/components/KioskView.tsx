@@ -551,7 +551,7 @@ export function KioskView({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2.5">
           {profiles.length > 0 && (
             <ProfileSwitcher
               profiles={profiles}
@@ -581,7 +581,7 @@ export function KioskView({
               wall display triggers the action directly (previously the first one only revealed them). */}
           <div
             data-kiosk-controls={controlsVisible || editGridMode ? 'visible' : 'faded'}
-            className={`flex items-center gap-2 transition-opacity duration-300 ${
+            className={`flex max-w-full flex-wrap items-center gap-2 transition-opacity duration-300 ${
               controlsVisible || editGridMode ? 'opacity-100' : 'opacity-0 focus-within:opacity-100'
             }`}
           >

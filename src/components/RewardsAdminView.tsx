@@ -612,7 +612,7 @@ export function RewardsAdminView({
                 {lang === 'de' ? 'Noch keine Gutscheine vorhanden.' : 'No vouchers yet.'}
               </p>
             ) : (
-              <div className="max-h-[380px] space-y-2 overflow-y-auto pr-1">
+              <div className="space-y-2">
                 {(data?.vouchers ?? []).map((v) => (
                   <div
                     key={v.id}
@@ -654,7 +654,7 @@ export function RewardsAdminView({
                 {lang === 'de' ? 'Letzte Punkte-Buchungen' : 'Recent Points Ledger'}
               </h3>
             </div>
-            <div className="max-h-[380px] space-y-1.5 overflow-y-auto pr-1">
+            <div className="space-y-1.5">
               {(data?.ledger ?? []).slice(0, 40).map((e) => (
                 <div
                   key={e.id}

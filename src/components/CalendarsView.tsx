@@ -811,7 +811,7 @@ export function CalendarsView({
     );
 
   return (
-    <div className={isCardBoardFullHeight ? 'oh-paged-view' : 'space-y-4'}>
+    <div className={isCardBoardFullHeight ? 'oh-fill-view' : 'space-y-4'}>
       {searchPopoverPortal}
       {/* In card-tabs: sekundäre Filter-, Such-, Sync- & Verwaltungsaktionen im Rechts-Drawer */}
       {isCardTabs && (
@@ -1358,7 +1358,7 @@ export function CalendarsView({
       })()}
 
       {/* Main Workspace: im Card Board vollflächig ohne überhängende linke Seitenleiste; sonst Split Cockpit */}
-      <div className={isCardTabs ? 'flex min-h-0 flex-1 flex-col' : 'grid grid-cols-1 gap-5 xl:grid-cols-12'}>
+      <div className={isCardTabs ? 'flex flex-[1_0_auto] flex-col' : 'grid grid-cols-1 gap-5 xl:grid-cols-12'}>
         {/* Left Sidebar (nur außerhalb Card Board) */}
         {!isCardTabs && (
         <aside className="space-y-4 xl:col-span-3">
@@ -1557,7 +1557,7 @@ export function CalendarsView({
         )}
 
         {/* Main Calendar Canvas */}
-        <main className={isCardTabs ? 'flex min-h-0 flex-1 flex-col' : 'xl:col-span-9'}>
+        <main className={isCardTabs ? 'flex flex-[1_0_auto] flex-col' : 'xl:col-span-9'}>
           {layout === 'week' &&
             (isCardTabs ? (
               <CardBoardWeekGrid

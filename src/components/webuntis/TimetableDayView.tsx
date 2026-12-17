@@ -65,7 +65,6 @@ export function TimetableDayView({
   onOpenMessages,
   onOpenClassbook,
 }: TimetableDayViewProps) {
-  const scrollRef = useRef<HTMLDivElement>(null);
   const locale = lang === 'de' ? 'de-DE' : 'en-GB';
   const nowDate = new Date(nowMs);
   const dayKey = toLocalDateKey(day);
@@ -108,14 +107,6 @@ export function TimetableDayView({
   const startMinutes = startHour * 60;
   const endMinutes = (startHour + hours.length) * 60;
 
-  useEffect(() => {
-    if (!scrollRef.current) return;
-    const focusHour = isToday
-      ? Math.max(startHour, Math.min(startHour + hours.length - 4, new Date(nowMs).getHours() - 1))
-      : Math.max(startHour, 7);
-    scrollRef.current.scrollTop = Math.max(0, (focusHour - startHour) * HOUR_HEIGHT - 8);
-  }, [dayKey, startHour, hours.length, isToday]);
-
   const hasSidebarContent =
     (isToday && (Boolean(systemMessage) || newsOfDay.length > 0)) ||
     dayExams.length > 0 ||
@@ -126,11 +117,11 @@ export function TimetableDayView({
   return (
     <div
       data-testid="timetable-day-view"
-      className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-12"
+      className="grid flex-[1_0_auto] grid-cols-1 gap-3 lg:grid-cols-12"
     >
       {/* Tages-Zeitraster */}
       <div
-        className={`np-card flex min-h-0 flex-col overflow-hidden rounded-2xl ${
+        className={`np-card flex min-w-0 flex-col overflow-hidden rounded-2xl ${
           hasSidebarContent ? 'lg:col-span-8' : 'lg:col-span-12'
         }`}
       >
@@ -174,7 +165,7 @@ export function TimetableDayView({
           </div>
         )}
 
-        <div ref={scrollRef} className="relative min-h-0 flex-1 overflow-y-auto px-2 py-1">
+        <div className="relative px-2 py-3">
           <div
             className="relative grid gap-2"
             style={{
@@ -312,7 +303,7 @@ export function TimetableDayView({
 
       {/* Kompakte Tages-Begleitkarte (Prüfungen, HA, Mitteilungen, Schwarzes Brett) */}
       {hasSidebarContent && (
-        <aside className="np-card flex min-h-0 flex-col gap-3 overflow-y-auto rounded-2xl p-3 lg:col-span-4">
+        <aside className="np-card flex min-w-0 flex-col gap-3 rounded-2xl p-3 lg:col-span-4">
           {isToday && (systemMessage || newsOfDay.length > 0) && (
             <div className="space-y-1.5 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs">
               <div className="flex items-center gap-1.5 font-mono text-[10px] font-semibold tracking-wider text-amber-300 uppercase">

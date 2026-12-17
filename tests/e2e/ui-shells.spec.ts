@@ -204,37 +204,39 @@ test.describe.serial('3×2×3 Designs, Card Board & Bildschirmschoner (E2E)', ()
     await expect(overlay).toHaveCount(0);
   });
 
-  test('Card Board: große Wetter-Kachel ausgeblendet, PagedGrid blättert ohne abgeschnittene Karten', async ({ page }) => {
+  test('Card Board: große Wetter-Kachel ausgeblendet, ein vertikaler Scrollbereich ohne abgeschnittene Karten', async ({ page }) => {
     await open(page, { width: 1366, height: 768 }, { preset: 'card_board', nav: 'left', colorMode: 'light' }, auditWeather());
 
     await expect(page.getByTestId('shell-weather')).toBeVisible();
     await expect(page.locator('[data-widget-id="weather"]')).toHaveCount(0);
+    await expect(page.getByTestId('paged-next')).toHaveCount(0);
 
-    const grid = page.getByTestId('overview-paged-grid');
-    await expect(grid).toBeVisible();
-    await expect(grid).toHaveAttribute('data-paged', 'true');
-    await expect(grid).toHaveAttribute('data-page', '1');
+    const main = page.locator('#onehome-main');
+    await expect(main).toHaveCSS('overflow-y', 'auto');
+    await expect(main).toHaveCSS('overscroll-behavior-y', 'contain');
+    await expect(main).toHaveCSS('touch-action', 'pan-y pinch-zoom');
 
+    // Ein niedriges Fenster erzwingt überlnge: die letzte Karte ist per Scrollen erreichbar
+    await page.setViewportSize({ width: 1366, height: 520 });
+    await expect.poll(() => main.evaluate((m) => m.scrollHeight - m.clientHeight)).toBeGreaterThan(0);
+    const last = page.locator('[data-widget-id]').last();
+    await last.scrollIntoViewIfNeeded();
+    await main.evaluate((m) => m.scrollTo(0, m.scrollHeight));
     const fit = await page.evaluate(() => {
-      const vp = document.querySelector('[data-testid="overview-paged-grid-viewport"]') as HTMLElement;
-      const vpRect = vp.getBoundingClientRect();
-      const cells = Array.from(document.querySelectorAll('[data-testid="overview-paged-grid-item"]')) as HTMLElement[];
-      const maxBottom = Math.max(...cells.map((c) => c.getBoundingClientRect().bottom));
+      const m = document.getElementById('onehome-main')!;
+      const widgets = Array.from(m.querySelectorAll('[data-widget-id]'));
       return {
-        count: cells.length,
-        overflowBottom: Math.round(maxBottom - vpRect.bottom),
+        below: Math.round(Math.max(...widgets.map((w) => w.getBoundingClientRect().bottom)) - m.getBoundingClientRect().bottom),
         docOverflow: document.documentElement.scrollHeight - window.innerHeight,
       };
     });
-    expect(fit.count).toBeGreaterThan(0);
-    expect(fit.overflowBottom).toBeLessThanOrEqual(2);
+    expect(fit.below).toBeLessThanOrEqual(2);
     expect(fit.docOverflow).toBeLessThanOrEqual(1);
 
-    await page.getByTestId('paged-next').click();
-    await expect(grid).toHaveAttribute('data-page', '2');
+    // Beim Ansichtswechsel beginnt die neue Ansicht wieder oben
     await page.getByTestId('shell-nav-calendars').click();
     await page.getByTestId('shell-nav-overview').click();
-    await expect(page.getByTestId('overview-paged-grid')).toHaveAttribute('data-page', '1');
+    await expect.poll(() => main.evaluate((m) => m.scrollTop)).toBe(0);
   });
 
   test('Card Board: Rechts-Drawer & Bildschirmschoner-Kioskmodus (Start & Exit ohne Passwort -> Profilwechsel)', async ({ page }) => {

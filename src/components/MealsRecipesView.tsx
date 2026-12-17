@@ -1054,7 +1054,7 @@ export function MealsRecipesView({
   const isCardBoardWeek = isCardTabs && !layoutDrawer && subTab === 'planner' && calendarView === 'week';
 
   return (
-    <div className={isCardBoardWeek ? 'oh-paged-view' : 'space-y-5'}>
+    <div className={isCardBoardWeek ? 'oh-fill-view' : 'space-y-5'}>
       {/* In Card Board: sekundäre Aktionen, Ansichtswechsel & Essenswünsche im Rechts-Drawer */}
       {isCardTabs && (
         <ToolbarDrawerPortal
@@ -1388,7 +1388,7 @@ export function MealsRecipesView({
         /* ── KOMPAKTES 2×4-KARTENRASTER FÜR CARD BOARD (Mo–Do oben, Fr–So + Nächste Woche/Einkauf unten) ── */
         <div
           data-testid="meals-week-cards"
-          className="grid min-h-0 flex-1 grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4 lg:grid-rows-2"
+          className="grid flex-[1_0_auto] grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4 lg:auto-rows-fr"
         >
           {weekDays.map((date) => {
             const dateKey = toLocalDateKey(date);
@@ -1403,7 +1403,7 @@ export function MealsRecipesView({
                 key={dateKey}
                 data-testid={`meal-day-card-${dateKey}`}
                 data-today={isToday ? 'true' : 'false'}
-                className="np-card flex min-h-[190px] min-w-0 flex-col overflow-hidden rounded-2xl p-2 lg:min-h-0"
+                className="np-card flex min-h-[190px] min-w-0 flex-col rounded-2xl p-2"
               >
                 <div
                   className="flex min-h-[44px] shrink-0 items-center justify-between gap-2 rounded-xl px-3 py-1"
@@ -1443,7 +1443,7 @@ export function MealsRecipesView({
                 </div>
 
                 {/* 3 kompakte Mahlzeiten-Slots */}
-                <div className="mt-2 flex min-h-0 flex-1 flex-col justify-between gap-1.5 overflow-hidden">
+                <div className="mt-2 flex flex-1 flex-col justify-between gap-1.5">
                   {mealSlots.map((s) => {
                     const value = (entry[s.slot] ?? '').trim();
                     const slotRecipe = entry.recipes?.[s.slot];
@@ -3850,7 +3850,7 @@ export function MealsRecipesView({
                     ? 'Vom Warenbestand abziehen (weggelassene Zutaten einfach abwählen):'
                     : 'Deduct from pantry stock (uncheck any skipped ingredients):'}
                 </p>
-                <div className="max-h-60 space-y-1.5 overflow-y-auto pr-1">
+                <div className="space-y-1.5">
                   {evaluateRecipeMatch(
                     pendingCookDialog.ingredients,
                     pantryItems,

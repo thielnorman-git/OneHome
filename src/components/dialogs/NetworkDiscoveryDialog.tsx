@@ -157,7 +157,7 @@ export function NetworkDiscoveryDialog({ settings, onSave, onClose }: NetworkDis
             Trusted MAC Addresses
             <HelpTip text="Devices with these MAC addresses are marked as trusted and highlighted differently on the network map." />
           </label>
-          <div className="mb-2 max-h-28 space-y-1 overflow-y-auto">
+          <div className="mb-2 space-y-1">
             {trustedMacs.length === 0 && <p className="text-xs text-slate-500">No trusted MACs yet.</p>}
             {trustedMacs.map((mac) => (
               <div key={mac} className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-800/50 px-3 py-1">

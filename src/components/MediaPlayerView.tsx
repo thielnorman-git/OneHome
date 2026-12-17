@@ -2005,7 +2005,7 @@ export function MediaPlayerView({
                 {t('action.close')}
               </button>
             </div>
-            <div className="grid max-h-60 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {filteredSearchResults.map((res) => (
                 <div
                   key={res.id}
@@ -2385,7 +2385,7 @@ export function MediaPlayerView({
                       <span>{lang === 'de' ? 'Trackliste wird geladen…' : 'Loading tracklist…'}</span>
                     </div>
                   ) : spotifyContext && spotifyContext.tracks.length > 0 ? (
-                    <div className="max-h-[260px] space-y-1 overflow-y-auto border-t border-slate-800/80 pt-2.5 pr-1">
+                    <div className="space-y-1 border-t border-slate-800/80 pt-2.5">
                       {spotifyContext.tracks.map((tr, idx) => {
                         const isCurrentTrack = Boolean(
                           spotifySdkTrack &&
@@ -2747,7 +2747,7 @@ export function MediaPlayerView({
                   {t('action.close')}
                 </button>
               </div>
-              <div className="grid max-h-60 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {filteredSearchResults.map((res) => {
                   const fav = isUrlFavorited(res.url);
                   return (
@@ -2882,7 +2882,7 @@ export function MediaPlayerView({
           )}
 
           {activeTab !== 'radio' && rightPanelTab === 'library' ? (
-            <div className="max-h-[540px] space-y-3 overflow-y-auto pr-1">
+            <div className="space-y-3">
               {(activeLibrary?.errorMessage || activeLibrary?.error) && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
                   <div className="flex min-w-0 items-center gap-2">
@@ -3226,7 +3226,7 @@ export function MediaPlayerView({
                 </div>
               )}
 
-              <div className="max-h-60 space-y-2 overflow-y-auto pr-1">
+              <div className="space-y-2">
                 {profileStartPreset && (
                   <div
                     onClick={() => playPreset(profileStartPreset)}

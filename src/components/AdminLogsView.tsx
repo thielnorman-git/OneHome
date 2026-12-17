@@ -124,7 +124,7 @@ export function AdminLogsView() {
           <span className="font-mono tabular-nums">{filtered.length} entries</span>
         </div>
 
-        <div className="max-h-[600px] divide-y divide-slate-800/70 overflow-y-auto font-mono text-xs">
+        <div className="divide-y divide-slate-800/70 font-mono text-xs">
           {filtered.length === 0 ? (
             <div className="p-8 text-center text-slate-500">No log entries match your filter.</div>
           ) : (
