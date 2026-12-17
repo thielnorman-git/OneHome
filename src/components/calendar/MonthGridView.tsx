@@ -8,6 +8,7 @@ import {
   toLocalDateKey,
 } from './calendarUtils';
 import { useI18n } from '../../i18n';
+import { TaskMarker, taskEntryClass } from './TaskMarker';
 
 interface MonthGridViewProps {
   anchorDate: Date;
@@ -116,7 +117,7 @@ export function MonthGridView({
                         e.stopPropagation();
                         onSelectEvent(ev);
                       }}
-                      className="flex w-full items-center gap-1.5 rounded-md border border-l-[3px] px-1.5 py-0.5 text-left text-[11px] transition hover:brightness-125"
+                      className={`flex w-full items-center gap-1.5 rounded-md border border-l-[3px] px-1.5 py-0.5 text-left text-[11px] transition hover:brightness-125 ${taskEntryClass(ev)}`}
                       style={{
                         backgroundColor: isCancelled ? 'rgba(244,63,94,0.12)' : `${ev.color}1c`,
                         borderColor: isCancelled ? 'rgba(244,63,94,0.4)' : `${ev.color}40`,
@@ -133,6 +134,7 @@ export function MonthGridView({
                           isCancelled ? 'text-rose-300 line-through' : 'text-slate-100'
                         }`}
                       >
+                        <TaskMarker event={ev} />
                         {ev.title}
                       </span>
                     </button>

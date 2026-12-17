@@ -2068,6 +2068,17 @@ export async function rejectTodoItemApi(
   };
 }
 
+export async function deleteTodoItemApi(
+  listId: string,
+  itemId: string
+): Promise<{ ok: boolean; todoLists?: import('@shared/types').TodoList[]; error?: string }> {
+  const res = await fetch(`/api/todos/${encodeURIComponent(listId)}/items/${encodeURIComponent(itemId)}`, {
+    method: 'DELETE',
+    headers: getActiveProfileHeaders(),
+  });
+  return (await res.json()) as { ok: boolean; todoLists?: import('@shared/types').TodoList[]; error?: string };
+}
+
 export async function reopenTodoItemApi(
   listId: string,
   itemId: string,

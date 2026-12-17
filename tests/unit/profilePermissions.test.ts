@@ -185,12 +185,12 @@ describe('profile default calendar & WebUntis sub-views', () => {
       hiddenModules: [],
     });
 
-    expect(DEFAULT_TODO_VIEW).toBe('list');
+    expect(DEFAULT_TODO_VIEW).toBe('week');
     for (const v of ALL_PROFILE_TODO_VIEWS) {
       expect(normalizeProfileTodoView(v)).toBe(v);
       expect(resolveProfileTodoView({ userPreferences: { defaultTodoView: v } })).toBe(v);
     }
-    expect(resolveProfileTodoView(null)).toBe('list');
-    expect(resolveProfileTodoView({ userPreferences: { defaultTodoView: 'invalid' as never } })).toBe('list');
+    expect(resolveProfileTodoView(null)).toBe('week');
+    expect(resolveProfileTodoView({ userPreferences: { defaultTodoView: 'invalid' as never } })).toBe('week');
   });
 });

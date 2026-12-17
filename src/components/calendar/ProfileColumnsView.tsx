@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Plus, Users } from 'lucide-react';
 import type { CalendarEvent, FamilyProfile } from '@shared/types';
 import { ProfileAvatar } from '../ProfileSwitcher';
+import { TaskMarker, taskEntryClass } from './TaskMarker';
 import {
   formatTimeShort,
   layoutDayTimedEvents,
@@ -67,6 +68,7 @@ export function ProfileColumnsView({
 
     for (const ev of dayEvents) {
       const matching = profiles.filter((p) => {
+        if (ev.meta?.task) return ev.meta.task.assigneeIds.includes(p.id);
         if (ev.sourceId && (p.assignedCalendarIds ?? []).includes(ev.sourceId)) return true;
         if (ev.sourceName) {
           const lower = ev.sourceName.toLowerCase();
@@ -178,8 +180,9 @@ export function ProfileColumnsView({
                       type="button"
                       onClick={() => onSelectEvent(ev)}
                       style={{ backgroundColor: `${ev.color || col.color}2e`, borderLeftColor: ev.color || col.color }}
-                      className="block w-full truncate rounded-lg border-l-3 px-2 py-1 text-left text-[11px] font-semibold text-slate-100"
+                      className={`block w-full truncate rounded-lg border-l-3 px-2 py-1 text-left text-[11px] font-semibold text-slate-100 ${taskEntryClass(ev)}`}
                     >
+                      <TaskMarker event={ev} />
                       {ev.title}
                     </button>
                   ))}

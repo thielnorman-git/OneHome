@@ -3,7 +3,11 @@ import { type FamilyProfile, type HubData, type TodoReview } from '../../shared/
 import { getTaskAssignedUserIds, getTaskAssignmentMode } from '../rewardsStore.js';
 import { isStrictAdminSession } from '../middleware/sessionGuards.js';
 import { getFullTodoListIds } from '../../shared/profilePermissions.js';
-import { normalizeRecurrenceIntervalDays } from '../../shared/taskRules.js';
+import {
+  ALL_TODO_RECURRENCES,
+  normalizeRecurrenceIntervalDays,
+  parseIsoDateOnly,
+} from '../../shared/taskRules.js';
 
 export function sameStringList(a: string[], b: string[]): boolean {
   const sa = [...a].sort();
@@ -98,6 +102,32 @@ export function isTodoItemUnchanged(
   );
 }
 
+type StoredTodoItem = HubData['todoLists'][number]['items'][number];
+
+/**
+ * Cleans the schedule fields a client has changed. Values that equal the stored ones stay as they are,
+ * so older data this release does not know survives a whole-list save.
+ */
+export function sanitizeTodoSchedule(item: StoredTodoItem, prev?: StoredTodoItem): StoredTodoItem {
+  const next = { ...item };
+  if (next.recurrence !== prev?.recurrence && next.recurrence !== undefined) {
+    if (!ALL_TODO_RECURRENCES.includes(next.recurrence)) next.recurrence = 'once';
+  }
+  if (next.recurrenceDays !== undefined && !sameTodoDays(next.recurrenceDays, prev?.recurrenceDays)) {
+    const days = Array.isArray(next.recurrenceDays)
+      ? Array.from(new Set(next.recurrenceDays.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)))
+      : [];
+    next.recurrenceDays = days.length > 0 ? days : undefined;
+  }
+  if (next.dueDate !== prev?.dueDate && !parseIsoDateOnly(next.dueDate)) next.dueDate = undefined;
+  if (next.timeOfDay !== prev?.timeOfDay && next.timeOfDay !== 'morning' && next.timeOfDay !== 'evening') {
+    next.timeOfDay = undefined;
+  }
+  next.recurrenceIntervalDays =
+    next.recurrence === 'custom' ? normalizeRecurrenceIntervalDays(next.recurrenceIntervalDays) : undefined;
+  return next;
+}
+
 export function validateTodoListsWrite(
   existingLists: HubData['todoLists'],
   incomingLists: HubData['todoLists'],
@@ -109,9 +139,7 @@ export function validateTodoListsWrite(
     const normalized = incomingLists.map((list) => ({
       ...list,
       items: (list.items ?? []).map((it) => ({
-        ...normalizeTodoItemAssignments(it),
-        recurrenceIntervalDays:
-          it.recurrence === 'custom' ? normalizeRecurrenceIntervalDays(it.recurrenceIntervalDays) : undefined,
+        ...sanitizeTodoSchedule(normalizeTodoItemAssignments(it), storedItems.get(it.id)),
         reviews: storedItems.get(it.id)?.reviews,
         temporaryAssignee: storedItems.get(it.id)?.temporaryAssignee,
         awards: storedItems.get(it.id)?.awards,
@@ -223,7 +251,8 @@ export function validateTodoListsWrite(
           title: String(next.title ?? '').trim() || prev.title,
           category: next.category ?? prev.category,
           priority: next.priority ?? prev.priority,
-          dueDate: next.dueDate || undefined,
+          dueDate: parseIsoDateOnly(next.dueDate) ? next.dueDate : undefined,
+          timeOfDay: next.timeOfDay === 'morning' || next.timeOfDay === 'evening' ? next.timeOfDay : undefined,
           points: 0,
           recurrence: 'once',
           recurrenceDays: undefined,
@@ -271,6 +300,8 @@ export function validateTodoListsWrite(
           status: 'open',
           priority: next.priority ?? 'normal',
           category: next.category ?? 'personal',
+          dueDate: parseIsoDateOnly(next.dueDate) ? next.dueDate : undefined,
+          timeOfDay: next.timeOfDay === 'morning' || next.timeOfDay === 'evening' ? next.timeOfDay : undefined,
           points: 0,
           recurrence: 'once',
           recurrenceIntervalDays: undefined,

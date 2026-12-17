@@ -240,7 +240,17 @@ export interface CalendarEvent {
   description?: string;
   color: string;
   meta?: {
-    entryType?: 'lesson' | 'exam' | 'homework' | 'message';
+    entryType?: 'lesson' | 'exam' | 'homework' | 'message' | 'task';
+    /** Only on entries the calendar builds from to-do tasks in the browser (`entryType: 'task'`). */
+    task?: {
+      listId: string;
+      itemId: string;
+      done: boolean;
+      pending: boolean;
+      /** Preview of a later repetition: it cannot be ticked off yet. */
+      projected: boolean;
+      assigneeIds: string[];
+    };
     subject?: string;
     teacher?: string;
     room?: string;

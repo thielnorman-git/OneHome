@@ -10,6 +10,8 @@ export function createFeedbackProfiles() {
     { ...kid, id: 'profile-sibling', name: 'Ben Kind', pinHash: hashTestPin('2222') },
     createParentShoppingProfile()
   );
+  // Specs written against the list view; the week is the default without this
+  for (const p of list) p.userPreferences = { defaultTodoView: 'list' };
   return profiles;
 }
 

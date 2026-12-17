@@ -44,6 +44,7 @@ export function createTestProfilesFixture() {
           canExitKiosk: true,
           canChangeOwnPin: true,
         },
+        userPreferences: { defaultTodoView: 'list' },
         visibleModules: {
           overview: true,
           smarthome: true,
@@ -87,6 +88,7 @@ export function createTestProfilesFixture() {
           canExitKiosk: false,
           canChangeOwnPin: false,
         },
+        userPreferences: { defaultTodoView: 'list' },
         visibleModules: {
           overview: true,
           smarthome: false,

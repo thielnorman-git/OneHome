@@ -48,6 +48,10 @@ export function Dialog({
   const backdropRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  // Callers pass inline callbacks. Held in a ref so a re-render (every keystroke in a form) does not
+  // re-run the effect below, which would pull the focus out of the field being typed in.
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!open) return;
@@ -68,9 +72,9 @@ export function Dialog({
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (!isTopmostDialog()) return;
-      if (e.key === 'Escape' && !disableEscape && onClose) {
+      if (e.key === 'Escape' && !disableEscape && onCloseRef.current) {
         e.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (e.key === 'Tab' && panelRef.current) {
@@ -101,7 +105,7 @@ export function Dialog({
         previousFocusRef.current.focus();
       }
     };
-  }, [open, onClose, disableEscape]);
+  }, [open, disableEscape]);
 
   if (!open) return null;
 

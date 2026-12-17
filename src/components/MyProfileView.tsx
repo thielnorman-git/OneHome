@@ -707,7 +707,7 @@ export function MyProfileView({
               }}
               className="min-h-[44px] w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-medium text-white"
             >
-              <option value="">{lang === 'de' ? 'Standard (Liste)' : 'Default (List)'}</option>
+              <option value="">{lang === 'de' ? 'Standard (Woche)' : 'Default (Week)'}</option>
               {ALL_PROFILE_TODO_VIEWS.map((view) => (
                 <option key={view} value={view}>
                   {TODO_VIEW_LABELS[view][lang]}

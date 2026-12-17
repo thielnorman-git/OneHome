@@ -8,6 +8,7 @@ import {
   toLocalDateKey,
 } from './calendarUtils';
 import { useFitsWidth } from '../../hooks/useFitsWidth';
+import { TaskMarker, taskEntryClass } from './TaskMarker';
 
 interface TimeGridViewProps {
   days: Date[];
@@ -146,12 +147,13 @@ export function TimeGridView({ days, events, onSelectEvent, onSelectDay }: TimeG
                     key={ev.id}
                     type="button"
                     onClick={() => onSelectEvent(ev)}
-                    className="block w-full truncate rounded-md px-2 py-1 text-left text-[11px] font-semibold text-white transition hover:brightness-110"
+                    className={`block w-full truncate rounded-md px-2 py-1 text-left text-[11px] font-semibold text-white transition hover:brightness-110 ${taskEntryClass(ev)}`}
                     style={{
                       backgroundColor: `${ev.color}28`,
                       borderLeft: `3px solid ${ev.color}`,
                     }}
                   >
+                    <TaskMarker event={ev} />
                     {ev.title}
                   </button>
                 ))}

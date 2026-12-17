@@ -1158,6 +1158,9 @@ export default function App() {
     setSettings(saved);
   };
 
+  // A task tapped in the calendar continues in the task view
+  const [openTaskRequest, setOpenTaskRequest] = useState<{ listId: string; itemId: string } | null>(null);
+
   const handleSaveTodoLists = async (todoLists: TodoList[]) => {
     await handleSaveHub({ todoLists });
   };
@@ -2039,6 +2042,13 @@ export default function App() {
                     sources={enabledCalendarSources.filter((s) => s.type !== 'webuntis')}
                     profiles={familyProfiles}
                     activeProfile={activeProfile}
+                    todoLists={hub.todoLists}
+                    isAdmin={isAdmin}
+                    onTodoListsChanged={(next) => setHub((prev) => ({ ...prev, todoLists: next }))}
+                    onOpenTask={(listId, itemId) => {
+                      setOpenTaskRequest({ listId, itemId });
+                      selectTab('todos');
+                    }}
                     canManageCalendars={
                       isAdmin ||
                       activeProfile?.role === 'admin' ||
@@ -2113,6 +2123,8 @@ export default function App() {
                     familyAllView={isFamilyAllActive}
                     onSaveTodoLists={handleSaveTodoLists}
                     onTodoListsChanged={(next) => setHub((prev) => ({ ...prev, todoLists: next }))}
+                    openTaskRequest={openTaskRequest}
+                    onOpenTaskRequestHandled={() => setOpenTaskRequest(null)}
                   />
                 )}
                 {tab === 'meals' && (

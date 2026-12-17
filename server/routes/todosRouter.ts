@@ -4,7 +4,12 @@ import type { AppContext } from '../context.js';
 import { sanitizeHubForClient, saveHubData } from '../hubStore.js';
 import type { createRewardsAward } from '../lib/rewardsAward.js';
 import { rewardsForSession } from '../lib/rewardsView.js';
-import { reviewerName, setTaskReview, syncAggregateIndividualStatus } from '../lib/todoRules.js';
+import {
+  reviewerName,
+  setTaskReview,
+  syncAggregateIndividualStatus,
+  validateTodoListsWrite,
+} from '../lib/todoRules.js';
 import { isRewardsManager, isStrictAdminSession } from '../middleware/sessionGuards.js';
 import { extractRequestSession, filterHubForProfile } from '../profileStore.js';
 import {
@@ -498,6 +503,37 @@ export function createTodosRouter(ctx: AppContext, { broadcastHubChanged, awardC
     state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
     broadcastHubChanged();
     res.json({ ok: true, todoLists: listsFor(session), rewards: rewardsForSession(state.rewards, session) });
+  });
+
+  // Removes one task (a recurring one with its whole series); same rights as a whole-list save
+  router.delete('/api/todos/:listId/items/:itemId', async (req, res) => {
+    const session = extractRequestSession(req, state.hub.familyProfiles ?? [], sessionAuth);
+    if (!session.profile && !session.isAdmin) {
+      res.status(403).json({ ok: false, error: 'Gastmodus ist schreibgeschützt.' });
+      return;
+    }
+    const { listId, itemId } = req.params;
+    const visible = listsFor(session).find((l) => l.id === listId);
+    if (!visible?.items.some((it) => it.id === itemId)) {
+      res.status(404).json({ ok: false, error: 'Aufgabe nicht gefunden.' });
+      return;
+    }
+    const without = state.hub.todoLists.map((l) =>
+      l.id === listId ? { ...l, items: l.items.filter((it) => it.id !== itemId) } : l
+    );
+    const validated = validateTodoListsWrite(state.hub.todoLists, without, session);
+    if (!validated.ok) {
+      res.status(403).json({ ok: false, error: validated.error });
+      return;
+    }
+    // Lists not assigned to the profile are kept as stored, which also means: nothing was deleted
+    if (validated.todoLists.some((l) => l.id === listId && l.items.some((it) => it.id === itemId))) {
+      res.status(403).json({ ok: false, error: 'Forbidden: Diese Aufgabe darfst du nicht löschen.' });
+      return;
+    }
+    state.hub = await saveHubData({ ...state.hub, todoLists: validated.todoLists });
+    broadcastHubChanged();
+    res.json({ ok: true, todoLists: listsFor(session) });
   });
 
   // Admin-only unfiltered list of ALL current To-Do lists & tasks (used by Admin Family Profile Editor)

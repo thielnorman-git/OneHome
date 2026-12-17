@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type CSSProperties } from 'react';
 import {
   Check,
   ChevronDown,
@@ -10,7 +10,8 @@ import {
   Repeat,
 } from 'lucide-react';
 import type { FamilyProfile, TodoItem, TodoTaskStatus } from '@shared/types';
-import { formatRecurrenceLabel, parseIsoDateOnly, projectTaskOccurrencesInRange } from '@shared/taskRules';
+import { formatRecurrenceLabel, parseIsoDateOnly } from '@shared/taskRules';
+import { hasOwnSchedule, scheduleTaskOccurrences } from '../todoSchedule';
 import {
   WEEKDAYS_SHORT_DE,
   WEEKDAYS_SHORT_EN,
@@ -39,7 +40,9 @@ interface PlacedOccurrence extends TodoCalendarEntry {
 
 interface TodoCalendarViewProps {
   mode: 'week' | 'month';
+  /** Scoped by list, category and "mine"; the status filter applies to each day's entry here */
   tasks: TodoCalendarEntry[];
+  statusFilter: 'all' | 'mine' | 'open' | 'approval' | 'done';
   profiles: FamilyProfile[];
   activeProfile?: FamilyProfile | null;
   isManager: boolean;
@@ -51,6 +54,8 @@ interface TodoCalendarViewProps {
   onCreateTaskOnDate?: (dateIso: string) => void;
 }
 
+const WEEKDAY_ACCENTS = ['#0ea5e9', '#10b981', '#8b5cf6', '#f59e0b', '#ec4899', '#14b8a6', '#f43f5e'];
+
 function getAssigneeIds(item: TodoItem): string[] {
   if (Array.isArray(item.assignedUserIds) && item.assignedUserIds.length > 0) {
     return Array.from(new Set(item.assignedUserIds.filter(Boolean)));
@@ -59,13 +64,14 @@ function getAssigneeIds(item: TodoItem): string[] {
 }
 
 /**
- * Week and month calendar view for tasks. Projects recurring tasks for the visible range using
- * `projectTaskOccurrencesInRange` and distinguishes future preview entries visually from due ones.
- * Tasks without a valid `dueDate` are shown in a collapsible section below the grid.
+ * Week and month calendar view for tasks. `scheduleTaskOccurrences` places recurring tasks on the
+ * visible days; previews look different from due ones. Tasks without a day (no `dueDate`, no daily or
+ * weekday rule) are in a collapsible section below the grid.
  */
 export function TodoCalendarView({
   mode,
   tasks,
+  statusFilter,
   profiles,
   activeProfile,
   isManager,
@@ -79,7 +85,9 @@ export function TodoCalendarView({
   const { lang, locale } = useI18n();
   const de = lang === 'de';
   const [anchorDate, setAnchorDate] = useState<Date>(() => atLocalNoon(new Date()));
-  const [undatedOpen, setUndatedOpen] = useState(false);
+  const [undatedOpen, setUndatedOpen] = useState(mode === 'week');
+  // Month cells list three tasks; tapping "+N" shows the rest of that day
+  const [expandedDay, setExpandedDay] = useState('');
 
   const todayKey = toLocalDateKey(new Date());
   const weekdayLabels = de ? WEEKDAYS_SHORT_DE : WEEKDAYS_SHORT_EN;
@@ -121,22 +129,25 @@ export function TodoCalendarView({
     const map = new Map<string, PlacedOccurrence[]>();
     const undated: TodoCalendarEntry[] = [];
 
+    const matches = (status: TodoTaskStatus) => {
+      if (statusFilter === 'open') return status !== 'done';
+      if (statusFilter === 'done') return status === 'done';
+      if (statusFilter === 'approval') return status === 'pending_approval';
+      return true;
+    };
+
     for (const entry of tasks) {
       const { item } = entry;
-      if (!parseIsoDateOnly(item.dueDate)) {
-        undated.push(entry);
+      const status = getEffectiveStatus(item);
+      if (!parseIsoDateOnly(item.dueDate) && !hasOwnSchedule(item)) {
+        if (matches(status)) undated.push(entry);
         continue;
       }
-      const status = getEffectiveStatus(item);
-      const occurrences = projectTaskOccurrencesInRange(item, rangeStart, rangeEnd);
-      for (const occ of occurrences) {
+      for (const occ of scheduleTaskOccurrences(item, rangeStart, rangeEnd, todayKey)) {
+        const shown = occ.isProjected ? 'open' : occ.isPastCompletion ? 'done' : status;
+        if (!matches(shown)) continue;
         const list = map.get(occ.date) ?? [];
-        list.push({
-          ...entry,
-          date: occ.date,
-          isProjected: occ.isProjected,
-          status: occ.isProjected ? 'open' : status,
-        });
+        list.push({ ...entry, date: occ.date, isProjected: occ.isProjected, status: shown });
         map.set(occ.date, list);
       }
     }
@@ -152,7 +163,7 @@ export function TodoCalendarView({
     }
 
     return { byDate: map, undatedTasks: undated };
-  }, [getEffectiveStatus, rangeEnd, rangeStart, tasks]);
+  }, [getEffectiveStatus, rangeEnd, rangeStart, statusFilter, tasks, todayKey]);
 
   const navigate = (dir: -1 | 1) => {
     setAnchorDate((prev) => (mode === 'week' ? addDays(prev, dir * 7) : addMonths(prev, dir)));
@@ -167,13 +178,10 @@ export function TodoCalendarView({
   };
 
   const handleCardClick = (entry: PlacedOccurrence) => {
-    if (entry.isProjected) {
-      if (canModifyTask(entry.item)) onEditTask(entry.listId, entry.item);
-      return;
-    }
-    if (canModifyTask(entry.item)) {
+    if (canModifyTask(entry.item) || isManager) {
       onEditTask(entry.listId, entry.item);
     } else if (canToggleEntry(entry)) {
+      // Members: tapping their task ticks it off
       onToggleTask(entry.listId, entry.item);
     }
   };
@@ -182,7 +190,7 @@ export function TodoCalendarView({
     <div className="min-w-0 space-y-3 overflow-x-clip" data-testid="todo-calendar-view" data-mode={mode}>
       {/* Navigation Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={() => navigate(-1)}
@@ -200,6 +208,27 @@ export function TodoCalendarView({
           >
             {de ? 'Heute' : 'Today'}
           </button>
+          {/* Week numbers to jump ahead, as in the main calendar */}
+          {mode === 'week' &&
+            [0, 1, 2].map((offset) => {
+              const monday = addDays(startOfIsoWeek(anchorDate), offset * 7);
+              return (
+                <button
+                  key={offset}
+                  type="button"
+                  data-testid="todo-cal-week-pill"
+                  aria-pressed={offset === 0}
+                  onClick={() => setAnchorDate(atLocalNoon(monday))}
+                  className={`min-h-[44px] min-w-[44px] rounded-full px-3 text-xs font-semibold tabular-nums transition ${
+                    offset === 0
+                      ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-500/40'
+                      : 'text-slate-400 hover:bg-slate-800/40 hover:text-slate-100'
+                  }`}
+                >
+                  {de ? `KW ${getIsoWeekNumber(monday)}` : `W${getIsoWeekNumber(monday)}`}
+                </button>
+              );
+            })}
           <button
             type="button"
             onClick={() => navigate(1)}
@@ -216,129 +245,125 @@ export function TodoCalendarView({
         </h3>
       </div>
 
-      {/* Week Grid (stacks cleanly on mobile) */}
+      {/* Week: board-like columns, one per day, filling the view (stacks on narrow screens) */}
       {mode === 'week' ? (
-        <div className="grid grid-cols-1 gap-2 md:grid-cols-7">
+        <div className="grid grid-cols-1 items-stretch gap-2 sm:grid-cols-2 md:grid-cols-4 xl:grid-cols-7">
           {days.map((day, idx) => {
             const key = toLocalDateKey(day);
             const isToday = key === todayKey;
             const entries = byDate.get(key) ?? [];
+            const accent = WEEKDAY_ACCENTS[idx];
+            const openCount = entries.filter((e) => !e.isProjected && e.status !== 'done').length;
             return (
               <div
                 key={key}
                 data-testid="todo-cal-day"
                 data-date={key}
-                className={`flex min-w-0 flex-col gap-1.5 rounded-xl border p-2 ${
-                  isToday
-                    ? 'border-cyan-500/55 bg-cyan-500/5'
-                    : 'border-slate-800 bg-slate-950/60'
-                }`}
+                style={{ '--col-accent': accent } as CSSProperties}
+                className={`oh-todo-col flex min-h-[320px] min-w-0 flex-col gap-2 rounded-2xl p-2 ${isToday ? 'ring-2 ring-cyan-500/60' : ''}`}
               >
-                <div className="flex items-center justify-between gap-1 border-b border-slate-800/70 pb-1">
-                  <div className="flex items-center gap-1.5">
-                    <span className={`text-[11px] font-bold uppercase ${isToday ? 'text-cyan-300' : 'text-slate-400'}`}>
-                      {weekdayLabels[idx]}
-                    </span>
-                    <span className={`font-mono text-xs font-semibold tabular-nums ${isToday ? 'text-white' : 'text-slate-300'}`}>
-                      {day.getDate()}.{day.getMonth() + 1}.
-                    </span>
+                <div className="flex items-center justify-between gap-1">
+                  <div className="min-w-0">
+                    <h4 className="truncate text-sm font-bold text-white">
+                      {weekdayLabels[idx]} {day.getDate()}.{day.getMonth() + 1}.
+                    </h4>
+                    <div className="truncate text-[11px] text-slate-300">
+                      {isToday ? (de ? 'Heute · ' : 'Today · ') : ''}
+                      {openCount} {de ? 'offen' : 'open'}
+                    </div>
                   </div>
                   {onCreateTaskOnDate && (
                     <button
                       type="button"
                       onClick={() => onCreateTaskOnDate(key)}
                       aria-label={de ? `Aufgabe für ${key} erstellen` : `Create task for ${key}`}
-                      className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-800/60 hover:text-cyan-200"
+                      className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-full transition hover:brightness-110"
                     >
-                      <Plus className="h-3.5 w-3.5" />
+                      <span
+                        className="flex h-7 w-7 items-center justify-center rounded-full text-white shadow-sm"
+                        style={{ backgroundColor: accent }}
+                      >
+                        <Plus className="h-4 w-4" />
+                      </span>
                     </button>
                   )}
                 </div>
 
                 {entries.length === 0 ? (
-                  <div className="py-2 text-center text-[11px] text-slate-500">—</div>
+                  <div className="flex flex-1 items-center justify-center py-4 text-center text-xs text-slate-400">
+                    {de ? 'Nichts fällig' : 'Nothing due'}
+                  </div>
                 ) : (
                   <div className="space-y-1.5">
                     {entries.map((entry) => {
                       const isDone = entry.status === 'done';
                       const isPending = entry.status === 'pending_approval';
                       const assignees = getAssigneeIds(entry.item);
-                      const dotColor = assignees.length === 1 ? profileColorMap.get(assignees[0])?.color : undefined;
-                      const toggleable = canToggleEntry(entry);
+                      const owner = assignees.length === 1 ? profileColorMap.get(assignees[0]) : undefined;
 
                       return (
                         <div
                           key={`${entry.listId}-${entry.item.id}-${entry.date}-${entry.isProjected ? 'p' : 'a'}`}
                           data-testid="todo-cal-item"
                           data-projected={entry.isProjected ? 'true' : 'false'}
-                          className={`flex min-w-0 items-start gap-1 rounded-lg border p-1 transition ${
-                            entry.isProjected
-                              ? 'border-dashed border-slate-700/80 bg-slate-900/35 opacity-80'
-                              : isPending
-                                ? 'border-amber-500/50 bg-amber-500/10'
-                                : isDone
-                                  ? 'border-slate-800/70 bg-slate-950/40 opacity-65'
-                                  : 'border-slate-800 bg-slate-900/80 hover:border-slate-700'
-                          }`}
+                          className={`oh-todo-col-card flex min-w-0 items-center rounded-xl ${
+                            entry.isProjected ? 'is-projected' : ''
+                          } ${isDone ? 'is-done' : ''}`}
                         >
                           {!entry.isProjected ? (
                             <button
                               type="button"
-                              disabled={!toggleable}
+                              disabled={!canToggleEntry(entry)}
                               onClick={() => onToggleTask(entry.listId, entry.item)}
-                              aria-label={isDone ? (de ? 'Wieder öffnen' : 'Reopen') : (de ? 'Abhaken' : 'Complete')}
-                              className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-md disabled:cursor-default"
+                              aria-label={isDone ? (de ? 'Wieder öffnen' : 'Reopen') : de ? 'Abhaken' : 'Complete'}
+                              className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-lg disabled:cursor-default"
                             >
                               <span
-                                className={`flex h-5 w-5 items-center justify-center rounded border-2 ${
+                                className={`flex h-6 w-6 items-center justify-center rounded-md border-2 ${
                                   isDone
                                     ? 'border-emerald-500 bg-emerald-500 text-slate-950'
                                     : isPending
                                       ? 'border-amber-400 bg-amber-500/20 text-amber-300'
-                                      : 'border-slate-600 bg-slate-950'
+                                      : 'border-slate-400/60 bg-white/80 dark:bg-slate-950/70'
                                 }`}
                               >
-                                {isDone ? <Check className="h-3 w-3" /> : isPending ? <Clock className="h-3 w-3" /> : null}
+                                {isDone ? <Check className="h-3.5 w-3.5" /> : isPending ? <Clock className="h-3.5 w-3.5" /> : null}
                               </span>
                             </button>
                           ) : (
                             <span
-                              className="inline-flex h-[44px] w-6 shrink-0 items-center justify-center text-slate-500"
+                              className="inline-flex h-[44px] w-7 shrink-0 items-center justify-center text-slate-400"
                               title={de ? 'Wiederkehrende Vorschau' : 'Recurring preview'}
                               aria-hidden="true"
                             >
-                              <Repeat className="h-3 w-3" />
+                              <Repeat className="h-3.5 w-3.5" />
                             </span>
                           )}
-
                           <button
                             type="button"
                             onClick={() => handleCardClick(entry)}
-                            className="min-h-[44px] min-w-0 flex-1 py-1 pr-1 text-left"
+                            className="min-h-[44px] min-w-0 flex-1 py-1.5 pr-2 text-left"
                           >
                             <div
-                              className={`line-clamp-2 text-[11px] font-semibold leading-snug ${
-                                isDone ? 'text-slate-400 line-through' : entry.isProjected ? 'text-slate-300' : 'text-white'
+                              className={`text-xs font-semibold leading-snug break-words ${
+                                isDone ? 'text-slate-400 line-through' : 'text-white'
                               }`}
                             >
                               {entry.item.title}
                             </div>
-                            <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] text-slate-400">
-                              {dotColor && (
-                                <span
-                                  className="inline-block h-1.5 w-1.5 rounded-full"
-                                  style={{ backgroundColor: dotColor }}
-                                />
+                            <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] text-slate-300">
+                              {owner && (
+                                <>
+                                  <span
+                                    className="inline-block h-2 w-2 shrink-0 rounded-full"
+                                    style={{ backgroundColor: owner.color }}
+                                  />
+                                  <span className="truncate">{owner.name}</span>
+                                </>
                               )}
-                              {entry.isProjected && (
-                                <span className="text-slate-400">
-                                  {formatRecurrenceLabel(entry.item, lang)}
-                                </span>
-                              )}
+                              {entry.isProjected && <span>{formatRecurrenceLabel(entry.item, lang)}</span>}
                               {!entry.isProjected && (entry.item.points ?? 0) > 0 && (
-                                <span className="font-mono font-semibold text-amber-300">
-                                  +{entry.item.points}
-                                </span>
+                                <span className="font-mono font-semibold text-amber-300">+{entry.item.points}</span>
                               )}
                             </div>
                           </button>
@@ -368,7 +393,7 @@ export function TodoCalendarView({
                 const isToday = key === todayKey;
                 const inMonth = day.getMonth() === anchorDate.getMonth();
                 const entries = byDate.get(key) ?? [];
-                const visible = entries.slice(0, 3);
+                const visible = key === expandedDay ? entries : entries.slice(0, 3);
                 const extra = entries.length - visible.length;
 
                 return (
@@ -393,7 +418,14 @@ export function TodoCalendarView({
                         {day.getDate()}
                       </span>
                       {extra > 0 && (
-                        <span className="text-[10px] font-semibold text-slate-400">+{extra}</span>
+                        <button
+                          type="button"
+                          onClick={() => setExpandedDay(key)}
+                          aria-label={de ? `${extra} weitere Aufgaben anzeigen` : `Show ${extra} more tasks`}
+                          className="min-h-[44px] min-w-[44px] rounded-md text-[11px] font-semibold text-slate-300 hover:bg-slate-800/60"
+                        >
+                          +{extra}
+                        </button>
                       )}
                     </div>
                     <div className="space-y-1">
@@ -412,7 +444,7 @@ export function TodoCalendarView({
                                 ? `${entry.item.title} (${formatRecurrenceLabel(entry.item, lang)})`
                                 : entry.item.title
                             }
-                            className={`flex min-h-[28px] w-full min-w-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-left text-[10px] font-medium transition ${
+                            className={`flex min-h-[44px] w-full min-w-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-left text-[10px] font-medium transition ${
                               entry.isProjected
                                 ? 'border-dashed border-slate-700/80 bg-slate-900/35 text-slate-300 opacity-80'
                                 : isPending
@@ -455,7 +487,7 @@ export function TodoCalendarView({
             {undatedOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
           </button>
           {undatedOpen && (
-            <div className="space-y-1.5 border-t border-slate-800/70 p-2.5">
+            <div className="grid grid-cols-1 gap-1.5 border-t border-slate-800/70 p-2.5 sm:grid-cols-2 xl:grid-cols-4">
               {undatedTasks.map(({ listId, listName, item }) => {
                 const status = getEffectiveStatus(item);
                 const isDone = status === 'done';

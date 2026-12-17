@@ -152,6 +152,8 @@ test.describe.serial('Task approval and recipient (E2E)', () => {
     await page.getByRole('button', { name: /Entsperren/ }).click();
     await expect(gate).toBeHidden();
     await page.getByRole('tab', { name: /^Aufgaben/ }).first().click();
+    // The quick-add bar belongs to the list view; the week is the default
+    await page.getByTestId('todo-view-list').click();
 
     const title = page.getByPlaceholder('Neue Aufgabe eintippen…');
     const quickApproval = page.getByRole('checkbox', { name: 'Freigabe nötig' });

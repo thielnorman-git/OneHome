@@ -3,6 +3,7 @@ import { ChevronRight, Plus } from 'lucide-react';
 import type { CalendarEvent, FamilyProfile } from '@shared/types';
 import { ProfileAvatar } from '../ProfileSwitcher';
 import { addDays, formatTimeShort, toLocalDateKey } from './calendarUtils';
+import { TaskMarker, taskEntryClass } from './TaskMarker';
 
 interface CardBoardWeekGridProps {
   weekDays: Date[];
@@ -16,6 +17,10 @@ interface CardBoardWeekGridProps {
 }
 
 function findProfileForEvent(ev: CalendarEvent, profiles: FamilyProfile[]): FamilyProfile | null {
+  if (ev.meta?.task) {
+    const ids = ev.meta.task.assigneeIds;
+    return ids.length === 1 ? (profiles.find((p) => p.id === ids[0]) ?? null) : null;
+  }
   if (ev.sourceId) {
     const assigned = profiles.find((p) => (p.assignedCalendarIds ?? []).includes(ev.sourceId));
     if (assigned) return assigned;
@@ -91,10 +96,11 @@ export function CardBoardWeekGrid({
         const dayEvents = eventsByDay.get(key) ?? [];
         const weekdayShort = day.toLocaleDateString(locale, { weekday: 'short' }).replace(/\.$/, '');
         const dayLabel = `${weekdayShort}, ${day.getDate()}.`;
+        const eventCount = dayEvents.filter((ev) => !ev.meta?.task).length;
         const countLabel =
           lang === 'de'
-            ? `${dayEvents.length} ${dayEvents.length === 1 ? 'Termin' : 'Termine'}`
-            : `${dayEvents.length} ${dayEvents.length === 1 ? 'event' : 'events'}`;
+            ? `${eventCount} ${eventCount === 1 ? 'Termin' : 'Termine'}`
+            : `${eventCount} ${eventCount === 1 ? 'event' : 'events'}`;
 
         return (
           <section
@@ -130,7 +136,7 @@ export function CardBoardWeekGrid({
             </div>
 
             {/* Zähler-Zeile nur bei tatsächlich vorhandenen Terminen */}
-            {dayEvents.length > 0 && (
+            {eventCount > 0 && (
               <div className="shrink-0 px-1.5 pt-1.5 pb-1 text-[11px] font-medium text-slate-400 tabular-nums">
                 {countLabel}
               </div>
@@ -142,7 +148,11 @@ export function CardBoardWeekGrid({
                 const prof = findProfileForEvent(ev, profiles);
                 const isCancelled = ev.meta?.code === 'cancelled';
                 const accent = isCancelled ? '#e11d48' : ev.color || prof?.color || '#0ea5e9';
-                const timeText = ev.allDay
+                const timeText = ev.meta?.task
+                  ? lang === 'de'
+                    ? 'Aufgabe'
+                    : 'Task'
+                  : ev.allDay
                   ? lang === 'de'
                     ? 'Ganztägig'
                     : 'All day'
@@ -157,7 +167,9 @@ export function CardBoardWeekGrid({
                       backgroundColor: `${accent}24`,
                       borderLeftColor: accent,
                     }}
-                    className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border border-transparent border-l-4 px-2.5 py-1.5 text-left transition hover:brightness-95"
+                    className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border-l-4 px-2.5 py-1.5 text-left transition hover:brightness-95 ${
+                      ev.meta?.task ? taskEntryClass(ev) : 'border border-transparent'
+                    }`}
                   >
                     <div className="min-w-0 flex-1">
                       <div
@@ -165,6 +177,7 @@ export function CardBoardWeekGrid({
                           isCancelled ? 'line-through opacity-75' : ''
                         }`}
                       >
+                        <TaskMarker event={ev} />
                         {ev.title}
                       </div>
                       <div className="truncate text-[10.5px] font-medium text-slate-400 tabular-nums">

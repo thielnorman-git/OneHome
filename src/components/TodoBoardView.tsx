@@ -69,6 +69,8 @@ interface TodoBoardViewProps {
   isManager: boolean;
   isAdminUser: boolean;
   canCreateInActiveList: boolean;
+  /** Without the admin password a profile may still add notes for itself */
+  canCreateOwn: boolean;
   busyId: string | null;
   pointsByProfileId: Record<string, number>;
   canModifyTask: (item: TodoItem) => boolean;
@@ -149,6 +151,7 @@ export function TodoBoardView({
   isManager,
   isAdminUser,
   canCreateInActiveList,
+  canCreateOwn,
   busyId,
   pointsByProfileId,
   canModifyTask,
@@ -249,7 +252,7 @@ export function TodoBoardView({
 
     const out: BoardColumn[] = [];
     const familyItems = sortItems(bucketsByCol.get('__family__') ?? []);
-    if (statusFilter !== 'mine' && (familyItems.length > 0 || visibleProfiles.length === 0)) {
+    if (statusFilter !== 'mine') {
       const openCount = familyItems.filter((i) => !i.isProjected && i.status !== 'done').length;
       const doneCount = familyItems.filter((i) => !i.isProjected && i.status === 'done').length;
       out.push({
@@ -453,13 +456,14 @@ export function TodoBoardView({
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-1">
                       <h3 className="truncate text-sm font-bold text-white">{col.label}</h3>
-                      {isAdminUser && canCreateInActiveList && (
+                      {canCreateInActiveList &&
+                        (isAdminUser || (canCreateOwn && col.profile?.id === activeProfile?.id)) && (
                         <button
                           type="button"
                           onClick={() =>
                             onCreateTask({
                               assigneeIds: col.profile ? [col.profile.id] : [],
-                              dueDate: isToday ? '' : selectedKey,
+                              dueDate: selectedKey,
                             })
                           }
                           aria-label={de ? `Aufgabe für ${col.label} hinzufügen` : `Add task for ${col.label}`}
@@ -550,7 +554,7 @@ export function TodoBoardView({
                                     <button
                                       type="button"
                                       onClick={() => {
-                                        if (canModifyTask(card.item)) onEditTask(card.listId, card.item);
+                                        if (canModifyTask(card.item) || isManager) onEditTask(card.listId, card.item);
                                       }}
                                       className="min-h-[44px] min-w-0 flex-1 py-1 text-left"
                                     >

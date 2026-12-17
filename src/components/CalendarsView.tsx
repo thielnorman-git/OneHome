@@ -15,6 +15,7 @@ import {
   Layers,
   LayoutGrid,
   ListTodo,
+  CheckSquare,
   MapPin,
   Plus,
   Radio,
@@ -23,7 +24,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { CalendarEvent, CalendarSource, FamilyProfile } from '@shared/types';
+import type { CalendarEvent, CalendarSource, FamilyProfile, TodoList } from '@shared/types';
 import { resolveProfileCalendarView } from '@shared/profilePermissions';
 import { createCalendarEventApi, createGoogleCalendarSourceApi } from '../api';
 import {
@@ -36,6 +37,7 @@ import {
   formatRelativeCountdown,
   formatTimeShort,
   getIsoWeekNumber,
+  getMonthGridDays,
   getWeekDays,
   matchesCalendarSearch,
   startOfIsoWeek,
@@ -52,6 +54,9 @@ import { useI18n } from '../i18n';
 import { ToolbarDrawerPortal, useContextualFab, useToolbarDrawer } from '../context/ToolbarDrawerContext';
 import { useLayoutConfig } from '../context/LayoutConfigContext';
 import { placePopover } from '../popoverPlacement';
+import { buildTaskEvents, loadShowCalendarTasks, saveShowCalendarTasks } from '../calendarTasks';
+import { CalendarTaskDialog } from './calendar/CalendarTaskDialog';
+import { TaskMarker, taskEntryClass } from './calendar/TaskMarker';
 
 interface CalendarsViewProps {
   events: CalendarEvent[];
@@ -63,6 +68,10 @@ interface CalendarsViewProps {
   onToggleCalendarVisibility?: (sourceId: string) => void;
   onSyncCalendars: () => Promise<void>;
   onProfilesChanged?: (profiles: FamilyProfile[]) => void;
+  todoLists?: TodoList[];
+  isAdmin?: boolean;
+  onTodoListsChanged?: (next: TodoList[]) => void;
+  onOpenTask?: (listId: string, itemId: string) => void;
 }
 
 const VIEW_MODES: Array<{ id: CalendarLayoutMode; label: string; icon: typeof Columns3 }> = [
@@ -86,6 +95,10 @@ export function CalendarsView({
   onToggleCalendarVisibility,
   onSyncCalendars,
   onProfilesChanged,
+  todoLists = [],
+  isAdmin = false,
+  onTodoListsChanged,
+  onOpenTask,
 }: CalendarsViewProps) {
   const { lang } = useI18n();
   const { drawer: layoutDrawer } = useLayoutConfig();
@@ -129,6 +142,9 @@ export function CalendarsView({
   const [syncing, setSyncing] = useState(false);
   const [inspectedEvent, setInspectedEvent] = useState<CalendarEvent | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const taskPrefProfileId = activeProfile?.id ?? '';
+  const [showTasks, setShowTasks] = useState(() => loadShowCalendarTasks(taskPrefProfileId));
+  useEffect(() => setShowTasks(loadShowCalendarTasks(taskPrefProfileId)), [taskPrefProfileId]);
 
   // New Google Calendar Event Modal state
   const writableGoogleSources = useMemo(
@@ -357,9 +373,34 @@ export function CalendarsView({
     return map;
   }, [profiles]);
 
+  // Tasks of the visible period: the month grid plus the "next week" card; the agenda looks further ahead
+  const taskEvents = useMemo(() => {
+    if (!showTasks) return [];
+    const grid = getMonthGridDays(anchorDate);
+    return buildTaskEvents(
+      todoLists,
+      toLocalDateKey(grid[0]),
+      toLocalDateKey(addDays(grid[grid.length - 1], layout === 'agenda' ? 60 : 14))
+    );
+  }, [showTasks, todoLists, anchorDate, layout]);
+
   // Filtered by enabled status, selected instance tab, multi-calendar visibility toggles, and search query
   const visibleEvents = useMemo(() => {
-    return events.filter((ev) => {
+    // Tasks belong to no feed: they go with "all calendars" and follow the search, not the feed toggles
+    const tasks =
+      selectedInstanceId === 'ALL'
+        ? taskEvents.filter((ev) =>
+            matchesCalendarSearch(
+              ev,
+              searchQuery,
+              (ev.meta?.task?.assigneeIds ?? []).flatMap((id) => {
+                const prof = profiles.find((p) => p.id === id);
+                return prof ? [prof.name, prof.displayName || prof.name] : [];
+              })
+            )
+          )
+        : [];
+    return tasks.concat(events.filter((ev) => {
       if (!enabledSourceIdSet.has(ev.sourceId)) return false;
       if (selectedInstanceId !== 'ALL') {
         if (ev.sourceId !== selectedInstanceId) return false;
@@ -367,8 +408,8 @@ export function CalendarsView({
         return false;
       }
       return matchesCalendarSearch(ev, searchQuery, sourceProfileNamesMap.get(ev.sourceId) ?? []);
-    });
-  }, [events, enabledSourceIdSet, selectedInstanceId, hiddenSourceIds, visibleCalendarIds, searchQuery, sourceProfileNamesMap]);
+    }));
+  }, [events, taskEvents, profiles, enabledSourceIdSet, selectedInstanceId, hiddenSourceIds, visibleCalendarIds, searchQuery, sourceProfileNamesMap]);
 
   // Kompakte Trefferliste für das Such-Popover (kommende Treffer zuerst)
   const searchMatches = useMemo(() => {
@@ -384,7 +425,7 @@ export function CalendarsView({
 
   // Live active event or next upcoming event across visible feeds
   const { activeEvent, nextEvent } = useMemo(() => {
-    const sorted = [...visibleEvents].sort(
+    const sorted = visibleEvents.filter((ev) => !ev.meta?.task).sort(
       (a, b) => new Date(a.start).getTime() - new Date(b.start).getTime()
     );
     const active = sorted.find((ev) => {
@@ -468,7 +509,7 @@ export function CalendarsView({
     let alertCount = 0;
 
     for (const ev of visibleEvents) {
-      if (!weekKeys.has(toLocalDateKey(ev.start))) continue;
+      if (ev.meta?.task || !weekKeys.has(toLocalDateKey(ev.start))) continue;
       totalCount++;
       if (ev.meta?.code === 'cancelled' || ev.meta?.code === 'irregular') alertCount++;
       if (!ev.allDay) {
@@ -536,6 +577,24 @@ export function CalendarsView({
       >
         <Layers className="h-3.5 w-3.5 text-cyan-400" />
         <span>{lang === 'de' ? 'Alle Kalender' : 'All Calendars'}</span>
+      </button>
+
+      <button
+        type="button"
+        data-testid="calendar-tasks-toggle"
+        aria-pressed={showTasks}
+        onClick={() => {
+          saveShowCalendarTasks(taskPrefProfileId, !showTasks);
+          setShowTasks(!showTasks);
+        }}
+        className={`inline-flex min-h-[44px] items-center gap-2 rounded-lg border px-3 text-xs font-semibold transition ${
+          showTasks
+            ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+            : 'border-slate-800 bg-slate-950/70 text-slate-400 hover:text-slate-200'
+        }`}
+      >
+        <CheckSquare className="h-3.5 w-3.5" />
+        <span>{lang === 'de' ? 'Aufgaben anzeigen' : 'Show tasks'}</span>
       </button>
 
       {sources.map((src) => {
@@ -1707,7 +1766,7 @@ export function CalendarsView({
                           const end = new Date(ev.end);
                           const isCancelled = ev.meta?.code === 'cancelled';
                           const isIrregular = ev.meta?.code === 'irregular';
-                          const isLive = !isCancelled && nowMs >= start.getTime() && nowMs <= end.getTime();
+                          const isLive = !ev.meta?.task && !isCancelled && nowMs >= start.getTime() && nowMs <= end.getTime();
 
                           return (
                             <button
@@ -1724,7 +1783,7 @@ export function CalendarsView({
                             >
                               <div className="w-28 shrink-0 font-mono text-xs tabular-nums">
                                 <div className="font-semibold text-white">
-                                  {ev.allDay ? 'ALL DAY' : `${formatTimeShort(start)} – ${formatTimeShort(end)}`}
+                                  {ev.meta?.task ? (lang === 'de' ? 'AUFGABE' : 'TASK') : ev.allDay ? 'ALL DAY' : `${formatTimeShort(start)} – ${formatTimeShort(end)}`}
                                 </div>
                                 {!ev.allDay && (
                                   <div className="text-[11px] text-slate-500">
@@ -1745,6 +1804,7 @@ export function CalendarsView({
                                       isCancelled ? 'text-rose-300 line-through' : 'text-white'
                                     }`}
                                   >
+                                    <TaskMarker event={ev} />
                                     {ev.title}
                                   </span>
                                   {isLive && (
@@ -1978,7 +2038,26 @@ export function CalendarsView({
       )}
 
       {/* Event Inspector Modal */}
-      {inspectedEvent && (
+      {inspectedEvent?.meta?.task &&
+        (() => {
+          const { listId, itemId } = inspectedEvent.meta.task;
+          const item = todoLists.find((l) => l.id === listId)?.items.find((it) => it.id === itemId);
+          if (!item) return null;
+          return (
+            <CalendarTaskDialog
+              event={inspectedEvent}
+              item={item}
+              profiles={profiles}
+              activeProfile={activeProfile}
+              isAdmin={isAdmin}
+              onTodoListsChanged={(next) => onTodoListsChanged?.(next)}
+              onOpenTask={(l, i) => onOpenTask?.(l, i)}
+              onClose={() => setInspectedEvent(null)}
+            />
+          );
+        })()}
+
+      {inspectedEvent && !inspectedEvent.meta?.task && (
         <EventDetailModal
           event={inspectedEvent}
           source={inspectedSource}

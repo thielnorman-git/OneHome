@@ -29,7 +29,7 @@ export const ALL_PROFILE_TODO_VIEWS: readonly ProfileTodoView[] = ['board', 'lis
 
 export const DEFAULT_CALENDAR_VIEW: ProfileCalendarView = 'week';
 export const DEFAULT_WEBUNTIS_VIEW: ProfileWebUntisView = 'week_matrix';
-export const DEFAULT_TODO_VIEW: ProfileTodoView = 'list';
+export const DEFAULT_TODO_VIEW: ProfileTodoView = 'week';
 
 export function normalizeProfileCalendarView(value: unknown): ProfileCalendarView | undefined {
   if (typeof value === 'string' && (ALL_PROFILE_CALENDAR_VIEWS as readonly string[]).includes(value)) {

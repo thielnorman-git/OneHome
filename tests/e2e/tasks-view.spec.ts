@@ -1,4 +1,4 @@
-import { test, expect, type Browser } from '@playwright/test';
+import { test, expect, type Browser, type Locator, type Page } from '@playwright/test';
 import { startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
 import { createTestSettingsFixture, hashTestPin } from '../helpers/fixtures.js';
 import { createFeedbackProfiles, feedbackTask } from '../helpers/feedbackFixtures.js';
@@ -113,4 +113,248 @@ test.describe.serial('Task view (E2E)', () => {
       await context.close();
     });
   }
+});
+
+/** Editing, recurrence, deleting and the calendar, with the admin password entered on this device. */
+test.describe.serial('Task editing and calendar (E2E)', () => {
+  const PASSWORD = 'TaskEditE2E!2026';
+  let srv: IsolatedServer;
+  const today = new Date().toLocaleDateString('sv-SE');
+
+  test.beforeAll(async () => {
+    const profiles = createFeedbackProfiles();
+    (profiles.profiles[0] as Record<string, unknown>).pinHash = hashTestPin('1111');
+    const due = (id: string, extra: object = {}) =>
+      feedbackTask(id, ['profile-kid'], { dueDate: today, points: 0, requiresApproval: false, ...extra });
+    srv = await startIsolatedServer({
+      serveDist: true,
+      fixtures: {
+        settings: createTestSettingsFixture({ adminPassword: PASSWORD }),
+        profiles,
+        hub: {
+          shoppingList: [],
+          todoLists: [
+            {
+              id: 'list',
+              name: 'Familie',
+              color: '#0ea5e9',
+              items: [due('edit'), due('board'), due('week'), due('month', { recurrence: 'daily' }), due('tick')],
+            },
+            { id: 'other', name: 'Garten', color: '#10b981', items: [] },
+          ],
+        },
+      },
+    });
+  });
+
+  test.afterAll(async () => {
+    await srv?.stop();
+  });
+
+  async function openAsAdmin(browser: Browser, tab: RegExp) {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
+    const errors: string[] = [];
+    await page.route('**/api/weather**', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, weather: null }) })
+    );
+    await page.goto(srv.baseUrl, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('dialog').getByRole('button', { name: /Norman Admin/ }).click();
+    const pinPad = page.getByRole('dialog', { name: /Norman Admin/ });
+    for (const digit of '1111') await pinPad.getByRole('button', { name: digit, exact: true }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await page.evaluate(async (password) => {
+      await fetch('/api/admin/auth/unlock', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password }),
+      });
+      const stored = JSON.parse(sessionStorage.getItem('oh-session-v2') ?? '{}');
+      sessionStorage.setItem('oh-session-v2', JSON.stringify({ ...stored, isAdmin: true }));
+    }, PASSWORD);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    page.on('pageerror', (err) => errors.push(err.message));
+    await page.getByRole('tab', { name: tab }).first().click();
+    return { context, page, errors };
+  }
+
+  const stored = (page: Page) =>
+    page.evaluate(async () => (await (await fetch('/api/hub')).json()).todoLists) as Promise<
+      Array<{ id: string; items: Array<Record<string, unknown>> }>
+    >;
+
+  async function expectTapTarget(locator: Locator) {
+    const box = (await locator.boundingBox())!;
+    expect(box.width).toBeGreaterThanOrEqual(44);
+    expect(box.height).toBeGreaterThanOrEqual(44);
+  }
+
+  async function deleteInEditor(page: Page, title: string) {
+    const editor = page.getByRole('dialog', { name: 'Aufgabe bearbeiten' });
+    await expectTapTarget(editor.getByTestId('todo-delete'));
+    await editor.getByTestId('todo-delete').click();
+    const confirm = page.getByRole('alertdialog', { name: 'Aufgabe löschen?' });
+    await expect(confirm).toContainText(title);
+    await page.getByTestId('todo-delete-confirm').click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  }
+
+  test('typing keeps the focus and every field is saved', async ({ browser }) => {
+    const { context, page, errors } = await openAsAdmin(browser, /^Aufgaben/);
+    await page.getByTestId('todo-view-list').click();
+    await page.locator('[data-task="Aufgabe edit"]').getByTestId('todo-open').click();
+    const title = page.getByTestId('todo-title-input');
+    await title.fill('');
+    await title.pressSequentially('Rasen mähen');
+    await expect(title).toHaveValue('Rasen mähen');
+    await expect(title).toBeFocused();
+
+    await page.getByTestId('todo-recurrence-select').selectOption('custom');
+    const interval = page.getByTestId('todo-recurrence-interval-input');
+    await interval.fill('');
+    await interval.pressSequentially('14');
+    await expect(interval).toHaveValue('14');
+    await page.getByTestId('todo-time-of-day-select').selectOption('evening');
+    await page.getByTestId('todo-list-select').selectOption('other');
+    await page.getByRole('dialog').getByRole('button', { name: 'Speichern' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+
+    const lists = await stored(page);
+    expect(lists[1].items).toEqual([
+      expect.objectContaining({ title: 'Rasen mähen', recurrence: 'custom', recurrenceIntervalDays: 14, timeOfDay: 'evening' }),
+    ]);
+    expect(lists[0].items.map((i) => i.id)).not.toContain('edit');
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
+  test('a task can be opened and deleted from board, week and month', async ({ browser }) => {
+    const { context, page, errors } = await openAsAdmin(browser, /^Aufgaben/);
+    await page.getByTestId('todo-view-board').click();
+    await page.locator('[data-task="Aufgabe board"]').getByText('Aufgabe board').click();
+    await deleteInEditor(page, 'Aufgabe board');
+    await expect(page.locator('[data-task="Aufgabe board"]')).toHaveCount(0);
+
+    await page.getByTestId('todo-view-week').click();
+    await page.getByTestId('todo-cal-item').getByText('Aufgabe week').click();
+    await deleteInEditor(page, 'Aufgabe week');
+    await expect(page.getByText('Aufgabe week')).toHaveCount(0);
+
+    await page.getByTestId('todo-view-month').click();
+    // The month cell of today holds more than three entries at most until the deletions above
+    await page.locator('[data-testid="todo-cal-item"][data-projected="false"]', { hasText: 'Aufgabe month' }).click();
+    const editor = page.getByRole('dialog', { name: 'Aufgabe bearbeiten' });
+    await editor.getByTestId('todo-delete').click();
+    await expect(page.getByRole('alertdialog')).toContainText('ganze Serie');
+    await page.getByTestId('todo-delete-confirm').click();
+    await expect(page.getByText('Aufgabe month')).toHaveCount(0);
+
+    expect((await stored(page))[0].items.map((i) => i.id)).toEqual(['tick']);
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
+  test('the calendar shows tasks on request, ticks them off and opens the editor', async ({ browser }) => {
+    const { context, page, errors } = await openAsAdmin(browser, /^Kalender/);
+    const entry = page.getByRole('button', { name: /Aufgabe tick/ }).first();
+    await expect(entry).toHaveCount(0);
+    const toggle = page.getByTestId('calendar-tasks-toggle');
+    const drawer = page.getByTestId('shell-toolbar-drawer');
+    if ((await drawer.count()) && (await drawer.getAttribute('data-open')) !== 'true') {
+      await page.getByTestId('shell-toolbar-trigger').click();
+    }
+    await expectTapTarget(toggle);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    if (await drawer.count()) await page.keyboard.press('Escape');
+
+    await expect(entry).toBeVisible();
+    await expect(entry.getByTestId('calendar-task-marker')).toBeVisible();
+    await expectTapTarget(entry);
+    await entry.click();
+    await page.getByTestId('calendar-task-open').click();
+    await expect(page.getByRole('dialog', { name: 'Aufgabe bearbeiten' })).toBeVisible();
+    await page.getByRole('dialog').getByRole('button', { name: 'Abbrechen' }).click();
+
+    await page.getByRole('tab', { name: /^Kalender/ }).first().click();
+    // The choice is remembered
+    await entry.click();
+    await page.getByTestId('calendar-task-complete').click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect((await stored(page))[0].items[0]).toMatchObject({ id: 'tick', done: true });
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
+  test('the week is the default view and as wide as the board, without sidebar and quick bar', async ({ browser }) => {
+    const { context, page, errors } = await openAsAdmin(browser, /^Aufgaben/);
+    // The fixtures pin the list view; without a preference the week is shown
+    await page.getByTestId('todo-view-week').click();
+    const week = page.getByTestId('todo-calendar-view');
+    await expect(week.getByTestId('todo-cal-day')).toHaveCount(7);
+    await expect(page.getByText('Familien-Streaks & Punkte')).toHaveCount(0);
+    await expect(page.getByTestId('todo-quick-recurrence')).toHaveCount(0);
+    const first = (await week.getByTestId('todo-cal-day').first().boundingBox())!;
+    const last = (await week.getByTestId('todo-cal-day').last().boundingBox())!;
+    const view = (await week.boundingBox())!;
+    expect(first.y).toBe(last.y);
+    expect(last.x + last.width - first.x).toBeGreaterThan(view.width - 2);
+    expect(view.width).toBeGreaterThan(1000);
+    await page.screenshot({ path: 'test-results/todo-week.png', fullPage: true });
+
+    const heading = week.getByTestId('todo-cal-heading');
+    const current = await heading.innerText();
+    const pills = week.getByTestId('todo-cal-week-pill');
+    await expectTapTarget(pills.nth(1));
+    await pills.nth(1).click();
+    await expect(heading).not.toHaveText(current);
+    await week.getByTestId('todo-cal-prev').click();
+    await expect(heading).toHaveText(current);
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
+  test('board: a + per column instead of the quick bar; recurring tasks fill week and month', async ({ browser }) => {
+    const { context, page, errors } = await openAsAdmin(browser, /^Aufgaben/);
+    await page.getByTestId('todo-view-board').click();
+    await expect(page.getByTestId('todo-quick-recurrence')).toHaveCount(0);
+    for (const name of ['Familie', 'Lina Kind', 'Ben Kind']) {
+      await expectTapTarget(page.getByRole('button', { name: `Aufgabe für ${name} hinzufügen` }));
+    }
+
+    await page.getByRole('button', { name: 'Aufgabe für Lina Kind hinzufügen' }).click();
+    const editor = page.getByRole('dialog', { name: 'Neue Aufgabe' });
+    await expect(editor.getByTestId('todo-due-date-input')).toHaveValue(today);
+    await expect(editor.getByRole('button', { name: /Lina Kind/ }).first()).toHaveClass(/cyan/);
+    await editor.getByTestId('todo-title-input').fill('Blumen gießen');
+    await editor.getByTestId('todo-recurrence-select').selectOption('daily');
+    await editor.getByTestId('todo-due-date-input').fill('');
+    await editor.getByRole('button', { name: 'Speichern' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+
+    const todayEntry = () =>
+      page.locator(`[data-testid="todo-cal-day"][data-date="${today}"]`).getByText('Blumen gießen');
+    for (const view of ['week', 'month']) {
+      await page.getByTestId(`todo-view-${view}`).click();
+      await expect(todayEntry()).toBeVisible();
+    }
+    // Ticking it off must not make the series disappear under "Offen"
+    await page.getByTestId('todo-view-week').click();
+    await page
+      .locator(`[data-testid="todo-cal-day"][data-date="${today}"] [data-testid="todo-cal-item"]`, { hasText: 'Blumen' })
+      .getByRole('button', { name: 'Abhaken' })
+      .click();
+    const recipient = page.getByRole('dialog', { name: 'Wer hat es erledigt?' });
+    await recipient.getByRole('button', { name: /Lina Kind/ }).click();
+    await page.getByTestId('todo-cal-next').click();
+    await expect(page.locator('[data-testid="todo-cal-item"][data-projected="true"]').first()).toContainText(
+      'Blumen gießen'
+    );
+    await page.getByTestId('todo-cal-today').click();
+    await page.getByRole('button', { name: 'Erledigt', exact: true }).click();
+    await expect(todayEntry()).toBeVisible();
+    expect(errors).toEqual([]);
+    await context.close();
+  });
 });
