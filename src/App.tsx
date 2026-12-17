@@ -1978,6 +1978,7 @@ export default function App() {
                     activeProfile={activeProfile}
                     familyAllView={isFamilyAllActive}
                     onSyncCalendars={handleSyncCalendars}
+                    onOpenInApp={(url, title) => setEmbeddedTarget({ url, title })}
                   />
                 )}
                 {tab === 'cameras' && canViewCameras && (
@@ -2191,7 +2192,6 @@ export default function App() {
               !isFamilyAllActive && activeProfile ? setProfileEditOpen(true) : setProfileGateOpen(true)
             }
             onOpenSettings={() => (isAdmin ? openAdminArea('settings') : void openAdminAuthModal('settings'))}
-            onOpenQuickAction={() => setPaletteOpen(true)}
             onOpenUpdateModal={() => setUpdateModalOpen(true)}
             updateAvailable={updateAvailable}
             onEnterScreensaver={() => setScreensaverOpen(true)}

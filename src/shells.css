@@ -174,8 +174,11 @@
   --accent-today: #d96b38;
   --accent-today-fg: #ffffff;
   --accent-highlight: rgba(148, 163, 184, 0.16);
-  --accent-fab-bg: #eef1f6;
-  --accent-fab-fg: #181c24;
+  --accent-fab-bg: #06b6d4;
+  --accent-fab-hover: #22d3ee;
+  --accent-fab-fg: #020617;
+  --accent-fab-border: rgba(34, 211, 238, 0.55);
+  --accent-fab-ring: #67e8f9;
   --oh-bg: var(--surface-active);
   --oh-bg-gradient: none;
   --oh-header-bg: var(--surface-active);
@@ -198,8 +201,11 @@
   --accent-today: #c75320;
   --accent-today-fg: #ffffff;
   --accent-highlight: rgba(71, 118, 178, 0.14);
-  --accent-fab-bg: #2c3545;
+  --accent-fab-bg: #0e7490;
+  --accent-fab-hover: #0891b2;
   --accent-fab-fg: #ffffff;
+  --accent-fab-border: rgba(8, 145, 178, 0.45);
+  --accent-fab-ring: #06b6d4;
   --oh-bg: var(--surface-active);
   --oh-bg-gradient: none;
   --oh-header-bg: var(--surface-active);
@@ -845,37 +851,55 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* ── Ruhiger Floating-+-Button unten links ── */
+/* ── Kontextbezogener +-Button (OneHome-Tokens, kein Glassmorphism, >= 48×48 px Touch-Target) ── */
 .card-fab {
   display: inline-flex;
   width: 48px;
   height: 48px;
+  min-width: 48px;
+  min-height: 48px;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--surface-border);
-  border-radius: 9999px;
+  border: 1px solid var(--accent-fab-border, var(--surface-border));
+  border-radius: var(--radius-xl, 1rem);
   background: var(--accent-fab-bg);
   color: var(--accent-fab-fg);
-  box-shadow: 0 4px 12px rgb(15 23 42 / 0.18);
+  box-shadow: 0 2px 6px rgb(15 23 42 / 0.22);
   cursor: pointer;
-  transition: transform 0.15s ease, opacity 0.15s ease;
+  touch-action: manipulation;
+  transition: transform 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .card-fab:hover {
+  background: var(--accent-fab-hover, var(--accent-fab-bg));
   transform: translateY(-1px);
+  box-shadow: 0 4px 10px rgb(15 23 42 / 0.26);
 }
 
 .card-fab:active {
   transform: scale(0.97);
 }
 
+.card-fab:focus-visible {
+  outline: 2px solid var(--accent-fab-ring, #22d3ee);
+  outline-offset: 2px;
+}
+
 .card-fab--floating {
   position: fixed;
-  left: max(16px, env(safe-area-inset-left));
+  right: max(16px, env(safe-area-inset-right));
   bottom: max(16px, env(safe-area-inset-bottom));
   z-index: 35;
   width: 52px;
   height: 52px;
+  min-width: 52px;
+  min-height: 52px;
+}
+
+/* Verhindert, dass der schwebende +-Button bei Mobil- oder Top-Navigation untere Inhalte verdeckt */
+.shell-card-tabs[data-drawer="true"][data-has-fab="true"] .oh-shell-main--card,
+.shell-card-tabs[data-nav="top"][data-has-fab="true"] .oh-shell-main--card {
+  padding-bottom: max(84px, calc(68px + env(safe-area-inset-bottom)));
 }
 
 /* ── Schmale Viewports (< 1024 px / Mobil) ── */

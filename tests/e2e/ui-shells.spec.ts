@@ -132,7 +132,8 @@ test.describe.serial('3×2×3 Designs, Card Board & Bildschirmschoner (E2E)', ()
     await expect(shell).toBeVisible();
     await expect(shell).toHaveAttribute('data-nav', 'left');
     await expect(page.getByTestId('shell-rail')).toBeVisible();
-    await expect(page.getByTestId('shell-fab')).toBeVisible();
+    // Auf der Übersicht gibt es keine eindeutige Hinzufüge-Aktion -> kontextbezogener +-Button ist ausgeblendet
+    await expect(page.getByTestId('shell-fab')).toHaveCount(0);
     await expect(page.getByTestId('shell-clock')).toBeVisible();
 
     // Kein doppelter Admin-Tab in der linken Rail und nur ein zentrales Zahnrad rechts im Header
@@ -168,7 +169,7 @@ test.describe.serial('3×2×3 Designs, Card Board & Bildschirmschoner (E2E)', ()
     expect(overflow.scroll).toBeLessThanOrEqual(1);
     expect(overflow.h).toBe(1080);
 
-    for (const id of ['shell-nav-overview', 'shell-fab']) {
+    for (const id of ['shell-nav-overview']) {
       const box = (await page.getByTestId(id).boundingBox())!;
       expect(box.height).toBeGreaterThanOrEqual(48);
     }
@@ -304,9 +305,13 @@ test.describe.serial('3×2×3 Designs, Card Board & Bildschirmschoner (E2E)', ()
     await gate.getByRole('button', { name: /Norman Admin/ }).first().click();
     await expect(gate).toBeHidden();
 
-    // Bildschirmschoner auch über '+'-Schnellaktionsmenü startbar
-    await page.getByTestId('shell-fab').click();
-    await page.getByTestId('palette-kiosk-action').click();
+    // Bildschirmschoner auch über Befehlspalette (Ctrl+K) startbar
+    await expect(async () => {
+      if (!(await page.getByTestId('palette-kiosk-action').isVisible())) {
+        await page.keyboard.press('Control+k');
+      }
+      await page.getByTestId('palette-kiosk-action').click({ timeout: 2_000 });
+    }).toPass({ timeout: 10_000 });
     await expect(page.getByTestId('screensaver-kiosk')).toBeVisible();
   });
 
@@ -892,13 +897,15 @@ test.describe.serial('3×2×3 Designs, Card Board & Bildschirmschoner (E2E)', ()
     await expect(gate).toBeHidden({ timeout: 10_000 });
     await expect(page.locator('[data-shell="card-board"]')).toBeVisible({ timeout: 10_000 });
 
-    // Über Schnellaktions-Palette nach dem externen Dienst suchen und eingebettet öffnen
-    await page.getByTestId('shell-fab').click();
+    // Über Befehlspalette (Ctrl+K) nach dem externen Dienst suchen und eingebettet öffnen
     const palette = page.getByRole('dialog', { name: /Befehlspalette|Command Palette/i });
-    await expect(palette).toBeVisible();
     const searchInput = palette.getByRole('textbox');
-    await expect(searchInput).toBeVisible();
-    await searchInput.fill('Demo Webportal');
+    await expect(async () => {
+      if (!(await searchInput.isVisible())) {
+        await page.keyboard.press('Control+k');
+      }
+      await searchInput.fill('Demo Webportal', { timeout: 2_000 });
+    }).toPass({ timeout: 10_000 });
     await palette.getByRole('button', { name: /Demo Webportal/ }).first().click();
 
     const viewer = page.getByTestId('embedded-web-viewer');
@@ -1084,5 +1091,112 @@ test.describe.serial('3×2×3 Designs, Card Board & Bildschirmschoner (E2E)', ()
     await expect(page.getByTestId('meals-week-cards')).toHaveCount(0);
     await page.getByTestId('meals-view-week').click();
     await expect(page.getByTestId('meals-week-cards')).toBeVisible();
+  });
+
+  test('Kontextbezogener +-Button: ausgeblendet ohne Aktion, passende Direktaktion in Kalender, WebUntis, Rezepte & Einkauf/Vorrat', async ({ page }) => {
+    const mockSources = [
+      {
+        id: 'gcal-family',
+        name: 'Familie',
+        type: 'google_oauth',
+        enabled: true,
+        visible: true,
+        color: '#0ea5e9',
+        googleCalendarId: 'primary',
+      },
+      {
+        id: 'wu-test-1',
+        name: 'WebUntis Lina',
+        type: 'webuntis',
+        enabled: true,
+        visible: true,
+        color: '#8b5cf6',
+        url: 'https://demo.webuntis.com',
+        school: 'demoschule',
+      },
+    ];
+    let latestMockSnapshot: Record<string, unknown> | null = null;
+    await page.route('**/api/snapshot**', async (route) => {
+      const res = await route.fetch();
+      const json = (await res.json()) as Record<string, unknown>;
+      const existing = Array.isArray(json.calendarSources) ? (json.calendarSources as Array<{ id: string }>) : [];
+      const merged = [...existing.filter((s) => !mockSources.some((m) => m.id === s.id)), ...mockSources];
+      json.calendarSources = merged;
+      latestMockSnapshot = json;
+      await route.fulfill({ response: res, body: JSON.stringify(json) });
+    });
+    await page.route('**/api/events', async (route) => {
+      if (latestMockSnapshot) {
+        await route.fulfill({
+          contentType: 'text/event-stream',
+          body: `retry: 600000\nevent: snapshot\ndata: ${JSON.stringify(latestMockSnapshot)}\n\n`,
+        });
+      } else {
+        await route.abort();
+      }
+    });
+    await page.route('**/api/hue/refresh**', (r) => r.fulfill({ json: { ok: false } }));
+
+    await open(page, { width: 1366, height: 768 }, { preset: 'card_board', nav: 'left', colorMode: 'light' }, auditWeather());
+
+    // Admin entsperren, damit Schreibaktionen (Essen, Einkauf, Vorrat) aktiv sind
+    await page.getByTestId('shell-toolbar-trigger').click();
+    await page.getByTestId('toolbar-drawer-settings').click();
+    await page.locator('input[type="password"]:visible').first().fill(PASSWORD);
+    await page.getByRole('button', { name: /entsperren|unlock/i }).first().click();
+    await expect(page.locator('input[type="password"]:visible')).toHaveCount(0);
+
+    // 1. Auf Ansichten ohne Hinzufüge-Aktion komplett ausgeblendet
+    for (const navId of ['shell-nav-overview', 'shell-nav-transit', 'shell-nav-media']) {
+      await page.getByTestId(navId).click();
+      await expect(page.getByTestId('shell-fab')).toHaveCount(0);
+    }
+
+    // 2. Kalender -> Termin hinzufügen (>= 48×48 px Touch-Target, öffnet kein Quick-Jump-Menü)
+    await page.getByTestId('shell-nav-calendars').click();
+    const fab = page.getByTestId('shell-fab');
+    await expect(fab).toBeVisible();
+    await expect(fab).toHaveAttribute('data-fab-action', 'calendar-new-event');
+    await expect(fab).toHaveAttribute('aria-label', 'Termin hinzufügen');
+    const calBox = (await fab.boundingBox())!;
+    expect(calBox.width).toBeGreaterThanOrEqual(48);
+    expect(calBox.height).toBeGreaterThanOrEqual(48);
+
+    // 3. WebUntis -> Nachricht an Lehrer (öffnet Entwurfs-Dialog)
+    await page.getByTestId('shell-nav-timetables').click();
+    await expect(fab).toHaveAttribute('data-fab-action', 'webuntis-new-message');
+    await expect(fab).toHaveAttribute('aria-label', 'Nachricht an Lehrer');
+    await fab.click();
+    await expect(page.getByTestId('webuntis-compose-dialog')).toBeVisible();
+    await expect(page.getByRole('dialog', { name: /Befehlspalette|Command Palette/i })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+
+    // 4. Essen & Rezepte -> Rezept hinzufügen (wechselt zu Rezepte & öffnet Formular)
+    await page.getByTestId('shell-nav-meals').click();
+    await expect(fab).toHaveAttribute('data-fab-action', 'meals-new-recipe');
+    await expect(fab).toHaveAttribute('aria-label', 'Rezept hinzufügen');
+    await fab.click();
+    await expect(page.getByTestId('new-recipe-form')).toBeVisible();
+
+    // 5. Einkaufsliste -> Eintrag hinzufügen (fokussiert Eingabefeld)
+    await page.getByTestId('shell-nav-shopping').click();
+    await expect(fab).toHaveAttribute('data-fab-action', 'shopping-add-item');
+    await expect(fab).toHaveAttribute('aria-label', 'Eintrag hinzufügen');
+    await fab.click();
+    await expect(page.getByTestId('shopping-add-input')).toBeFocused();
+
+    // 6. Warenbestand -> Zutat hinzufügen
+    await page.getByRole('tab', { name: /Warenbestand|Pantry/i }).click();
+    await expect(fab).toHaveAttribute('data-fab-action', 'inventory-add-item');
+    await expect(fab).toHaveAttribute('aria-label', 'Zutat hinzufügen');
+
+    // 7. Mobile Viewport: schwebender FAB >= 52×52 px und sauberer Bottom-Abstand
+    await page.setViewportSize({ width: 390, height: 844 });
+    const mobileFab = page.getByTestId('shell-fab');
+    await expect(mobileFab).toBeVisible();
+    const mobileBox = (await mobileFab.boundingBox())!;
+    expect(mobileBox.width).toBeGreaterThanOrEqual(52);
+    expect(mobileBox.height).toBeGreaterThanOrEqual(52);
+    await expect(page.locator('.shell-card-tabs')).toHaveAttribute('data-has-fab', 'true');
   });
 });

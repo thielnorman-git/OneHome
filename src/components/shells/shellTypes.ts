@@ -63,7 +63,6 @@ export interface ShellProps {
   /** Klick auf ein anderes Profil; das aktive öffnet onOpenProfile. */
   onSelectProfile?: (id: string) => void;
   onOpenSettings: () => void;
-  onOpenQuickAction: () => void;
   onOpenUpdateModal: () => void;
   updateAvailable?: boolean;
   onEnterScreensaver: () => void;

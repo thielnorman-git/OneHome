@@ -1,9 +1,20 @@
-import { createContext, useContext, useEffect, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, type ComponentType, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
 export interface ToolbarDrawerMeta {
   title?: string;
   badgeCount?: number;
+}
+
+export interface ContextualFabAction {
+  /** Eindeutige Kennung für Tests & Debugging (z. B. 'calendar-new-event'). */
+  id: string;
+  /** Barrierefreies Label & Tooltip für die jeweils aktive Aktion. */
+  label: string;
+  /** Optionales Lucide-Icon (Standard: Plus). */
+  icon?: ComponentType<{ className?: string }>;
+  /** Wird beim Tippen auf den kontextbezogenen +-Button ausgeführt. */
+  onClick: () => void;
 }
 
 export interface ToolbarDrawerContextValue {
@@ -16,12 +27,43 @@ export interface ToolbarDrawerContextValue {
   meta: ToolbarDrawerMeta;
   hasViewToolbar: boolean;
   registerMeta: (meta: ToolbarDrawerMeta) => () => void;
+  /** Aktuelle kontextbezogene Aktion für den Shell-FAB (`null` = Button ausgeblendet). */
+  fabAction: ContextualFabAction | null;
+  registerFabAction: (action: ContextualFabAction | null) => () => void;
 }
 
 export const ToolbarDrawerContext = createContext<ToolbarDrawerContextValue | null>(null);
 
 export function useToolbarDrawer(): ToolbarDrawerContextValue | null {
   return useContext(ToolbarDrawerContext);
+}
+
+/**
+ * Registriert die kontextbezogene Aktion für den Floating-+-Button der aktuellen View/Sub-View.
+ * Übergibt man `null` (oder verlässt die Ansicht), wird der Button automatisch ausgeblendet.
+ */
+export function useContextualFab(action: ContextualFabAction | null): void {
+  const ctx = useToolbarDrawer();
+  const registerFabAction = ctx?.registerFabAction;
+  const onClickRef = useRef(action?.onClick);
+  onClickRef.current = action?.onClick;
+
+  const id = action?.id;
+  const label = action?.label;
+  const icon = action?.icon;
+
+  useEffect(() => {
+    if (!registerFabAction) return;
+    if (!id || !label) {
+      return registerFabAction(null);
+    }
+    return registerFabAction({
+      id,
+      label,
+      icon,
+      onClick: () => onClickRef.current?.(),
+    });
+  }, [registerFabAction, id, label, icon]);
 }
 
 interface ToolbarDrawerPortalProps {
