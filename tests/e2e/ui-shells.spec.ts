@@ -630,7 +630,7 @@ test.describe.serial('3×2×3 Designs, Card Board & Bildschirmschoner (E2E)', ()
     await expect(page.getByRole('dialog', { name: /Profil auswählen|Select profile/i })).toBeVisible();
   });
 
-  test('Bildschirmschoner-Kiosk: volle Bildschirmhöhe ohne Begrenzung & echte Alle-Sicht auch aus Kinderprofil', async ({ page }) => {
+  test('Bildschirmschoner-Kiosk: maximal 2/3 Bildschirmhöhe (oberes Drittel frei) & echte Alle-Sicht auch aus Kinderprofil', async ({ page }) => {
     const now = new Date();
     const localIso = (d: Date, hour: number, min = 0) =>
       new Date(d.getFullYear(), d.getMonth(), d.getDate(), hour, min, 0, 0).toISOString();
@@ -744,8 +744,8 @@ test.describe.serial('3×2×3 Designs, Card Board & Bildschirmschoner (E2E)', ()
     await expect(page.getByTestId('screensaver-school-item')).toHaveCount(1);
     await expect(page.getByTestId('screensaver-message')).toHaveCount(4);
 
-    // Linke Spalte nutzt volle Höhe über dem alten 520px-Limit ohne eigene Scrollbar und ohne Clock-Überlappung
-    const fullHeightCheck = await page.evaluate(() => {
+    // Linke Spalte nutzt maximal die unteren 2/3 der Bildschirmhöhe (oberes Drittel bleibt frei), ohne Clock-Überlappung
+    const twoThirdsCheck = await page.evaluate(() => {
       const events = document.querySelector('[data-testid="screensaver-events"]') as HTMLElement;
       const clock = document.querySelector('.oh-screensaver-clock-block') as HTMLElement;
       const eRect = events.getBoundingClientRect();
@@ -753,15 +753,17 @@ test.describe.serial('3×2×3 Designs, Card Board & Bildschirmschoner (E2E)', ()
       const style = getComputedStyle(events);
       const intersects = eRect.left < cRect.right && eRect.right > cRect.left && eRect.top < cRect.bottom && eRect.bottom > cRect.top;
       return {
+        top: Math.round(eRect.top),
         height: Math.round(eRect.height),
-        maxHeight: style.maxHeight,
+        viewportHeight: window.innerHeight,
         overflowY: style.overflowY,
         intersects,
       };
     });
-    expect(fullHeightCheck.height).toBeGreaterThan(560);
-    expect(fullHeightCheck.maxHeight).toBe('none');
-    expect(fullHeightCheck.overflowY).toBe('visible');
-    expect(fullHeightCheck.intersects).toBe(false);
+    expect(twoThirdsCheck.height).toBeGreaterThan(560);
+    expect(twoThirdsCheck.height).toBeLessThanOrEqual(Math.ceil((twoThirdsCheck.viewportHeight * 2) / 3));
+    expect(twoThirdsCheck.top).toBeGreaterThanOrEqual(Math.floor(twoThirdsCheck.viewportHeight / 3) - 2);
+    expect(twoThirdsCheck.overflowY).toBe('auto');
+    expect(twoThirdsCheck.intersects).toBe(false);
   });
 });

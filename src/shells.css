@@ -1537,9 +1537,18 @@
   flex-direction: column;
   gap: 12px;
   max-width: min(580px, 56vw);
+  max-height: calc(66.6667dvh - max(28px, env(safe-area-inset-bottom)));
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y;
   min-width: 0;
   flex: 1 1 auto;
   padding-right: 4px;
+  scrollbar-width: none;
+}
+
+.oh-screensaver-events::-webkit-scrollbar {
+  display: none;
 }
 
 .oh-screensaver-event {

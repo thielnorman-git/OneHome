@@ -69,11 +69,11 @@ function lessonAccentColor(lesson: KioskLesson): string {
 
 /**
  * Ruhiger, vollflächiger Bildschirmschoner-Kioskmodus (Kioskmode.jpeg):
- * - Linke Spalte nutzt bei vielen Einträgen die volle Bildschirmhöhe (ohne künstliche Höhen-/Zeilenbegrenzung)
+ * - Linke Spalte nutzt maximal die unteren 2/3 der Bildschirmhöhe (oberes Drittel bleibt frei fürs Hintergrundbild)
  *   und zeigt stets die vollständige Familien-„Alle“-Sicht für HEUTE:
  *   alle regulären Familientermine (ohne Feiertage/Geburtstage) + alle heutigen Kinder-Stundenplan-Highlights
  *   (Vertretung, Raumwechsel, Entfall, Prüfung) & alle heutigen Schulhinweise
- * - Rechts unten: Wetter, große Uhrzeit, Datum und dezente Feiertags-/Geburtstags-Pills (ohne Überlappung)
+ * - Rechts unten: Wetter, große Uhrzeit, Datum, dezente Feiertags-/Geburtstags-Pills & Profil-Badge (ohne Überlappung)
  * - Tippen oder Taste beendet sofort ohne Passwort und öffnet den Profilwechsel.
  */
 export function ScreensaverKioskView({
