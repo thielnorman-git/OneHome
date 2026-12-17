@@ -1,7 +1,69 @@
 import type { CSSProperties } from 'react';
 import { CloudSun, Menu, Settings, Users } from 'lucide-react';
+import type { WeatherForecastData } from '@shared/types';
 import { WeatherGlyph, getConditionLabel } from '../weatherUtils';
 import type { ShellProps } from './shellTypes';
+
+export interface HeaderWeatherPillProps {
+  weather?: WeatherForecastData | null;
+  weatherLabel?: string;
+  lang: 'de' | 'en';
+  onOpenWeather?: () => void;
+  className?: string;
+}
+
+/**
+ * Einheitliche Wetter-Status-Pill (Vorlage: Card Board).
+ * Wird identisch in Card Board, OneHome Klassisch und Swiss Grid gerendert.
+ */
+export function HeaderWeatherPill({
+  weather,
+  weatherLabel,
+  lang,
+  onOpenWeather,
+  className = '',
+}: HeaderWeatherPillProps) {
+  const shortCondition = weather ? getConditionLabel(weather.current, lang) : '';
+  const roundedTemp = weather ? `${Math.round(weather.current.temp)}°` : weatherLabel;
+
+  if (weather) {
+    return (
+      <button
+        type="button"
+        onClick={onOpenWeather}
+        aria-haspopup="dialog"
+        aria-label={
+          lang === 'de'
+            ? `Wetter: ${roundedTemp} ${shortCondition} – Vorhersage öffnen`
+            : `Weather: ${roundedTemp} ${shortCondition} – open forecast`
+        }
+        data-testid="shell-weather"
+        className={`card-weather-pill ${className}`.trim()}
+      >
+        <WeatherGlyph
+          icon={weather.current.icon}
+          isDay={weather.current.isDay ?? true}
+          className="h-4 w-4 shrink-0"
+          tone="classic"
+        />
+        <span className="card-weather-temp">{roundedTemp}</span>
+        {shortCondition ? <span className="card-weather-status">{shortCondition}</span> : null}
+      </button>
+    );
+  }
+  if (roundedTemp) {
+    return (
+      <span
+        className={`card-weather-pill card-weather-pill--static ${className}`.trim()}
+        data-testid="shell-weather"
+      >
+        <CloudSun className="h-4 w-4 shrink-0" />
+        <span className="card-weather-temp">{roundedTemp}</span>
+      </span>
+    );
+  }
+  return null;
+}
 
 type HeaderProps = Pick<
   ShellProps,
@@ -56,8 +118,6 @@ export function CardTabsHeader({
   onOpenMenu,
 }: HeaderProps) {
   const initial = (profileName.trim()[0] ?? '?').toUpperCase();
-  const shortCondition = weather ? getConditionLabel(weather.current, lang) : '';
-  const roundedTemp = weather ? `${Math.round(weather.current.temp)}°` : weatherLabel;
   const allLabel = lang === 'de' ? 'Alle' : 'All';
   const activeAccent = familyAllView ? '#0ea5e9' : activeProfileColor || '#64748b';
   const activeDisplayName = familyAllView
@@ -85,34 +145,12 @@ export function CardTabsHeader({
           {clock}
         </span>
 
-        {weather ? (
-          <button
-            type="button"
-            onClick={onOpenWeather}
-            aria-haspopup="dialog"
-            aria-label={
-              lang === 'de'
-                ? `Wetter: ${roundedTemp} ${shortCondition} – Vorhersage öffnen`
-                : `Weather: ${roundedTemp} ${shortCondition} – open forecast`
-            }
-            data-testid="shell-weather"
-            className="card-weather-pill"
-          >
-            <WeatherGlyph
-              icon={weather.current.icon}
-              isDay={weather.current.isDay ?? true}
-              className="h-4 w-4 shrink-0"
-              tone="classic"
-            />
-            <span className="card-weather-temp">{roundedTemp}</span>
-            {shortCondition ? <span className="card-weather-status">{shortCondition}</span> : null}
-          </button>
-        ) : roundedTemp ? (
-          <span className="card-weather-pill card-weather-pill--static" data-testid="shell-weather">
-            <CloudSun className="h-4 w-4 shrink-0" />
-            <span className="card-weather-temp">{roundedTemp}</span>
-          </span>
-        ) : null}
+        <HeaderWeatherPill
+          weather={weather}
+          weatherLabel={weatherLabel}
+          lang={lang}
+          onOpenWeather={onOpenWeather}
+        />
 
         <div className="card-identity">
           <button

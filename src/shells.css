@@ -604,21 +604,46 @@
   flex-shrink: 0;
   align-items: center;
   gap: 7px;
-  min-height: var(--oh-shell-touch);
+  min-height: var(--oh-shell-touch, 44px);
   padding: 0 13px;
-  border: 1px solid var(--surface-border);
+  border: var(--oh-card-border-width, 1px) solid var(--surface-border, var(--oh-tile-border));
   border-radius: 9999px;
-  background: var(--surface-pill);
-  color: var(--text-primary);
+  background: var(--surface-pill, var(--oh-tile-bg));
+  color: var(--text-primary, var(--oh-text));
   font-size: 13px;
   font-weight: 500;
   line-height: 1;
   cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
 .card-weather-pill:hover {
-  background: var(--surface-pill-hover);
+  background: var(--surface-pill-hover, var(--oh-card-bg));
+  border-color: var(--surface-border, var(--oh-tile-hover));
+}
+
+.card-weather-pill:focus-visible {
+  outline: 2px solid var(--oh-focus-ring);
+  outline-offset: 2px;
+}
+
+/* Classic & Swiss Grid (.oh-header außerhalb .shell-card-tabs): nutzt die echten Shell-Tokens */
+.oh-header .card-weather-pill {
+  padding: 0 12px;
+  border-radius: var(--radius-lg);
+  border-color: var(--oh-tile-border);
+  background: var(--oh-tile-bg);
+  color: var(--oh-text);
+  font-size: 12px;
+}
+
+:root[data-theme-preset="classic"] .oh-header .card-weather-pill {
+  border-radius: var(--radius-xl);
+}
+
+.oh-header .card-weather-pill:hover {
+  background: var(--oh-card-bg);
+  border-color: var(--oh-tile-hover);
 }
 
 .card-weather-pill--static {
@@ -635,7 +660,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--text-muted);
+  color: var(--text-muted, var(--color-slate-400));
   font-size: 12px;
 }
 

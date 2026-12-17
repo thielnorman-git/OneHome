@@ -1207,4 +1207,144 @@ test.describe.serial('3×2×3 Designs, Card Board & Bildschirmschoner (E2E)', ()
     expect(mobileBox.height).toBeGreaterThanOrEqual(52);
     await expect(page.locator('.shell-card-tabs')).toHaveAttribute('data-has-fab', 'true');
   });
+
+  test('Wetter-Statusleiste in Swiss & Classic, Produktkatalog-Filter, Media-Player-Split, YouTube-Fehler & verschiebbarer Miniplayer', async ({ page }) => {
+    // 1. Swiss Grid & Classic: Wetter-Pill nutzt Shell-Tokens (--oh-* / --radius-*), keine doppelte Wetter-Kachel, Mobile ohne doppeltes Logo
+    await open(page, { width: 1440, height: 900 }, { preset: 'swiss_grid', nav: 'left', colorMode: 'dark' }, auditWeather());
+    await expect(page.getByTestId('shell-weather')).toBeVisible();
+    await expect(page.getByTestId('shell-weather')).toContainText('12°');
+    await expect(page.getByTestId('shell-weather')).toHaveCSS('border-radius', '2px');
+    expect((await page.getByTestId('shell-weather').boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await expect(page.locator('[data-widget-id="weather"]')).toHaveCount(0);
+    await page.getByTestId('shell-weather').click();
+    await expect(page.getByTestId('weather-overlay')).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    const swissBurger = page.locator('.oh-mobile-trigger').first();
+    await expect(swissBurger).toBeVisible();
+    expect((await swissBurger.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await expect(page.locator('.oh-header .oh-header-brand-logo').filter({ visible: true })).toHaveCount(0);
+    await swissBurger.click();
+    await expect(page.getByTestId('mobile-drawer-brand-update')).toBeVisible();
+    await page.getByRole('button', { name: 'Menü schließen' }).click();
+
+    await open(page, { width: 1440, height: 900 }, { preset: 'classic', nav: 'top', colorMode: 'light' }, auditWeather(), { expectGate: false });
+    await expect(page.getByTestId('shell-weather')).toBeVisible();
+    await expect(page.getByTestId('shell-weather')).toContainText('12°');
+    const classicRadius = await page.getByTestId('shell-weather').evaluate((el) => parseFloat(getComputedStyle(el).borderTopLeftRadius));
+    expect(classicRadius).toBeGreaterThanOrEqual(8);
+    await expect(page.locator('[data-widget-id="weather"]')).toHaveCount(0);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    const classicBurger = page.locator('.oh-mobile-trigger').first();
+    await expect(classicBurger).toBeVisible();
+    expect((await classicBurger.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await expect(page.locator('.oh-header .oh-header-brand-logo').filter({ visible: true })).toHaveCount(0);
+    await classicBurger.click();
+    await expect(page.getByTestId('mobile-drawer-brand-update')).toBeVisible();
+    await page.getByRole('button', { name: 'Menü schließen' }).click();
+
+    // 2. Zurück ins Card Board: Produktkatalog Live-Suche & Kategorie-Filter
+    await page.route('**/api/catalog', (r) =>
+      r.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: true,
+          entries: [
+            {
+              id: 'cat-milk',
+              name: 'Vollmilch',
+              normalizedKey: 'vollmilch',
+              defaultUnit: 'l',
+              defaultLocation: 'Kühlschrank',
+              defaultShelfLifeClass: 'chilled_14d',
+              trackingMode: 'quantity',
+              category: 'Milchprodukte',
+            },
+            {
+              id: 'cat-pasta',
+              name: 'Spaghetti',
+              normalizedKey: 'spaghetti',
+              defaultUnit: 'Packung',
+              defaultLocation: 'Vorratsschrank',
+              defaultShelfLifeClass: 'stable',
+              trackingMode: 'quantity',
+              category: 'Vorrat',
+            },
+          ],
+        }),
+      })
+    );
+
+    await open(page, { width: 1366, height: 768 }, { preset: 'card_board', nav: 'left', colorMode: 'dark' }, auditWeather(), { expectGate: false });
+    await page.getByTestId('shell-nav-shopping').click();
+    await page.getByRole('tab', { name: /Warenbestand|Pantry/i }).click();
+    await page.getByTestId('catalog-toggle-btn').click();
+    await expect(page.getByTestId('catalog-search-input')).toBeVisible();
+    await expect(page.getByText('Vollmilch')).toBeVisible();
+    await expect(page.getByText('Spaghetti')).toBeVisible();
+
+    await page.getByTestId('catalog-search-input').fill('Milch');
+    await expect(page.getByText('Vollmilch')).toBeVisible();
+    await expect(page.getByText('Spaghetti')).toHaveCount(0);
+    await page.getByTestId('catalog-search-clear').click();
+
+    await page.getByTestId('catalog-category-Vorrat').click();
+    await expect(page.getByText('Spaghetti')).toBeVisible();
+    await expect(page.getByText('Vollmilch')).toHaveCount(0);
+    await page.getByTestId('catalog-category-all').click();
+
+    // 3. Media-Player: Suchleiste oben, kompakter Player links neben Bibliothek/Favoriten, YouTube-Stabilität & Fehler-UI
+    await page.getByTestId('shell-nav-media').click();
+    await expect(page.getByTestId('media-top-search-bar')).toBeVisible();
+    const stageBox = (await page.getByTestId('media-player-stage').boundingBox())!;
+    const libBox = (await page.getByTestId('media-library-panel').boundingBox())!;
+    expect(stageBox.width).toBeLessThanOrEqual(500);
+    expect(libBox.x).toBeGreaterThan(stageBox.x + stageBox.width - 5);
+
+    // YouTube-Tab prüfen: Starter-Preset wählen, Referrer-Policy, playsinline & Fehlerbanner
+    await page.route('**/*youtube.com/**', (r) =>
+      r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: '<html><body>YT Mock</body></html>' })
+    );
+    await page.getByRole('tab', { name: 'YouTube' }).click();
+    await page.getByRole('button', { name: /Lofi Girl Radio/i }).click();
+    const ytIframe = page.getByTestId('media-player-stage').locator('iframe').first();
+    await expect(ytIframe).toHaveAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+    await expect(ytIframe).toHaveAttribute('src', /playsinline=1/);
+
+    await page.evaluate(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: 'https://www.youtube.com',
+          data: JSON.stringify({ event: 'onError', info: 150 }),
+        })
+      );
+    });
+    await expect(page.getByTestId('youtube-error-banner')).toBeVisible();
+    await expect(page.getByTestId('youtube-retry-btn')).toBeVisible();
+
+    // 4. Miniplayer: Prev/Next & Drag-Handle mit touch-action: none + Viewport-Clamp
+    await page.getByTestId('youtube-retry-btn').click();
+    await page.getByTestId('shell-nav-overview').click();
+    const mini = page.getByTestId('media-miniplayer');
+    await expect(mini).toBeVisible();
+    await expect(page.getByTestId('miniplayer-prev')).toBeVisible();
+    await expect(page.getByTestId('miniplayer-next')).toBeVisible();
+    const handle = page.getByTestId('miniplayer-drag-handle');
+    await expect(handle).toHaveCSS('touch-action', 'none');
+
+    const beforeRect = (await mini.boundingBox())!;
+    const hRect = (await handle.boundingBox())!;
+    await page.mouse.move(hRect.x + hRect.width / 2, hRect.y + hRect.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(hRect.x + hRect.width / 2 - 220, hRect.y + hRect.height / 2 - 140, { steps: 5 });
+    await page.mouse.up();
+    const afterRect = (await mini.boundingBox())!;
+    expect(afterRect.x).toBeLessThan(beforeRect.x - 100);
+    expect(afterRect.y).toBeLessThan(beforeRect.y - 60);
+    expect(afterRect.x).toBeGreaterThanOrEqual(8);
+    expect(afterRect.y).toBeGreaterThanOrEqual(8);
+  });
 });

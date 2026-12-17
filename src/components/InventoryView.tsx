@@ -269,6 +269,8 @@ export function InventoryView({
   // Self-learning Product Catalog state (calm collapsible section + explicit Save/Cancel modal)
   const [catalogEntries, setCatalogEntries] = useState<ProductCatalogEntry[]>([]);
   const [showCatalog, setShowCatalog] = useState(false);
+  const [catalogSearch, setCatalogSearch] = useState('');
+  const [catalogCategory, setCatalogCategory] = useState<string>('all');
   const [catModalOpen, setCatModalOpen] = useState(false);
   const [catEditId, setCatEditId] = useState<string | null>(null);
   const [catName, setCatName] = useState('');
@@ -415,6 +417,30 @@ export function InventoryView({
     setMinQuantity('');
     setEditorOpen(true);
   };
+
+  const catalogCategories = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const entry of catalogEntries) {
+      const cat = entry.category || entry.defaultLocation;
+      map.set(cat, (map.get(cat) ?? 0) + 1);
+    }
+    return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0], lang === 'de' ? 'de' : 'en'));
+  }, [catalogEntries, lang]);
+
+  const filteredCatalogEntries = useMemo(() => {
+    const q = catalogSearch.trim().toLowerCase();
+    return catalogEntries.filter((entry) => {
+      const cat = entry.category || entry.defaultLocation;
+      if (catalogCategory !== 'all' && cat !== catalogCategory) return false;
+      if (!q) return true;
+      const shelfLabel =
+        SHELF_CLASSES.find((c) => c.id === entry.defaultShelfLifeClass)?.[lang] ??
+        entry.defaultShelfLifeClass;
+      return `${entry.name} ${entry.defaultLocation} ${entry.category ?? ''} ${shelfLabel} ${entry.defaultUnit} ${entry.createdByName ?? ''}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [catalogEntries, catalogSearch, catalogCategory, lang]);
 
   useContextualFab(
     canEdit
@@ -900,7 +926,7 @@ export function InventoryView({
               <button
                 type="button"
                 onClick={openCatalogCreate}
-                className="inline-flex items-center gap-1 rounded-xl bg-cyan-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-cyan-400"
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-xl bg-cyan-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-cyan-400"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>{lang === 'de' ? 'Produkt' : 'Product'}</span>
@@ -908,8 +934,9 @@ export function InventoryView({
             )}
             <button
               type="button"
+              data-testid="catalog-toggle-btn"
               onClick={() => setShowCatalog((v) => !v)}
-              className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+              className="min-h-[44px] rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800"
             >
               {showCatalog
                 ? lang === 'de'
@@ -927,15 +954,100 @@ export function InventoryView({
         </div>
 
         {showCatalog && (
-          <div className="mt-3 space-y-2">
+          <div className="mt-3 space-y-3">
+            {catalogEntries.length > 0 && (
+              <div className="space-y-2">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-500" />
+                  <input
+                    type="text"
+                    data-testid="catalog-search-input"
+                    value={catalogSearch}
+                    onChange={(e) => setCatalogSearch(e.target.value)}
+                    placeholder={
+                      lang === 'de'
+                        ? 'Produktkatalog durchsuchen (Name, Lagerort, Kategorie)…'
+                        : 'Search product catalog (name, location, category)…'
+                    }
+                    className="min-h-[44px] w-full rounded-xl border border-slate-800 bg-slate-950 py-2 pr-10 pl-9 text-xs text-slate-100 placeholder-slate-500 focus:border-cyan-500/60 focus:outline-none"
+                  />
+                  {catalogSearch && (
+                    <button
+                      type="button"
+                      data-testid="catalog-search-clear"
+                      aria-label={lang === 'de' ? 'Suche leeren' : 'Clear search'}
+                      onClick={() => setCatalogSearch('')}
+                      className="absolute top-1/2 right-1 inline-flex h-[40px] w-[40px] -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 hover:text-white"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
+
+                {catalogCategories.length > 1 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="catalog-category-all"
+                      onClick={() => setCatalogCategory('all')}
+                      className={`inline-flex min-h-[36px] items-center gap-1 rounded-full border px-3 py-1 text-[11px] font-semibold transition ${
+                        catalogCategory === 'all'
+                          ? 'border-cyan-500/60 bg-cyan-500/15 text-cyan-200'
+                          : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-100'
+                      }`}
+                    >
+                      <span>{lang === 'de' ? 'Alle' : 'All'}</span>
+                      <span className="font-mono text-[10px] opacity-80 tabular-nums">
+                        {catalogEntries.length}
+                      </span>
+                    </button>
+                    {catalogCategories.map(([cat, count]) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        data-testid={`catalog-category-${cat}`}
+                        onClick={() => setCatalogCategory(cat)}
+                        className={`inline-flex min-h-[36px] items-center gap-1 rounded-full border px-3 py-1 text-[11px] font-semibold capitalize transition ${
+                          catalogCategory === cat
+                            ? 'border-cyan-500/60 bg-cyan-500/15 text-cyan-200'
+                            : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-100'
+                        }`}
+                      >
+                        <span>{cat}</span>
+                        <span className="font-mono text-[10px] opacity-80 tabular-nums">{count}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             {catalogEntries.length === 0 ? (
               <p className="text-xs text-slate-500">
                 {lang === 'de'
                   ? 'Noch keine gelernten Produkte vorhanden.'
                   : 'No learned products yet.'}
               </p>
+            ) : filteredCatalogEntries.length === 0 ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-950/60 px-4 py-3 text-xs text-slate-400">
+                <span>
+                  {lang === 'de'
+                    ? 'Keine Produkte für diesen Filter gefunden.'
+                    : 'No products match this filter.'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCatalogSearch('');
+                    setCatalogCategory('all');
+                  }}
+                  className="min-h-[36px] rounded-lg border border-slate-700 px-3 text-[11px] font-semibold text-slate-200 hover:text-white"
+                >
+                  {lang === 'de' ? 'Filter zurücksetzen' : 'Reset filters'}
+                </button>
+              </div>
             ) : (
-              catalogEntries.map((entry) => {
+              filteredCatalogEntries.map((entry) => {
                 const shelfLabel =
                   SHELF_CLASSES.find((c) => c.id === entry.defaultShelfLifeClass)?.[lang] ??
                   entry.defaultShelfLifeClass;

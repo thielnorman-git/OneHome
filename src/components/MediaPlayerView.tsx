@@ -63,6 +63,8 @@ export interface MediaPlaybackSnapshot {
 
 export interface MediaControllerHandle {
   togglePlay: () => void;
+  playPrevious: () => void;
+  playNext: () => void;
   toggleMute: () => void;
   setVolume: (v: number) => void;
   stopAll: () => void;
@@ -274,14 +276,25 @@ function toYouTubeEmbedUrl(raw: string): string | null {
       typeof window !== 'undefined' && window.location.origin.startsWith('http')
         ? window.location.origin
         : '';
+    const applyEmbedParams = (qs: URLSearchParams) => {
+      qs.set('enablejsapi', '1');
+      qs.set('playsinline', '1');
+      qs.set('rel', '0');
+      qs.set('modestbranding', '1');
+      qs.set('iv_load_policy', '3');
+      qs.set('widgetid', '1');
+      if (origin) {
+        qs.set('origin', origin);
+        qs.set('widget_referrer', origin);
+      }
+    };
     let videoId = '';
     const listId = u.searchParams.get('list') ?? '';
     if (u.hostname.includes('youtu.be')) {
       videoId = u.pathname.replace('/', '').split('/')[0];
-    } else if (u.hostname.includes('youtube.com')) {
+    } else if (u.hostname.includes('youtube.com') || u.hostname.includes('youtube-nocookie.com')) {
       if (u.pathname.startsWith('/embed/')) {
-        u.searchParams.set('enablejsapi', '1');
-        if (origin) u.searchParams.set('origin', origin);
+        applyEmbedParams(u.searchParams);
         return u.toString();
       }
       if (u.pathname.startsWith('/shorts/') || u.pathname.startsWith('/live/')) {
@@ -291,14 +304,14 @@ function toYouTubeEmbedUrl(raw: string): string | null {
       }
     }
     if (videoId) {
-      const qs = new URLSearchParams({ rel: '0', enablejsapi: '1' });
-      if (origin) qs.set('origin', origin);
+      const qs = new URLSearchParams();
+      applyEmbedParams(qs);
       if (listId) qs.set('list', listId);
       return `https://www.youtube.com/embed/${encodeURIComponent(videoId)}?${qs.toString()}`;
     }
     if (listId) {
-      const qs = new URLSearchParams({ list: listId, enablejsapi: '1' });
-      if (origin) qs.set('origin', origin);
+      const qs = new URLSearchParams({ list: listId });
+      applyEmbedParams(qs);
       return `https://www.youtube.com/embed/videoseries?${qs.toString()}`;
     }
     return null;
@@ -346,6 +359,9 @@ export function MediaPlayerView({
   const [playingRadio, setPlayingRadio] = useState(false);
   const [radioSessionActive, setRadioSessionActive] = useState(false);
   const [playingYouTube, setPlayingYouTube] = useState(false);
+  const [youtubeError, setYoutubeError] = useState<string | null>(null);
+  const [youtubeReloadNonce, setYoutubeReloadNonce] = useState(0);
+  const youtubeAutoRetryDoneRef = useRef(false);
   const [playingSpotify, setPlayingSpotify] = useState(false);
   const [spotifyControlReady, setSpotifyControlReady] = useState(false);
   const [spotifyApiFallback, setSpotifyApiFallback] = useState(false);
@@ -1009,21 +1025,68 @@ export function MediaPlayerView({
     }
   }, []);
 
+  const mapYouTubeErrorCode = useCallback(
+    (code: number): string => {
+      if (code === 2) {
+        return lang === 'de'
+          ? 'Ungültige YouTube-Video- oder Playlist-ID.'
+          : 'Invalid YouTube video or playlist ID.';
+      }
+      if (code === 5) {
+        return lang === 'de'
+          ? 'HTML5-Player-Fehler bei YouTube. Stream wurde unterbrochen.'
+          : 'YouTube HTML5 player error. Stream was interrupted.';
+      }
+      if (code === 100) {
+        return lang === 'de'
+          ? 'YouTube-Video wurde nicht gefunden oder ist privat.'
+          : 'YouTube video not found or marked private.';
+      }
+      if (code === 101 || code === 150) {
+        return lang === 'de'
+          ? 'Dieses YouTube-Video darf vom Anbieter nicht eingebettet werden.'
+          : 'The video owner does not allow embedded playback.';
+      }
+      if (code === 153) {
+        return lang === 'de'
+          ? 'YouTube hat die Einbettung wegen fehlender/abgelehnter Referrer-Prüfung blockiert.'
+          : 'YouTube blocked embedding due to referrer verification (Error 153).';
+      }
+      return lang === 'de'
+        ? `YouTube-Wiedergabefehler (Code ${code}).`
+        : `YouTube playback error (code ${code}).`;
+    },
+    [lang]
+  );
+
+  const retryYouTubeStream = useCallback(() => {
+    setYoutubeError(null);
+    setPlayingYouTube(false);
+    setEmbedStopped(false);
+    setEmbedSessionActive(true);
+    setYoutubeReloadNonce((n) => n + 1);
+  }, []);
+
   const initYouTubeIframeBridge = useCallback(() => {
     const win = youtubeIframeRef.current?.contentWindow;
     if (!win) return;
     try {
       win.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), '*');
+      win.postMessage(JSON.stringify({ event: 'command', func: 'addEventListener', args: ['onReady'], id: 1, channel: 'widget' }), '*');
       win.postMessage(JSON.stringify({ event: 'command', func: 'addEventListener', args: ['onStateChange'], id: 1, channel: 'widget' }), '*');
+      win.postMessage(JSON.stringify({ event: 'command', func: 'addEventListener', args: ['onError'], id: 1, channel: 'widget' }), '*');
     } catch {
       // ignore cross-origin postMessage errors
     }
-    const syncVolume = () => {
-      sendYouTubeCmd(muted || volume === 0 ? 'mute' : 'unMute');
-      sendYouTubeCmd('setVolume', [Math.round(volume * 100)]);
+    const syncInitialVolume = () => {
+      // Nicht blind unMute() vor User-Geste senden (Chromium pausiert sonst Autoplay-Streams).
+      if (muted || volume === 0) {
+        sendYouTubeCmd('mute');
+      } else {
+        sendYouTubeCmd('setVolume', [Math.round(volume * 100)]);
+      }
     };
-    window.setTimeout(syncVolume, 250);
-    window.setTimeout(syncVolume, 900);
+    window.setTimeout(syncInitialVolume, 350);
   }, [muted, volume, sendYouTubeCmd]);
 
   useEffect(() => {
@@ -1042,17 +1105,41 @@ export function MediaPlayerView({
       if (!payload || typeof payload !== 'object') return;
       const msg = payload as {
         event?: string;
-        info?: { playerState?: number; muted?: boolean; volume?: number } | number;
+        info?: { playerState?: number; muted?: boolean; volume?: number; playerError?: number } | number;
       };
+      if (msg.event === 'onReady') {
+        setYoutubeError(null);
+        youtubeAutoRetryDoneRef.current = false;
+        return;
+      }
+      if (msg.event === 'onError' && typeof msg.info === 'number') {
+        setPlayingYouTube(false);
+        if (msg.info === 5 && !youtubeAutoRetryDoneRef.current) {
+          youtubeAutoRetryDoneRef.current = true;
+          window.setTimeout(() => setYoutubeReloadNonce((n) => n + 1), 800);
+          return;
+        }
+        setYoutubeError(mapYouTubeErrorCode(msg.info));
+        return;
+      }
       if (msg.event === 'onStateChange' && typeof msg.info === 'number') {
-        if (msg.info === 1) setPlayingYouTube(true);
-        else if (msg.info === 2 || msg.info === 0) setPlayingYouTube(false);
+        if (msg.info === 1) {
+          setPlayingYouTube(true);
+          setYoutubeError(null);
+          youtubeAutoRetryDoneRef.current = false;
+        } else if (msg.info === 2 || msg.info === 0) {
+          setPlayingYouTube(false);
+        }
         return;
       }
       if (msg.event === 'infoDelivery' && msg.info && typeof msg.info === 'object') {
         if (typeof msg.info.playerState === 'number') {
-          if (msg.info.playerState === 1) setPlayingYouTube(true);
-          else if (msg.info.playerState === 2 || msg.info.playerState === 0) setPlayingYouTube(false);
+          if (msg.info.playerState === 1) {
+            setPlayingYouTube(true);
+            setYoutubeError(null);
+          } else if (msg.info.playerState === 2 || msg.info.playerState === 0) {
+            setPlayingYouTube(false);
+          }
         }
         if (activeTab === 'youtube') {
           if (typeof msg.info.muted === 'boolean') setMuted(msg.info.muted);
@@ -1064,7 +1151,7 @@ export function MediaPlayerView({
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [activeTab]);
+  }, [activeTab, mapYouTubeErrorCode]);
 
   const clearRadioTimers = useCallback(() => {
     if (radioReconnectTimerRef.current !== null) {
@@ -1201,20 +1288,17 @@ export function MediaPlayerView({
 
   const stopYouTubeCompletely = useCallback(() => {
     sendYouTubeCmd('stopVideo');
-    if (youtubeIframeRef.current) {
-      try {
-        youtubeIframeRef.current.src = 'about:blank';
-      } catch {
-        // ignore
-      }
-    }
     setPlayingYouTube(false);
+    setYoutubeError(null);
+    youtubeAutoRetryDoneRef.current = false;
   }, [sendYouTubeCmd]);
 
   const playPreset = (preset: MediaPreset) => {
     clearRadioTimers();
     radioReconnectAttemptsRef.current = 0;
     setPlayerError(null);
+    setYoutubeError(null);
+    youtubeAutoRetryDoneRef.current = false;
     if (preset.kind === 'radio') {
       stopSpotifyCompletely();
       stopYouTubeCompletely();
@@ -1368,9 +1452,44 @@ export function MediaPlayerView({
     setEmbedStopped(true);
   }, [stopRadioCompletely, stopSpotifyCompletely, stopYouTubeCompletely]);
 
+  const stepPresetRef = useRef<(dir: -1 | 1) => void>(() => {});
+  stepPresetRef.current = (dir) => {
+    if (activeTab === 'spotify' && spotifySdkReady && spotifySdkPlayerRef.current) {
+      if (dir < 0) void spotifySdkPlayerRef.current.previousTrack();
+      else void spotifySdkPlayerRef.current.nextTrack();
+      return;
+    }
+    const pool: MediaPreset[] = [];
+    const seen = new Set<string>();
+    const addItem = (p: MediaPreset) => {
+      if (p.kind !== activeTab || seen.has(p.url)) return;
+      seen.add(p.url);
+      pool.push(p);
+    };
+    for (const p of presets) {
+      if (p.kind === 'spotify') {
+        if (activeProfile && p.profileId === activeProfile.id) addItem(p);
+      } else if (!p.profileId || (activeProfile && p.profileId === activeProfile.id)) {
+        addItem(p);
+      }
+    }
+    if (activeTab !== 'radio') {
+      for (const p of STARTER_PRESETS[activeTab]) addItem(p);
+    }
+    if (pool.length === 0) return;
+    const curIdx = currentMedia ? pool.findIndex((p) => p.url === currentMedia.url) : -1;
+    const nextIdx = curIdx === -1 ? (dir < 0 ? pool.length - 1 : 0) : (curIdx + dir + pool.length) % pool.length;
+    playPreset(pool[nextIdx]);
+  };
+
+  const playPreviousActive = useCallback(() => stepPresetRef.current(-1), []);
+  const playNextActive = useCallback(() => stepPresetRef.current(1), []);
+
   useEffect(() => {
     const ctrl: MediaControllerHandle = {
       togglePlay: togglePlayActive,
+      playPrevious: playPreviousActive,
+      playNext: playNextActive,
       toggleMute: toggleMuteActive,
       setVolume: changeVolumeActive,
       stopAll: stopAllPlayback,
@@ -1382,7 +1501,16 @@ export function MediaPlayerView({
     return () => {
       registerController(null);
     };
-  }, [controllerRef, registerController, togglePlayActive, toggleMuteActive, changeVolumeActive, stopAllPlayback]);
+  }, [
+    controllerRef,
+    registerController,
+    togglePlayActive,
+    playPreviousActive,
+    playNextActive,
+    toggleMuteActive,
+    changeVolumeActive,
+    stopAllPlayback,
+  ]);
 
   // Detect clicks inside cross-origin Spotify/YouTube iframes (parent mousedown/focus do not fire for cross-origin iframes)
   useEffect(() => {
@@ -1821,18 +1949,120 @@ export function MediaPlayerView({
   }, [presets, activeProfile, personalSpotifyUrl, personalYoutubeUrl, activeProfileName, spotifyAccountConnected]);
 
   return (
-    <div className={isViewVisible ? 'space-y-4' : ''}>
-      {/* ── 1. FAVORITEN-SCHNELLSTARTLEISTE (Ganz oben, horizontal scrollbar, 1-Tap-Start) ── */}
-      <div className={isViewVisible ? 'np-card space-y-2.5 rounded-3xl p-3 sm:p-4' : 'hidden'}>
-        <div className="flex items-center justify-between gap-2">
+    <div className={isViewVisible ? 'mx-auto w-full max-w-[1520px] space-y-4 overflow-x-clip' : ''}>
+      {/* ── 1. KOPFBEREICH: Globale Such-/Filterleiste + Favoriten-Schnellstart ── */}
+      <div
+        data-testid="media-top-search-bar"
+        className={isViewVisible ? 'np-card space-y-3 rounded-3xl p-3 sm:p-4' : 'hidden'}
+      >
+        <div className="grid grid-cols-1 gap-2 lg:grid-cols-12">
+          <div className="flex flex-wrap items-center gap-2 lg:col-span-8">
+            <div className="relative min-w-[200px] flex-1">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-500" />
+              <input
+                type="text"
+                data-testid="media-search-input"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && void handleSearch()}
+                placeholder={t('media.searchPlaceholder')}
+                className="min-h-[44px] w-full rounded-xl border border-slate-800 bg-slate-950 py-2 pr-10 pl-9 text-xs text-slate-100 placeholder-slate-500 focus:border-cyan-500/60 focus:outline-none"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  aria-label={lang === 'de' ? 'Suche leeren' : 'Clear search'}
+                  onClick={() => {
+                    setSearchQuery('');
+                    setSearchResults([]);
+                    setSearchWarnings([]);
+                  }}
+                  className="absolute top-1/2 right-1 inline-flex h-[40px] w-[40px] -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            {!guestRadioOnly && (
+              <div className="flex items-center rounded-xl border border-slate-800 bg-slate-950 p-0.5 text-[11px]">
+                {(
+                  [
+                    { id: 'all', label: lang === 'de' ? 'Alle' : 'All' },
+                    { id: 'spotify', label: 'Spotify' },
+                    { id: 'youtube', label: 'YouTube' },
+                    { id: 'radio', label: 'Radio' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => handleScopeChange(opt.id)}
+                    className={`min-h-[40px] rounded-lg px-2.5 py-1.5 font-semibold transition ${
+                      searchScope === opt.id
+                        ? 'bg-cyan-500/20 text-cyan-200'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => void handleSearch()}
+              disabled={searching || !searchQuery.trim()}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-cyan-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+            >
+              {searching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
+              <span>{searching ? t('media.searching') : t('media.search')}</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2 lg:col-span-4">
+            <div className="relative flex-1">
+              <Link2 className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+              <input
+                type="text"
+                value={quickUrl}
+                onChange={(e) => setQuickUrl(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && void handleQuickPlayUrl()}
+                placeholder={lang === 'de' ? 'Spotify-/YouTube-Link direkt spielen…' : 'Paste Spotify/YouTube link…'}
+                className="min-h-[44px] w-full rounded-xl border border-slate-800 bg-slate-950 py-2 pr-3 pl-8 font-mono text-[11px] text-slate-200 placeholder-slate-500"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleQuickPlayUrl()}
+              disabled={resolvingUrl || !quickUrl.trim()}
+              className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-700 disabled:opacity-50"
+            >
+              {resolvingUrl ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+              <span>Play</span>
+            </button>
+          </div>
+        </div>
+
+        {searchWarnings.length > 0 && (
+          <div className="flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+            <AlertCircle className="h-4 w-4 shrink-0 text-amber-400" />
+            <span>{searchWarnings.join(' · ')}</span>
+          </div>
+        )}
+
+        <div className="flex items-center justify-between gap-2 border-t border-slate-800/70 pt-2.5">
           <div className="flex items-center gap-2">
             <Star className="h-4 w-4 fill-amber-400 text-amber-400" />
             <h2 className="text-xs font-bold tracking-wider text-slate-200 uppercase">
               {lang === 'de' ? 'Favoriten · Schnellstart' : 'Favorites · Quick Start'}
             </h2>
-            <span className="rounded-full bg-slate-800 px-2 py-0.5 font-mono text-[10px] text-slate-400">
-              {quickFavoriteItems.length}
-            </span>
+            {quickFavoriteItems.length > 0 && (
+              <span className="rounded-full bg-slate-800 px-2 py-0.5 font-mono text-[10px] text-slate-400 tabular-nums">
+                {quickFavoriteItems.length}
+              </span>
+            )}
           </div>
           <button
             type="button"
@@ -1900,179 +2130,6 @@ export function MediaPlayerView({
         </div>
       </div>
 
-      {/* Hidden legacy search slot kept collapsed — inline search lives inside Source Tabs */}
-      <div className="hidden">
-        <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-12">
-          <div className="flex flex-wrap items-center gap-2 lg:col-span-8">
-            <div className="relative min-w-[200px] flex-1">
-              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-500" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && void handleSearch()}
-                placeholder={t('media.searchPlaceholder')}
-                className="w-full rounded-xl border border-slate-800 bg-slate-950 py-2 pr-8 pl-9 text-xs text-slate-100 placeholder-slate-500 focus:border-cyan-500/60 focus:outline-none"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearchQuery('');
-                    setSearchResults([]);
-                    setSearchWarnings([]);
-                  }}
-                  className="absolute top-1/2 right-2.5 -translate-y-1/2 text-slate-500 hover:text-white"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
-
-            <div className="flex items-center rounded-xl border border-slate-800 bg-slate-950 p-0.5 text-[11px]">
-              {(
-                [
-                  { id: 'all', label: lang === 'de' ? 'Alle' : 'All' },
-                  { id: 'spotify', label: 'Spotify' },
-                  { id: 'youtube', label: 'YouTube' },
-                  { id: 'radio', label: 'Radio' },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => handleScopeChange(opt.id)}
-                  className={`rounded-lg px-2.5 py-1.5 font-semibold transition ${
-                    searchScope === opt.id
-                      ? 'bg-cyan-500/20 text-cyan-200'
-                      : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => void handleSearch()}
-              disabled={searching || !searchQuery.trim()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
-            >
-              {searching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
-              <span>{searching ? t('media.searching') : t('media.search')}</span>
-            </button>
-          </div>
-
-          <div className="flex items-center gap-2 lg:col-span-4">
-            <div className="relative flex-1">
-              <Link2 className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
-              <input
-                type="text"
-                value={quickUrl}
-                onChange={(e) => setQuickUrl(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && void handleQuickPlayUrl()}
-                placeholder={lang === 'de' ? 'Spotify-/YouTube-Link direkt spielen…' : 'Paste Spotify/YouTube link…'}
-                className="w-full rounded-xl border border-slate-800 bg-slate-950 py-2 pr-3 pl-8 font-mono text-[11px] text-slate-200 placeholder-slate-500"
-              />
-            </div>
-            <button
-              type="button"
-              onClick={() => void handleQuickPlayUrl()}
-              disabled={resolvingUrl || !quickUrl.trim()}
-              className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-700 disabled:opacity-50"
-            >
-              {resolvingUrl ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
-              <span>Play</span>
-            </button>
-          </div>
-        </div>
-
-        {searchWarnings.length > 0 && (
-          <div className="flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
-            <AlertCircle className="h-4 w-4 shrink-0 text-amber-400" />
-            <span>{searchWarnings.join(' · ')}</span>
-          </div>
-        )}
-
-        {filteredSearchResults.length > 0 && (
-          <div className="space-y-2 border-t border-slate-800 pt-3">
-            <div className="flex items-center justify-between text-[11px] text-slate-400">
-              <span>
-                {lang === 'de' ? 'Suchergebnisse' : 'Search Results'} ({filteredSearchResults.length})
-              </span>
-              <button type="button" onClick={() => setSearchResults([])} className="text-slate-400 hover:text-white">
-                {t('action.close')}
-              </button>
-            </div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {filteredSearchResults.map((res) => (
-                <div
-                  key={res.id}
-                  className="flex items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-950/70 p-2.5"
-                >
-                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                    {res.artwork && (
-                      <img src={res.artwork} alt={res.title} className="h-10 w-10 shrink-0 rounded-xl object-cover" loading="lazy" />
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${
-                            res.kind === 'spotify'
-                              ? 'bg-emerald-500/20 text-emerald-300'
-                              : res.kind === 'youtube'
-                                ? 'bg-rose-500/20 text-rose-300'
-                                : 'bg-cyan-500/20 text-cyan-300'
-                          }`}
-                        >
-                          {res.kind}
-                        </span>
-                        <span className="truncate text-xs font-semibold text-white">{res.title}</span>
-                      </div>
-                      {res.subtitle && <div className="mt-0.5 truncate text-[11px] text-slate-400">{res.subtitle}</div>}
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 gap-1">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        playPreset({
-                          id: res.id,
-                          kind: res.kind,
-                          title: res.title,
-                          subtitle: res.subtitle,
-                          url: res.url,
-                        })
-                      }
-                      className="rounded-lg bg-cyan-500/20 px-2.5 py-1 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/30"
-                    >
-                      Play
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleSaveSearchItem(res)}
-                      title={
-                        activeProfile && saveAsPersonal
-                          ? lang === 'de'
-                            ? `Zu Favoriten von ${activeProfileName} hinzufügen`
-                            : `Add to ${activeProfileName}'s favorites`
-                          : lang === 'de'
-                            ? 'Zu Familien-Favoriten hinzufügen'
-                            : 'Add to family favorites'
-                      }
-                      className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
-                    >
-                      +
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
-
       {playerError && isViewVisible && (
         <div className="flex items-center gap-2 rounded-2xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
           <AlertCircle className="h-4 w-4 shrink-0" />
@@ -2080,12 +2137,13 @@ export function MediaPlayerView({
         </div>
       )}
 
-      {/* ── 2. UNIFIED MEDIA HUB SPLIT: Left 38% Now Playing Stage | Right 62% Source Tabs ── */}
-      <div className={isViewVisible ? 'oh-media-split grid grid-cols-1 gap-4' : ''}>
+      {/* ── 2. UNIFIED MEDIA HUB SPLIT: Kompakter Player links | Favoriten & Bibliothek rechts ── */}
+      <div className={isViewVisible ? 'oh-media-split gap-4' : ''}>
         <div
+          data-testid="media-player-stage"
           className={
             isViewVisible
-              ? 'np-card flex flex-col justify-between space-y-4 rounded-3xl p-4 sm:p-5 xl:sticky xl:top-4'
+              ? 'np-card flex min-w-0 flex-col justify-between space-y-4 rounded-3xl p-4 sm:p-5 lg:sticky lg:top-4'
               : radioSessionActive || (embedSessionActive && !embedStopped)
                 ? 'block'
                 : 'hidden'
@@ -2158,15 +2216,31 @@ export function MediaPlayerView({
                 />
               )}
 
-              <div className="flex flex-wrap items-center gap-4 rounded-2xl border border-slate-800 bg-slate-950/70 p-4">
+              <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-800 bg-slate-950/70 p-3 sm:gap-3 sm:p-4">
+                <button
+                  type="button"
+                  onClick={playPreviousActive}
+                  aria-label={lang === 'de' ? 'Vorheriger Sender' : 'Previous station'}
+                  className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-200 transition hover:border-slate-600 hover:text-white"
+                >
+                  <SkipBack className="h-4 w-4" aria-hidden="true" />
+                </button>
                 <button
                   type="button"
                   onClick={togglePlayRadio}
                   disabled={!currentMedia}
-                  className="inline-flex items-center gap-2 rounded-xl bg-cyan-500 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-cyan-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
                 >
                   {playingRadio ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
                   <span>{playingRadio ? 'Pause' : 'Play'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={playNextActive}
+                  aria-label={lang === 'de' ? 'Nächster Sender' : 'Next station'}
+                  className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-200 transition hover:border-slate-600 hover:text-white"
+                >
+                  <SkipForward className="h-4 w-4" aria-hidden="true" />
                 </button>
                 <div className="flex flex-1 items-center gap-2">
                   <button
@@ -2543,21 +2617,63 @@ export function MediaPlayerView({
                   <div
                     className={
                       youtubeShowVideo
-                        ? 'aspect-video w-full overflow-hidden rounded-2xl border border-slate-800 bg-black'
-                        : 'h-0 overflow-hidden opacity-0'
+                        ? 'aspect-video max-h-[300px] w-full overflow-hidden rounded-2xl border border-slate-800 bg-black'
+                        : 'pointer-events-none fixed right-0 bottom-0 -z-10 h-[120px] w-[200px] opacity-[0.02]'
                     }
                   >
                     <iframe
                       ref={youtubeIframeRef}
-                      key={youtubeEmbed}
+                      key={`${youtubeEmbed}::${youtubeReloadNonce}`}
                       title={currentMedia?.title ?? 'YouTube'}
                       src={youtubeEmbed}
+                      referrerPolicy="strict-origin-when-cross-origin"
                       onLoad={initYouTubeIframeBridge}
+                      onError={() => {
+                        setPlayingYouTube(false);
+                        setYoutubeError(
+                          lang === 'de'
+                            ? 'YouTube-Player konnte nicht geladen werden.'
+                            : 'YouTube player could not be loaded.'
+                        );
+                      }}
                       className="h-full w-full"
                       allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                       allowFullScreen
                     />
                   </div>
+                  {youtubeError && (
+                    <div
+                      data-testid="youtube-error-banner"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200"
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                        <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" aria-hidden="true" />
+                        <span>{youtubeError}</span>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          data-testid="youtube-retry-btn"
+                          onClick={retryYouTubeStream}
+                          className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-rose-500/20 px-2.5 text-[11px] font-semibold text-rose-100 hover:bg-rose-500/30"
+                        >
+                          <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                          <span>{lang === 'de' ? 'Erneut verbinden' : 'Retry'}</span>
+                        </button>
+                        {currentMedia?.url && (
+                          <a
+                            href={currentMedia.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-[11px] font-semibold text-slate-200 hover:text-white"
+                          >
+                            <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                            <span>YouTube</span>
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  )}
                   {!youtubeShowVideo && (
                     <div className="flex items-center gap-3 rounded-2xl border border-rose-500/25 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
                       <Tv className="h-5 w-5 shrink-0 text-rose-400" />
@@ -2571,14 +2687,30 @@ export function MediaPlayerView({
                       </div>
                     </div>
                   )}
-                  <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-800 bg-slate-950/70 px-3.5 py-2.5">
+                  <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-800 bg-slate-950/70 px-3 py-2.5">
+                    <button
+                      type="button"
+                      onClick={playPreviousActive}
+                      aria-label={lang === 'de' ? 'Vorheriges Video' : 'Previous video'}
+                      className="inline-flex h-[44px] w-[40px] shrink-0 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-200 hover:border-slate-600 hover:text-white"
+                    >
+                      <SkipBack className="h-4 w-4" aria-hidden="true" />
+                    </button>
                     <button
                       type="button"
                       onClick={togglePlayActive}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400"
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400"
                     >
                       {playingYouTube ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
                       <span>{playingYouTube ? 'Pause' : 'Play'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={playNextActive}
+                      aria-label={lang === 'de' ? 'Nächstes Video' : 'Next video'}
+                      className="inline-flex h-[44px] w-[40px] shrink-0 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-200 hover:border-slate-600 hover:text-white"
+                    >
+                      <SkipForward className="h-4 w-4" aria-hidden="true" />
                     </button>
                     <div className="flex flex-1 items-center gap-2">
                       <button
@@ -2610,11 +2742,13 @@ export function MediaPlayerView({
           )}
         </div>
 
-        {/* RIGHT PANEL (62% on Desktop / Below on Tablet & iPhone): Source Tabs (Radio | Spotify | YouTube) */}
+        {/* RIGHT PANEL: Favoriten, Sender & Bibliothek (mit eigenem Scrollen auf >= 1024px) */}
         <div
+          data-testid="media-library-panel"
+          style={isViewVisible ? { touchAction: 'pan-y' } : undefined}
           className={
             isViewVisible
-              ? 'np-card space-y-4 rounded-3xl p-4 sm:p-5'
+              ? 'np-card min-w-0 space-y-4 rounded-3xl p-4 sm:p-5 lg:max-h-[calc(100dvh-12rem)] lg:overflow-y-auto'
               : 'hidden'
           }
         >
@@ -2697,43 +2831,6 @@ export function MediaPlayerView({
                 </button>
               </div>
             )}
-          </div>
-
-          {/* Compact Inline Search & Direct Link Bar */}
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-500" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && void handleSearch()}
-                placeholder={t('media.searchPlaceholder')}
-                className="min-h-[44px] w-full rounded-xl border border-slate-800 bg-slate-950 py-2 pr-8 pl-9 text-xs text-slate-100 placeholder-slate-500 focus:border-cyan-500/60 focus:outline-none"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearchQuery('');
-                    setSearchResults([]);
-                    setSearchWarnings([]);
-                  }}
-                  className="absolute top-1/2 right-2.5 -translate-y-1/2 text-slate-500 hover:text-white"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={() => void handleSearch()}
-              disabled={searching || !searchQuery.trim()}
-              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-cyan-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
-            >
-              {searching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
-              <span>{searching ? t('media.searching') : t('media.search')}</span>
-            </button>
           </div>
 
           {/* Inline Search Results with 1-Tap Play + Star Pin/Unpin */}
