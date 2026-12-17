@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react';
-import { CloudSun, Menu, Settings } from 'lucide-react';
+import { CloudSun, Menu, Settings, Users } from 'lucide-react';
 import { WeatherGlyph, getConditionLabel } from '../weatherUtils';
 import type { ShellProps } from './shellTypes';
 
@@ -10,6 +10,11 @@ type HeaderProps = Pick<
   | 'weather'
   | 'weatherLabel'
   | 'profileName'
+  | 'activeProfileAvatar'
+  | 'activeProfileColor'
+  | 'familyAllView'
+  | 'canToggleFamilyAllView'
+  | 'onToggleFamilyAllView'
   | 'lang'
   | 'onOpenProfile'
 > &
@@ -26,13 +31,18 @@ type HeaderProps = Pick<
     toolbarHasContent?: boolean;
   };
 
-/** Kompakte Karteikarten-Kopfzeile für Card Board: Uhrzeit, Wetter-Pill, Profiltitel, Avatare & ein zentrales Zahnrad. */
+/** Kompakte Karteikarten-Kopfzeile für Card Board: Uhrzeit, Wetter-Pill, klare Profil-Pill, „Alle“ + Avatare & zentrales Zahnrad. */
 export function CardTabsHeader({
   title,
   clock,
   weather,
   weatherLabel,
   profileName,
+  activeProfileAvatar,
+  activeProfileColor,
+  familyAllView = false,
+  canToggleFamilyAllView = false,
+  onToggleFamilyAllView,
   lang,
   onOpenProfile,
   onOpenWeather,
@@ -48,6 +58,13 @@ export function CardTabsHeader({
   const initial = (profileName.trim()[0] ?? '?').toUpperCase();
   const shortCondition = weather ? getConditionLabel(weather.current, lang) : '';
   const roundedTemp = weather ? `${Math.round(weather.current.temp)}°` : weatherLabel;
+  const allLabel = lang === 'de' ? 'Alle' : 'All';
+  const activeAccent = familyAllView ? '#0ea5e9' : activeProfileColor || '#64748b';
+  const activeDisplayName = familyAllView
+    ? lang === 'de'
+      ? 'Alle · Familie'
+      : 'All · Family'
+    : profileName;
 
   return (
     <header className="card-header" data-testid="shell-header">
@@ -98,7 +115,39 @@ export function CardTabsHeader({
         ) : null}
 
         <div className="card-identity">
-          <span className="card-profile-title">{profileName}</span>
+          <button
+            type="button"
+            onClick={onOpenProfile}
+            data-testid="shell-active-profile-pill"
+            data-family-all={familyAllView ? 'true' : 'false'}
+            aria-label={
+              familyAllView
+                ? lang === 'de'
+                  ? `Aktive Ansicht: ${activeDisplayName} (angemeldet: ${profileName})`
+                  : `Active view: ${activeDisplayName} (signed in: ${profileName})`
+                : lang === 'de'
+                  ? `Aktives Profil: ${profileName}`
+                  : `Active profile: ${profileName}`
+            }
+            style={{ '--active-profile-accent': activeAccent } as CSSProperties}
+            className="oh-shell-touch card-active-profile-pill"
+          >
+            {familyAllView ? (
+              <span className="card-active-profile-icon" aria-hidden="true">
+                <Users className="h-4 w-4" />
+              </span>
+            ) : activeProfileAvatar ? (
+              <span className="card-active-profile-avatar" aria-hidden="true">
+                {activeProfileAvatar}
+              </span>
+            ) : (
+              <span className="card-active-profile-icon" aria-hidden="true">
+                {initial}
+              </span>
+            )}
+            <span className="card-active-profile-dot" aria-hidden="true" />
+            <span className="card-active-profile-name">{activeDisplayName}</span>
+          </button>
           <span className="card-view-tag" data-testid="shell-title">
             {title}
           </span>
@@ -113,6 +162,24 @@ export function CardTabsHeader({
             className="card-profiles"
             data-testid="shell-profiles"
           >
+            {canToggleFamilyAllView && onToggleFamilyAllView && (
+              <button
+                type="button"
+                data-testid="shell-profile-all"
+                data-active={familyAllView ? 'true' : 'false'}
+                aria-pressed={familyAllView}
+                aria-label={lang === 'de' ? 'Alle · Familien-Ansicht' : 'All · Family view'}
+                title={lang === 'de' ? 'Alle · Familien-Ansicht' : 'All · Family view'}
+                style={{ '--profile-accent': '#0ea5e9' } as CSSProperties}
+                onClick={onToggleFamilyAllView}
+                className="oh-shell-touch card-profile-btn card-profile-btn--all"
+              >
+                <span className="card-profile-all-pill">
+                  <Users className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="card-profile-all-label">{allLabel}</span>
+                </span>
+              </button>
+            )}
             {profiles.map((p) => (
               <button
                 key={p.id}

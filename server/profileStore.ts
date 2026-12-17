@@ -1,6 +1,12 @@
 import crypto from 'node:crypto';
 import type express from 'express';
-import type { FamilyProfile, HubData, NetworkSnapshot, ProfileModuleKey } from '../shared/types.js';
+import type {
+  FamilyCalendarBundle,
+  FamilyProfile,
+  HubData,
+  NetworkSnapshot,
+  ProfileModuleKey,
+} from '../shared/types.js';
 import {
   ALL_PROFILE_MODULES,
   clampUserPreferences,
@@ -269,20 +275,44 @@ const NO_STATS: NetworkSnapshot['stats'] = {
   avgLatencyMs: 0,
 };
 
+/**
+ * Builds the household-wide bundle of enabled & visible calendars and WebUntis timetables.
+ * Shared basis for the active "Alle" family view and the screensaver kiosk (authenticated sessions only).
+ */
+export function buildFamilyCalendarBundle(snap: NetworkSnapshot): FamilyCalendarBundle {
+  const calendarSources = (snap.calendarSources ?? []).filter(
+    (s) => s.enabled && s.visible !== false && !s.hidden
+  );
+  const allowedSourceIds = new Set(calendarSources.map((s) => s.id));
+  const calendarEvents = (snap.calendarEvents ?? []).filter((ev) => allowedSourceIds.has(ev.sourceId));
+  const webUntisData = (snap.webUntisData ?? []).filter((d) => allowedSourceIds.has(d.sourceId));
+  return {
+    calendarSources,
+    calendarEvents,
+    webUntisData,
+  };
+}
+
 export function filterSnapshotForProfile(
   snap: NetworkSnapshot,
   profile: FamilyProfile | null,
   isAdmin: boolean
 ): NetworkSnapshot {
-  if (isAdmin) return snap;
+  if (isAdmin) {
+    return {
+      ...snap,
+      familyCalendarData: buildFamilyCalendarBundle(snap),
+    };
+  }
 
   const eff = resolveEffectiveProfileModules(profile, false);
 
   // Guest / Family Mode: strictly public basic data only (no cameras, smartHome, calendars, timetables, services, devices)
   if (!profile) {
     const { localIp: _localIp, subnet: _subnet, gatewayIp: _gatewayIp, ...scan } = snap.scan;
+    const { familyCalendarData: _omitFamily, ...restSnap } = snap;
     return {
-      ...snap,
+      ...restSnap,
       // Warnings can name integration addresses, automations and their log name rooms and devices
       scan: { ...scan, warnings: [] },
       automations: [],
@@ -334,6 +364,7 @@ export function filterSnapshotForProfile(
     calendarSources,
     calendarEvents,
     webUntisData,
+    familyCalendarData: buildFamilyCalendarBundle(snap),
   };
 }
 

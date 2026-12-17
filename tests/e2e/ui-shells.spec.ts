@@ -140,10 +140,21 @@ test.describe.serial('3×2×3 Designs, Card Board & Bildschirmschoner (E2E)', ()
     await expect(page.getByTestId('shell-toolbar-trigger')).toBeVisible();
     await expect(page.getByTestId('shell-settings')).toHaveCount(0);
 
-    // Echtes klickbares OneHome-Logo mit Update-Badge öffnet SystemUpdateModal
+    // Echtes klickbares OneHome-Logo mit Update-Badge (Lightmode: weiße Kachel + Marineblau + Orange) öffnet SystemUpdateModal
     const brandBtn = page.getByTestId('shell-brand-update');
     await expect(brandBtn).toBeVisible();
     await expect(page.getByTestId('update-available-badge')).toBeVisible();
+    const lightLogoStyle = await brandBtn.evaluate((btn) => {
+      const paths = Array.from(btn.querySelectorAll('svg path'));
+      return {
+        bg: getComputedStyle(btn).backgroundColor,
+        oneFill: paths[0] ? getComputedStyle(paths[0]).fill : '',
+        orangeFill: paths[2] ? getComputedStyle(paths[2]).fill : '',
+      };
+    });
+    expect(lightLogoStyle.bg).toBe('rgb(255, 255, 255)');
+    expect(lightLogoStyle.oneFill).toBe('rgb(20, 38, 70)');
+    expect(lightLogoStyle.orangeFill).toBe('rgb(255, 107, 53)');
     await brandBtn.click();
     await expect(page.getByRole('dialog')).toBeVisible();
     await page.keyboard.press('Escape');
@@ -169,17 +180,44 @@ test.describe.serial('3×2×3 Designs, Card Board & Bildschirmschoner (E2E)', ()
     await expect(page.getByTestId('shell-rail')).toHaveCount(0);
 
     await expect(page.getByTestId('shell-profiles')).toBeVisible();
+    await expect(page.getByTestId('shell-active-profile-pill')).toContainText('Norman Admin');
     await expect(page.getByTestId('shell-profile-profile-admin')).toHaveAttribute('data-active', 'true');
     await expect(page.getByTestId('shell-profile-badge-profile-kid')).toHaveText('2');
     await expect(page.getByTestId('shell-profile-badge-profile-admin')).toHaveText('1');
 
-    // Klick auf Profil mit PIN wechselt das aktive Profil
+    // Darkmode-Logo: kein weißer Kasten, helle "1", oranger Hausrahmen erhalten
+    const darkLogoStyle = await page.getByTestId('shell-brand-update').evaluate((btn) => {
+      const paths = Array.from(btn.querySelectorAll('svg path'));
+      return {
+        bg: getComputedStyle(btn).backgroundColor,
+        oneFill: paths[0] ? getComputedStyle(paths[0]).fill : '',
+        orangeFill: paths[2] ? getComputedStyle(paths[2]).fill : '',
+      };
+    });
+    expect(darkLogoStyle.bg).toBe('rgba(0, 0, 0, 0)');
+    expect(darkLogoStyle.oneFill).toBe('rgb(241, 245, 249)');
+    expect(darkLogoStyle.orangeFill).toBe('rgb(255, 107, 53)');
+
+    // Klick auf Profil mit PIN wechselt das aktive Profil und aktualisiert die Profil-Pill klar sichtbar
     await page.getByTestId('shell-profile-profile-kid').click();
     const pinPad = page.getByRole('dialog', { name: /Lina Kind/ });
     await expect(pinPad).toBeVisible();
     for (const digit of '1234') await pinPad.getByRole('button', { name: digit, exact: true }).click();
     await expect(pinPad).toBeHidden();
     await expect(page.getByTestId('shell-profile-profile-kid')).toHaveAttribute('data-active', 'true');
+    await expect(page.getByTestId('shell-active-profile-pill')).toContainText('Lina Kind');
+
+    // Explizite "Alle"-/Familien-Ansicht umschalten und ohne erneute PIN wieder zurück zum eigenen Profil
+    const allBtn = page.getByTestId('shell-profile-all');
+    await expect(allBtn).toBeVisible();
+    await allBtn.click();
+    await expect(allBtn).toHaveAttribute('data-active', 'true');
+    await expect(page.getByTestId('shell-active-profile-pill')).toHaveAttribute('data-family-all', 'true');
+    await expect(page.getByTestId('shell-active-profile-pill')).toContainText('Alle · Familie');
+    await page.getByTestId('shell-profile-profile-kid').click();
+    await expect(allBtn).toHaveAttribute('data-active', 'false');
+    await expect(page.getByTestId('shell-profile-profile-kid')).toHaveAttribute('data-active', 'true');
+    await expect(page.getByTestId('shell-active-profile-pill')).toContainText('Lina Kind');
   });
 
   test('Card Board: Wetter-Pill öffnet zentriertes Wetter-Overlay, schließt per X, Escape und Backdrop', async ({ page }) => {
@@ -582,5 +620,140 @@ test.describe.serial('3×2×3 Designs, Card Board & Bildschirmschoner (E2E)', ()
     await screensaver.click();
     await expect(screensaver).toHaveCount(0);
     await expect(page.getByRole('dialog', { name: /Profil auswählen|Select profile/i })).toBeVisible();
+  });
+
+  test('Bildschirmschoner-Kiosk: volle Bildschirmhöhe ohne Begrenzung & echte Alle-Sicht auch aus Kinderprofil', async ({ page }) => {
+    const now = new Date();
+    const localIso = (d: Date, hour: number, min = 0) =>
+      new Date(d.getFullYear(), d.getMonth(), d.getDate(), hour, min, 0, 0).toISOString();
+    const localKey = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const todayKey = localKey(now);
+    const tomorrowKey = localKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1));
+
+    const familySources = [
+      { id: 'cal-family-test', name: 'Familie', type: 'google_ics', enabled: true, color: '#2563eb' },
+      { id: 'wu-test-1', name: 'Stundenplan Lina', type: 'webuntis', enabled: true, color: '#10b981' },
+    ];
+    const familyEvents = [
+      ...Array.from({ length: 8 }, (_, idx) => ({
+        id: `kiosk-full-${idx}`,
+        sourceId: 'cal-family-test',
+        sourceName: 'Familie',
+        sourceType: 'google_ics',
+        title: `Familientermin ${idx + 1}`,
+        start: localIso(now, 8 + idx, 0),
+        end: localIso(now, 8 + idx, 45),
+        color: '#2563eb',
+      })),
+      {
+        id: 'wu-lesson-full',
+        sourceId: 'wu-test-1',
+        sourceName: 'Stundenplan Lina',
+        sourceType: 'webuntis',
+        title: 'Englisch',
+        start: localIso(now, 10, 0),
+        end: localIso(now, 10, 45),
+        color: '#10b981',
+        meta: { entryType: 'lesson', subject: 'Englisch', code: 'cancelled' },
+      },
+    ];
+    const familyWebUntis = [
+      {
+        sourceId: 'wu-test-1',
+        sourceName: 'Stundenplan Lina',
+        syncedAt: now.toISOString(),
+        rangeStart: todayKey,
+        rangeEnd: tomorrowKey,
+        homeworks: [],
+        exams: [],
+        messages: Array.from({ length: 4 }, (_, idx) => ({
+          id: `kiosk-msg-full-${idx}`,
+          sourceId: 'wu-test-1',
+          sourceName: 'Stundenplan Lina',
+          date: todayKey,
+          targetDates: [],
+          subject: `Schulhinweis ${idx + 1}`,
+          body: `Details zu Hinweis ${idx + 1}`,
+          sender: 'Sekretariat',
+          unread: true,
+        })),
+        absences: [],
+        classbookEntries: [],
+        capabilities: { homeworks: 'ok', exams: 'ok', messages: 'ok', absences: 'ok', classbook: 'ok' },
+      },
+    ];
+
+    // Simuliert eingeschränktes Kinderprofil: eigene calendarEvents sind leer, aber familyCalendarData enthält die Alle-Sicht
+    const kidScopedSnapshot = {
+      mode: 'live',
+      scan: { running: false, phase: 'done', percent: 100, warnings: [] },
+      devices: [],
+      services: [],
+      smartHome: [],
+      hueScenes: [],
+      automations: [],
+      automationLogs: [],
+      history: [],
+      calendarSources: [],
+      calendarEvents: [],
+      webUntisData: [],
+      familyCalendarData: {
+        calendarSources: familySources,
+        calendarEvents: familyEvents,
+        webUntisData: familyWebUntis,
+      },
+      stats: {
+        totalDevices: 0,
+        onlineDevices: 0,
+        untrustedDevices: 0,
+        smartHomeCount: 0,
+        activeLights: 0,
+        powerDrawW: 0,
+        solarGenW: 0,
+        dashboardsCount: 0,
+        webServicesCount: 0,
+        upcomingEventsCount: 0,
+        avgLatencyMs: 0,
+      },
+    };
+
+    await page.route('**/api/snapshot', (r) => r.fulfill({ json: kidScopedSnapshot }));
+    await page.route('**/api/events', (r) =>
+      r.fulfill({
+        contentType: 'text/event-stream',
+        body: `retry: 600000\nevent: snapshot\ndata: ${JSON.stringify(kidScopedSnapshot)}\n\n`,
+      })
+    );
+
+    await open(page, { width: 1920, height: 1080 }, { preset: 'card_board', nav: 'left', colorMode: 'dark' }, auditWeather());
+    await page.getByTestId('shell-toolbar-trigger').click();
+    await page.getByTestId('toolbar-drawer-kiosk').click();
+
+    await expect(page.getByTestId('screensaver-kiosk')).toBeVisible();
+    // Alle 8 Familientermine, 1 Stundenplan-Entfall und alle 4 Schulhinweise (keine 3er-Kappung!) sind sichtbar
+    await expect(page.getByTestId('screensaver-event-item')).toHaveCount(8);
+    await expect(page.getByTestId('screensaver-school-item')).toHaveCount(1);
+    await expect(page.getByTestId('screensaver-message')).toHaveCount(4);
+
+    // Linke Spalte nutzt volle Höhe über dem alten 520px-Limit ohne eigene Scrollbar und ohne Clock-Überlappung
+    const fullHeightCheck = await page.evaluate(() => {
+      const events = document.querySelector('[data-testid="screensaver-events"]') as HTMLElement;
+      const clock = document.querySelector('.oh-screensaver-clock-block') as HTMLElement;
+      const eRect = events.getBoundingClientRect();
+      const cRect = clock.getBoundingClientRect();
+      const style = getComputedStyle(events);
+      const intersects = eRect.left < cRect.right && eRect.right > cRect.left && eRect.top < cRect.bottom && eRect.bottom > cRect.top;
+      return {
+        height: Math.round(eRect.height),
+        maxHeight: style.maxHeight,
+        overflowY: style.overflowY,
+        intersects,
+      };
+    });
+    expect(fullHeightCheck.height).toBeGreaterThan(560);
+    expect(fullHeightCheck.maxHeight).toBe('none');
+    expect(fullHeightCheck.overflowY).toBe('visible');
+    expect(fullHeightCheck.intersects).toBe(false);
   });
 });

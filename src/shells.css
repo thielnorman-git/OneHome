@@ -258,16 +258,29 @@
   align-items: center;
   justify-content: center;
   border-radius: 13px;
-  border: 1px solid var(--surface-border);
-  background: #ffffff;
-  color: #142646;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--oh-logo-primary, #f1f5f9);
   cursor: pointer;
-  box-shadow: 0 2px 8px -3px rgba(15, 23, 42, 0.16);
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
+  box-shadow: none;
+  transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .card-rail-brand-btn:hover {
   transform: translateY(-1px);
+  background: var(--surface-pill);
+  border-color: var(--surface-border);
+}
+
+:root[data-color-mode="light"] .card-rail-brand-btn {
+  border-color: var(--surface-border);
+  background: #ffffff;
+  color: #142646;
+  box-shadow: 0 2px 8px -3px rgba(15, 23, 42, 0.16);
+}
+
+:root[data-color-mode="light"] .card-rail-brand-btn:hover {
+  background: #ffffff;
   box-shadow: 0 4px 12px -3px rgba(15, 23, 42, 0.24);
 }
 
@@ -617,18 +630,66 @@
 .card-identity {
   display: flex;
   min-width: 0;
-  align-items: baseline;
-  gap: 10px;
+  align-items: center;
+  gap: 8px;
 }
 
-.card-profile-title {
+.card-active-profile-pill {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px 4px 5px;
+  border-radius: 9999px;
+  border: 1.5px solid color-mix(in srgb, var(--active-profile-accent, #64748b) 55%, var(--surface-border));
+  background: color-mix(in srgb, var(--active-profile-accent, #64748b) 14%, var(--surface-pill));
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.card-active-profile-pill:hover {
+  background: color-mix(in srgb, var(--active-profile-accent, #64748b) 22%, var(--surface-pill));
+}
+
+.card-active-profile-avatar {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+}
+
+.card-active-profile-icon {
+  display: inline-flex;
+  height: 30px;
+  width: 30px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--active-profile-accent, #0ea5e9) 24%, var(--surface-card));
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.card-active-profile-dot {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background: var(--active-profile-accent, #0ea5e9);
+}
+
+.card-active-profile-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 22px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  line-height: 1.15;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
   color: var(--text-primary);
 }
 
@@ -700,6 +761,35 @@
 
 .card-profile-btn:hover {
   opacity: 1;
+}
+
+.card-profile-btn--all {
+  width: auto;
+  min-width: var(--oh-shell-touch);
+  padding: 0 2px;
+}
+
+.card-profile-all-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 40px;
+  padding: 0 11px;
+  border-radius: 9999px;
+  border: 2px solid color-mix(in srgb, var(--profile-accent, #0ea5e9) 45%, var(--surface-border));
+  background: var(--surface-pill);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.card-profile-btn--all[data-active="true"] .card-profile-all-pill {
+  border-color: var(--profile-accent, #0ea5e9);
+  background: color-mix(in srgb, var(--profile-accent, #0ea5e9) 22%, var(--surface-card));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--profile-accent, #0ea5e9) 22%, transparent);
 }
 
 .card-profile-ring {
@@ -799,8 +889,8 @@
   .card-clock {
     font-size: 21px;
   }
-  .card-profile-title {
-    font-size: 17px;
+  .card-active-profile-name {
+    font-size: 14px;
   }
   .card-weather-pill {
     padding: 0 10px;
@@ -1413,18 +1503,25 @@
   position: fixed;
   inset: 0;
   pointer-events: none;
-  background: linear-gradient(
-    to top,
-    rgba(6, 10, 18, 0.82) 0%,
-    rgba(6, 10, 18, 0.44) 38%,
-    rgba(6, 10, 18, 0.16) 72%,
-    rgba(6, 10, 18, 0.28) 100%
-  );
+  background:
+    linear-gradient(
+      to right,
+      rgba(6, 10, 18, 0.56) 0%,
+      rgba(6, 10, 18, 0.24) 42%,
+      rgba(6, 10, 18, 0.04) 70%
+    ),
+    linear-gradient(
+      to top,
+      rgba(6, 10, 18, 0.8) 0%,
+      rgba(6, 10, 18, 0.42) 38%,
+      rgba(6, 10, 18, 0.14) 72%,
+      rgba(6, 10, 18, 0.24) 100%
+    );
 }
 
 .oh-screensaver-content {
-  flex-shrink: 0;
-  margin-top: auto;
+  flex: 1 0 auto;
+  min-height: 100%;
   position: relative;
   z-index: 2;
   display: flex;
@@ -1432,25 +1529,17 @@
   justify-content: space-between;
   gap: 32px;
   width: 100%;
-  min-height: 0;
-  padding: max(28px, env(safe-area-inset-top)) max(40px, env(safe-area-inset-right)) max(32px, env(safe-area-inset-bottom)) max(40px, env(safe-area-inset-left));
+  padding: max(24px, env(safe-area-inset-top)) max(40px, env(safe-area-inset-right)) max(28px, env(safe-area-inset-bottom)) max(40px, env(safe-area-inset-left));
 }
 
 .oh-screensaver-events {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  max-width: min(560px, 56vw);
-  max-height: min(56dvh, 520px);
-  overflow-y: auto;
+  gap: 12px;
+  max-width: min(580px, 56vw);
   min-width: 0;
   flex: 1 1 auto;
   padding-right: 4px;
-  scrollbar-width: none;
-}
-
-.oh-screensaver-events::-webkit-scrollbar {
-  display: none;
 }
 
 .oh-screensaver-event {
@@ -1554,21 +1643,22 @@
 .oh-screensaver-event-title {
   font-size: 17px;
   font-weight: 700;
-  line-height: 1.2;
+  line-height: 1.25;
   color: #ffffff;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .oh-screensaver-event-time {
   font-size: 13px;
   font-weight: 500;
-  color: rgba(255, 255, 255, 0.82);
+  color: rgba(255, 255, 255, 0.84);
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 .oh-screensaver-clock-block {
+  position: sticky;
+  bottom: max(28px, env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -1661,14 +1751,15 @@
   .oh-screensaver-content {
     flex-direction: column-reverse;
     align-items: stretch;
+    justify-content: flex-start;
     gap: 20px;
-    padding: 20px 20px max(24px, env(safe-area-inset-bottom));
+    padding: max(20px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom));
   }
   .oh-screensaver-events {
     max-width: 100%;
-    max-height: 48dvh;
   }
   .oh-screensaver-clock-block {
+    position: static;
     align-items: flex-start;
     text-align: left;
   }

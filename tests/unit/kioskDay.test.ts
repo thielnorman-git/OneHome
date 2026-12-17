@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { CalendarEvent, CalendarSource, FamilyProfile, WebUntisSourceExtras } from '../../shared/types.js';
+import type { CalendarEvent, CalendarSource, FamilyProfile, NetworkSnapshot, WebUntisSourceExtras } from '../../shared/types.js';
+import { filterSnapshotForProfile } from '../../server/profileStore.js';
 import { selectKioskDay } from '../../src/kioskDay.js';
 
 const NOW = new Date(2026, 11, 16, 10, 0);
@@ -214,5 +215,95 @@ describe('selectKioskDay', () => {
         sourceName: 'Familie',
       },
     ]);
+  });
+
+  it('provides full household familyCalendarData for kiosk & Alle view even when a restricted child profile is active (never for guests)', () => {
+    const restrictedChild = {
+      id: 'max',
+      name: 'Max',
+      role: 'member',
+      assignedCalendarIds: ['fam'],
+      assignedTimetableIds: ['wu-max'],
+      permissions: { canViewCalendars: true, canViewTimetables: true },
+    } as unknown as FamilyProfile;
+
+    const fullSnapshot = {
+      mode: 'live',
+      scan: { running: false, phase: 'done', percent: 100, warnings: [] },
+      devices: [],
+      smartHome: [],
+      services: [],
+      automations: [],
+      automationLogs: [],
+      history: [],
+      stats: {
+        totalDevices: 0,
+        onlineDevices: 0,
+        untrustedDevices: 0,
+        smartHomeCount: 0,
+        activeLights: 0,
+        powerDrawW: 0,
+        solarGenW: 0,
+        dashboardsCount: 0,
+        webServicesCount: 0,
+        upcomingEventsCount: 0,
+        avgLatencyMs: 0,
+      },
+      calendarSources: sources,
+      calendarEvents: [
+        event('fam-event', 'fam', at(16, 15), at(16, 16), { title: 'Familienessen' }),
+        event('papa-event', 'papa-cal', at(16, 17), at(16, 18), { title: 'Papa Elternabend' }),
+        event('hidden-event', 'hidden-cal', at(16, 12), at(16, 13), { title: 'Versteckt' }),
+        lesson('max-math', 8, { subject: 'Mathe', code: 'irregular', room: 'B2', originalRoom: 'A1' }),
+        event('ben-bio', 'wu-ben', at(16, 9), at(16, 9, 45), {
+          meta: { entryType: 'lesson', subject: 'Biologie', code: 'cancelled' },
+        }),
+      ],
+      webUntisData: [
+        extras('wu-max', { messages: [message('msg-max', '2026-12-16')] }),
+        extras('wu-ben', {
+          messages: [
+            {
+              id: 'msg-ben',
+              sourceId: 'wu-ben',
+              sourceName: 'Ben',
+              date: '2026-12-16',
+              targetDates: [],
+              subject: 'Ausflug Ben',
+              body: 'Wanderschuhe',
+              unread: true,
+            },
+          ],
+        }),
+      ],
+    } as unknown as NetworkSnapshot;
+
+    // Guest gets no familyCalendarData at all
+    const guestSnap = filterSnapshotForProfile(fullSnapshot, null, false);
+    expect(guestSnap.familyCalendarData).toBeUndefined();
+    expect(guestSnap.calendarEvents).toEqual([]);
+
+    // Restricted child's regular snapshot stays isolated, while familyCalendarData holds the full visible household day
+    const childSnap = filterSnapshotForProfile(fullSnapshot, restrictedChild, false);
+    expect(childSnap.calendarSources.map((s) => s.id)).toEqual(['fam', 'wu-max']);
+    expect(childSnap.familyCalendarData).toBeDefined();
+    expect(childSnap.familyCalendarData!.calendarSources.map((s) => s.id)).toEqual([
+      'fam',
+      'papa-cal',
+      'wu-max',
+      'wu-ben',
+    ]);
+
+    const kioskDay = selectKioskDay({
+      events: childSnap.familyCalendarData!.calendarEvents,
+      webUntisData: childSnap.familyCalendarData!.webUntisData,
+      calendarSources: childSnap.familyCalendarData!.calendarSources,
+      profiles,
+      now: NOW,
+    });
+    expect(kioskDay.appointments.map((e) => e.id)).toEqual(['fam-event', 'papa-event']);
+    expect(kioskDay.children.map((c) => c.profile.id)).toEqual(['max', 'ben']);
+    expect(kioskDay.children[1].lessons.map((l) => [l.subject, l.status])).toEqual([['Biologie', 'cancelled']]);
+    expect(kioskDay.messages.map((m) => m.title)).toEqual(['msg-max', 'Ausflug Ben']);
   });
 });

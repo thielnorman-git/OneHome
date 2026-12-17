@@ -288,6 +288,9 @@ export function CardTabsShell(props: ShellProps) {
             activeId={activeId}
             lang={lang}
             activeProfile={props.profiles?.find((p) => p.active)}
+            familyAllView={props.familyAllView}
+            canToggleFamilyAllView={props.canToggleFamilyAllView}
+            onToggleFamilyAllView={props.onToggleFamilyAllView}
             onSelect={onSelect}
             onClose={() => setOpen(false)}
             onOpenUpdateModal={onOpenUpdateModal}

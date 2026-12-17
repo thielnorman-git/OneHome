@@ -69,6 +69,7 @@ interface TimetablesViewProps {
   webUntisData?: WebUntisSourceExtras[];
   profiles?: FamilyProfile[];
   activeProfile?: FamilyProfile | null;
+  familyAllView?: boolean;
   onSyncCalendars: () => Promise<void>;
 }
 
@@ -109,6 +110,7 @@ export function TimetablesView({
   webUntisData = [],
   profiles = [],
   activeProfile,
+  familyAllView = false,
   onSyncCalendars,
 }: TimetablesViewProps) {
   const { lang, locale } = useI18n();
@@ -153,6 +155,10 @@ export function TimetablesView({
   const [absencesPos, setAbsencesPos] = useState<{ left: number; top: number } | null>(null);
   const absencesTriggerRef = useRef<HTMLButtonElement>(null);
   const absencesPanelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (familyAllView) setSelectedSourceIds(null);
+  }, [familyAllView]);
 
   useEffect(() => {
     const t = window.setInterval(() => setNowMs(Date.now()), 60_000);

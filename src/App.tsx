@@ -204,6 +204,22 @@ export default function App() {
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const [screensaverOpen, setScreensaverOpen] = useState(false);
   const [profileEditOpen, setProfileEditOpen] = useState(false);
+  const [familyAllView, setFamilyAllViewState] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('oh-family-all-view') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const setFamilyAllView = useCallback((next: boolean) => {
+    setFamilyAllViewState(next);
+    try {
+      if (next) sessionStorage.setItem('oh-family-all-view', '1');
+      else sessionStorage.removeItem('oh-family-all-view');
+    } catch {
+      // ignore storage error
+    }
+  }, []);
   const {
     drawer: layoutDrawer,
     deviceClass: layoutDeviceClass,
@@ -1108,6 +1124,7 @@ export default function App() {
     const keepAdmin = Boolean(isAdmin && (!targetProf || targetProf.permissions.canAccessAdmin));
 
     setCachedProfileId(profileId);
+    setFamilyAllView(false);
     setApiSessionContext({
       profileId,
       isAdmin: keepAdmin,
@@ -1210,6 +1227,7 @@ export default function App() {
     void logoutAdminSessionApi();
     setIsAdmin(false);
     setCachedProfileId('');
+    setFamilyAllView(false);
     setApiSessionContext({ profileId: '', isAdmin: false, chosen: false });
     setAdminSection('dashboard');
     setPendingPinPrompt(null);
@@ -1423,20 +1441,37 @@ export default function App() {
           ? t('admin.auth.subtitle')
           : t('admin.auth.setupSubtitle');
 
+  const familyAllSnapshot = useMemo<NetworkSnapshot | null>(() => {
+    if (!snapshot) return null;
+    if (!snapshot.familyCalendarData) return snapshot;
+    return {
+      ...snapshot,
+      calendarSources: snapshot.familyCalendarData.calendarSources,
+      calendarEvents: snapshot.familyCalendarData.calendarEvents,
+      webUntisData: snapshot.familyCalendarData.webUntisData,
+    };
+  }, [snapshot]);
+
+  const canToggleFamilyAllView = Boolean((activeProfile || isAdmin) && familyProfiles.length > 0);
+  const isFamilyAllActive = canToggleFamilyAllView && familyAllView;
+  const effectiveSnapshot = isFamilyAllActive ? familyAllSnapshot : snapshot;
+
   const hiddenServiceIds = settings?.dashboardPrefs?.hiddenServiceIds ?? [];
   const isCalendarSourceShown = (s: { enabled: boolean; visible?: boolean; hidden?: boolean }) =>
     Boolean(s.enabled && s.visible !== false && !s.hidden);
-  const enabledCalendarSources = (snapshot?.calendarSources ?? []).filter(isCalendarSourceShown);
+  const enabledCalendarSources = (effectiveSnapshot?.calendarSources ?? []).filter(isCalendarSourceShown);
   const enabledCalendarIdSet = new Set(enabledCalendarSources.map((s) => s.id));
   const enabledRegularCalIds = new Set(
     enabledCalendarSources.filter((s) => s.type !== 'webuntis').map((s) => s.id)
   );
   const manualVisibleCalendarIds = settings?.dashboardPrefs?.visibleCalendarIds ?? [];
   const hasExplicitCalFilter =
-    manualVisibleCalendarIds.length > 0 ||
-    Boolean(activeProfile && activeProfile.assignedCalendarIds.length > 0);
-  const rawVisibleCalendarIds =
-    manualVisibleCalendarIds.length > 0
+    !isFamilyAllActive &&
+    (manualVisibleCalendarIds.length > 0 ||
+      Boolean(activeProfile && activeProfile.assignedCalendarIds.length > 0));
+  const rawVisibleCalendarIds = isFamilyAllActive
+    ? []
+    : manualVisibleCalendarIds.length > 0
       ? manualVisibleCalendarIds
       : activeProfile && activeProfile.assignedCalendarIds.length > 0
         ? activeProfile.assignedCalendarIds
@@ -1698,8 +1733,19 @@ export default function App() {
     avatar: <ProfileAvatar profile={prof} size="md" />,
     color: prof.color,
     openTasks: countProfileTasks(prof, hub.todoLists).open,
-    active: activeProfile?.id === prof.id,
+    active: !isFamilyAllActive && activeProfile?.id === prof.id,
   }));
+  const handleSelectShellProfile = (id: string) => {
+    if (isFamilyAllActive && activeProfile?.id === id) {
+      setFamilyAllView(false);
+      return;
+    }
+    setFamilyAllView(false);
+    requestSelectProfile(id);
+  };
+  const handleToggleFamilyAllView = () => {
+    setFamilyAllView(!isFamilyAllActive);
+  };
   const shellWeatherLabel = weather
     ? `${Math.round(weather.current.temp)}°`
     : undefined;
@@ -1794,12 +1840,13 @@ export default function App() {
                   <OverviewView
                     cameraSelected={cameraSelected}
                     key={activeProfile?.id || 'family'}
-                    snapshot={snapshot}
+                    snapshot={effectiveSnapshot ?? snapshot}
                     weather={weather}
                     transitFeed={transitFeed}
                     hub={hub}
                     todoLists={hub.todoLists}
                     activeProfile={activeProfile}
+                    familyAllView={isFamilyAllActive}
                     hiddenServiceIds={hiddenServiceIds}
                     visibleCalendarIds={visibleCalendarIds}
                     hiddenDashboardRooms={settings?.dashboardPrefs?.hiddenDashboardRooms ?? []}
@@ -1854,7 +1901,7 @@ export default function App() {
                 )}
                 {tab === 'calendars' && (
                   <CalendarsView
-                    events={snapshot.calendarEvents.filter(
+                    events={(effectiveSnapshot ?? snapshot).calendarEvents.filter(
                       (e) => e.sourceType !== 'webuntis' && enabledCalendarIdSet.has(e.sourceId)
                     )}
                     sources={enabledCalendarSources.filter((s) => s.type !== 'webuntis')}
@@ -1874,15 +1921,16 @@ export default function App() {
                 )}
                 {tab === 'timetables' && (
                   <TimetablesView
-                    events={snapshot.calendarEvents.filter(
+                    events={(effectiveSnapshot ?? snapshot).calendarEvents.filter(
                       (e) => e.sourceType === 'webuntis' && enabledCalendarIdSet.has(e.sourceId)
                     )}
                     sources={enabledCalendarSources.filter((s) => s.type === 'webuntis')}
-                    webUntisData={(snapshot.webUntisData ?? []).filter((d) =>
+                    webUntisData={((effectiveSnapshot ?? snapshot).webUntisData ?? []).filter((d) =>
                       enabledCalendarIdSet.has(d.sourceId)
                     )}
                     profiles={familyProfiles}
                     activeProfile={activeProfile}
+                    familyAllView={isFamilyAllActive}
                     onSyncCalendars={handleSyncCalendars}
                   />
                 )}
@@ -1928,6 +1976,7 @@ export default function App() {
                     todoLists={hub.todoLists}
                     profiles={familyProfiles}
                     activeProfile={activeProfile}
+                    familyAllView={isFamilyAllActive}
                     onSaveTodoLists={handleSaveTodoLists}
                     onTodoListsChanged={(next) => setHub((prev) => ({ ...prev, todoLists: next }))}
                   />
@@ -2075,20 +2124,27 @@ export default function App() {
             clock={daylightClock}
             weather={weather}
             weatherLabel={shellWeatherLabel}
-            profileName={activeProfile?.displayName || (lang === 'de' ? 'Familie' : 'Family')}
+            profileName={activeProfile?.displayName || (isAdmin ? (lang === 'de' ? 'Verwaltung' : 'Administration') : (lang === 'de' ? 'Familie' : 'Family'))}
+            activeProfileAvatar={activeProfile ? <ProfileAvatar profile={activeProfile} size="sm" /> : undefined}
+            activeProfileColor={activeProfile?.color || (isAdmin ? '#f59e0b' : '#0ea5e9')}
+            familyAllView={isFamilyAllActive}
+            canToggleFamilyAllView={canToggleFamilyAllView}
+            onToggleFamilyAllView={handleToggleFamilyAllView}
             drawer={layoutDrawer}
             deviceClass={layoutDeviceClass}
             lang={lang === 'de' ? 'de' : 'en'}
             colorMode={colorMode}
             onChangeColorMode={(next) => void handleUpdateAppearance({ colorMode: next })}
-            onOpenProfile={() => (activeProfile ? setProfileEditOpen(true) : setProfileGateOpen(true))}
+            onOpenProfile={() =>
+              !isFamilyAllActive && activeProfile ? setProfileEditOpen(true) : setProfileGateOpen(true)
+            }
             onOpenSettings={() => (isAdmin ? openAdminArea('settings') : void openAdminAuthModal('settings'))}
             onOpenQuickAction={() => setPaletteOpen(true)}
             onOpenUpdateModal={() => setUpdateModalOpen(true)}
             updateAvailable={updateAvailable}
             onEnterScreensaver={() => setScreensaverOpen(true)}
             profiles={shellProfiles}
-            onSelectProfile={requestSelectProfile}
+            onSelectProfile={handleSelectShellProfile}
           >
             {mainContent}
           </AppShell>
@@ -2116,7 +2172,7 @@ export default function App() {
                   title={lang === 'de' ? 'OneHome · Version & GitHub-Update prüfen' : 'OneHome · Version & GitHub Update Check'}
                   className="flex min-h-[44px] items-center gap-2 rounded-2xl px-1.5 text-left transition hover:bg-slate-800/40"
                 >
-                  <span className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200/80 bg-white shadow-xs">
+                  <span className="oh-brand-mark-box relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl">
                     <OneHomeMark className="h-7 w-7" />
                     {updateAvailable && (
                       <span
@@ -2139,7 +2195,11 @@ export default function App() {
                       </span>
                       <span className="text-slate-600">|</span>
                       <span className="truncate font-medium text-slate-300">
-                        {activeProfile?.displayName || (lang === 'de' ? 'Familie' : 'Family')}
+                        {isFamilyAllActive
+                          ? lang === 'de'
+                            ? 'Alle · Familie'
+                            : 'All · Family'
+                          : activeProfile?.displayName || (lang === 'de' ? 'Familie' : 'Family')}
                       </span>
                     </div>
                   </div>
@@ -2178,8 +2238,24 @@ export default function App() {
 
                 {familyProfiles.length > 0 && (
                   <div className="hidden items-center gap-2 sm:flex">
+                    {canToggleFamilyAllView && (
+                      <button
+                        type="button"
+                        onClick={handleToggleFamilyAllView}
+                        aria-pressed={isFamilyAllActive}
+                        data-testid="classic-profile-all"
+                        className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition ${
+                          isFamilyAllActive
+                            ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200 ring-2 ring-cyan-400/50'
+                            : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500 hover:text-white'
+                        }`}
+                      >
+                        <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{lang === 'de' ? 'Alle' : 'All'}</span>
+                      </button>
+                    )}
                     {familyProfiles.map((prof) => {
-                      const isCurrent = activeProfile?.id === prof.id;
+                      const isCurrent = !isFamilyAllActive && activeProfile?.id === prof.id;
                       let assignedTotal = 0;
                       let assignedDone = 0;
                       for (const list of hub.todoLists ?? []) {
@@ -2206,7 +2282,7 @@ export default function App() {
                         <button
                           key={prof.id}
                           type="button"
-                          onClick={() => (isCurrent ? setProfileEditOpen(true) : requestSelectProfile(prof.id))}
+                          onClick={() => (isCurrent ? setProfileEditOpen(true) : handleSelectShellProfile(prof.id))}
                           title={`${prof.displayName}${assignedTotal > 0 ? ` (${assignedDone}/${assignedTotal})` : ''}`}
                           className={`relative inline-flex items-center justify-center rounded-full transition ${
                             isCurrent
@@ -2291,7 +2367,7 @@ export default function App() {
                 onClick={() => setUpdateModalOpen(true)}
                 data-testid="shell-brand-update"
                 title={lang === 'de' ? 'OneHome · Version & GitHub-Update prüfen' : 'OneHome · Version & GitHub Update Check'}
-                className="relative flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-lg border border-amber-500/60 bg-white transition-colors hover:border-amber-400"
+                className="oh-brand-mark-box--swiss relative flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-lg transition-colors"
               >
                 <OneHomeMark className="h-7 w-7" />
                 {updateAvailable && (
@@ -2350,14 +2426,30 @@ export default function App() {
                 </span>
               </button>
 
-              {/* Global Family Profile Switcher */}
+              {/* Global Family Profile Switcher + Alle-Ansicht (Swiss Grid) */}
+              {canToggleFamilyAllView && (
+                <button
+                  type="button"
+                  onClick={handleToggleFamilyAllView}
+                  aria-pressed={isFamilyAllActive}
+                  data-testid="swiss-profile-all"
+                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                    isFamilyAllActive
+                      ? 'border-amber-400 bg-amber-500/15 text-amber-200'
+                      : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-600 hover:text-slate-100'
+                  }`}
+                >
+                  <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{lang === 'de' ? 'Alle' : 'All'}</span>
+                </button>
+              )}
               {familyProfiles.length > 0 && (
                 <ProfileSwitcher
                   profiles={familyProfiles}
                   activeProfile={activeProfile}
                   isAdmin={isAdmin}
                   variant="header"
-                  onRequestSelectProfile={requestSelectProfile}
+                  onRequestSelectProfile={handleSelectShellProfile}
                   onSelectAdmin={handleOpenAdminProfilePrompt}
                   onOpenMyProfile={() => selectTab('profile')}
                   onLogout={() => handleLogout()}
@@ -3014,10 +3106,10 @@ export default function App() {
         onOpenPersonalSettings={() => selectTab('profile')}
       />
 
-      {/* Bildschirmschoner-Kioskmodus (Kioskmode.jpeg): Tippen öffnet ohne Passwort direkt den Profilwechsel */}
+      {/* Bildschirmschoner-Kioskmodus (Kioskmode.jpeg): nutzt stets die vollständige Familien-„Alle“-Datenbasis; Tippen öffnet ohne Passwort direkt den Profilwechsel */}
       <ScreensaverKioskView
         open={screensaverOpen}
-        snapshot={snapshot}
+        snapshot={familyAllSnapshot}
         profiles={familyProfiles}
         activeProfile={activeProfile}
         weather={weather}

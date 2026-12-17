@@ -62,6 +62,7 @@ interface TodoListsViewProps {
   todoLists: TodoList[];
   profiles?: FamilyProfile[];
   activeProfile?: FamilyProfile | null;
+  familyAllView?: boolean;
   /** Unlocked admin session on this device; an admin profile alone grants no admin rights. */
   isAdmin?: boolean;
   onSaveTodoLists: (next: TodoList[]) => Promise<void>;
@@ -152,6 +153,7 @@ export function TodoListsView({
   todoLists,
   profiles = [],
   activeProfile,
+  familyAllView = false,
   isAdmin = false,
   onSaveTodoLists,
   onTodoListsChanged,
@@ -195,6 +197,10 @@ export function TodoListsView({
   const [statusFilter, setStatusFilter] = useState<'all' | 'mine' | 'open' | 'approval' | 'done'>('open');
   const [categoryFilter, setCategoryFilter] = useState<TodoCategory | 'all'>('all');
   const [profileOnly, setProfileOnly] = useState(false);
+
+  useEffect(() => {
+    if (familyAllView) setProfileOnly(false);
+  }, [familyAllView]);
 
   const [newListName, setNewListName] = useState('');
   const [showNewList, setShowNewList] = useState(false);

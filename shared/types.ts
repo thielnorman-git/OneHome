@@ -1643,6 +1643,12 @@ export interface ScanProgress {
   warnings: string[];
 }
 
+export interface FamilyCalendarBundle {
+  calendarSources: CalendarSource[];
+  calendarEvents: CalendarEvent[];
+  webUntisData: WebUntisSourceExtras[];
+}
+
 export interface NetworkSnapshot {
   mode: 'live';
   scan: ScanProgress;
@@ -1653,6 +1659,11 @@ export interface NetworkSnapshot {
   calendarEvents: CalendarEvent[];
   calendarSources: CalendarSource[];
   webUntisData?: WebUntisSourceExtras[];
+  /**
+   * Household-wide enabled & visible calendars and WebUntis timetables for the "Alle" family view
+   * and the screensaver kiosk. Only populated for authenticated sessions (never guests).
+   */
+  familyCalendarData?: FamilyCalendarBundle;
   automations: AutomationRule[];
   automationLogs: AutomationLogEntry[];
   history: TelemetryPoint[];

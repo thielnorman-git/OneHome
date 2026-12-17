@@ -87,6 +87,7 @@
   --oh-fab-shadow-hover: 0 10px 24px -6px rgba(37, 99, 235, 0.58);
   --oh-chest-lock-bg: #fde68a;
   --oh-chest-glow: rgb(253 230 138 / 0.85);
+  --oh-logo-primary: #f1f5f9;
   --oh-font-size: 15px;
 }
 
@@ -148,6 +149,7 @@
   --oh-range-thumb-bg: #09090b;
   --oh-range-thumb-border: #b45309;
   --oh-range-thumb-hover-bg: #b45309;
+  --oh-logo-primary: #142646;
 }
 
 :root[data-color-mode="light"] .text-white {
@@ -904,6 +906,31 @@
   .oh-chest[data-state='open'] .oh-chest-lid { transform: translateY(-2.75rem) rotate(-9deg); filter: brightness(0.75); }
   .oh-chest[data-state='open'] .oh-chest-glow { opacity: 1; }
   .oh-chest[data-state='open'] .oh-chest-prize { opacity: 1; transform: translateY(-2.75rem); }
+
+  /* Theme-abhängiger Logo-Rahmen für Klassisch & Swiss Grid: im Darkmode transparent ohne weiße Kachel */
+  .oh-brand-mark-box {
+    border: 1px solid transparent;
+    background: transparent;
+    box-shadow: none;
+  }
+  .oh-brand-mark-box--swiss {
+    border: 1px solid rgba(245, 158, 11, 0.5);
+    background: transparent;
+    box-shadow: none;
+  }
+  .oh-brand-mark-box--swiss:hover {
+    border-color: rgba(251, 191, 36, 0.8);
+    background: rgba(245, 158, 11, 0.08);
+  }
+  :root[data-color-mode="light"] .oh-brand-mark-box {
+    border-color: rgba(226, 232, 240, 0.85);
+    background: #ffffff;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+  }
+  :root[data-color-mode="light"] .oh-brand-mark-box--swiss {
+    border-color: rgba(245, 158, 11, 0.6);
+    background: #ffffff;
+  }
 }
 
 /* ── Mobile & Tablet Hamburger Navigation (< 1200px) vs Direct Desktop Navigation (>= 1200px) ── */

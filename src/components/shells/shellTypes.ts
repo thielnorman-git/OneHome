@@ -34,6 +34,16 @@ export interface ShellProps {
   weather?: WeatherForecastData | null;
   weatherLabel?: string;
   profileName: string;
+  /** Avatar des aktuell aktiven Profils für die gut sichtbare Profil-Pill im Header. */
+  activeProfileAvatar?: ReactNode;
+  /** Farbakzent des aktuell aktiven Profils (oder Familienfarbe bei „Alle“-Ansicht). */
+  activeProfileColor?: string;
+  /** Ob die explizite „Alle“-/Familien-Ansicht aktiv ist. */
+  familyAllView?: boolean;
+  /** Ob zwischen Einzelprofil und „Alle“-/Familien-Ansicht umgeschaltet werden kann. */
+  canToggleFamilyAllView?: boolean;
+  /** Aktiviert die explizite „Alle“-/Familien-Ansicht. */
+  onToggleFamilyAllView?: () => void;
   /** Hamburger-Drawer statt fester Navigation (schmale Viewports, Hochformat). */
   drawer: boolean;
   deviceClass: DeviceClass;

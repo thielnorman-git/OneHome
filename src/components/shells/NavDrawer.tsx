@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { X } from 'lucide-react';
+import { Users, X } from 'lucide-react';
 import { OneHomeMark, OneHomeWordmark } from '../ui/OneHomeLogo';
 import type { ShellNavItem, ShellProfile } from './shellTypes';
 
@@ -9,6 +9,9 @@ interface NavDrawerProps {
   activeId: string;
   lang: 'de' | 'en';
   activeProfile?: ShellProfile;
+  familyAllView?: boolean;
+  canToggleFamilyAllView?: boolean;
+  onToggleFamilyAllView?: () => void;
   onSelect: (id: string) => void;
   onClose: () => void;
   onOpenUpdateModal?: () => void;
@@ -25,6 +28,9 @@ export default function NavDrawer({
   activeId,
   lang,
   activeProfile,
+  familyAllView = false,
+  canToggleFamilyAllView = false,
+  onToggleFamilyAllView,
   onSelect,
   onClose,
   onOpenUpdateModal,
@@ -95,26 +101,63 @@ export default function NavDrawer({
             <X className="h-5 w-5" />
           </button>
         </div>
-        {activeProfile && (
-          <div className="border-b border-slate-800/40 px-3 py-2">
-            <button
-              type="button"
-              aria-current={activeId === 'profile' ? 'page' : undefined}
-              onClick={() => {
-                onSelect('profile');
-                onClose();
-              }}
-              className="oh-shell-navitem oh-shell-touch w-full"
-              data-active={activeId === 'profile' ? 'true' : 'false'}
-            >
-              {activeProfile.avatar}
-              <span className="min-w-0 flex-1 text-left">
-                <span className="block truncate text-sm font-semibold">{activeProfile.name}</span>
-                <span className="block text-xs opacity-75">
-                  {lang === 'de' ? 'Mein Profil' : 'My Profile'}
+        {(activeProfile || canToggleFamilyAllView) && (
+          <div className="space-y-1.5 border-b border-slate-800/40 px-3 py-2">
+            {activeProfile && (
+              <button
+                type="button"
+                aria-current={activeId === 'profile' ? 'page' : undefined}
+                onClick={() => {
+                  onSelect('profile');
+                  onClose();
+                }}
+                className="oh-shell-navitem oh-shell-touch w-full rounded-xl px-2"
+                data-active={activeId === 'profile' ? 'true' : 'false'}
+                style={
+                  activeProfile.color
+                    ? { boxShadow: `inset 3px 0 0 0 ${activeProfile.color}` }
+                    : undefined
+                }
+              >
+                {activeProfile.avatar}
+                <span className="min-w-0 flex-1 text-left">
+                  <span className="block truncate text-sm font-semibold">{activeProfile.name}</span>
+                  <span className="block text-xs opacity-75">
+                    {lang === 'de' ? 'Mein Profil' : 'My Profile'}
+                  </span>
                 </span>
-              </span>
-            </button>
+              </button>
+            )}
+            {canToggleFamilyAllView && onToggleFamilyAllView && (
+              <button
+                type="button"
+                aria-pressed={familyAllView}
+                data-active={familyAllView ? 'true' : 'false'}
+                onClick={() => {
+                  onToggleFamilyAllView();
+                  onClose();
+                }}
+                className="oh-shell-navitem oh-shell-touch w-full rounded-xl px-2"
+              >
+                <span className="card-active-profile-icon" aria-hidden="true">
+                  <Users className="h-4 w-4" />
+                </span>
+                <span className="min-w-0 flex-1 text-left">
+                  <span className="block truncate text-sm font-semibold">
+                    {lang === 'de' ? 'Alle · Familie' : 'All · Family'}
+                  </span>
+                  <span className="block text-xs opacity-75">
+                    {familyAllView
+                      ? lang === 'de'
+                        ? 'Aktive Familien-Ansicht'
+                        : 'Active family view'
+                      : lang === 'de'
+                        ? 'Alle Kalender & Pläne'
+                        : 'All calendars & timetables'}
+                  </span>
+                </span>
+              </button>
+            )}
           </div>
         )}
         <nav className="oh-shell-drawer-nav" aria-label={lang === 'de' ? 'Hauptnavigation' : 'Main navigation'}>

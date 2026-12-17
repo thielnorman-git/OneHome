@@ -51,6 +51,7 @@ describe('filterSnapshotForProfile: network readings', () => {
     expect(guest.scan.warnings).toEqual([]);
     expect(guest.automations).toEqual([]);
     expect(guest.automationLogs).toEqual([]);
+    expect(guest.familyCalendarData).toBeUndefined();
     expect(JSON.stringify(guest)).not.toContain('192.168.178.');
     expect(guest.scan).toMatchObject({ running: false, phase: 'done', percent: 100 });
     // The shared server state stays as it was

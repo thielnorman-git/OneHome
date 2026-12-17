@@ -69,11 +69,11 @@ function lessonAccentColor(lesson: KioskLesson): string {
 
 /**
  * Ruhiger, vollflächiger Bildschirmschoner-Kioskmodus (Kioskmode.jpeg):
- * - Große freie Fläche oben/mittig für das Hintergrundbild mit dezenter Abdunklung
- * - Links unten: ausschließlich HEUTIGE Einträge im einheitlichen Listen-Stil (Avatar + Farbbalken):
- *   alle regulären Familientermine (ohne Feiertage/Geburtstage) + kompakte Stundenplan-Highlights
- *   (Vertretung, Raumwechsel, Entfall, Prüfung) & heutige Schulhinweise
- * - Rechts unten: Wetter, große Uhrzeit, Datum und dezente Feiertags-/Geburtstags-Pills
+ * - Linke Spalte nutzt bei vielen Einträgen die volle Bildschirmhöhe (ohne künstliche Höhen-/Zeilenbegrenzung)
+ *   und zeigt stets die vollständige Familien-„Alle“-Sicht für HEUTE:
+ *   alle regulären Familientermine (ohne Feiertage/Geburtstage) + alle heutigen Kinder-Stundenplan-Highlights
+ *   (Vertretung, Raumwechsel, Entfall, Prüfung) & alle heutigen Schulhinweise
+ * - Rechts unten: Wetter, große Uhrzeit, Datum und dezente Feiertags-/Geburtstags-Pills (ohne Überlappung)
  * - Tippen oder Taste beendet sofort ohne Passwort und öffnet den Profilwechsel.
  */
 export function ScreensaverKioskView({
@@ -123,8 +123,10 @@ export function ScreensaverKioskView({
 
   const findProfileForEvent = (ev: CalendarEvent): FamilyProfile | null => {
     if (ev.sourceId) {
-      const assigned = profiles.find((p) => (p.assignedCalendarIds ?? []).includes(ev.sourceId));
-      if (assigned) return assigned;
+      const assigned = profiles.filter((p) => (p.assignedCalendarIds ?? []).includes(ev.sourceId));
+      // Nur eindeutig einem einzelnen Profil zugeordnete Kalender bekommen dessen Avatar;
+      // geteilte Familienkalender bleiben neutral (kein Fallback auf das zuletzt aktive Kind).
+      if (assigned.length === 1) return assigned[0];
     }
     if (ev.sourceName) {
       const lower = ev.sourceName.toLowerCase();
@@ -133,7 +135,7 @@ export function ScreensaverKioskView({
       );
       if (byName) return byName;
     }
-    return activeProfile ?? profiles[0] ?? null;
+    return null;
   };
 
   // Kompakte heutige Stundenplan-Highlights (Änderungen & Prüfungen) je Kind
@@ -161,7 +163,7 @@ export function ScreensaverKioskView({
 
   const todayDateFormatted = formatDateKeyLabel(kioskDay.date, locale);
   const todayWord = lang === 'de' ? 'Heute' : 'Today';
-  const visibleMessages = kioskDay.messages.slice(0, 3);
+  const visibleMessages = kioskDay.messages;
 
   return (
     <div

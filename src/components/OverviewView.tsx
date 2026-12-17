@@ -323,6 +323,8 @@ interface OverviewViewProps {
   hub?: HubData;
   todoLists: TodoList[];
   activeProfile?: FamilyProfile | null;
+  /** True when the user switched to the household-wide "Alle" family view. */
+  familyAllView?: boolean;
   /** A camera names this profile, so it may see the cameras widget without the camera permission. */
   cameraSelected?: boolean;
   hiddenServiceIds: string[];
@@ -348,6 +350,7 @@ export function OverviewView({
   hub,
   todoLists,
   activeProfile,
+  familyAllView = false,
   cameraSelected = false,
   hiddenServiceIds,
   visibleCalendarIds,
@@ -525,7 +528,7 @@ export function OverviewView({
 
   const todayLessons = useMemo(() => {
     const assigned =
-      activeProfile && activeProfile.assignedTimetableIds.length > 0
+      !familyAllView && activeProfile && activeProfile.assignedTimetableIds.length > 0
         ? new Set(activeProfile.assignedTimetableIds)
         : null;
     const allUntis = calendarEvents.filter((ev) => {
@@ -540,7 +543,7 @@ export function OverviewView({
       isToday: false,
       items: allUntis.filter((ev) => new Date(ev.end).getTime() >= Date.now()).slice(0, 10),
     };
-  }, [calendarEvents, enabledUntisIds, activeProfile, todayKey]);
+  }, [calendarEvents, enabledUntisIds, activeProfile, familyAllView, todayKey]);
 
   const openHomeworks = useMemo(() => {
     return webUntisData
@@ -552,14 +555,14 @@ export function OverviewView({
   }, [webUntisData, enabledUntisIds, todayKey]);
 
   const openTodos = useMemo(() => {
-    const assignedTodoIds = activeProfile?.assignedTodoListIds ?? [];
+    const assignedTodoIds = familyAllView ? [] : (activeProfile?.assignedTodoListIds ?? []);
     const filteredLists =
       assignedTodoIds.length > 0 ? todoLists.filter((l) => assignedTodoIds.includes(l.id)) : todoLists;
     const listsToUse = filteredLists.length > 0 ? filteredLists : todoLists;
     return listsToUse.flatMap((list) =>
       list.items.filter((i) => !i.done).map((item) => ({ ...item, listName: list.name, listColor: list.color }))
     );
-  }, [todoLists, activeProfile]);
+  }, [todoLists, activeProfile, familyAllView]);
 
   const todayMeal = useMemo(() => {
     const entry = hub?.mealCalendar?.[todayKey];
@@ -1897,15 +1900,19 @@ export function OverviewView({
         <div className="flex items-center gap-2 text-xs text-slate-400">
           <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
           <span className="text-[11px] font-medium tracking-wider uppercase">
-            {activeProfile
-              ? `${lang === 'de' ? 'Dashboard' : 'Dashboard'} · ${activeProfile.displayName || activeProfile.name}`
-              : isAdmin
-                ? lang === 'de'
-                  ? 'Dashboard · Verwaltung'
-                  : 'Dashboard · Administration'
-                : lang === 'de'
-                  ? 'Gast / Familie · Basis-Ansicht'
-                  : 'Guest / Family · Public View'}
+            {familyAllView
+              ? lang === 'de'
+                ? 'Dashboard · Alle (Familie)'
+                : 'Dashboard · All (Family)'
+              : activeProfile
+                ? `${lang === 'de' ? 'Dashboard' : 'Dashboard'} · ${activeProfile.displayName || activeProfile.name}`
+                : isAdmin
+                  ? lang === 'de'
+                    ? 'Dashboard · Verwaltung'
+                    : 'Dashboard · Administration'
+                  : lang === 'de'
+                    ? 'Gast / Familie · Basis-Ansicht'
+                    : 'Guest / Family · Public View'}
           </span>
           <span className="font-mono text-[10px] text-slate-600 tabular-nums">
             · {visibleOrderedIds.length}/{allowedWidgetIds.length} {lang === 'de' ? 'Widgets' : 'widgets'}
