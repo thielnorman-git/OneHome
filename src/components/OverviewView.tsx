@@ -46,6 +46,7 @@ import { CamerasView } from './CamerasView';
 import { EventDetailModal } from './calendar/EventDetailModal';
 import { CalendarFilterDropdown } from './CalendarFilterDropdown';
 import { SwissBadge, SwissMetricCell, SwissSection } from './ui/SwissLayout';
+import { MealThumbnail } from './ui/MealThumbnail';
 import type { SmartHomeDrillView } from './SmartHomeView';
 import { toLocalDateKey } from './calendar/calendarUtils';
 import { SHOPPING_CATEGORIES, findCatalogMatch } from '../data/foodCatalog';
@@ -1423,14 +1424,56 @@ export function OverviewView({
 
     // 7. TODAY'S MEAL PLAN
     if (id === 'meals') {
+      const savedRecipes = hub?.savedRecipes ?? [];
+      const resolveOverviewRecipe = (slot: 'breakfast' | 'lunch' | 'dinner', val?: string) => {
+        const embedded = todayMeal?.recipes?.[slot];
+        const title = (embedded?.title || val || '').trim();
+        const bookMatch = title
+          ? savedRecipes.find(
+              (r) =>
+                (embedded?.id && r.id === embedded.id) ||
+                r.title.trim().toLowerCase() === title.toLowerCase()
+            )
+          : undefined;
+        if (!embedded && !bookMatch) return null;
+        return {
+          ...bookMatch,
+          ...embedded,
+          imageUrl: embedded?.imageUrl || bookMatch?.imageUrl,
+          prepTime: embedded?.prepTime || bookMatch?.prepTime,
+          ingredients:
+            embedded?.ingredients && embedded.ingredients.length > 0
+              ? embedded.ingredients
+              : (bookMatch?.ingredients ?? []),
+        };
+      };
       const mealEntries = todayMeal
         ? [
-            { slot: 'breakfast' as const, label: lang === 'de' ? 'Morgens' : 'Morning', val: todayMeal.breakfast, dot: 'bg-amber-400' },
-            { slot: 'lunch' as const, label: lang === 'de' ? 'Mittags' : 'Noon', val: todayMeal.lunch, dot: 'bg-cyan-400' },
-            { slot: 'dinner' as const, label: lang === 'de' ? 'Abends' : 'Evening', val: todayMeal.dinner, dot: 'bg-emerald-400' },
+            {
+              slot: 'breakfast' as const,
+              label: lang === 'de' ? 'Morgens' : 'Morning',
+              val: todayMeal.breakfast,
+              dot: 'bg-amber-400',
+              accent: 'text-amber-400',
+            },
+            {
+              slot: 'lunch' as const,
+              label: lang === 'de' ? 'Mittags' : 'Noon',
+              val: todayMeal.lunch,
+              dot: 'bg-cyan-400',
+              accent: 'text-cyan-400',
+            },
+            {
+              slot: 'dinner' as const,
+              label: lang === 'de' ? 'Abends' : 'Evening',
+              val: todayMeal.dinner,
+              dot: 'bg-emerald-400',
+              accent: 'text-emerald-400',
+            },
           ]
         : [];
       const primaryMeal = mealEntries.find((m) => m.slot === 'dinner' && m.val) ?? mealEntries.find((m) => m.val);
+      const primaryRecipe = primaryMeal ? resolveOverviewRecipe(primaryMeal.slot, primaryMeal.val) : null;
 
       content = renderCard(
         lang === 'de' ? 'Essensplan heute' : 'Today’s Meals',
@@ -1442,9 +1485,17 @@ export function OverviewView({
         ) : size === 'sm' ? (
           <div className="space-y-1.5">
             {primaryMeal && (
-              <div>
-                <div className="text-[10px] tracking-wider text-slate-500 uppercase">{primaryMeal.label}</div>
-                <div className="text-sm font-semibold text-slate-100">{primaryMeal.val}</div>
+              <div className="flex items-center gap-2.5">
+                <MealThumbnail
+                  src={primaryRecipe?.imageUrl}
+                  alt={primaryMeal.val}
+                  size="md"
+                  accentClass={primaryMeal.accent}
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="text-[10px] tracking-wider text-slate-500 uppercase">{primaryMeal.label}</div>
+                  <div className="truncate text-sm font-semibold text-slate-100">{primaryMeal.val}</div>
+                </div>
               </div>
             )}
             {mealEntries.filter((m) => m.val && m.slot !== primaryMeal?.slot).length > 0 && (
@@ -1459,18 +1510,18 @@ export function OverviewView({
         ) : (
           <div className={`grid gap-2.5 ${size === 'lg' ? 'grid-cols-1 md:grid-cols-3' : 'grid-cols-1'}`}>
             {mealEntries.map((m) => {
-              const rec = todayMeal.recipes?.[m.slot];
+              const rec = resolveOverviewRecipe(m.slot, m.val);
               return (
                 <div
                   key={m.slot}
                   className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-950 p-3"
                 >
-                  {size === 'lg' && rec?.imageUrl && (
-                    <img
-                      src={rec.imageUrl}
+                  {m.val?.trim() && (
+                    <MealThumbnail
+                      src={rec?.imageUrl}
                       alt={m.val}
-                      className="h-12 w-12 shrink-0 rounded-lg object-cover"
-                      loading="lazy"
+                      size={size === 'lg' ? 'lg' : 'md'}
+                      accentClass={m.accent}
                     />
                   )}
                   <div className="min-w-0 flex-1">

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowRightLeft,
   BookOpen,
   Calendar,
   CalendarDays,
@@ -35,6 +36,7 @@ import type {
 } from '@shared/types';
 import { importChefkochApi, previewChefkochApi, searchChefkochApi, syncBringItemsApi } from '../api';
 import { Dialog } from './ui/Dialog';
+import { MealThumbnail } from './ui/MealThumbnail';
 import { SurfaceCard } from './ui/Primitives';
 import {
   WEEKDAYS_SHORT_DE,
@@ -234,6 +236,9 @@ export function MealsRecipesView({
   const [recipeDraft, setRecipeDraft] = useState<MealRecipe | null>(null);
   const [recipeSelectedIngs, setRecipeSelectedIngs] = useState<Set<string>>(() => new Set());
   const [recipeActionMsg, setRecipeActionMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [showMovePanel, setShowMovePanel] = useState(false);
+  const [moveTargetDate, setMoveTargetDate] = useState<string>(() => toLocalDateKey(new Date()));
+  const [moveTargetSlot, setMoveTargetSlot] = useState<MealSlotKey>('dinner');
 
   const mealCalendar = hub.mealCalendar ?? {};
   const savedRecipes = hub.savedRecipes ?? [];
@@ -259,6 +264,7 @@ export function MealsRecipesView({
         slot: 'breakfast' as const,
         label: lang === 'de' ? 'Morgens' : 'Morning',
         dot: 'bg-amber-400',
+        accent: 'text-amber-400',
         badge: isSwiss
           ? 'border-amber-400/40 bg-amber-400/10 text-amber-300'
           : 'border-amber-500/35 bg-amber-500/15 text-amber-200',
@@ -267,6 +273,7 @@ export function MealsRecipesView({
         slot: 'lunch' as const,
         label: lang === 'de' ? 'Mittags' : 'Noon',
         dot: 'bg-cyan-400',
+        accent: 'text-cyan-400',
         badge: isSwiss
           ? 'border-cyan-400/40 bg-cyan-400/10 text-cyan-300'
           : 'border-cyan-500/35 bg-cyan-500/15 text-cyan-200',
@@ -275,6 +282,7 @@ export function MealsRecipesView({
         slot: 'dinner' as const,
         label: lang === 'de' ? 'Abends' : 'Evening',
         dot: 'bg-emerald-400',
+        accent: 'text-emerald-400',
         badge: isSwiss
           ? 'border-emerald-400/40 bg-emerald-400/10 text-emerald-300'
           : 'border-emerald-500/35 bg-emerald-500/15 text-emerald-200',
@@ -536,6 +544,83 @@ export function MealsRecipesView({
     }
   };
 
+  /** Verschiebt eine geplante Mahlzeit auf einen anderen Tag/Slot — oder tauscht sie, falls das Ziel bereits belegt ist. */
+  const moveOrSwapCalendarSlot = async (
+    fromDateKey: string,
+    fromSlot: MealSlotKey,
+    toDateKey: string,
+    toSlot: MealSlotKey
+  ) => {
+    if (fromDateKey === toDateKey && fromSlot === toSlot) return;
+    const nextCal: Record<string, MealCalendarEntry> = { ...mealCalendar };
+    const srcBase = nextCal[fromDateKey] ?? EMPTY_MEAL;
+    const dstBase = fromDateKey === toDateKey ? srcBase : (nextCal[toDateKey] ?? EMPTY_MEAL);
+
+    const srcTitle = srcBase[fromSlot] ?? '';
+    const srcRecipe = srcBase.recipes?.[fromSlot];
+    const srcCooked = srcBase.cookedSlots?.[fromSlot];
+
+    const dstTitle = dstBase[toSlot] ?? '';
+    const dstRecipe = dstBase.recipes?.[toSlot];
+    const dstCooked = dstBase.cookedSlots?.[toSlot];
+
+    const updateEntry = (
+      entry: MealCalendarEntry,
+      slot: MealSlotKey,
+      title: string,
+      recipe: MealRecipe | undefined,
+      cooked: boolean | undefined
+    ): MealCalendarEntry => {
+      const nextRecipes = { ...(entry.recipes ?? {}) };
+      if (recipe) nextRecipes[slot] = recipe;
+      else delete nextRecipes[slot];
+
+      const nextCooked = { ...(entry.cookedSlots ?? {}) };
+      if (cooked) nextCooked[slot] = true;
+      else delete nextCooked[slot];
+
+      return {
+        ...entry,
+        [slot]: title,
+        ingredients: [...(entry.ingredients ?? [])],
+        recipes: Object.keys(nextRecipes).length > 0 ? nextRecipes : undefined,
+        cookedSlots: Object.keys(nextCooked).length > 0 ? nextCooked : undefined,
+      };
+    };
+
+    if (fromDateKey === toDateKey) {
+      let updated = updateEntry(srcBase, fromSlot, dstTitle, dstRecipe, dstCooked);
+      updated = updateEntry(updated, toSlot, srcTitle, srcRecipe, srcCooked);
+      if (!hasAnyMeal(updated) && updated.ingredients.length === 0) delete nextCal[fromDateKey];
+      else nextCal[fromDateKey] = updated;
+    } else {
+      const updatedSrc = updateEntry(srcBase, fromSlot, dstTitle, dstRecipe, dstCooked);
+      const updatedDst = updateEntry(dstBase, toSlot, srcTitle, srcRecipe, srcCooked);
+      if (!hasAnyMeal(updatedSrc) && updatedSrc.ingredients.length === 0) delete nextCal[fromDateKey];
+      else nextCal[fromDateKey] = updatedSrc;
+      if (!hasAnyMeal(updatedDst) && updatedDst.ingredients.length === 0) delete nextCal[toDateKey];
+      else nextCal[toDateKey] = updatedDst;
+    }
+
+    await onSaveHub({ mealCalendar: nextCal });
+    const targetDateObj = new Date(`${toDateKey}T12:00:00`);
+    const targetDayFmt = targetDateObj.toLocaleDateString(locale, {
+      weekday: 'short',
+      day: '2-digit',
+      month: '2-digit',
+    });
+    const targetSlotLabel = mealSlots.find((s) => s.slot === toSlot)?.label ?? toSlot;
+    setFeedback(
+      dstTitle.trim()
+        ? lang === 'de'
+          ? `„${srcTitle}“ mit „${dstTitle}“ (${targetDayFmt}, ${targetSlotLabel}) getauscht.`
+          : `Swapped "${srcTitle}" with "${dstTitle}" (${targetDayFmt}, ${targetSlotLabel}).`
+        : lang === 'de'
+          ? `„${srcTitle}“ auf ${targetDayFmt} (${targetSlotLabel}) verschoben.`
+          : `Moved "${srcTitle}" to ${targetDayFmt} (${targetSlotLabel}).`
+    );
+  };
+
   const applyRecipeToCalendarDate = async (
     recipe: MealRecipe,
     dateKey: string,
@@ -636,6 +721,9 @@ export function MealsRecipesView({
       .map((x) => x.raw);
     setRecipeSelectedIngs(new Set(defaultChecked));
     setRecipeActionMsg(null);
+    setShowMovePanel(false);
+    setMoveTargetDate(params.dateKey ?? toLocalDateKey(new Date()));
+    setMoveTargetSlot(params.slot ?? 'dinner');
   };
 
   const openCookConfirmDialog = (params: {
@@ -1275,6 +1363,32 @@ export function MealsRecipesView({
                 >
                   <ChevronRight className="h-4 w-4" />
                 </button>
+                <div className="ml-1 hidden items-center rounded-full border border-slate-800/60 bg-slate-900/70 p-0.5 sm:inline-flex">
+                  <button
+                    type="button"
+                    data-testid="meals-view-week"
+                    onClick={() => setCalendarView('week')}
+                    className={`min-h-[40px] rounded-full px-3 text-xs font-semibold transition ${
+                      calendarView === 'week'
+                        ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-500/40'
+                        : 'text-slate-400 hover:text-slate-100'
+                    }`}
+                  >
+                    {lang === 'de' ? 'Woche' : 'Week'}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="meals-view-month"
+                    onClick={() => setCalendarView('month')}
+                    className={`min-h-[40px] rounded-full px-3 text-xs font-semibold transition ${
+                      calendarView === 'month'
+                        ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-500/40'
+                        : 'text-slate-400 hover:text-slate-100'
+                    }`}
+                  >
+                    {lang === 'de' ? 'Monat' : 'Month'}
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -1397,8 +1511,16 @@ export function MealsRecipesView({
             const isToday = dateKey === todayKey;
             const entry = getMealForDate(date);
             const dayIngs = collectDayIngredients(entry);
+            const requester = entry.requestedByProfileId
+              ? familyProfiles.find((p) => p.id === entry.requestedByProfileId)
+              : null;
             const weekdayShort = date.toLocaleDateString(locale, { weekday: 'short' }).replace(/\.$/, '');
             const dayLabel = `${weekdayShort}, ${date.getDate()}.`;
+            const dayTitle = date.toLocaleDateString(locale, {
+              weekday: 'long',
+              day: '2-digit',
+              month: '2-digit',
+            });
 
             return (
               <section
@@ -1408,89 +1530,239 @@ export function MealsRecipesView({
                 className="np-card flex min-h-[190px] min-w-0 flex-col rounded-2xl p-2"
               >
                 <div
-                  className="flex min-h-[44px] shrink-0 items-center justify-between gap-2 rounded-xl px-3 py-1"
+                  className="flex min-h-[44px] shrink-0 items-center justify-between gap-1 rounded-xl px-2.5 py-0.5"
                   style={
                     isToday
                       ? { backgroundColor: 'var(--accent-today, #c75320)', color: 'var(--accent-today-fg, #ffffff)' }
                       : { backgroundColor: 'var(--surface-pill, rgba(148,163,184,0.14))' }
                   }
                 >
-                  <div className="min-w-0">
+                  <div className="flex min-w-0 items-center gap-1.5">
                     <span className="truncate text-sm font-bold tracking-tight">{dayLabel}</span>
                     {dayIngs.length > 0 && (
                       <span
-                        className={`ml-2 text-[10px] font-semibold tabular-nums ${
+                        className={`shrink-0 text-[10px] font-semibold tabular-nums ${
                           isToday ? 'text-white/85' : 'text-emerald-400'
                         }`}
                       >
                         · {dayIngs.length} {lang === 'de' ? 'Zut.' : 'ing.'}
                       </span>
                     )}
+                    {requester && (
+                      <span
+                        title={requester.displayName || requester.name}
+                        className={`shrink-0 text-xs ${isToday ? 'text-white/90' : 'text-slate-300'}`}
+                      >
+                        {requester.avatar}
+                      </span>
+                    )}
                   </div>
-                  {canEditMeals && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingDateKey(dateKey);
-                        setDateDraft({ ...entry, ingredients: [...entry.ingredients] });
-                      }}
-                      aria-label={lang === 'de' ? `${dayLabel} bearbeiten` : `Edit ${dayLabel}`}
-                      className={`inline-flex h-[44px] w-[44px] -mr-2 items-center justify-center rounded-xl transition ${
-                        isToday ? 'text-white hover:bg-white/15' : 'text-slate-400 hover:bg-slate-800/30 hover:text-slate-100'
-                      }`}
-                    >
-                      <Edit3 className="h-4 w-4" />
-                    </button>
-                  )}
+                  <div className="-mr-1.5 flex shrink-0 items-center">
+                    {canEditShopping && dayIngs.length > 0 && (
+                      <button
+                        type="button"
+                        data-testid={`meal-day-shopping-${dateKey}`}
+                        onClick={async () => {
+                          const count = await addIngredientsToShoppingList(dayIngs);
+                          setFeedback(
+                            lang === 'de'
+                              ? `${count} neue Zutat(en) auf die Einkaufsliste gesetzt.`
+                              : `Added ${count} ingredient(s) to Shopping List.`
+                          );
+                        }}
+                        aria-label={
+                          lang === 'de'
+                            ? `Zutaten für ${dayLabel} auf Einkaufsliste`
+                            : `Add ${dayLabel} ingredients to shopping list`
+                        }
+                        title={lang === 'de' ? 'Tageszutaten auf Einkaufsliste' : 'Day ingredients to Shopping List'}
+                        className={`inline-flex h-[44px] w-[44px] items-center justify-center rounded-xl transition ${
+                          isToday
+                            ? 'text-white hover:bg-white/15'
+                            : 'text-emerald-400 hover:bg-slate-800/30 hover:text-emerald-300'
+                        }`}
+                      >
+                        <ShoppingCart className="h-4 w-4" />
+                      </button>
+                    )}
+                    {canEditMeals && (
+                      <button
+                        type="button"
+                        data-testid={`meal-day-edit-${dateKey}`}
+                        onClick={() => {
+                          setEditingDateKey(dateKey);
+                          setDateDraft({ ...entry, ingredients: [...entry.ingredients] });
+                        }}
+                        aria-label={lang === 'de' ? `${dayLabel} bearbeiten` : `Edit ${dayLabel}`}
+                        title={lang === 'de' ? `${dayLabel} bearbeiten` : `Edit ${dayLabel}`}
+                        className={`inline-flex h-[44px] w-[44px] items-center justify-center rounded-xl transition ${
+                          isToday
+                            ? 'text-white hover:bg-white/15'
+                            : 'text-slate-400 hover:bg-slate-800/30 hover:text-slate-100'
+                        }`}
+                      >
+                        <Edit3 className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
                 </div>
 
-                {/* 3 kompakte Mahlzeiten-Slots */}
-                <div className="mt-2 flex flex-1 flex-col justify-between gap-1.5">
+                {/* 3 kompakte Mahlzeiten-Slots mit Bild, Rezept-Metadaten, Erledigt-Status & Schnellaktionen */}
+                <div className="mt-1.5 flex flex-1 flex-col justify-between gap-1.5">
                   {mealSlots.map((s) => {
                     const value = (entry[s.slot] ?? '').trim();
-                    const slotRecipe = entry.recipes?.[s.slot];
+                    const rec = resolveSlotRecipe(entry, s.slot);
+                    const isCooked = Boolean(entry.cookedSlots?.[s.slot]);
+                    const hasMeta = Boolean(
+                      rec?.prepTime || rec?.servings || (rec?.ingredients.length ?? 0) > 0 || rec?.instructions
+                    );
+
+                    if (!value) {
+                      return (
+                        <button
+                          key={s.slot}
+                          type="button"
+                          disabled={!canEditMeals}
+                          data-testid={`meal-slot-empty-${dateKey}-${s.slot}`}
+                          onClick={() => {
+                            if (!canEditMeals) return;
+                            setQuickSlot({ dateKey, slot: s.slot });
+                            setQuickTitle('');
+                          }}
+                          className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2 rounded-xl border border-dashed border-slate-800/60 bg-transparent px-2.5 py-1 text-left text-slate-400 transition hover:border-slate-600 disabled:cursor-default disabled:opacity-60"
+                        >
+                          <span className={`h-2 w-2 shrink-0 rounded-full ${s.dot}`} aria-hidden="true" />
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                              {s.label}
+                            </div>
+                            <div className="truncate text-xs text-slate-500">
+                              {canEditMeals ? (lang === 'de' ? '+ Planen' : '+ Plan') : '—'}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    }
+
                     return (
-                      <button
+                      <div
                         key={s.slot}
-                        type="button"
-                        disabled={!value && !canEditMeals}
-                        onClick={() => {
-                          if (value) {
+                        data-testid={`meal-slot-card-${dateKey}-${s.slot}`}
+                        className="group flex min-h-[48px] min-w-0 flex-1 items-center gap-1.5 rounded-xl border border-slate-800/70 bg-slate-950/45 px-1.5 py-1 transition hover:border-cyan-500/40"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
                             openMealRecipeModal({
                               mode: 'calendar',
                               dateKey,
-                              dayLabel,
+                              dayLabel: dayTitle,
                               slot: s.slot,
                               title: value,
-                              existingRecipe: slotRecipe,
+                              existingRecipe: rec ?? entry.recipes?.[s.slot],
                               fallbackIngredients: entry.ingredients,
                               fallbackUrl: entry.recipeUrl,
-                            });
-                          } else if (canEditMeals) {
-                            setEditingDateKey(dateKey);
-                            setDateDraft({ ...entry, ingredients: [...entry.ingredients] });
+                            })
                           }
-                        }}
-                        className={`flex min-h-[44px] min-w-0 flex-1 items-center gap-2 rounded-xl border px-2.5 py-1 text-left transition ${
-                          value
-                            ? 'border-slate-800/70 bg-slate-950/45 hover:border-cyan-500/40'
-                            : 'border-dashed border-slate-800/60 bg-transparent text-slate-400 hover:border-slate-600'
-                        }`}
-                      >
-                        <span className={`h-2 w-2 shrink-0 rounded-full ${s.dot}`} aria-hidden="true" />
-                        <div className="min-w-0 flex-1">
-                          <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-                            {s.label}
+                          className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2 rounded-lg text-left"
+                        >
+                          <MealThumbnail
+                            src={rec?.imageUrl}
+                            alt={value}
+                            size="sm"
+                            accentClass={s.accent}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 text-[10px] font-semibold text-slate-400">
+                              <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${s.dot}`} aria-hidden="true" />
+                              <span className="shrink-0 tracking-wider uppercase">{s.label}</span>
+                              {hasMeta && (
+                                <span className="inline-flex min-w-0 items-center gap-1.5 truncate font-mono text-[9.5px] font-normal text-slate-500 tabular-nums">
+                                  {rec?.prepTime && (
+                                    <span className="inline-flex shrink-0 items-center gap-0.5">
+                                      <Clock className="h-2.5 w-2.5 text-cyan-400" aria-hidden="true" />
+                                      {rec.prepTime}
+                                    </span>
+                                  )}
+                                  {rec?.servings && (
+                                    <span className="inline-flex shrink-0 items-center gap-0.5">
+                                      <Users className="h-2.5 w-2.5 text-amber-400" aria-hidden="true" />
+                                      {rec.servings}
+                                    </span>
+                                  )}
+                                  {rec && rec.ingredients.length > 0 && (
+                                    <span className="shrink-0">{rec.ingredients.length} Zut.</span>
+                                  )}
+                                  {rec?.instructions && (
+                                    <BookOpen className="h-2.5 w-2.5 shrink-0 text-emerald-400" aria-hidden="true" />
+                                  )}
+                                </span>
+                              )}
+                            </div>
+                            <div className="truncate text-xs font-semibold text-slate-100">{value}</div>
                           </div>
-                          <div
-                            className={`truncate text-xs ${
-                              value ? 'font-semibold text-slate-100' : 'text-slate-500'
-                            }`}
-                          >
-                            {value || (canEditMeals ? (lang === 'de' ? '+ Planen' : '+ Plan') : '—')}
-                          </div>
+                        </button>
+
+                        <div className="flex shrink-0 items-center">
+                          {isCooked ? (
+                            <span
+                              data-testid={`meal-slot-cooked-${dateKey}-${s.slot}`}
+                              title={lang === 'de' ? 'Erledigt / Gekocht' : 'Done / Cooked'}
+                              className="inline-flex h-7 items-center rounded-md bg-emerald-500/20 px-1.5 text-[10px] font-bold text-emerald-300 ring-1 ring-emerald-500/40"
+                            >
+                              ✓
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              data-testid={`meal-slot-cook-${dateKey}-${s.slot}`}
+                              disabled={busyRecipeKey === `${dateKey}-${s.slot}`}
+                              onClick={() => {
+                                const slotRec = rec ?? entry.recipes?.[s.slot];
+                                const ings = slotRec?.ingredients?.length
+                                  ? slotRec.ingredients
+                                  : entry.ingredients;
+                                const baseServ = Math.max(1, parseInt(slotRec?.servings ?? '2', 10) || 2);
+                                void openCookConfirmDialog({
+                                  key: `${dateKey}-${s.slot}`,
+                                  title: value,
+                                  ingredients: ings,
+                                  baseServings: baseServ,
+                                  chosenPortions: baseServ,
+                                  dateKey,
+                                  slot: s.slot,
+                                });
+                              }}
+                              aria-label={
+                                lang === 'de'
+                                  ? `${value} als gekocht markieren`
+                                  : `Mark ${value} as cooked`
+                              }
+                              title={
+                                lang === 'de'
+                                  ? 'Auf Erledigt setzen & Bestand abziehen'
+                                  : 'Mark as Done & deduct stock'
+                              }
+                              className="inline-flex h-[44px] w-[36px] items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-800/60 hover:text-amber-300 disabled:opacity-50"
+                            >
+                              <ChefHat className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+
+                          {canEditMeals && (
+                            <button
+                              type="button"
+                              data-testid={`meal-slot-clear-${dateKey}-${s.slot}`}
+                              onClick={() => void clearCalendarSlot(date, s.slot)}
+                              aria-label={lang === 'de' ? `${value} entfernen` : `Remove ${value}`}
+                              title={lang === 'de' ? 'Entfernen' : 'Remove'}
+                              className="inline-flex h-[44px] w-[32px] items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-800/60 hover:text-rose-400"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                         </div>
-                      </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -1520,7 +1792,7 @@ export function MealsRecipesView({
               <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
             </button>
 
-            <div className="my-2 space-y-1 px-1.5 text-xs text-slate-300 tabular-nums">
+            <div className="my-1.5 space-y-1 px-1.5 text-xs text-slate-300 tabular-nums">
               <div className="flex items-center justify-between">
                 <span className="text-slate-400">{lang === 'de' ? 'Geplante Tage' : 'Planned days'}</span>
                 <span className="font-bold text-slate-100">{weekSummary.plannedDays} / 7</span>
@@ -1537,21 +1809,39 @@ export function MealsRecipesView({
 
             <div className="flex shrink-0 flex-col gap-1.5">
               {canEditShopping && weekSummary.ingredients.length > 0 ? (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const count = await addIngredientsToShoppingList(weekSummary.ingredients);
-                    setFeedback(
-                      lang === 'de'
-                        ? `${count} neue Zutat(en) dieser Woche auf die Einkaufsliste gesetzt.`
-                        : `Added ${count} weekly ingredient(s) to Shopping List.`
-                    );
-                  }}
-                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-cyan-400/40 bg-cyan-400/10 px-3 text-xs font-semibold text-cyan-300 transition hover:bg-cyan-400/20"
-                >
-                  <ShoppingCart className="h-4 w-4" />
-                  <span>{lang === 'de' ? 'Woche → Einkaufsliste' : 'Week → Shopping'}</span>
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const count = await addIngredientsToShoppingList(weekSummary.ingredients);
+                      setFeedback(
+                        lang === 'de'
+                          ? `${count} neue Zutat(en) dieser Woche auf die Einkaufsliste gesetzt.`
+                          : `Added ${count} weekly ingredient(s) to Shopping List.`
+                      );
+                    }}
+                    className="inline-flex min-h-[44px] min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl border border-cyan-400/40 bg-cyan-400/10 px-2.5 text-xs font-semibold text-cyan-300 transition hover:bg-cyan-400/20"
+                  >
+                    <ShoppingCart className="h-4 w-4 shrink-0" />
+                    <span className="truncate">{lang === 'de' ? 'Woche → Einkauf' : 'Week → Shop'}</span>
+                  </button>
+                  {bringConnected && (
+                    <button
+                      type="button"
+                      disabled={weekBringSending}
+                      onClick={() => void handleSendWeekToBring()}
+                      title={lang === 'de' ? 'Woche an Bring! senden' : 'Send week to Bring!'}
+                      className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-xl border border-emerald-400/50 bg-emerald-400/15 px-2.5 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-400/25 disabled:opacity-50"
+                    >
+                      {weekBringSending ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Send className="h-3.5 w-3.5" />
+                      )}
+                      <span>Bring!</span>
+                    </button>
+                  )}
+                </div>
               ) : onOpenShoppingList ? (
                 <button
                   type="button"
@@ -1564,8 +1854,185 @@ export function MealsRecipesView({
                   </span>
                 </button>
               ) : null}
+
+              {canEditMeals && prevWeekPlannedCount > 0 && weekSummary.plannedDays < 7 && (
+                <button
+                  type="button"
+                  onClick={() => void handleCopyPreviousWeek()}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950/70 px-2.5 text-xs font-semibold text-slate-200 transition hover:border-amber-400/50"
+                >
+                  <Copy className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">
+                    {lang === 'de' ? 'Vorwoche übernehmen' : 'Copy prev. week'}
+                  </span>
+                </button>
+              )}
             </div>
           </section>
+
+          {/* Portal-Dialog zum Schnell-Einplanen eines Slots im Card Board (Rezeptbuch, Essenswünsche & Chefkoch) */}
+          {quickSlot && (
+            <Dialog
+              open={true}
+              onClose={() => {
+                setQuickSlot(null);
+                setQuickTitle('');
+              }}
+              ariaLabel={lang === 'de' ? 'Mahlzeit einplanen' : 'Plan meal'}
+              panelClassName="np-card max-h-[88vh] w-full max-w-lg overflow-y-auto rounded-2xl p-5 space-y-4"
+            >
+              {(() => {
+                const slotCfg = mealSlots.find((s) => s.slot === quickSlot.slot);
+                const parsedDate = new Date(`${quickSlot.dateKey}T12:00:00`);
+                const slotDayLabel = parsedDate.toLocaleDateString(locale, {
+                  weekday: 'long',
+                  day: '2-digit',
+                  month: '2-digit',
+                });
+                const dayEntry = getMealForDate(parsedDate);
+                return (
+                  <>
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-amber-400 uppercase">
+                          {slotCfg && <span className={`h-2 w-2 rounded-full ${slotCfg.dot}`} />}
+                          <span>{slotCfg?.label ?? quickSlot.slot}</span>
+                        </div>
+                        <h3 className="text-base font-bold text-white capitalize">{slotDayLabel}</h3>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQuickSlot(null);
+                          setQuickTitle('');
+                        }}
+                        aria-label={lang === 'de' ? 'Schließen' : 'Close'}
+                        className="inline-flex h-[44px] w-[44px] items-center justify-center rounded-xl text-slate-400 hover:bg-slate-800 hover:text-white"
+                      >
+                        <X className="h-5 w-5" />
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        autoFocus
+                        data-testid="cardboard-quick-add-input"
+                        value={quickTitle}
+                        onChange={(e) => setQuickTitle(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && quickTitle.trim()) {
+                            void handleQuickAddTitle(quickSlot.dateKey, quickSlot.slot, quickTitle);
+                          } else if (e.key === 'Escape') {
+                            setQuickSlot(null);
+                            setQuickTitle('');
+                          }
+                        }}
+                        placeholder={lang === 'de' ? 'Gericht tippen oder Rezept suchen…' : 'Type meal or search recipe…'}
+                        className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={!quickTitle.trim()}
+                        data-testid="cardboard-quick-add-submit"
+                        onClick={() => void handleQuickAddTitle(quickSlot.dateKey, quickSlot.slot, quickTitle)}
+                        className="min-h-[44px] rounded-xl bg-cyan-500 px-4 text-xs font-bold text-slate-950 hover:bg-cyan-400 disabled:opacity-40"
+                      >
+                        OK
+                      </button>
+                    </div>
+
+                    {quickFilteredRecipes.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                          {lang === 'de' ? 'Aus Rezeptbuch' : 'From Recipe Book'}
+                        </div>
+                        <div className="space-y-1.5">
+                          {quickFilteredRecipes.map((r, idx) => (
+                            <button
+                              key={r.id ?? `${r.title}-${idx}`}
+                              type="button"
+                              onClick={async () => {
+                                await applyRecipeToCalendarDate(r, quickSlot.dateKey, quickSlot.slot, false, false);
+                                setQuickSlot(null);
+                                setQuickTitle('');
+                              }}
+                              className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl border border-slate-800 bg-slate-950/70 px-2.5 py-1.5 text-left text-xs text-slate-200 transition hover:border-cyan-500/50 hover:text-white"
+                            >
+                              <MealThumbnail src={r.imageUrl} alt={r.title} size="sm" accentClass="text-cyan-400" />
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate font-semibold">{r.title}</div>
+                                {(r.prepTime || r.servings || r.ingredients.length > 0) && (
+                                  <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] text-slate-400 tabular-nums">
+                                    {r.prepTime && <span>{r.prepTime}</span>}
+                                    {r.servings && <span>{r.servings} Port.</span>}
+                                    {r.ingredients.length > 0 && <span>{r.ingredients.length} Zut.</span>}
+                                  </div>
+                                )}
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {allMealWishes.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[10px] font-semibold tracking-wider text-rose-400 uppercase">
+                          {lang === 'de' ? 'Essenswünsche' : 'Meal Wishes'}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {allMealWishes.map((w, idx) => (
+                            <button
+                              key={`${w.profileName}-${w.wish}-${idx}`}
+                              type="button"
+                              onClick={() => void handleQuickAddTitle(quickSlot.dateKey, quickSlot.slot, w.wish)}
+                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs text-slate-200 hover:border-amber-400/50"
+                            >
+                              <span>{w.avatar}</span>
+                              <span className="font-medium">{w.wish}</span>
+                              <span className="text-[10px] text-slate-400">({w.profileName})</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCkTargetDate(quickSlot.dateKey);
+                          setCkTargetSlot(quickSlot.slot);
+                          setQuickSlot(null);
+                          setQuickTitle('');
+                          setSubTab('recipes');
+                        }}
+                        className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-400/10 px-3 text-xs font-semibold text-emerald-300 hover:bg-emerald-400/20"
+                      >
+                        <ChefHat className="h-4 w-4" />
+                        <span>{lang === 'de' ? 'Auf Chefkoch suchen' : 'Search Chefkoch'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const targetKey = quickSlot.dateKey;
+                          setQuickSlot(null);
+                          setQuickTitle('');
+                          setEditingDateKey(targetKey);
+                          setDateDraft({ ...dayEntry, ingredients: [...dayEntry.ingredients] });
+                        }}
+                        className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-700 px-3 text-xs font-semibold text-slate-300 hover:text-white"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                        <span>{lang === 'de' ? 'Ganzen Tag bearbeiten' : 'Edit full day'}</span>
+                      </button>
+                    </div>
+                  </>
+                );
+              })()}
+            </Dialog>
+          )}
 
           {/* Portal-Dialog zum Bearbeiten eines Tages im Card Board (CLAUDE.md: kein Backdrop-Close bei Formularen) */}
           {editingDateKey && dateDraft && (
@@ -1576,7 +2043,7 @@ export function MealsRecipesView({
                 setDateDraft(null);
               }}
               ariaLabel={lang === 'de' ? 'Tag planen' : 'Edit day meals'}
-              panelClassName="np-card w-full max-w-lg rounded-2xl p-5 space-y-4"
+              panelClassName="np-card max-h-[88vh] w-full max-w-lg overflow-y-auto rounded-2xl p-5 space-y-4"
             >
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-base font-bold text-white">
@@ -1606,39 +2073,91 @@ export function MealsRecipesView({
                       <span className={`h-2 w-2 rounded-full ${s.dot}`} />
                       <span>{s.label}</span>
                     </label>
-                    <input
-                      type="text"
-                      value={dateDraft[s.slot] ?? ''}
-                      onChange={(e) => setDateDraft({ ...dateDraft, [s.slot]: e.target.value })}
-                      placeholder={lang === 'de' ? `${s.label} eintragen…` : `Enter ${s.label.toLowerCase()}…`}
-                      className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
-                    />
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={dateDraft[s.slot] ?? ''}
+                        onChange={(e) => setDateDraft({ ...dateDraft, [s.slot]: e.target.value })}
+                        placeholder={lang === 'de' ? `${s.label} eintragen…` : `Enter ${s.label.toLowerCase()}…`}
+                        className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
+                      />
+                      {Boolean(dateDraft[s.slot]?.trim()) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextRecipes = { ...(dateDraft.recipes ?? {}) };
+                            delete nextRecipes[s.slot];
+                            setDateDraft({ ...dateDraft, [s.slot]: '', recipes: nextRecipes });
+                          }}
+                          aria-label={lang === 'de' ? `${s.label} leeren` : `Clear ${s.label}`}
+                          className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-xl border border-slate-800 bg-slate-950 text-slate-400 hover:text-rose-400"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))}
+
+                <div className="space-y-1">
+                  <label className="block text-xs font-semibold text-slate-300">
+                    {t('meals.ingredients')} ({lang === 'de' ? 'kommagetrennt' : 'comma-separated'})
+                  </label>
+                  <input
+                    type="text"
+                    value={dateDraft.ingredients.join(', ')}
+                    onChange={(e) =>
+                      setDateDraft({
+                        ...dateDraft,
+                        ingredients: e.target.value
+                          .split(',')
+                          .map((x) => x.trim())
+                          .filter(Boolean),
+                      })
+                    }
+                    placeholder={`${t('meals.ingredients')} (kommagetrennt)`}
+                    className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-xs text-slate-200 focus:border-cyan-500/60 focus:outline-none"
+                  />
+                </div>
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingDateKey(null);
-                    setDateDraft(null);
-                  }}
-                  className="min-h-[44px] rounded-xl border border-slate-700 px-4 text-xs font-semibold text-slate-300 hover:text-white"
-                >
-                  {lang === 'de' ? 'Abbrechen' : 'Cancel'}
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await saveMealForDate(editingDateKey, dateDraft);
-                    setEditingDateKey(null);
-                    setDateDraft(null);
-                  }}
-                  className="min-h-[44px] rounded-xl bg-cyan-500 px-4 text-xs font-bold text-slate-950 hover:bg-cyan-400"
-                >
-                  {lang === 'de' ? 'Speichern' : 'Save'}
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                <div>
+                  {hasAnyMeal(mealCalendar[editingDateKey]) && (
+                    <button
+                      type="button"
+                      data-testid="cardboard-day-clear-all"
+                      onClick={() => void deleteCalendarDay(new Date(`${editingDateKey}T12:00:00`))}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 text-xs font-semibold text-rose-300 hover:bg-rose-500/20"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>{lang === 'de' ? 'Tag leeren' : 'Clear day'}</span>
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingDateKey(null);
+                      setDateDraft(null);
+                    }}
+                    className="min-h-[44px] rounded-xl border border-slate-700 px-4 text-xs font-semibold text-slate-300 hover:text-white"
+                  >
+                    {lang === 'de' ? 'Abbrechen' : 'Cancel'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await saveMealForDate(editingDateKey, dateDraft);
+                      setEditingDateKey(null);
+                      setDateDraft(null);
+                    }}
+                    className="min-h-[44px] rounded-xl bg-cyan-500 px-4 text-xs font-bold text-slate-950 hover:bg-cyan-400"
+                  >
+                    {lang === 'de' ? 'Speichern' : 'Save'}
+                  </button>
+                </div>
               </div>
             </Dialog>
           )}
@@ -2045,15 +2564,12 @@ export function MealsRecipesView({
                                             }}
                                             className="flex w-full items-center gap-2 rounded-md border border-slate-800 bg-slate-900 px-2 py-1 text-left text-[11px] text-slate-200 hover:border-amber-400/50 hover:text-white"
                                           >
-                                            {r.imageUrl ? (
-                                              <img
-                                                src={r.imageUrl}
-                                                alt=""
-                                                className="h-5 w-5 shrink-0 rounded-md object-cover"
-                                              />
-                                            ) : (
-                                              <BookOpen className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
-                                            )}
+                                            <MealThumbnail
+                                              src={r.imageUrl}
+                                              alt={r.title}
+                                              size="xs"
+                                              accentClass="text-cyan-400"
+                                            />
                                             <span className="truncate">{r.title}</span>
                                           </button>
                                         ))}
@@ -2078,31 +2594,29 @@ export function MealsRecipesView({
                                   <div
                                     className="group flex items-center gap-2.5 border p-2 transition rounded-xl border-slate-800 bg-slate-950/75 hover:border-amber-400/50"
                                   >
-                                    {rec?.imageUrl && (
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          openMealRecipeModal({
-                                            mode: 'calendar',
-                                            dateKey,
-                                            dayLabel: dayTitle,
-                                            slot: s.slot,
-                                            title,
-                                            existingRecipe: rec,
-                                            fallbackIngredients: entry.ingredients,
-                                            fallbackUrl: entry.recipeUrl,
-                                          })
-                                        }
-                                        className="h-10 w-10 shrink-0 overflow-hidden rounded-md bg-slate-900"
-                                      >
-                                        <img
-                                          src={rec.imageUrl}
-                                          alt={title}
-                                          className="h-full w-full object-cover"
-                                          loading="lazy"
-                                        />
-                                      </button>
-                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        openMealRecipeModal({
+                                          mode: 'calendar',
+                                          dateKey,
+                                          dayLabel: dayTitle,
+                                          slot: s.slot,
+                                          title,
+                                          existingRecipe: rec ?? entry.recipes?.[s.slot],
+                                          fallbackIngredients: entry.ingredients,
+                                          fallbackUrl: entry.recipeUrl,
+                                        })
+                                      }
+                                      className="shrink-0"
+                                    >
+                                      <MealThumbnail
+                                        src={rec?.imageUrl}
+                                        alt={title}
+                                        size="md"
+                                        accentClass={s.accent}
+                                      />
+                                    </button>
 
                                     <button
                                       type="button"
@@ -2376,11 +2890,23 @@ export function MealsRecipesView({
                                 fallbackUrl: selEntry.recipeUrl,
                               })
                             }
-                            className="flex items-center gap-2.5 border p-2.5 text-left transition rounded-lg border-slate-800 bg-slate-900 hover:border-amber-400/50"
+                            className="flex min-h-[48px] items-center gap-2.5 border p-2 text-left transition rounded-lg border-slate-800 bg-slate-900 hover:border-amber-400/50"
                           >
-                            <span className={`h-2 w-2 shrink-0 rounded-full ${s.dot}`} />
+                            {title ? (
+                              <MealThumbnail
+                                src={rec?.imageUrl}
+                                alt={title}
+                                size="sm"
+                                accentClass={s.accent}
+                              />
+                            ) : (
+                              <span className={`h-2 w-2 shrink-0 rounded-full ${s.dot}`} />
+                            )}
                             <div className="min-w-0">
-                              <div className="text-[10px] tracking-wider text-slate-500 uppercase">{s.label}</div>
+                              <div className="flex items-center gap-1.5 text-[10px] tracking-wider text-slate-500 uppercase">
+                                {title && <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${s.dot}`} />}
+                                <span>{s.label}</span>
+                              </div>
                               <div className={`truncate text-xs font-semibold ${title ? 'text-white' : 'text-slate-500'}`}>
                                 {title || (lang === 'de' ? '+ Gericht eintragen' : '+ Add meal')}
                               </div>
@@ -3167,12 +3693,84 @@ export function MealsRecipesView({
                           text: lang === 'de' ? 'Im Rezeptbuch gespeichert.' : 'Saved to Recipe Book.',
                         });
                       }}
-                      className="rounded-md border border-cyan-400/40 bg-cyan-400/10 px-2.5 py-1 text-[11px] font-medium text-cyan-300"
+                      className="min-h-[44px] rounded-lg border border-cyan-400/40 bg-cyan-400/10 px-3 py-1 text-xs font-medium text-cyan-300"
                     >
                       + {lang === 'de' ? 'Im Rezeptbuch sichern' : 'Save to Recipe Book'}
                     </button>
                   )}
+                  {activeRecipeModal.mode === 'calendar' &&
+                    activeRecipeModal.dateKey &&
+                    activeRecipeModal.slot &&
+                    canEditMeals && (
+                      <button
+                        type="button"
+                        data-testid="meal-modal-move-toggle"
+                        onClick={() => setShowMovePanel((v) => !v)}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1 text-xs font-medium text-slate-200 hover:border-amber-400/50 hover:text-amber-300"
+                      >
+                        <ArrowRightLeft className="h-3.5 w-3.5 text-amber-400" />
+                        <span>{lang === 'de' ? 'Verschieben / Tauschen' : 'Move / Swap'}</span>
+                      </button>
+                    )}
                 </div>
+
+                {showMovePanel &&
+                  activeRecipeModal.mode === 'calendar' &&
+                  activeRecipeModal.dateKey &&
+                  activeRecipeModal.slot &&
+                  canEditMeals && (
+                    <div
+                      data-testid="meal-modal-move-panel"
+                      className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-400/35 bg-slate-950 p-3"
+                    >
+                      <input
+                        type="date"
+                        value={moveTargetDate}
+                        onChange={(e) => setMoveTargetDate(e.target.value)}
+                        aria-label={lang === 'de' ? 'Zieldatum' : 'Target date'}
+                        className="min-h-[44px] rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-xs text-slate-100"
+                      />
+                      <select
+                        value={moveTargetSlot}
+                        onChange={(e) => setMoveTargetSlot(e.target.value as MealSlotKey)}
+                        aria-label={lang === 'de' ? 'Ziel-Mahlzeit' : 'Target slot'}
+                        className="min-h-[44px] rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-xs text-slate-100"
+                      >
+                        {mealSlots.map((s) => (
+                          <option key={s.slot} value={s.slot}>
+                            {s.label}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        data-testid="meal-modal-move-confirm"
+                        disabled={
+                          moveTargetDate === activeRecipeModal.dateKey &&
+                          moveTargetSlot === activeRecipeModal.slot
+                        }
+                        onClick={async () => {
+                          await moveOrSwapCalendarSlot(
+                            activeRecipeModal.dateKey!,
+                            activeRecipeModal.slot!,
+                            moveTargetDate,
+                            moveTargetSlot
+                          );
+                          setShowMovePanel(false);
+                          setActiveRecipeModal(null);
+                        }}
+                        className="min-h-[44px] rounded-lg bg-amber-400 px-3.5 text-xs font-bold text-slate-950 hover:bg-amber-300 disabled:opacity-40"
+                      >
+                        {mealCalendar[moveTargetDate]?.[moveTargetSlot]?.trim()
+                          ? lang === 'de'
+                            ? 'Tauschen'
+                            : 'Swap'
+                          : lang === 'de'
+                            ? 'Verschieben'
+                            : 'Move'}
+                      </button>
+                    </div>
+                  )}
 
                 {/* Ingredients + Live Pantry Availability + Selective Shopping & Cooked Deduction */}
                 {(() => {

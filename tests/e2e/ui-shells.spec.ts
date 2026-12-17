@@ -940,4 +940,149 @@ test.describe.serial('3×2×3 Designs, Card Board & Bildschirmschoner (E2E)', ()
     await page.getByTestId('embedded-close').click();
     await expect(viewer).toHaveCount(0);
   });
+
+  test('Card Board Essensplan: geplante Bilder (inkl. Rezeptbuch-Match & Fallback), Quick-Add, Aktionen & Woche/Monat ohne Scrollen', async ({ page }) => {
+    const now = new Date();
+    const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 12, 0, 0);
+    const tomorrowKey = `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, '0')}-${String(tomorrow.getDate()).padStart(2, '0')}`;
+    const tinyPng =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+
+    const savedRecipes = [
+      {
+        id: 'rec-curry',
+        title: 'Linsen-Curry',
+        ingredients: ['200 g Linsen', '1 Dose Kokosmilch'],
+        instructions: 'Alles 20 Min. köcheln.',
+        prepTime: '25 min',
+        servings: '4',
+        imageUrl: tinyPng,
+      },
+    ];
+
+    await page.route('**/api/events', (r) => r.abort());
+    await page.route('**/broken-meal-img.png', (r) => r.fulfill({ status: 404, body: 'not found' }));
+    await page.route('**/api/recipes', (r) =>
+      r.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ ok: true, recipes: savedRecipes }),
+      })
+    );
+    await page.route('**/api/hub', async (route) => {
+      if (route.request().method() !== 'GET') {
+        await route.continue();
+        return;
+      }
+      const res = await route.fetch();
+      const json = await res.json();
+      json.savedRecipes = savedRecipes;
+      json.mealCalendar = {
+        [todayKey]: {
+          breakfast: 'Porridge',
+          lunch: 'Linsen-Curry',
+          dinner: 'Pasta Pomodoro',
+          ingredients: ['500 g Pasta', '400 g Tomaten'],
+          recipes: {
+            breakfast: {
+              title: 'Porridge',
+              ingredients: ['Haferflocken'],
+              instructions: '',
+              imageUrl: `${srv.baseUrl}/broken-meal-img.png`,
+            },
+            dinner: {
+              title: 'Pasta Pomodoro',
+              ingredients: ['500 g Pasta', '400 g Tomaten'],
+              instructions: 'Nudeln kochen.',
+              prepTime: '20 min',
+              servings: '4',
+              imageUrl: tinyPng,
+            },
+          },
+        },
+      };
+      await route.fulfill({ response: res, body: JSON.stringify(json) });
+    });
+
+    await open(page, { width: 1366, height: 768 }, { preset: 'card_board', nav: 'left', colorMode: 'light' }, auditWeather());
+
+    // Admin-Session über den Einstellungen-Dialog entsperren, damit canEditMeals & canEditShopping aktiv sind
+    await page.getByTestId('shell-toolbar-trigger').click();
+    await page.getByTestId('toolbar-drawer-settings').click();
+    await page.locator('input[type="password"]:visible').first().fill(PASSWORD);
+    await page.getByRole('button', { name: /entsperren|unlock/i }).first().click();
+    await expect(page.locator('input[type="password"]:visible')).toHaveCount(0);
+
+    await page.getByTestId('shell-nav-meals').click();
+
+    await expect(page.getByTestId('meals-week-cards')).toBeVisible();
+    await expect(page.getByTestId('meals-next-week-card')).toBeVisible();
+
+    // 1. Bilder: direkt eingebettetes Rezeptbild (Abends) + via Rezeptbuch aufgelöstes Bild (Mittags) + sauberer Fallback (Morgens 404)
+    const dinnerCard = page.getByTestId(`meal-slot-card-${todayKey}-dinner`);
+    await expect(dinnerCard.getByTestId('meal-thumbnail-img')).toBeVisible();
+    await expect(dinnerCard).toContainText('20 min');
+    await expect(dinnerCard).toContainText('2 Zut.');
+
+    const lunchCard = page.getByTestId(`meal-slot-card-${todayKey}-lunch`);
+    await expect(lunchCard.getByTestId('meal-thumbnail-img')).toBeVisible();
+    await expect(lunchCard).toContainText('25 min');
+
+    const breakfastCard = page.getByTestId(`meal-slot-card-${todayKey}-breakfast`);
+    await expect(breakfastCard.getByTestId('meal-thumbnail-fallback')).toBeVisible();
+
+    // 2. Tages- und Slot-Aktionen vorhanden mit >= 44px Touch-Höhe
+    for (const testId of [
+      `meal-day-shopping-${todayKey}`,
+      `meal-day-edit-${todayKey}`,
+      `meal-slot-cook-${todayKey}-dinner`,
+      `meal-slot-clear-${todayKey}-dinner`,
+    ]) {
+      const el = page.getByTestId(testId);
+      await expect(el).toBeVisible();
+      expect((await el.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    }
+
+    // 3. Kein äußerer Scroll bei 1366×768 trotz belegter Bilder, Metadaten & Aktionen
+    const overflow = await page.evaluate(() => ({
+      doc: document.documentElement.scrollHeight - window.innerHeight,
+      main: (() => {
+        const m = document.getElementById('onehome-main');
+        return m ? m.scrollHeight - m.clientHeight : 0;
+      })(),
+    }));
+    expect(overflow.doc).toBeLessThanOrEqual(1);
+    expect(overflow.main).toBeLessThanOrEqual(2);
+
+    // 4. Leerer Slot öffnet Quick-Add Portal-Dialog inkl. Rezeptbuch-Vorschlag mit Bild & Chefkoch-Sprung
+    const emptySlot = page.getByTestId(`meal-slot-empty-${tomorrowKey}-dinner`);
+    if (await emptySlot.isVisible().catch(() => false)) {
+      await emptySlot.click();
+      const quickDialog = page.getByRole('dialog', { name: /Mahlzeit einplanen|Plan meal/i });
+      await expect(quickDialog).toBeVisible();
+      await expect(quickDialog.getByTestId('cardboard-quick-add-input')).toBeVisible();
+      await expect(quickDialog.getByRole('button', { name: /Linsen-Curry/ })).toBeVisible();
+      await expect(quickDialog.getByRole('button', { name: /Auf Chefkoch suchen/ })).toBeVisible();
+      await page.keyboard.press('Escape');
+    }
+
+    // 5. Tages-Editor enthält Zutatenfeld & "Tag leeren"
+    await page.getByTestId(`meal-day-edit-${todayKey}`).click();
+    await expect(page.getByTestId('cardboard-day-clear-all')).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    // 6. Rezept-Modal bietet "Verschieben / Tauschen"
+    await dinnerCard.getByRole('button', { name: /Pasta Pomodoro/ }).first().click();
+    await expect(page.getByTestId('meal-modal-move-toggle')).toBeVisible();
+    await page.getByTestId('meal-modal-move-toggle').click();
+    await expect(page.getByTestId('meal-modal-move-panel')).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    // 7. Woche <-> Monat Umschalter direkt in der Card-Board-Leiste
+    await page.getByTestId('meals-view-month').click();
+    await expect(page.getByTestId('meals-week-cards')).toHaveCount(0);
+    await page.getByTestId('meals-view-week').click();
+    await expect(page.getByTestId('meals-week-cards')).toBeVisible();
+  });
 });
