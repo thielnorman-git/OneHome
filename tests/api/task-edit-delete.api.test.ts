@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loginAsAdmin, loginAsProfile, startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
-import { createTestSettingsFixture } from '../helpers/fixtures.js';
+import { createTestSettingsFixture, hashTestPin } from '../helpers/fixtures.js';
 import { createFeedbackProfiles, feedbackTask } from '../helpers/feedbackFixtures.js';
 
 const PASSWORD = 'TaskEditApi!2026';
@@ -10,10 +10,23 @@ describe('Task recurrence and deleting (API)', () => {
   let admin: string;
 
   beforeAll(async () => {
+    const profiles = createFeedbackProfiles();
+    const list = profiles.profiles as Array<Record<string, unknown>>;
+    const parent = list.find((p) => p.id === 'profile-parent')!;
+    list.push(
+      { ...parent, id: 'profile-parent-nopin', name: 'Nils Eltern', pinHash: undefined },
+      {
+        ...parent,
+        id: 'profile-parent-limited',
+        name: 'Rita Eltern',
+        pinHash: hashTestPin('5555'),
+        assignedTodoListIds: ['list'],
+      }
+    );
     srv = await startIsolatedServer({
       fixtures: {
         settings: createTestSettingsFixture({ adminPassword: PASSWORD }),
-        profiles: createFeedbackProfiles(),
+        profiles,
         hub: {
           shoppingList: [],
           todoLists: [
@@ -91,6 +104,44 @@ describe('Task recurrence and deleting (API)', () => {
     const res = await request('PUT', '/api/hub', admin, { todoLists: [{ ...hub.todoLists[0], items }] });
     expect(res.status).toBe(400);
     expect((await storedItems())[1].assignedUserIds).toBeUndefined();
+  });
+
+  it('lets parents with a PIN assign and delete, but no parent without one', async () => {
+    const assign = async (cookie: string, ids: string[]) => {
+      const hub = await (await request('GET', '/api/hub', cookie)).json();
+      const items = hub.todoLists[0].items.map((it: { id: string }) =>
+        it.id === 'old' ? { ...it, assignedUserIds: ids, points: 30 } : it
+      );
+      return (await request('PUT', '/api/hub', cookie, { todoLists: [{ ...hub.todoLists[0], items }] })).status;
+    };
+    const pinless = await loginAsProfile(srv, 'profile-parent-nopin');
+    expect(await assign(pinless, ['profile-sibling'])).toBe(403);
+
+    const parent = await loginAsProfile(srv, 'profile-parent', '4321');
+    expect(await assign(parent, ['profile-sibling'])).toBe(200);
+    const old = (await storedItems()).find((i: { id: string }) => i.id === 'old');
+    expect(old).toMatchObject({ assignedUserIds: ['profile-sibling'], points: 30 });
+    // Creating and deleting a task works the same way
+    const hub = await (await request('GET', '/api/hub', parent)).json();
+    const added = [...hub.todoLists[0].items, feedbackTask('by-parent', ['profile-kid'])];
+    expect((await request('PUT', '/api/hub', parent, { todoLists: [{ ...hub.todoLists[0], items: added }] })).status).toBe(200);
+    expect((await request('DELETE', '/api/todos/list/items/by-parent', parent)).status).toBe(200);
+  });
+
+  it('keeps a parent who is limited to some lists out of the others', async () => {
+    const hub = await (await request('GET', '/api/hub', admin)).json();
+    const garden = { id: 'garden', name: 'Garten', color: '#10b981', items: [feedbackTask('hedge', ['profile-kid'])] };
+    expect((await request('PUT', '/api/hub', admin, { todoLists: [...hub.todoLists, garden] })).status).toBe(200);
+
+    const limited = await loginAsProfile(srv, 'profile-parent-limited', '5555');
+    const seen = (await (await request('GET', '/api/hub', limited)).json()).todoLists;
+    expect(seen.map((l: { id: string }) => l.id)).toEqual(['list']);
+    // Saving what it sees neither removes nor changes the other list
+    expect((await request('PUT', '/api/hub', limited, { todoLists: seen })).status).toBe(200);
+    expect((await request('DELETE', '/api/todos/garden/items/hedge', limited)).status).toBe(404);
+    const after = (await (await request('GET', '/api/hub', admin)).json()).todoLists;
+    expect(after.map((l: { id: string }) => l.id)).toEqual(['list', 'garden']);
+    expect(after[1].items.map((i: { id: string }) => i.id)).toEqual(['hedge']);
   });
 
   it('refuses deleting for guests and members, then lets the admin delete the whole series', async () => {

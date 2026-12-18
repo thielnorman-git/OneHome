@@ -149,7 +149,7 @@ test.describe.serial('Rewards and task assignment (E2E)', () => {
     await page.getByRole('button', { name: /^Belohnungs-Pool/ }).click();
     await expect(page.getByRole('button', { name: 'Neue Belohnung' })).toBeVisible();
     await page.getByRole('button', { name: 'Aufgaben-Verknüpfung' }).click();
-    await expect(page.getByRole('button', { name: /Alltags-Aufgaben/ })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /Alltags-Aufgaben/ })).toHaveCount(1);
 
     // Fulfill a voucher the child has bought
     const cookie = await loginAsProfile(srv, 'profile-kid', '1234');

@@ -1,3 +1,4 @@
+import { canManageTasks } from '@shared/profilePermissions';
 import { useState } from 'react';
 import { Check, Pencil, X } from 'lucide-react';
 import type { CalendarEvent, FamilyProfile, TodoItem, TodoList } from '@shared/types';
@@ -130,7 +131,7 @@ export function CalendarTaskDialog({
           className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-700 text-sm font-medium text-slate-200 hover:bg-slate-800"
         >
           <Pencil className="h-4 w-4" />
-          {isAdmin ? (de ? 'Bearbeiten' : 'Edit') : de ? 'In Aufgaben öffnen' : 'Open in tasks'}
+          {canManageTasks(activeProfile, isAdmin) ? (de ? 'Bearbeiten' : 'Edit') : de ? 'In Aufgaben öffnen' : 'Open in tasks'}
         </button>
         {canComplete && (
           <button

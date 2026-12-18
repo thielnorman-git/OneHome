@@ -389,4 +389,31 @@ test.describe.serial('Task editing and calendar (E2E)', () => {
     expect(errors).toEqual([]);
     await context.close();
   });
+
+  test('a parent with PIN changes the assignment without the admin password', async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
+    await page.route('**/api/weather**', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, weather: null }) })
+    );
+    await page.goto(srv.baseUrl, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('dialog').getByRole('button', { name: /Paula Eltern/ }).click();
+    const pinPad = page.getByRole('dialog', { name: /Paula Eltern/ });
+    for (const digit of '4321') await pinPad.getByRole('button', { name: digit, exact: true }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await page.getByRole('tab', { name: /^Aufgaben/ }).first().click();
+    await page.getByTestId('todo-view-board').click();
+
+    const card = '[data-task="Müll rausbringen"]';
+    await page.getByTestId('todo-board-col-profile-sibling').locator(card).getByText('Müll rausbringen').click();
+    const editor = page.getByRole('dialog', { name: 'Aufgabe bearbeiten' });
+    const picker = editor.getByTestId('todo-assignees');
+    await picker.getByRole('button', { name: /Ben Kind/ }).click();
+    await picker.getByRole('button', { name: /Lina Kind/ }).click();
+    await editor.getByRole('button', { name: 'Speichern' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.getByTestId('todo-board-col-profile-kid').locator(card)).toBeVisible();
+    await expect(page.getByTestId('todo-board-col-profile-sibling').locator(card)).toHaveCount(0);
+    await context.close();
+  });
 });

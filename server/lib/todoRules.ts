@@ -1,8 +1,7 @@
 /** Write rules for to-do lists and task assignments. */
 import { type FamilyProfile, type HubData, type TodoReview } from '../../shared/types.js';
 import { getTaskAssignedUserIds, getTaskAssignmentMode } from '../rewardsStore.js';
-import { isStrictAdminSession } from '../middleware/sessionGuards.js';
-import { getFullTodoListIds } from '../../shared/profilePermissions.js';
+import { canManageTasks, getFullTodoListIds } from '../../shared/profilePermissions.js';
 import {
   ALL_TODO_RECURRENCES,
   normalizeRecurrenceIntervalDays,
@@ -149,10 +148,13 @@ export function validateTodoListsWrite(
   incomingLists: HubData['todoLists'],
   session: { isAdmin: boolean; profile: FamilyProfile | null }
 ): { ok: true; todoLists: HubData['todoLists'] } | { ok: false; error: string } {
-  if (isStrictAdminSession(session)) {
+  const manages = canManageTasks(session.profile, session.isAdmin);
+  // A parent limited to some lists manages those; the others are treated like for everybody else below
+  const scope = !session.isAdmin && session.profile ? getFullTodoListIds(session.profile) : null;
+  if (manages) {
     // Reviews, temporary assignees, paid cycles and import origins are written by the server only, a whole-list save keeps the stored ones
     const storedItems = new Map(existingLists.flatMap((l) => l.items.map((it) => [it.id, it] as const)));
-    const normalized = incomingLists.map((list) => ({
+    const normalize = (list: HubData['todoLists'][number]) => ({
       ...list,
       items: (list.items ?? []).map((it) => ({
         ...sanitizeTodoSchedule(normalizeTodoItemAssignments(it), storedItems.get(it.id)),
@@ -161,8 +163,33 @@ export function validateTodoListsWrite(
         awards: storedItems.get(it.id)?.awards,
         origin: storedItems.get(it.id)?.origin,
       })),
-    }));
-    return { ok: true, todoLists: normalized };
+    });
+    if (scope === null) return { ok: true, todoLists: incomingLists.map(normalize) };
+
+    const incoming = new Map(incomingLists.map((l) => [l.id, l]));
+    const stored = new Set(existingLists.map((l) => l.id));
+    if (incomingLists.some((l) => !stored.has(l.id))) {
+      return { ok: false, error: 'Forbidden: Nur Eltern mit Zugriff auf alle Listen dürfen neue Aufgabenlisten erstellen.' };
+    }
+    const merged: HubData['todoLists'] = [];
+    for (const existing of existingLists) {
+      const next = incoming.get(existing.id);
+      if (scope.has(existing.id)) {
+        if (!next) return { ok: false, error: 'Forbidden: Aufgabenlisten löschen ist für dieses Profil nicht möglich.' };
+        merged.push(normalize(next));
+        continue;
+      }
+      const items = new Map(existing.items.map((it) => [it.id, it]));
+      const changed = (next?.items ?? []).some((it) => {
+        const prev = items.get(it.id);
+        return !prev || !isTodoItemUnchanged(prev, it);
+      });
+      if (changed || (next && next.name !== existing.name)) {
+        return { ok: false, error: 'Forbidden: Diese Aufgabenliste ist deinem Profil nicht zugewiesen.' };
+      }
+      merged.push(existing);
+    }
+    return { ok: true, todoLists: merged };
   }
 
   const profile = session.profile;
@@ -177,7 +204,7 @@ export function validateTodoListsWrite(
   // Non-admins may not create new lists
   for (const inc of incomingLists) {
     if (!existingById.has(inc.id)) {
-      return { ok: false, error: 'Forbidden: Nur Administratoren dürfen neue Aufgabenlisten erstellen.' };
+      return { ok: false, error: 'Forbidden: Nur Eltern dürfen neue Aufgabenlisten erstellen.' };
     }
   }
 
@@ -200,11 +227,11 @@ export function validateTodoListsWrite(
       continue;
     }
     if (!incomingList) {
-      return { ok: false, error: 'Forbidden: Nur Administratoren dürfen Aufgabenlisten löschen.' };
+      return { ok: false, error: 'Forbidden: Nur Eltern dürfen Aufgabenlisten löschen.' };
     }
 
     if (incomingList.name !== existingList.name) {
-      return { ok: false, error: 'Forbidden: Nur Administratoren dürfen Aufgabenlisten umbenennen.' };
+      return { ok: false, error: 'Forbidden: Nur Eltern dürfen Aufgabenlisten umbenennen.' };
     }
 
     const existingItems = new Map(existingList.items.map((it) => [it.id, it]));
@@ -216,7 +243,7 @@ export function validateTodoListsWrite(
         if (isProtectedTodoItem(prev, profile.id) || !profile.permissions.canEditTodos) {
           return {
             ok: false,
-            error: 'Forbidden: Nur Administratoren dürfen zugewiesene oder geschützte Aufgaben löschen.',
+            error: 'Forbidden: Nur Eltern dürfen zugewiesene oder geschützte Aufgaben löschen.',
           };
         }
       }
@@ -234,7 +261,7 @@ export function validateTodoListsWrite(
         if (isProtectedTodoItem(prev, profile.id)) {
           return {
             ok: false,
-            error: 'Forbidden: Nur Administratoren dürfen Aufgaben oder Münz-/Punktewerte bearbeiten.',
+            error: 'Forbidden: Nur Eltern dürfen Aufgaben oder Münz-/Punktewerte bearbeiten.',
           };
         }
         if (!profile.permissions.canEditTodos) {
@@ -243,7 +270,7 @@ export function validateTodoListsWrite(
         if (Number(next.points ?? 0) !== 0) {
           return {
             ok: false,
-            error: 'Forbidden: Nur Administratoren dürfen Münz-/Punktewerte festlegen oder ändern.',
+            error: 'Forbidden: Nur Eltern dürfen Münz-/Punktewerte festlegen oder ändern.',
           };
         }
         const nextAssigned = getTaskAssignedUserIds(next);
@@ -259,7 +286,7 @@ export function validateTodoListsWrite(
         ) {
           return {
             ok: false,
-            error: 'Forbidden: Nur Administratoren dürfen Zuweisung, Wiederholung oder Belohnungsregeln ändern.',
+            error: 'Forbidden: Nur Eltern dürfen Zuweisung, Wiederholung oder Belohnungsregeln ändern.',
           };
         }
         validatedItems.push({
@@ -288,7 +315,7 @@ export function validateTodoListsWrite(
         if (Number(next.points ?? 0) !== 0) {
           return {
             ok: false,
-            error: 'Forbidden: Nur Administratoren dürfen Münz-/Punktewerte festlegen.',
+            error: 'Forbidden: Nur Eltern dürfen Münz-/Punktewerte festlegen.',
           };
         }
         const nextAssigned = getTaskAssignedUserIds(next);
@@ -304,7 +331,7 @@ export function validateTodoListsWrite(
         ) {
           return {
             ok: false,
-            error: 'Forbidden: Nur Administratoren dürfen zugewiesene, wiederkehrende oder Belohnungs-Aufgaben erstellen.',
+            error: 'Forbidden: Nur Eltern dürfen zugewiesene, wiederkehrende oder Belohnungs-Aufgaben erstellen.',
           };
         }
         const title = String(next.title ?? '').trim();

@@ -112,6 +112,17 @@ export function canEditDomain(
 }
 
 /**
+ * Who may create, assign, change and delete every task (server guard AND UI): a verified admin session,
+ * or parents who may edit to-dos. Pass the effective profile (after `restrictPinlessProfile`), so a
+ * parent profile without PIN does not count.
+ */
+export function canManageTasks(profile: FamilyProfile | null | undefined, isAdmin: boolean): boolean {
+  if (isAdmin) return true;
+  if (!profile || (profile.role !== 'admin' && profile.role !== 'parent')) return false;
+  return profile.permissions.canEditTodos === true && resolveEffectiveProfileModules(profile, false).visible.todos;
+}
+
+/**
  * Who may switch the own shopping view to another Bring! list (server guard AND UI): a verified admin
  * session, or a signed-in profile with role `admin`. Pass the effective profile (after
  * `restrictPinlessProfile`), so an admin profile without PIN does not count. Grants no account

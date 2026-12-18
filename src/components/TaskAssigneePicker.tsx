@@ -7,7 +7,7 @@ interface TaskAssigneePickerProps {
   profiles: FamilyProfile[];
   value: string[];
   mode: TodoAssignmentMode;
-  /** Without the admin password the assignment is shown, not changed. */
+  /** For profiles that do not manage tasks the assignment is shown, not changed. */
   readOnly?: boolean;
   onChange: (assignedUserIds: string[], mode: TodoAssignmentMode) => void;
 }

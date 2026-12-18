@@ -50,7 +50,7 @@ import {
   rejectTodoItemApi,
   reopenTodoItemApi,
 } from '../api';
-import { getFullTodoListIds, resolveProfileTodoView } from '@shared/profilePermissions';
+import { canManageTasks, getFullTodoListIds, resolveProfileTodoView } from '@shared/profilePermissions';
 import {
   formatRecurrenceLabel,
   needsApproval,
@@ -186,7 +186,7 @@ export function TodoListsView({
   onOpenTaskRequestHandled,
 }: TodoListsViewProps) {
   const { lang } = useI18n();
-  const isAdminUser = isAdmin || (!activeProfile && profiles.length === 0);
+  const managesTasks = canManageTasks(activeProfile, isAdmin) || (!activeProfile && profiles.length === 0);
   const isManager = Boolean(
     isAdmin ||
       (activeProfile
@@ -194,17 +194,17 @@ export function TodoListsView({
         : profiles.length === 0)
   );
   const canCreatePersonalNote = Boolean(
-    isAdminUser || (activeProfile && activeProfile.permissions.canEditTodos)
+    managesTasks || (activeProfile && activeProfile.permissions.canEditTodos)
   );
 
   // Lists not assigned to the profile only show its own tasks; the server refuses writes to them
-  const fullListIds = !isAdminUser && activeProfile ? getFullTodoListIds(activeProfile) : null;
+  const fullListIds = !isAdmin && activeProfile ? getFullTodoListIds(activeProfile) : null;
   const isWritableList = (listId: string) => fullListIds === null || fullListIds.has(listId);
 
   const canModifyTask = (item: TodoItem): boolean => {
-    if (isAdminUser) return true;
-    if (!activeProfile || !activeProfile.permissions.canEditTodos) return false;
-    if (!todoLists.some((l) => isWritableList(l.id) && l.items.some((i) => i.id === item.id))) return false;
+    const writable = todoLists.some((l) => isWritableList(l.id) && l.items.some((i) => i.id === item.id));
+    if (managesTasks) return writable;
+    if (!activeProfile || !activeProfile.permissions.canEditTodos || !writable) return false;
     if ((item.points ?? 0) > 0) return false;
     if (item.requiresApproval || item.linkedChestId || item.unlocksBonusChestId) return false;
     if (item.recurrence && item.recurrence !== 'once') return false;
@@ -453,7 +453,7 @@ export function TodoListsView({
   );
 
   const handleCreateList = async () => {
-    if (!isAdminUser) return;
+    if (!managesTasks) return;
     const name = newListName.trim();
     if (!name) return;
     const created: TodoList = {
@@ -469,7 +469,7 @@ export function TodoListsView({
   };
 
   const handleDeleteList = async (id: string) => {
-    if (!isAdminUser) return;
+    if (!managesTasks) return;
     const next = todoLists.filter((l) => l.id !== id);
     await onSaveTodoLists(next);
     if (activeListId === id) setActiveListId(next[0]?.id ?? '');
@@ -478,7 +478,7 @@ export function TodoListsView({
   const handleQuickAddTask = async () => {
     const title = quickTitle.trim();
     if (!title || !activeList || !canCreatePersonalNote) return;
-    const item: TodoItem = isAdminUser
+    const item: TodoItem = managesTasks
       ? {
           id: `task-${Date.now()}`,
           title,
@@ -521,7 +521,7 @@ export function TodoListsView({
   };
 
   const handleSelectTemplate = (tplId: string) => {
-    if (!isAdminUser) return;
+    if (!managesTasks) return;
     setSelectedTemplateId(tplId);
     const tpl = templates.find((t) => t.id === tplId);
     if (!tpl) return;
@@ -537,17 +537,20 @@ export function TodoListsView({
     // The board has no quick-add bar, so nothing typed or picked there carries over
     const fromBar = !fullWidth;
     setTaskModal({
-      listId: activeList.id,
+      // A parent limited to some lists cannot add to one that only shows own tasks
+      listId: isWritableList(activeList.id)
+        ? activeList.id
+        : (todoLists.find((l) => isWritableList(l.id))?.id ?? activeList.id),
       title: fromBar ? quickTitle.trim() : '',
-      category: !isAdminUser ? 'personal' : fromBar ? quickCategory : 'household',
+      category: !managesTasks ? 'personal' : fromBar ? quickCategory : 'household',
       timeOfDay: 'anytime',
-      points: !isAdminUser ? 0 : fromBar ? quickPoints : 10,
-      recurrence: isAdminUser && fromBar ? quickRecurrence : 'once',
+      points: !managesTasks ? 0 : fromBar ? quickPoints : 10,
+      recurrence: managesTasks && fromBar ? quickRecurrence : 'once',
       recurrenceDays: [1, 2, 3, 4, 5],
       recurrenceIntervalDays: fromBar ? quickInterval : '3',
-      assignedUserIds: isAdminUser ? presetAssigneeIds : activeProfile ? [activeProfile.id] : [],
+      assignedUserIds: managesTasks ? presetAssigneeIds : activeProfile ? [activeProfile.id] : [],
       assignmentMode: 'individual',
-      requiresApproval: !isAdminUser ? false : !fromBar || quickApproval ? null : false,
+      requiresApproval: !managesTasks ? false : !fromBar || quickApproval ? null : false,
       priority: 'normal',
       dueDate: presetDueDate,
       linkedChestId: '',
@@ -561,7 +564,7 @@ export function TodoListsView({
           id: 'todos-new-task',
           label: lang === 'de' ? 'Aufgabe hinzufügen' : 'Add task',
           onClick: () => {
-            if (isAdminUser || fullWidth) {
+            if (managesTasks || fullWidth) {
               openNewTaskModal();
             } else {
               quickInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -579,8 +582,8 @@ export function TodoListsView({
         showToast(
           'err',
           lang === 'de'
-            ? 'Bearbeiten und Löschen braucht die Anmeldung mit dem Admin-Passwort.'
-            : 'Editing and deleting needs the admin password.'
+            ? 'Bearbeiten und Löschen ist für dieses Profil nicht freigegeben.'
+            : 'This profile may not edit or delete tasks.'
         );
       }
       return;
@@ -593,21 +596,21 @@ export function TodoListsView({
       title: item.title,
       category: item.category ?? 'household',
       timeOfDay: item.timeOfDay ?? 'anytime',
-      points: isAdminUser ? item.points ?? 10 : 0,
-      recurrence: isAdminUser ? item.recurrence ?? 'once' : 'once',
+      points: managesTasks ? item.points ?? 10 : 0,
+      recurrence: managesTasks ? item.recurrence ?? 'once' : 'once',
       recurrenceDays: item.recurrenceDays ?? [],
       recurrenceIntervalDays: String(normalizeRecurrenceIntervalDays(item.recurrenceIntervalDays ?? 3)),
-      assignedUserIds: isAdminUser ? existingIds : activeProfile ? [activeProfile.id] : [],
-      assignmentMode: isAdminUser ? getTaskMode(item) : 'first_wins',
-      requiresApproval: !isAdminUser
+      assignedUserIds: managesTasks ? existingIds : activeProfile ? [activeProfile.id] : [],
+      assignmentMode: managesTasks ? getTaskMode(item) : 'first_wins',
+      requiresApproval: !managesTasks
         ? false
         : (item.points ?? 0) > 0
           ? needsApproval(item)
           : item.requiresApproval || null,
       priority: item.priority ?? 'normal',
       dueDate: item.dueDate ?? '',
-      linkedChestId: isAdminUser ? item.linkedChestId ?? '' : '',
-      unlocksBonusChestId: isAdminUser ? item.unlocksBonusChestId ?? '' : '',
+      linkedChestId: managesTasks ? item.linkedChestId ?? '' : '',
+      unlocksBonusChestId: managesTasks ? item.unlocksBonusChestId ?? '' : '',
     });
   };
 
@@ -631,7 +634,7 @@ export function TodoListsView({
           items: l.items.map((it) => {
             if (it.id !== taskModal.id) return it;
             if (!canModifyTask(it)) return it;
-            if (!isAdminUser) {
+            if (!managesTasks) {
               return {
                 ...it,
                 title: taskModal.title.trim(),
@@ -721,9 +724,9 @@ export function TodoListsView({
         assignedUserIds: activeProfile ? [activeProfile.id] : undefined,
         assignedToProfileId: activeProfile?.id,
       };
-      return { ...l, items: [isAdminUser ? created : personal, ...l.items] };
+      return { ...l, items: [managesTasks ? created : personal, ...l.items] };
     });
-    if (isEdit && isAdminUser && sourceListId && sourceListId !== taskModal.listId) {
+    if (isEdit && managesTasks && sourceListId && sourceListId !== taskModal.listId) {
       const moved = nextLists.find((l) => l.id === sourceListId)?.items.find((it) => it.id === taskModal.id);
       if (moved) {
         nextLists = nextLists.map((l) => {
@@ -737,7 +740,7 @@ export function TodoListsView({
     } catch {
       setSaveError(
         lang === 'de'
-          ? 'Speichern abgelehnt. Bitte neu anmelden (Admin-Passwort) und erneut versuchen.'
+          ? 'Speichern abgelehnt. Bitte neu anmelden und erneut versuchen.'
           : 'Saving was refused. Please sign in again (admin password) and retry.'
       );
       return;
@@ -1233,7 +1236,7 @@ export function TodoListsView({
           profiles={profiles}
           todoLists={todoLists}
           onTodoListsChanged={onTodoListsChanged}
-          canSeedTasks={isAdmin}
+          canSeedTasks={managesTasks}
         />
       ) : viewMode === 'tasks' ? (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
@@ -1248,7 +1251,7 @@ export function TodoListsView({
                     {lang === 'de' ? 'Listen' : 'Lists'}
                   </h2>
                 </div>
-                {isAdminUser && (
+                {managesTasks && (
                   <button
                     type="button"
                     onClick={() => setShowNewList((v) => !v)}
@@ -1278,7 +1281,7 @@ export function TodoListsView({
                 </div>
               )}
 
-              {showNewList && isAdminUser && (
+              {showNewList && managesTasks && (
                 <div className="flex gap-2 rounded-2xl border border-slate-800 bg-slate-950/80 p-2.5">
                   <input
                     type="text"
@@ -1329,7 +1332,7 @@ export function TodoListsView({
                         <span className="rounded-lg bg-slate-900 px-2 py-0.5 font-mono text-[11px] text-slate-300 tabular-nums">
                           {openCount}
                         </span>
-                        {isAdminUser && todoLists.length > 1 && (
+                        {managesTasks && todoLists.length > 1 && (
                           <button
                             type="button"
                             onClick={(e) => {
@@ -1510,7 +1513,7 @@ export function TodoListsView({
                     onChange={(e) => setQuickTitle(e.target.value)}
                     onKeyDown={(e) => e.key === 'Enter' && void handleQuickAddTask()}
                     placeholder={
-                      isAdminUser
+                      managesTasks
                         ? lang === 'de'
                           ? 'Neue Aufgabe eintippen…'
                           : 'Add a task…'
@@ -1521,7 +1524,7 @@ export function TodoListsView({
                     className="flex-1 rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-cyan-500/60 focus:outline-none"
                   />
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {isAdminUser && (
+                    {managesTasks && (
                       <select
                         value={quickPoints}
                         onChange={(e) => setQuickPoints(Number(e.target.value))}
@@ -1534,7 +1537,7 @@ export function TodoListsView({
                         ))}
                       </select>
                     )}
-                    {isAdminUser && (
+                    {managesTasks && (
                       <select
                         data-testid="todo-quick-recurrence"
                         aria-label={lang === 'de' ? 'Wiederholung' : 'Recurrence'}
@@ -1549,7 +1552,7 @@ export function TodoListsView({
                         ))}
                       </select>
                     )}
-                    {isAdminUser && quickRecurrence === 'custom' && (
+                    {managesTasks && quickRecurrence === 'custom' && (
                       <input
                         type="number"
                         min={1}
@@ -1561,7 +1564,7 @@ export function TodoListsView({
                         className="min-h-[44px] w-20 rounded-lg border border-slate-800 bg-slate-900 px-2 font-mono text-xs text-white"
                       />
                     )}
-                    {isAdminUser && (
+                    {managesTasks && (
                       <label className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-2 text-xs text-slate-300">
                         <input
                           type="checkbox"
@@ -1581,7 +1584,7 @@ export function TodoListsView({
                       <Plus className="h-3.5 w-3.5" />
                       <span>{lang === 'de' ? 'Hinzufügen' : 'Add'}</span>
                     </button>
-                    {isAdminUser && (
+                    {managesTasks && (
                       <button
                         type="button"
                         onClick={() => openNewTaskModal()}
@@ -1592,7 +1595,7 @@ export function TodoListsView({
                     )}
                   </div>
                 </div>
-                {isAdminUser && templates.length > 0 && (
+                {managesTasks && templates.length > 0 && (
                   <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
                     <span>{lang === 'de' ? 'Vorlage:' : 'Template:'}</span>
                     <select
@@ -1628,7 +1631,7 @@ export function TodoListsView({
                 activeProfile={activeProfile}
                 statusFilter={statusFilter}
                 isManager={isManager}
-                isAdminUser={isAdminUser}
+                managesTasks={managesTasks}
                 canCreateInActiveList={Boolean(activeList && isWritableList(activeList.id))}
                 canCreateOwn={canCreatePersonalNote}
                 busyId={busyId}
@@ -2366,14 +2369,14 @@ export function TodoListsView({
                   profiles={profiles}
                   value={taskModal.assignedUserIds}
                   mode={taskModal.assignmentMode}
-                  readOnly={!isAdminUser}
+                  readOnly={!managesTasks}
                   onChange={(assignedUserIds, assignmentMode) =>
                     setTaskModal({ ...taskModal, assignedUserIds, assignmentMode })
                   }
                 />
               )}
 
-              {isAdminUser && todoLists.length > 1 && (
+              {managesTasks && todoLists.length > 1 && (
                 <div>
                   <label className="mb-1 block text-[11px] font-medium text-slate-300">
                     {lang === 'de' ? 'Liste' : 'List'}
@@ -2384,7 +2387,7 @@ export function TodoListsView({
                     onChange={(e) => setTaskModal({ ...taskModal, listId: e.target.value })}
                     className="min-h-[44px] w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"
                   >
-                    {todoLists.map((list) => (
+                    {todoLists.filter((list) => isWritableList(list.id)).map((list) => (
                       <option key={list.id} value={list.id}>
                         {list.name}
                       </option>
@@ -2393,7 +2396,7 @@ export function TodoListsView({
                 </div>
               )}
 
-              {!isAdminUser && (
+              {!managesTasks && (
                 <>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
@@ -2426,13 +2429,13 @@ export function TodoListsView({
                   </div>
                   <p className="text-[11px] text-slate-400">
                     {lang === 'de'
-                      ? 'Zuweisung, Wiederholung, Punkte und Freigabe ändert nur die Verwaltung mit dem Admin-Passwort.'
-                      : 'Only the administration (admin password) changes assignees, recurrence, points and approval.'}
+                      ? 'Zuweisung, Wiederholung, Punkte und Freigabe ändern nur die Eltern (mit PIN).'
+                      : 'Only parents (with PIN) change assignees, recurrence, points and approval.'}
                   </p>
                 </>
               )}
 
-              <div className={isAdminUser ? 'grid grid-cols-2 gap-3' : ''}>
+              <div className={managesTasks ? 'grid grid-cols-2 gap-3' : ''}>
                 <div>
                   <label className="mb-1 block text-[11px] font-medium text-slate-300">
                     {lang === 'de' ? 'Kategorie' : 'Category'}
@@ -2449,7 +2452,7 @@ export function TodoListsView({
                     ))}
                   </select>
                 </div>
-                {isAdminUser && (
+                {managesTasks && (
                   <div>
                     <label className="mb-1 block text-[11px] font-medium text-slate-300">
                       {lang === 'de' ? 'Punkte / Münzen' : 'Points / Coins'}
@@ -2467,7 +2470,7 @@ export function TodoListsView({
                 )}
               </div>
 
-              {isAdminUser && (
+              {managesTasks && (
                 <>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>

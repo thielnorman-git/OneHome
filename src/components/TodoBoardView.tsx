@@ -67,7 +67,7 @@ interface TodoBoardViewProps {
   activeProfile?: FamilyProfile | null;
   statusFilter: 'all' | 'mine' | 'open' | 'approval' | 'done';
   isManager: boolean;
-  isAdminUser: boolean;
+  managesTasks: boolean;
   canCreateInActiveList: boolean;
   /** Without the admin password a profile may still add notes for itself */
   canCreateOwn: boolean;
@@ -149,7 +149,7 @@ export function TodoBoardView({
   activeProfile,
   statusFilter,
   isManager,
-  isAdminUser,
+  managesTasks,
   canCreateInActiveList,
   canCreateOwn,
   busyId,
@@ -457,7 +457,7 @@ export function TodoBoardView({
                     <div className="flex items-center justify-between gap-1">
                       <h3 className="truncate text-sm font-bold text-white">{col.label}</h3>
                       {canCreateInActiveList &&
-                        (isAdminUser || (canCreateOwn && col.profile?.id === activeProfile?.id)) && (
+                        (managesTasks || (canCreateOwn && col.profile?.id === activeProfile?.id)) && (
                         <button
                           type="button"
                           onClick={() =>

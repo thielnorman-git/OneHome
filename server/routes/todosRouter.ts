@@ -10,6 +10,7 @@ import {
   syncAggregateIndividualStatus,
   validateTodoListsWrite,
 } from '../lib/todoRules.js';
+import { canManageTasks } from '../../shared/profilePermissions.js';
 import { isRewardsManager, isStrictAdminSession } from '../middleware/sessionGuards.js';
 import { extractRequestSession, filterHubForProfile } from '../profileStore.js';
 import {
@@ -553,8 +554,8 @@ export function createTodosRouter(ctx: AppContext, { broadcastHubChanged, awardC
 
   router.post('/api/todos/seed-defaults', async (req, res) => {
     const session = extractRequestSession(req, state.hub.familyProfiles ?? [], sessionAuth);
-    if (!isStrictAdminSession(session)) {
-      res.status(403).json({ ok: false, error: 'Forbidden: Nur Administratoren dürfen Vorlagen mit Münzwerten importieren.' });
+    if (!canManageTasks(session.profile, session.isAdmin)) {
+      res.status(403).json({ ok: false, error: 'Forbidden: Nur Eltern dürfen Vorlagen mit Münzwerten importieren.' });
       return;
     }
     const body = (req.body ?? {}) as { listId?: string };
