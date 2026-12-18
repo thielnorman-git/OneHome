@@ -112,6 +112,20 @@ export function createSessionGuards(ctx: AppContext) {
     return true;
   }
 
+  /**
+   * Step-up guard for sensitive changes (roles, rights, other profiles): besides the permission check
+   * the caller must have confirmed with the password or PIN recently. Answers 403 `step_up_required`.
+   */
+  function requireStepUp(req: express.Request, res: express.Response): boolean {
+    if (ctx.stepUp.isRequestFresh(req)) return true;
+    res.status(403).json({
+      ok: false,
+      code: 'step_up_required',
+      error: 'Confirm with your password or PIN to continue.',
+    });
+    return false;
+  }
+
   function getLanProxyAccess(req: http.IncomingMessage): {
     authenticated: boolean;
     canAccessLanServices: boolean;
@@ -153,6 +167,7 @@ export function createSessionGuards(ctx: AppContext) {
     requireInventoryAccess,
     requireInventoryWrite,
     requireAdminProfile,
+    requireStepUp,
     canUseLanProxy,
     getLanProxyAccess,
     extractCameraAuthCtx,

@@ -31,17 +31,18 @@ import {
 } from '../lib/profileMedia.js';
 import type { createProfilePin } from '../lib/profilePin.js';
 import { applyProfileTaskAssignments, sameStringList } from '../lib/todoRules.js';
+import { profileSecurityChanged } from '../lib/profileSecurity.js';
 import { logEvent } from '../logger.js';
 import { isStrictAdminSession, type createSessionGuards } from '../middleware/sessionGuards.js';
 import { extractRequestSession, saveProfilesStore } from '../profileStore.js';
 
 type Deps = ReturnType<typeof createProfilePin> &
-  Pick<ReturnType<typeof createSessionGuards>, 'requireAdminProfile'>;
+  Pick<ReturnType<typeof createSessionGuards>, 'requireAdminProfile' | 'requireStepUp'>;
 
 /** Family profiles: CRUD, self-service settings, photos and PIN check. */
 export function createProfilesRouter(
   ctx: AppContext,
-  { requireAdminProfile, endSessionsAfterPinChange, checkProfilePin }: Deps
+  { requireAdminProfile, requireStepUp, endSessionsAfterPinChange, checkProfilePin }: Deps
 ) {
   const { state, sessionAuth, profileSessions, pinGuard } = ctx;
   const router = express.Router();
@@ -71,7 +72,7 @@ export function createProfilesRouter(
 
   router.post('/api/profiles', async (req, res) => {
     const existing = state.hub.familyProfiles ?? [];
-    if (existing.length > 0 && !requireAdminProfile(req, res)) return;
+    if (existing.length > 0 && (!requireAdminProfile(req, res) || !requireStepUp(req, res))) return;
     const payload = (req.body ?? {}) as Partial<FamilyProfilePayload>;
     const name = String(payload.name ?? '').trim();
     const displayName = String(payload.displayName ?? '').trim() || name;
@@ -307,6 +308,9 @@ export function createProfilesRouter(
       updatedAt: new Date().toISOString(),
     });
 
+    // Roles, rights and overrides of a profile only change after a fresh password/PIN confirmation
+    if (profileSecurityChanged(normalizeProfile(target), updated) && !requireStepUp(req, res)) return;
+
     const nextTodoLists =
       actorIsStrictAdmin && payload.syncTodoAssignments && Array.isArray(payload.assignedTaskIds)
         ? applyProfileTaskAssignments(state.hub.todoLists, id, payload.assignedTaskIds)
@@ -476,7 +480,7 @@ export function createProfilesRouter(
   });
 
   router.delete('/api/profiles/:id', async (req, res) => {
-    if (!requireAdminProfile(req, res)) return;
+    if (!requireAdminProfile(req, res) || !requireStepUp(req, res)) return;
     const { id } = req.params;
     const existing = state.hub.familyProfiles ?? [];
     const target = existing.find((p) => p.id === id);

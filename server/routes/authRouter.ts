@@ -9,10 +9,14 @@ import {
 import type { AdminSessionStore } from '../adminSessions.js';
 import type { ProfileSessionStore } from '../profileSessions.js';
 import { createPinGuard, type PinGuard } from '../pinGuard.js';
+import type { StepUpStore } from '../stepUp.js';
+import { ADMIN_PIN_PATTERN } from '../lib/adminPassword.js';
 import { clearLogs, getLogs, logEvent } from '../logger.js';
 
 /** There is only one admin password, so all wrong attempts count against this one key. */
 const ADMIN_GUARD_KEY = 'admin';
+/** The admin PIN is short, so it has its own counter and lock (same series as the PINs). */
+const ADMIN_PIN_GUARD_KEY = 'admin-pin';
 
 export interface AuthRouterDeps {
   getSettings: () => IntegrationSettings;
@@ -22,6 +26,9 @@ export interface AuthRouterDeps {
   hasAdminPassword: () => boolean;
   verifyAdminPassword: (password: string) => boolean;
   hashAdminPassword: (password: string) => string;
+  hasAdminPin: () => boolean;
+  verifyAdminPin: (pin: string) => boolean;
+  stepUp: StepUpStore;
   isLegacyAdminPasswordHash: (storedHash?: string) => boolean;
   getAdminAutoLogoutMinutes: () => number;
   adminSessions: AdminSessionStore;
@@ -62,6 +69,33 @@ export function createAuthRouter(deps: AuthRouterDeps): express.Router {
     return true;
   };
 
+  /**
+   * Checks what the caller entered as admin secret: `pin` (if one is set) or `password`. Answers 429/401
+   * itself and returns false if the caller must stop. Wrong PINs count against their own lock.
+   */
+  const checkAdminSecret = (
+    res: express.Response,
+    body: { password?: unknown; pin?: unknown },
+    wrongMessage: string
+  ) => {
+    const pin = typeof body.pin === 'string' ? body.pin.trim() : '';
+    if (!pin) return checkAdminPassword(res, typeof body.password === 'string' ? body.password : '', wrongMessage);
+    const locked = adminGuard.retryAfterSeconds(ADMIN_PIN_GUARD_KEY);
+    if (locked > 0) {
+      res.setHeader('Retry-After', String(locked));
+      res.status(429).json({ ok: false, code: 'admin_locked', error: 'Too many wrong PINs. Try again later.' });
+      return false;
+    }
+    if (!deps.hasAdminPin() || !deps.verifyAdminPin(pin)) {
+      adminGuard.recordFailure(ADMIN_PIN_GUARD_KEY);
+      logEvent('warn', 'admin', 'Failed admin PIN attempt');
+      res.status(401).json({ ok: false, error: wrongMessage });
+      return false;
+    }
+    adminGuard.reset(ADMIN_PIN_GUARD_KEY);
+    return true;
+  };
+
   /** Issues a session for this device, replacing the one it already held. */
   const unlockSession = async (req: express.Request, res: express.Response) => {
     adminSessions.revoke(getAdminCookieToken(req));
@@ -74,7 +108,10 @@ export function createAuthRouter(deps: AuthRouterDeps): express.Router {
       req.headers['x-active-profile-id'] === profileId &&
       Boolean(deps.getProfiles().find((p) => p.id === profileId)?.permissions.canAccessAdmin);
     if (!keepProfile) await profileSessions.revoke(profileToken);
-    setSessionCookies(res, keepProfile ? profileToken : '', adminSessions.issue(), deps.isHttps(req));
+    const adminToken = adminSessions.issue();
+    // Signing in with the password or PIN counts as a fresh confirmation
+    deps.stepUp.confirm('a', adminToken);
+    setSessionCookies(res, keepProfile ? profileToken : '', adminToken, deps.isHttps(req));
   };
 
   router.get('/api/admin/auth/status', (req, res) => {
@@ -83,6 +120,11 @@ export function createAuthRouter(deps: AuthRouterDeps): express.Router {
       autoLogoutMinutes: deps.getAdminAutoLogoutMinutes(),
       sessionExpired: adminSessions.isExpired(getAdminCookieToken(req)),
       authenticated: hasValidAdminCookie(req, isValidAdminToken),
+      pinConfigured: deps.hasAdminPin(),
+      stepUpSeconds: Math.max(
+        deps.stepUp.secondsLeft('a', getAdminCookieToken(req)),
+        deps.stepUp.secondsLeft('p', getProfileSessionToken(req))
+      ),
     });
   });
 
@@ -113,6 +155,7 @@ export function createAuthRouter(deps: AuthRouterDeps): express.Router {
     }
     // Signing in to a PIN-protected profile needs the PIN, unless this device already is that profile
     const previousProfileToken = getProfileSessionToken(req);
+    let pinWasChecked = false;
     if (profile?.pinHash && profileSessions.resolve(previousProfileToken) !== profile.id) {
       const locked = pinGuard.retryAfterSeconds(profile.id);
       if (locked > 0) {
@@ -129,6 +172,7 @@ export function createAuthRouter(deps: AuthRouterDeps): express.Router {
         res.status(401).json({ ok: false, code: 'pin_invalid', error: 'Invalid 4-digit PIN.' });
         return;
       }
+      pinWasChecked = true;
     }
 
     // Only the client that owns an admin session (matching cookie) may keep or end it.
@@ -139,6 +183,8 @@ export function createAuthRouter(deps: AuthRouterDeps): express.Router {
     if (ownsAdminSession && !keepAdmin) adminSessions.revoke(token);
     await profileSessions.revoke(previousProfileToken);
     const profileToken = profile ? await profileSessions.issue(profile.id) : '';
+    // Entering the PIN to sign in counts as a fresh confirmation (profiles without a PIN never get one)
+    if (profile?.pinHash && profileToken && pinWasChecked) deps.stepUp.confirm('p', profileToken);
     setSessionCookies(res, profileToken, keepAdmin ? token : '', deps.isHttps(req));
     res.json({ ok: true, profileId: cleanId, isAdmin: keepAdmin });
   });
@@ -151,7 +197,7 @@ export function createAuthRouter(deps: AuthRouterDeps): express.Router {
   });
 
   router.post('/api/admin/auth/unlock', async (req, res) => {
-    const { password } = (req.body ?? {}) as { password?: string };
+    const { password, pin } = (req.body ?? {}) as { password?: string; pin?: string };
     const pwd = typeof password === 'string' ? password : '';
     const currentSettings = deps.getSettings();
 
@@ -174,12 +220,14 @@ export function createAuthRouter(deps: AuthRouterDeps): express.Router {
       return;
     }
 
-    if (!checkAdminPassword(res, pwd, 'Invalid admin password.')) return;
+    if (!checkAdminSecret(res, { password: pwd, pin }, 'Invalid admin password or PIN.')) return;
 
     // Migrate legacy PIN or unsalted SHA-256 hash to salted scrypt automatically
+    // (only when the password itself was entered; a PIN sign-in never rewrites the password hash)
     if (
-      (!currentSettings.dashboardPrefs.adminPasswordHash && currentSettings.dashboardPrefs.adminPin) ||
-      deps.isLegacyAdminPasswordHash(currentSettings.dashboardPrefs.adminPasswordHash)
+      pwd &&
+      ((!currentSettings.dashboardPrefs.adminPasswordHash && currentSettings.dashboardPrefs.adminPin) ||
+        deps.isLegacyAdminPasswordHash(currentSettings.dashboardPrefs.adminPasswordHash))
     ) {
       await deps.saveSettings({
         ...currentSettings,
@@ -193,6 +241,69 @@ export function createAuthRouter(deps: AuthRouterDeps): express.Router {
 
     await unlockSession(req, res);
     res.json({ ok: true, configured: true });
+  });
+
+  /**
+   * Fresh confirmation for sensitive actions. With an admin session the admin password or PIN counts;
+   * otherwise the signed-in profile confirms with its own PIN. Nothing changes about who the caller is.
+   */
+  router.post('/api/admin/auth/step-up', async (req, res) => {
+    const body = (req.body ?? {}) as { password?: string; pin?: string };
+    const adminToken = getAdminCookieToken(req);
+    if (adminSessions.isValid(adminToken)) {
+      if (!checkAdminSecret(res, body, 'Invalid admin password or PIN.')) return;
+      deps.stepUp.confirm('a', adminToken);
+      adminSessions.touch(adminToken);
+      res.json({ ok: true, stepUpSeconds: deps.stepUp.secondsLeft('a', adminToken) });
+      return;
+    }
+    const profileToken = getProfileSessionToken(req);
+    const profileId = profileSessions.resolve(profileToken);
+    const profile = profileId ? deps.getProfiles().find((p) => p.id === profileId) : undefined;
+    if (!profile?.pinHash) {
+      res.status(403).json({ ok: false, code: 'admin_required', error: 'Sign in with a PIN-protected profile first.' });
+      return;
+    }
+    const locked = pinGuard.retryAfterSeconds(profile.id);
+    if (locked > 0) {
+      res.setHeader('Retry-After', String(locked));
+      res.status(429).json({ ok: false, code: 'pin_locked', error: 'Too many wrong PINs. Try again later.' });
+      return;
+    }
+    const cleanPin = typeof body.pin === 'string' ? body.pin.trim() : '';
+    if (!cleanPin || !(await deps.checkProfilePin(profile.id, cleanPin))) {
+      res.status(401).json({ ok: false, code: 'pin_invalid', error: 'Invalid PIN.' });
+      return;
+    }
+    deps.stepUp.confirm('p', profileToken);
+    res.json({ ok: true, stepUpSeconds: deps.stepUp.secondsLeft('p', profileToken) });
+  });
+
+  /** Sets (4-8 digits) or removes (`pin: ''`) the admin PIN. Needs the admin session and the password. */
+  router.post('/api/admin/auth/pin', async (req, res) => {
+    if (!deps.requireAdminProfile(req, res)) return;
+    const { currentPassword, pin } = (req.body ?? {}) as { currentPassword?: string; pin?: string };
+    const nextPin = typeof pin === 'string' ? pin.trim() : '';
+    if (nextPin && !ADMIN_PIN_PATTERN.test(nextPin)) {
+      res.status(400).json({ ok: false, error: 'PIN must be 4 to 8 digits.' });
+      return;
+    }
+    if (!checkAdminPassword(res, typeof currentPassword === 'string' ? currentPassword : '', 'Current password is incorrect.')) {
+      return;
+    }
+    const currentSettings = deps.getSettings();
+    await deps.saveSettings({
+      ...currentSettings,
+      dashboardPrefs: {
+        ...currentSettings.dashboardPrefs,
+        adminPinHash: nextPin ? deps.hashAdminPassword(nextPin) : '',
+      },
+    });
+    // A new PIN ends the admin sessions of all other devices; a wrong PIN counter starts fresh
+    adminSessions.revokeOthers(getAdminCookieToken(req));
+    adminGuard.reset(ADMIN_PIN_GUARD_KEY);
+    logEvent('info', 'admin', nextPin ? 'Admin PIN set' : 'Admin PIN removed');
+    res.json({ ok: true, pinConfigured: Boolean(nextPin) });
   });
 
   router.post('/api/admin/auth/password', async (req, res) => {

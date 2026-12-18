@@ -4,6 +4,7 @@ import { canEditDomain, type EditDomain } from '../../shared/profilePermissions.
 import type { AppContext } from '../context.js';
 import { normalizeProfile, sanitizeHubForClient, saveHubData } from '../hubStore.js';
 import { learnProductsIntoCatalog, saveProductCatalogStore } from '../inventoryStore.js';
+import { profileListSecurityChanged } from '../lib/profileSecurity.js';
 import { findUnknownAssignee, validateTodoListsWrite } from '../lib/todoRules.js';
 import { extractRequestSession, filterHubForProfile, saveProfilesStore } from '../profileStore.js';
 import { resetRecurringTasksForToday } from '../rewardsStore.js';
@@ -11,10 +12,12 @@ import { resetRecurringTasksForToday } from '../rewardsStore.js';
 interface Deps {
   broadcastHubChanged: () => void;
   syncHomeworkTasks: () => void;
+  /** Answers 403 step_up_required and returns false unless the session confirmed recently. */
+  requireStepUp: (req: express.Request, res: express.Response) => boolean;
 }
 
 /** The shared household document: `GET`/`PUT /api/hub` with field-level write rights. */
-export function createHubRouter(ctx: AppContext, { broadcastHubChanged, syncHomeworkTasks }: Deps) {
+export function createHubRouter(ctx: AppContext, { broadcastHubChanged, syncHomeworkTasks, requireStepUp }: Deps) {
   const { state, sessionAuth } = ctx;
   const router = express.Router();
 
@@ -92,6 +95,8 @@ export function createHubRouter(ctx: AppContext, { broadcastHubChanged, syncHome
           updatedAt: new Date().toISOString(),
         });
       });
+      // Changing roles or rights of profiles needs a fresh password/PIN confirmation
+      if (profileListSecurityChanged(state.hub.familyProfiles ?? [], candidate) && !requireStepUp(req, res)) return;
       if (!candidate.some((p) => p.role === 'admin')) {
         res.status(400).json({ ok: false, error: 'At least one Admin/Parent profile must remain.' });
         return;

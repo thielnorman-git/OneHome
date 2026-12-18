@@ -9,10 +9,11 @@ import { getRunningCommit } from './systemUpdate.js';
 import { createAdminSessionStore } from './adminSessions.js';
 import { createProfileSessionStore } from './profileSessions.js';
 import { createPinGuard } from './pinGuard.js';
+import { createStepUpStore } from './stepUp.js';
 import type { SessionAuth } from './profileStore.js';
 import type { AppContext } from './context.js';
 import { loadAppState } from './lib/appState.js';
-import { getAdminAutoLogoutMinutes, hasAdminPassword, hashAdminPassword, isLegacyAdminPasswordHash, verifyAdminPassword } from './lib/adminPassword.js';
+import { getAdminAutoLogoutMinutes, hasAdminPassword, hasAdminPin, hashAdminPassword, isLegacyAdminPasswordHash, verifyAdminPassword, verifyAdminPin } from './lib/adminPassword.js';
 import { createAutomationRunner } from './lib/automationRunner.js';
 import { createBringSync } from './lib/bringSync.js';
 import { createDeviceTracking } from './lib/deviceTracking.js';
@@ -67,6 +68,7 @@ function isValidAdminToken(token: string): boolean {
 
 const profileSessions = createProfileSessionStore(path.join(getDataDir(), 'profile-sessions.json'));
 const pinGuard = createPinGuard();
+const stepUp = createStepUpStore();
 const sessionAuth: SessionAuth = {
   isValidAdminToken,
   getProfileIdForToken: (token) => profileSessions.resolve(token),
@@ -77,6 +79,7 @@ const ctx: AppContext = {
   adminSessions,
   profileSessions,
   pinGuard,
+  stepUp,
   sessionAuth,
 };
 
@@ -116,6 +119,7 @@ const {
   requireInventoryAccess,
   requireInventoryWrite,
   requireAdminProfile,
+  requireStepUp,
   canUseLanProxy,
   getLanProxyAccess,
   extractCameraAuthCtx,
@@ -187,10 +191,10 @@ app.use(
 );
 
 // ── Household & profile routes ──────────────────────────────────────────────
-app.use(createHubRouter(ctx, { broadcastHubChanged, syncHomeworkTasks }));
+app.use(createHubRouter(ctx, { broadcastHubChanged, syncHomeworkTasks, requireStepUp }));
 app.use(createRewardsRouter(ctx));
 app.use(createTodosRouter(ctx, { broadcastHubChanged, awardCompletedTask }));
-app.use(createProfilesRouter(ctx, { requireAdminProfile, endSessionsAfterPinChange, checkProfilePin }));
+app.use(createProfilesRouter(ctx, { requireAdminProfile, requireStepUp, endSessionsAfterPinChange, checkProfilePin }));
 app.use(createRecipesRouter(ctx));
 app.use(
   createShoppingRouter(ctx, {
@@ -231,6 +235,9 @@ app.use(
     hasAdminPassword: () => hasAdminPassword(state.settings),
     verifyAdminPassword: (password) => verifyAdminPassword(state.settings, password),
     hashAdminPassword,
+    hasAdminPin: () => hasAdminPin(state.settings),
+    verifyAdminPin: (pin) => verifyAdminPin(state.settings, pin),
+    stepUp,
     isLegacyAdminPasswordHash,
     getAdminAutoLogoutMinutes: () => getAdminAutoLogoutMinutes(state.settings),
     adminSessions,

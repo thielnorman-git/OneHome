@@ -70,6 +70,27 @@ export function setApiSessionContext(session: StoredClientSession): void {
   }
 }
 
+/**
+ * Fired when the server wants a fresh password/PIN before a sensitive change (`step_up_required`).
+ * `detail.resolve(true)` after a successful confirmation repeats the request, `false` drops it.
+ */
+export const STEP_UP_EVENT = 'oh:step-up';
+
+let pendingStepUp: Promise<boolean> | null = null;
+
+/** Asks the user to confirm with the password/PIN. Parallel requests share one question. */
+export function requestStepUp(): Promise<boolean> {
+  if (typeof window === 'undefined') return Promise.resolve(false);
+  if (!pendingStepUp) {
+    pendingStepUp = new Promise<boolean>((resolve) => {
+      window.dispatchEvent(new CustomEvent(STEP_UP_EVENT, { detail: { resolve } }));
+    }).finally(() => {
+      pendingStepUp = null;
+    });
+  }
+  return pendingStepUp;
+}
+
 /** Fired when the server rejected a write because this device holds no admin session. */
 export const ADMIN_REQUIRED_EVENT = 'oh:admin-required';
 
@@ -114,7 +135,16 @@ if (typeof window !== 'undefined' && !(window as unknown as { __ohFetchWrapped?:
         headers.set('x-onehome-admin', '1');
       }
       const method = (initOpts?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
-      return origFetch(input, { ...initOpts, headers, credentials: 'same-origin' }).then((res) => {
+      const send = () => origFetch(input, { ...initOpts, headers, credentials: 'same-origin' });
+      return send().then(async (res) => {
+        // A sensitive change needs a fresh password/PIN: ask once, then repeat the very same request
+        if (method !== 'GET' && res.status === 403 && typeof input === 'string' && !urlStr.startsWith('/api/admin/auth/')) {
+          const body = (await res.clone().json().catch(() => null)) as { code?: string } | null;
+          if (body?.code === 'step_up_required') {
+            if (await requestStepUp()) return send();
+            return res;
+          }
+        }
         if (method !== 'GET' && (res.status === 401 || res.status === 403)) void announceAdminRequired(res.clone());
         return res;
       });
@@ -542,21 +572,67 @@ export async function resolveMediaUrlApi(url: string): Promise<{
   };
 }
 
-export async function fetchAdminAuthStatusApi(): Promise<{ configured: boolean; authenticated?: boolean }> {
+export interface AdminAuthStatus {
+  configured: boolean;
+  authenticated?: boolean;
+  /** An admin PIN is set (alternative to the password). */
+  pinConfigured?: boolean;
+  /** Seconds the last password/PIN confirmation of this session still counts, 0 = ask again. */
+  stepUpSeconds?: number;
+}
+
+export async function fetchAdminAuthStatusApi(): Promise<AdminAuthStatus> {
   const res = await fetch('/api/admin/auth/status');
   if (!res.ok) return { configured: false };
-  return (await res.json()) as { configured: boolean; authenticated?: boolean };
+  return (await res.json()) as AdminAuthStatus;
 }
 
 export async function unlockAdminApi(
-  password: string
+  password: string,
+  pin?: string
 ): Promise<{ ok: boolean; configured?: boolean; error?: string }> {
   const res = await fetch('/api/admin/auth/unlock', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ password }),
+    body: JSON.stringify(pin ? { pin } : { password }),
   });
   const result = (await res.json()) as { ok: boolean; configured?: boolean; error?: string };
+  if (result.ok) announceSessionChanged();
+  return result;
+}
+
+export interface StepUpResult {
+  ok: boolean;
+  error?: string;
+  code?: string;
+  /** Seconds until a locked password/PIN may be tried again (429). */
+  retryAfter?: number;
+}
+
+/** Confirms the current session with the admin password/PIN (admin session) or the profile PIN. */
+export async function stepUpApi(secret: { password?: string; pin?: string }): Promise<StepUpResult> {
+  const res = await fetch('/api/admin/auth/step-up', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(secret),
+  });
+  const body = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; code?: string };
+  return {
+    ok: res.ok && body.ok === true,
+    error: body.error,
+    code: body.code,
+    retryAfter: Number(res.headers.get('Retry-After')) || undefined,
+  };
+}
+
+/** Sets (4-8 digits) or removes (empty) the admin PIN; needs the current admin password. */
+export async function setAdminPinApi(currentPassword: string, pin: string): Promise<{ ok: boolean; error?: string; pinConfigured?: boolean }> {
+  const res = await fetch('/api/admin/auth/pin', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ currentPassword, pin }),
+  });
+  const result = (await res.json().catch(() => ({ ok: false }))) as { ok: boolean; error?: string; pinConfigured?: boolean };
   if (result.ok) announceSessionChanged();
   return result;
 }

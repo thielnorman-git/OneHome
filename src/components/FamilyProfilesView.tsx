@@ -41,6 +41,11 @@ import {
   ALL_PROFILE_TODO_VIEWS,
   ALL_PROFILE_WEBUNTIS_VIEWS,
   ADMIN_EXCLUSIVE_MODULES,
+  PROFILE_OVERRIDE_KEYS,
+  applyProfileOverride,
+  getProfileOverride,
+  isProfileFunctionAllowed,
+  type ProfileOverrideKey,
   normalizeProfileCalendarView,
   normalizeProfileTodoView,
   normalizeProfileWebUntisView,
@@ -218,6 +223,27 @@ export function FamilyProfilesView({
   const [bannerError, setBannerError] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [reordering, setReordering] = useState(false);
+  const [overrideBusy, setOverrideBusy] = useState<string | null>(null);
+
+  /** Switches one function for one profile; the server asks for a fresh password/PIN first. */
+  const toggleOverride = async (profile: FamilyProfile, key: ProfileOverrideKey) => {
+    const busyKey = `${profile.id}:${key}`;
+    if (overrideBusy) return;
+    setOverrideBusy(busyKey);
+    setBannerError('');
+    try {
+      const next = applyProfileOverride(profile, key, isProfileFunctionAllowed(profile, key) ? 'deny' : 'allow');
+      const res = await updateFamilyProfileApi(profile.id, next);
+      if (!res.ok || !res.profiles) {
+        // Cancelling the confirmation is not an error worth a banner
+        if (res.error && !/confirm/i.test(res.error)) setBannerError(res.error);
+        return;
+      }
+      onProfilesChanged(res.profiles);
+    } finally {
+      setOverrideBusy(null);
+    }
+  };
 
   const commitProfileOrder = async (nextOrdered: FamilyProfile[]) => {
     if (!canManage || reordering) return;
@@ -987,6 +1013,52 @@ export function FamilyProfilesView({
                           {allowed && <Check className="h-2.5 w-2.5" />}
                           {label}
                         </span>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Exceptions to the role: what this profile may use beyond or below its role */}
+                <div data-testid={`profile-overrides-${profile.id}`}>
+                  <div className="mb-1.5 text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
+                    {lang === 'de' ? 'Ausnahmen zur Rolle' : 'Exceptions to the role'}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {PROFILE_OVERRIDE_KEYS.map((key) => {
+                      const allowed = isProfileFunctionAllowed(profile, key);
+                      const exception = getProfileOverride(profile, key);
+                      const label =
+                        key === 'cameras'
+                          ? lang === 'de' ? 'Kameras' : 'Cameras'
+                          : key === 'smartHome'
+                            ? 'Smart Home'
+                            : lang === 'de' ? 'System' : 'System';
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          role="switch"
+                          aria-checked={allowed}
+                          disabled={!isGodAdmin || overrideBusy !== null}
+                          data-testid={`override-${profile.id}-${key}`}
+                          data-exception={exception ?? 'none'}
+                          onClick={() => void toggleOverride(profile, key)}
+                          className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border px-3 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-60 ${
+                            allowed
+                              ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                              : 'border-slate-700 bg-slate-950/70 text-slate-400'
+                          }`}
+                        >
+                          {allowed ? <Check className="h-3 w-3" aria-hidden="true" /> : <X className="h-3 w-3" aria-hidden="true" />}
+                          <span>
+                            {label}: {allowed ? (lang === 'de' ? 'erlaubt' : 'allowed') : lang === 'de' ? 'gesperrt' : 'blocked'}
+                          </span>
+                          {exception && (
+                            <span className="rounded-md border border-amber-500/40 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                              {lang === 'de' ? 'Ausnahme' : 'Exception'}
+                            </span>
+                          )}
+                        </button>
                       );
                     })}
                   </div>

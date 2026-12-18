@@ -74,6 +74,7 @@ import {
   loadClientSession,
   logoutAdminSessionApi,
   ADMIN_REQUIRED_EVENT,
+  requestStepUp,
   SESSION_CHANGED_EVENT,
   HUB_CHANGED_EVENT,
   KIOSK_MEDIA_CHANGED_EVENT,
@@ -133,6 +134,8 @@ import { KitchenTimerDialog, KitchenTimerFloating } from './components/KitchenTi
 import { useMediaPlayback } from './context/MediaPlaybackContext';
 import { MealsRecipesView } from './components/MealsRecipesView';
 import { MyProfileView } from './components/MyProfileView';
+import { StepUpDialog } from './components/StepUpDialog';
+import { AdminPinUnlock } from './components/AdminPinUnlock';
 import { CamerasView } from './components/CamerasView';
 import { PinPadModal, ProfileAvatar, ProfileSwitcher } from './components/ProfileSwitcher';
 import { ProfileGateModal } from './components/ProfileGateModal';
@@ -740,8 +743,8 @@ export default function App() {
   }, [lang, showToast, syncAdminSession]);
 
   const handleUnlockAdminDirect = useCallback(
-    async (password: string): Promise<{ ok: boolean; error?: string }> => {
-      const res = await unlockAdminApi(password);
+    async (password: string, pin?: string): Promise<{ ok: boolean; error?: string }> => {
+      const res = await unlockAdminApi(password, pin);
       if (!res.ok) return { ok: false, error: res.error || 'Invalid password' };
       setAdminPwdConfigured(true);
       setAdminUnlockedState(true);
@@ -758,9 +761,22 @@ export default function App() {
   }, [setAdminUnlockedState]);
 
   const openAdminArea = (targetSection?: AdminSection) => {
-    setEmbeddedTarget(null);
-    if (targetSection) setAdminSection(targetSection);
-    setTab('admin');
+    const enter = () => {
+      setEmbeddedTarget(null);
+      if (targetSection) setAdminSection(targetSection);
+      setTab('admin');
+    };
+    // An open admin session is not enough to enter the admin center: unless the password/PIN was
+    // entered a moment ago, ask again (switching between admin sections never asks).
+    if (!isAdmin || tab === 'admin') {
+      enter();
+      return;
+    }
+    void (async () => {
+      const status = await fetchAdminAuthStatusApi().catch(() => null);
+      if (status && (status.stepUpSeconds ?? 0) <= 0 && !(await requestStepUp())) return;
+      enter();
+    })();
   };
 
   const openAdminAuthModal = async (
@@ -786,6 +802,27 @@ export default function App() {
     setAuthModalOpen(true);
   };
 
+  /** What happens after a successful unlock from the auth dialog (password or PIN). */
+  const finishAdminUnlock = async () => {
+    setAuthModalOpen(false);
+    if (authModalPurpose !== 'admin') {
+      // Kiosk fallback: the verified admin session replaces the restricted kiosk profile
+      // (the unlock endpoint clears the profile cookie — mirror the profile gate's admin unlock)
+      lastAdminActivityRef.current = Date.now();
+      setApiSessionContext({ profileId: '', isAdmin: true, chosen: true });
+      setCachedProfileId('');
+      void reloadProfileScopedData();
+      setPendingAdminSection(null);
+      setAuthModalPurpose('admin');
+      if (authModalPurpose === 'exit-kiosk') leaveKioskMode();
+      return;
+    }
+    setEmbeddedTarget(null);
+    setAdminSection(pendingAdminSection ?? 'dashboard');
+    setTab('admin');
+    setPendingAdminSection(null);
+  };
+
   const handleSubmitAdminAuth = async () => {
     if (!adminPwdConfigured) {
       if (pwdInput.trim().length < 4) {
@@ -805,23 +842,7 @@ export default function App() {
         setPwdError(res.error || 'Invalid password');
         return;
       }
-      setAuthModalOpen(false);
-      if (authModalPurpose !== 'admin') {
-        // Kiosk fallback: the verified admin session replaces the restricted kiosk profile
-        // (the unlock endpoint clears the profile cookie — mirror the profile gate's admin unlock)
-        lastAdminActivityRef.current = Date.now();
-        setApiSessionContext({ profileId: '', isAdmin: true, chosen: true });
-        setCachedProfileId('');
-        void reloadProfileScopedData();
-        setPendingAdminSection(null);
-        setAuthModalPurpose('admin');
-        if (authModalPurpose === 'exit-kiosk') leaveKioskMode();
-        return;
-      }
-      setEmbeddedTarget(null);
-      setAdminSection(pendingAdminSection ?? 'dashboard');
-      setTab('admin');
-      setPendingAdminSection(null);
+      await finishAdminUnlock();
     } finally {
       setPwdLoading(false);
     }
@@ -3225,6 +3246,8 @@ export default function App() {
         />
       )}
 
+      <StepUpDialog lang={lang} />
+
       {/* Password-Protected Admin Unlock / First-Time Setup Modal — rendered outside the main shell so it
           stays visible in Kiosk mode (the shell is hidden there; also used as Kiosk-exit fallback) */}
       {authModalOpen && (
@@ -3290,6 +3313,16 @@ export default function App() {
               )}
 
               {pwdError && <p role="alert" className="font-mono text-xs text-rose-400">{pwdError}</p>}
+              {adminPwdConfigured && (
+                <AdminPinUnlock
+                  lang={lang}
+                  onUnlock={async (password, pin) => {
+                    const res = await handleUnlockAdminDirect(password, pin);
+                    if (res.ok) await finishAdminUnlock();
+                    return res;
+                  }}
+                />
+              )}
             </div>
 
             <div className="mt-5 flex justify-end gap-2 border-t border-slate-800 pt-4">

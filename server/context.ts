@@ -15,6 +15,7 @@ import type { AdminSessionStore } from './adminSessions.js';
 import type { PinGuard } from './pinGuard.js';
 import type { ProfileSessionStore } from './profileSessions.js';
 import type { SessionAuth } from './profileStore.js';
+import type { StepUpStore } from './stepUp.js';
 
 /**
  * Mutable in-memory state. Modules always read and assign through this object (`state.hub = …`),
@@ -39,5 +40,6 @@ export interface AppContext {
   adminSessions: AdminSessionStore;
   profileSessions: ProfileSessionStore;
   pinGuard: PinGuard;
+  stepUp: StepUpStore;
   sessionAuth: SessionAuth;
 }

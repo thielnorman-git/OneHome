@@ -1,3 +1,4 @@
+import { AdminPinUnlock } from './AdminPinUnlock';
 import { useState } from 'react';
 import {
   Activity,
@@ -45,7 +46,7 @@ interface AdminCenterViewProps {
   adminPwdConfigured: boolean;
   section: AdminSection;
   onSelectSection: (section: AdminSection) => void;
-  onUnlock: (password: string) => Promise<{ ok: boolean; error?: string }>;
+  onUnlock: (password: string, pin?: string) => Promise<{ ok: boolean; error?: string }>;
   onLock: () => void;
   profiles: FamilyProfile[];
   activeProfile: FamilyProfile | null;
@@ -276,6 +277,7 @@ export function AdminCenterView({
                 <Unlock className="h-4 w-4" />
                 <span>{adminPwdConfigured ? t('admin.auth.unlock') : t('admin.auth.createAndUnlock')}</span>
               </button>
+              {adminPwdConfigured && <AdminPinUnlock lang={lang} onUnlock={onUnlock} />}
             </div>
           )}
         </div>

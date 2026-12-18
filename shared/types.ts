@@ -661,6 +661,8 @@ export interface DashboardPrefs {
   activeProfileId?: string;
   adminPin?: string;
   adminPasswordHash?: string;
+  /** Salted scrypt hash of the optional admin PIN (4-8 digits); alternative to the password. Never sent to clients. */
+  adminPinHash?: string;
   /** Auto-logout minutes for Administration profile on inactivity (default: 60, 0 = disabled) */
   adminAutoLogoutMinutes?: number;
   overviewOrder?: string[];

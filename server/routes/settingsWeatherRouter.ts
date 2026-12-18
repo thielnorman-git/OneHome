@@ -109,6 +109,7 @@ export function createSettingsWeatherRouter(ctx: AppContext, deps: SettingsWeath
           ...(body.dashboardPrefs?.profileOverviewLayouts ?? {}),
         },
         adminPasswordHash: state.settings.dashboardPrefs.adminPasswordHash,
+        adminPinHash: state.settings.dashboardPrefs.adminPinHash,
         kioskRotationIntervalSec:
           body.dashboardPrefs?.kioskRotationIntervalSec !== undefined
             ? normalizeKioskRotationInterval(body.dashboardPrefs.kioskRotationIntervalSec)

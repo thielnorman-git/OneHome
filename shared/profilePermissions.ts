@@ -1,6 +1,7 @@
 import type {
   CameraConfig,
   CameraSettings,
+  FamilyPermissions,
   FamilyProfile,
   ProfileAdminOverrides,
   ProfileCalendarView,
@@ -439,4 +440,62 @@ export function hasSelectedCamera(settings: CameraSettings | undefined, profile:
   return (settings.cameras ?? []).some(
     (camera) => camera.accessMode === 'selected_profiles' && canProfileViewCamera(camera, profile)
   );
+}
+
+// ── Profile overrides (exceptions to the role) ───────────────────────────────
+
+/** Functions that can be allowed or denied for one profile regardless of its role. */
+export type ProfileOverrideKey = 'cameras' | 'smartHome' | 'system';
+export const PROFILE_OVERRIDE_KEYS: ProfileOverrideKey[] = ['cameras', 'smartHome', 'system'];
+/** `null` = the role decides; `allow`/`deny` = an exception to what the role would give. */
+export type ProfileOverrideState = 'allow' | 'deny' | null;
+
+/** What the role alone gives for a function (the baseline an exception is measured against). */
+function roleBaseline(role: FamilyProfile['role'], key: ProfileOverrideKey): boolean {
+  if (key === 'smartHome') return role !== 'member';
+  return role === 'admin';
+}
+
+/** Whether the profile may use the function right now (role plus exception). */
+export function isProfileFunctionAllowed(profile: FamilyProfile, key: ProfileOverrideKey): boolean {
+  const p = profile.permissions;
+  const locked = new Set(profile.adminOverrides?.lockedModules ?? []);
+  if (key === 'cameras') return !isCameraAccessLocked(profile) && Boolean(p.canAccessAdmin || p.canViewCameras === true);
+  if (key === 'smartHome') return Boolean(p.canManageSmartHome) && !locked.has('smarthome');
+  return Boolean(p.canManageSettings);
+}
+
+/** The exception this profile has for a function (derived from the stored rights, no extra data). */
+export function getProfileOverride(profile: FamilyProfile, key: ProfileOverrideKey): ProfileOverrideState {
+  const effective = isProfileFunctionAllowed(profile, key);
+  const baseline = roleBaseline(profile.role, key);
+  if (effective === baseline) return null;
+  return effective ? 'allow' : 'deny';
+}
+
+/**
+ * The rights a profile gets when the exception for one function is set to `state`
+ * (`null` = back to what the role gives). Only the fields that belong to that function change.
+ */
+export function applyProfileOverride(
+  profile: FamilyProfile,
+  key: ProfileOverrideKey,
+  state: ProfileOverrideState
+): { permissions: FamilyPermissions; adminOverrides: ProfileAdminOverrides } {
+  const on = state === null ? roleBaseline(profile.role, key) : state === 'allow';
+  const permissions: FamilyPermissions = { ...profile.permissions };
+  const adminOverrides: ProfileAdminOverrides = { ...(profile.adminOverrides ?? {}) };
+  const without = (mod: ProfileModuleKey) => (adminOverrides.lockedModules ?? []).filter((m) => m !== mod);
+  if (key === 'cameras') {
+    permissions.canViewCameras = on;
+    adminOverrides.lockCameraAccess = !on;
+    adminOverrides.lockedModules = without('cameras');
+  } else if (key === 'smartHome') {
+    permissions.canManageSmartHome = on;
+    adminOverrides.lockedModules = on ? without('smarthome') : adminOverrides.lockedModules ?? [];
+  } else {
+    permissions.canManageSettings = on;
+    permissions.canViewServices = on;
+  }
+  return { permissions, adminOverrides };
 }

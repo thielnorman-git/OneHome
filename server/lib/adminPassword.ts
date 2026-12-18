@@ -57,3 +57,24 @@ export function getAdminAutoLogoutMinutes(settings: IntegrationSettings): number
   if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0) return raw;
   return 60;
 }
+
+/** Admin PIN: 4-8 digits. Stored like the password (salted scrypt), never in clear text. */
+export const ADMIN_PIN_PATTERN = /^\d{4,8}$/;
+
+export function hasAdminPin(settings: IntegrationSettings): boolean {
+  return Boolean(settings.dashboardPrefs.adminPinHash);
+}
+
+export function verifyAdminPin(settings: IntegrationSettings, pin: string): boolean {
+  const stored = settings.dashboardPrefs.adminPinHash;
+  if (!stored || !stored.startsWith(ADMIN_SCRYPT_PREFIX) || !ADMIN_PIN_PATTERN.test(pin)) return false;
+  const [salt, derivedHex] = stored.slice(ADMIN_SCRYPT_PREFIX.length).split('$');
+  if (!salt || !derivedHex) return false;
+  try {
+    const derived = crypto.scryptSync(pin, salt, 64);
+    const expected = Buffer.from(derivedHex, 'hex');
+    return derived.length === expected.length && crypto.timingSafeEqual(expected, derived);
+  } catch {
+    return false;
+  }
+}

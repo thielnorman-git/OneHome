@@ -34,6 +34,8 @@ import {
   testIntegrationConnection,
   testTransitFilterApi,
   updateAdminPasswordApi,
+  setAdminPinApi,
+  fetchAdminAuthStatusApi,
 } from '../api';
 import { applySavedBring, newBringPassword, omitUnchangedBringTokens } from '../bringSettings';
 import { useI18n } from '../i18n';
@@ -161,6 +163,12 @@ export function SettingsView({
   // Admin password change state
   const [currentAdminPwd, setCurrentAdminPwd] = useState('');
   const [newAdminPwd, setNewAdminPwd] = useState('');
+  const [newAdminPin, setNewAdminPin] = useState('');
+  const [adminPinSet, setAdminPinSet] = useState(false);
+  const [pinFeedback, setPinFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => {
+    void fetchAdminAuthStatusApi().then((s) => setAdminPinSet(Boolean(s.pinConfigured))).catch(() => undefined);
+  }, []);
   const [pwdFeedback, setPwdFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Bring! lists lookup state
@@ -3112,6 +3120,79 @@ export function SettingsView({
                 {pwdFeedback.text}
               </p>
             )}
+
+            {/* Admin PIN: touch-friendly alternative to the password (sign-in and re-confirmation) */}
+            <div className="mt-4 space-y-2 border-t border-slate-800/80 pt-3" data-testid="admin-pin-card">
+              <label className="text-xs font-semibold text-slate-200" htmlFor="admin-pin-input">
+                {lang === 'de' ? 'Admin-PIN (4–8 Ziffern, Alternative zum Passwort)' : 'Admin PIN (4–8 digits, alternative to the password)'}
+                {adminPinSet && (
+                  <span className="ml-2 rounded-md border border-emerald-500/40 px-1.5 py-0.5 text-[11px] text-emerald-300">
+                    {lang === 'de' ? 'gesetzt' : 'set'}
+                  </span>
+                )}
+              </label>
+              <p className="text-[11px] text-slate-400">
+                {lang === 'de'
+                  ? 'Zum Setzen oder Entfernen oben das aktuelle Passwort eintragen.'
+                  : 'Enter the current password above to set or remove it.'}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  id="admin-pin-input"
+                  type="password"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  maxLength={8}
+                  value={newAdminPin}
+                  onChange={(e) => setNewAdminPin(e.target.value.replace(/\D/g, ''))}
+                  placeholder={lang === 'de' ? 'Neue PIN' : 'New PIN'}
+                  className="min-h-[44px] min-w-[120px] flex-1 rounded-xl border border-slate-800 bg-slate-950 px-3 text-sm text-slate-100"
+                />
+                <button
+                  type="button"
+                  data-testid="admin-pin-save"
+                  disabled={newAdminPin.length < 4}
+                  onClick={async () => {
+                    const res = await setAdminPinApi(currentAdminPwd, newAdminPin);
+                    setPinFeedback({
+                      ok: res.ok,
+                      text: res.ok ? (lang === 'de' ? 'Admin-PIN gespeichert.' : 'Admin PIN saved.') : res.error || 'Failed.',
+                    });
+                    if (res.ok) {
+                      setAdminPinSet(true);
+                      setNewAdminPin('');
+                      setCurrentAdminPwd('');
+                    }
+                  }}
+                  className="min-h-[44px] rounded-xl bg-amber-500 px-4 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+                >
+                  {lang === 'de' ? 'PIN setzen' : 'Set PIN'}
+                </button>
+                {adminPinSet && (
+                  <button
+                    type="button"
+                    data-testid="admin-pin-remove"
+                    onClick={async () => {
+                      const res = await setAdminPinApi(currentAdminPwd, '');
+                      setPinFeedback({
+                        ok: res.ok,
+                        text: res.ok ? (lang === 'de' ? 'Admin-PIN entfernt.' : 'Admin PIN removed.') : res.error || 'Failed.',
+                      });
+                      if (res.ok) {
+                        setAdminPinSet(false);
+                        setCurrentAdminPwd('');
+                      }
+                    }}
+                    className="min-h-[44px] rounded-xl border border-slate-700 px-4 text-xs font-medium text-slate-300 hover:border-slate-500"
+                  >
+                    {lang === 'de' ? 'PIN entfernen' : 'Remove PIN'}
+                  </button>
+                )}
+              </div>
+              {pinFeedback && (
+                <p className={`text-[11px] ${pinFeedback.ok ? 'text-emerald-400' : 'text-rose-400'}`}>{pinFeedback.text}</p>
+              )}
+            </div>
 
             {/* Configurable Admin Auto-Logout on Inactivity (Default 60 min) */}
             <div className="mt-4 space-y-2 border-t border-slate-800/80 pt-3">

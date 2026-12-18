@@ -475,6 +475,7 @@ export function preserveExistingSecrets(
     dashboardPrefs: {
       ...incoming.dashboardPrefs,
       adminPasswordHash: existing.dashboardPrefs?.adminPasswordHash ?? '',
+      adminPinHash: existing.dashboardPrefs?.adminPinHash ?? '',
       adminPin: keepSecret(
         existing.dashboardPrefs?.adminPin,
         incoming.dashboardPrefs?.adminPin,

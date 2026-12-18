@@ -27,6 +27,7 @@ export function sanitizeSettingsForClient(
       dashboardPrefs: {
         ...settings.dashboardPrefs,
         adminPasswordHash: '',
+        adminPinHash: '',
       },
       configuredSecrets,
     } as IntegrationSettings;
@@ -36,6 +37,7 @@ export function sanitizeSettingsForClient(
     dashboardPrefs: {
       ...settings.dashboardPrefs,
       adminPasswordHash: '',
+      adminPinHash: '',
       adminPin: '',
     },
     homeAssistant: {
