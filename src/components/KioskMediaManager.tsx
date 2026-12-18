@@ -12,7 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import type { KioskMediaItem } from '@shared/types';
-import { MAX_KIOSK_IMAGE_BYTES, classifyKioskUploadFile } from '@shared/kioskMedia';
+import { MAX_KIOSK_IMAGE_BYTES } from '@shared/kioskMedia';
 import {
   KIOSK_MEDIA_CHANGED_EVENT,
   deleteKioskMediaApi,
@@ -22,85 +22,15 @@ import {
   uploadKioskMediaApi,
 } from '../api';
 import { useI18n } from '../i18n';
+import {
+  IMAGE_INPUT_ACCEPT,
+  ImagePrepareError,
+  describeImageError,
+  prepareImageDataUrl,
+} from '../imageUpload';
 import { Dialog } from './ui/Dialog';
 
 const MAX_CONVERTED_DIMENSION = 2560;
-const DIRECT_DATA_URL_RE = /^data:image\/(?:jpeg|jpg|png|webp);base64,/i;
-
-function readAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
-    reader.onerror = () => reject(reader.error ?? new Error('FileReader failed'));
-    reader.readAsDataURL(file);
-  });
-}
-
-function estimateBase64Bytes(dataUrl: string): number {
-  const comma = dataUrl.indexOf(',');
-  if (comma < 0) return 0;
-  const len = dataUrl.length - comma - 1;
-  return Math.floor((len * 3) / 4);
-}
-
-/**
- * Decodes an image in the browser (works for HEIC on iOS Safari as well as oversized iPhone JPEGs)
- * and re-encodes it to a compact JPEG data URL within `MAX_KIOSK_IMAGE_BYTES`.
- */
-async function convertImageFileToJpegDataUrl(file: File): Promise<string> {
-  const url = URL.createObjectURL(file);
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('decode_failed'));
-      el.src = url;
-    });
-    const srcW = img.naturalWidth || img.width;
-    const srcH = img.naturalHeight || img.height;
-    if (!srcW || !srcH) throw new Error('decode_failed');
-
-    const scale = Math.min(1, MAX_CONVERTED_DIMENSION / Math.max(srcW, srcH));
-    const targetW = Math.max(1, Math.round(srcW * scale));
-    const targetH = Math.max(1, Math.round(srcH * scale));
-
-    const canvas = document.createElement('canvas');
-    canvas.width = targetW;
-    canvas.height = targetH;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('canvas_unavailable');
-    ctx.drawImage(img, 0, 0, targetW, targetH);
-
-    for (const quality of [0.9, 0.8, 0.68]) {
-      const candidate = canvas.toDataURL('image/jpeg', quality);
-      if (candidate.startsWith('data:image/jpeg;base64,') && estimateBase64Bytes(candidate) <= MAX_KIOSK_IMAGE_BYTES) {
-        return candidate;
-      }
-    }
-    throw new Error('too_large_after_compress');
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
-
-async function prepareKioskImageDataUrl(
-  file: File,
-  kind: 'supported' | 'heic' | 'convertible',
-  inferredMime: string
-): Promise<string> {
-  if (kind === 'supported' && file.size > 0 && file.size <= MAX_KIOSK_IMAGE_BYTES) {
-    const raw = await readAsDataUrl(file);
-    if (!raw) throw new Error('read_failed');
-    if (DIRECT_DATA_URL_RE.test(raw)) return raw;
-    // iOS Files/iCloud may leave File.type empty -> FileReader yields data:application/octet-stream;base64,...
-    const comma = raw.indexOf(',');
-    if (comma > 0 && inferredMime) {
-      return `data:${inferredMime};base64,${raw.slice(comma + 1)}`;
-    }
-    return raw;
-  }
-  return convertImageFileToJpegDataUrl(file);
-}
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -155,41 +85,20 @@ export function KioskMediaManager() {
       const file = files[i];
       const displayName = file.name || (de ? `Bild ${i + 1}` : `Image ${i + 1}`);
       setUploading({ current: i + 1, total: files.length });
-      if (file.size === 0) {
-        errors.push(de ? `${displayName}: Die Datei ist leer.` : `${displayName}: File is empty.`);
-        continue;
-      }
-      const { kind, mime } = classifyKioskUploadFile(file);
-      if (kind === 'unsupported') {
-        errors.push(
-          de
-            ? `${displayName}: Ungültiges Format (erlaubt: JPG, PNG, WebP).`
-            : `${displayName}: Unsupported format (JPG, PNG, WebP allowed).`
-        );
-        continue;
-      }
       try {
-        const dataUrl = await prepareKioskImageDataUrl(file, kind, mime);
+        const dataUrl = await prepareImageDataUrl(file, {
+          maxBytes: MAX_KIOSK_IMAGE_BYTES,
+          maxDimension: MAX_CONVERTED_DIMENSION,
+        });
         const res = await uploadKioskMediaApi(dataUrl, file.name);
         if (res.ok && res.items) setItems(res.items);
         else errors.push(`${displayName}: ${res.error || (de ? 'Upload fehlgeschlagen.' : 'Upload failed.')}`);
       } catch (err) {
-        const code = err instanceof Error ? err.message : '';
-        if (code === 'too_large_after_compress') {
-          errors.push(
-            de
-              ? `${displayName}: Bild ist auch nach Verkleinerung größer als 10 MB.`
-              : `${displayName}: Image still exceeds 10 MB after resizing.`
-          );
-        } else if (kind === 'heic' && code === 'decode_failed') {
-          errors.push(
-            de
-              ? `${displayName}: HEIC/HEIF konnte in diesem Browser nicht konvertiert werden. Bitte als JPG/PNG/WebP wählen oder über die iPhone-Fotomediathek auswählen.`
-              : `${displayName}: HEIC/HEIF could not be converted in this browser. Please select JPG/PNG/WebP or pick via the iPhone Photo Library.`
-          );
-        } else {
-          errors.push(`${displayName}: ${de ? 'Upload fehlgeschlagen.' : 'Upload failed.'}`);
-        }
+        errors.push(
+          err instanceof ImagePrepareError
+            ? `${displayName}: ${describeImageError(err, { maxBytes: MAX_KIOSK_IMAGE_BYTES, lang: de ? 'de' : 'en' })}`
+            : `${displayName}: ${de ? 'Upload fehlgeschlagen.' : 'Upload failed.'}`
+        );
       }
     }
 
@@ -306,7 +215,7 @@ export function KioskMediaManager() {
             type="file"
             multiple
             disabled={Boolean(uploading)}
-            accept="image/*"
+            accept={IMAGE_INPUT_ACCEPT}
             aria-label={de ? 'Kiosk-Bilder hochladen' : 'Upload kiosk images'}
             data-testid="kiosk-media-upload-input"
             className="sr-only"

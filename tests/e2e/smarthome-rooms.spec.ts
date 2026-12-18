@@ -74,13 +74,12 @@ test.describe.serial('Smart Home rooms of child profiles (E2E)', () => {
     await page.context().close();
   });
 
-  test('a parent assigns a room in "Mein Profil"', async ({ browser }) => {
+  test('a parent assigns a room in "Kinderprofile verwalten"', async ({ browser }) => {
     const page = await signIn(browser, 'Paula Eltern', '4321');
     // The profile switch closes open menus; wait for it before opening one
     await expect(page.getByTestId('shell-header')).toContainText('Paula Eltern');
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.getByRole('button', { name: 'Menü öffnen' }).click();
-    await page.getByRole('button', { name: /Mein Profil/ }).click();
+    await page.getByTestId('shell-active-profile-pill').click();
+    await page.getByTestId('profile-menu-children').click();
     const rooms = page.getByTestId('rooms-of-profile-kid');
     const chip = rooms.getByRole('button', { name: /^Kinderzimmer/ });
     await chip.click();

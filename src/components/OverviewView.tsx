@@ -70,6 +70,7 @@ export type NavTab =
   | 'inventory'
   | 'family'
   | 'profile'
+  | 'children'
   | 'cameras'
   | 'admin'
   | 'automations'

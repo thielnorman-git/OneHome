@@ -99,7 +99,7 @@ test('iPhone viewport: kiosk media upload button is accessible, unobstructed, an
   expect(checks!.width).toBeGreaterThanOrEqual(44);
   expect(checks!.height).toBeGreaterThanOrEqual(44);
   expect(checks!.inputDisplay).not.toBe('none');
-  expect(checks!.accept).toBe('image/*');
+  expect(checks!.accept).toContain('image/*');
   expect(checks!.htmlForMatches).toBe(true);
   expect(checks!.unobstructed).toBe(true);
   expect(checks!.horizontalOverflow).toBeLessThanOrEqual(1);

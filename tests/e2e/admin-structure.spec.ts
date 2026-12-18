@@ -52,11 +52,12 @@ test.describe.serial('Admincenter: fünf Bereiche und persönliche Karten (E2E)'
       expect((await tabs.nth(i).boundingBox())!.height).toBeGreaterThanOrEqual(44);
     }
 
-    // Users is the landing area; rooms are only an overview there
+    // Users is the landing area: admin and parent profiles only, children live in the profile menu
     await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByRole('heading', { name: /Familienverwaltung/ })).toBeVisible();
-    await expect(page.getByTestId('profile-rooms-overview')).toBeVisible();
-    await expect(page.getByTestId('profile-rooms-overview').getByRole('combobox')).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Paula Eltern' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Lina Kind' })).toHaveCount(0);
+    await expect(page.getByTestId('children-hint')).toBeVisible();
     await page.context().close();
   });
 

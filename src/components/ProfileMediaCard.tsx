@@ -8,25 +8,18 @@ import {
   uploadProfileBackgroundApi,
 } from '../api';
 import { useI18n } from '../i18n';
+import { IMAGE_INPUT_ACCEPT, describeImageError, prepareImageDataUrl } from '../imageUpload';
 import { ProfileAvatar } from './ProfileSwitcher';
 
-/** Same limit as the server (`MAX_PROFILE_BG_BYTES`). */
+/** Same limit as the server (`MAX_PROFILE_BG_BYTES`); larger photos are shrunk in the browser. */
 const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
+const MAX_DIMENSION: Record<'avatar' | 'background', number> = { avatar: 1024, background: 1920 };
 
 type MediaKind = 'avatar' | 'background';
 
 interface Props {
   profile: FamilyProfile;
   onProfilesChanged: (profiles: FamilyProfile[]) => void;
-}
-
-function readAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
 }
 
 /** Self-service for the own profile photo and banner; the server refuses other profiles. */
@@ -52,12 +45,21 @@ export function ProfileMediaCard({ profile, onProfilesChanged }: Props) {
 
   const upload = (kind: MediaKind, file: File | undefined) => {
     if (!file) return;
-    if (file.size > MAX_IMAGE_BYTES) {
-      setError(de ? 'Das Bild darf maximal 3 MB groß sein.' : 'The image must be 3 MB or smaller.');
-      return;
-    }
     const send = kind === 'avatar' ? uploadProfileAvatarApi : uploadProfileBackgroundApi;
-    void run(async () => send(profile.id, await readAsDataUrl(file)));
+    void (async () => {
+      setBusy(true);
+      setError('');
+      let dataUrl: string;
+      try {
+        // iPhone photos (HEIC, 5 to 12 MB) become a JPEG within the server limit
+        dataUrl = await prepareImageDataUrl(file, { maxBytes: MAX_IMAGE_BYTES, maxDimension: MAX_DIMENSION[kind] });
+      } catch (err) {
+        setError(describeImageError(err, { maxBytes: MAX_IMAGE_BYTES, lang: de ? 'de' : 'en' }));
+        setBusy(false);
+        return;
+      }
+      await run(() => send(profile.id, dataUrl));
+    })();
   };
 
   const rows: Array<{ kind: MediaKind; label: string; upload: string; remove: string; present: boolean }> = [
@@ -81,7 +83,9 @@ export function ProfileMediaCard({ profile, onProfilesChanged }: Props) {
     <section data-profile-media className="np-card rounded-3xl border border-slate-800 p-5">
       <h3 className="text-sm font-bold text-white">{de ? 'Profilbild & Hintergrund' : 'Photo & background'}</h3>
       <p className="mt-0.5 text-xs text-slate-400">
-        {de ? 'JPG, PNG oder WebP, maximal 3 MB.' : 'JPG, PNG or WebP, 3 MB at most.'}
+        {de
+          ? 'JPG, PNG, WebP oder iPhone-Foto (HEIC). Große Bilder werden automatisch verkleinert.'
+          : 'JPG, PNG, WebP or iPhone photo (HEIC). Large images are shrunk automatically.'}
       </p>
 
       <div className="mt-3 space-y-3">
@@ -108,9 +112,9 @@ export function ProfileMediaCard({ profile, onProfilesChanged }: Props) {
               <span>{row.upload}</span>
               <input
                 type="file"
-                accept="image/jpeg,image/png,image/webp"
+                accept={IMAGE_INPUT_ACCEPT}
                 aria-label={row.upload}
-                className="hidden"
+                className="sr-only"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
                   e.target.value = '';

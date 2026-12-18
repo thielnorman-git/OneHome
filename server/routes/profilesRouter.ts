@@ -4,7 +4,9 @@ import express from 'express';
 import type { FamilyProfile, FamilyProfilePayload } from '../../shared/types.js';
 import {
   canManageTargetProfile,
+  canProfileViewCamera,
   clampUserPreferences,
+  delegationViolations,
   needsPinForElevatedRights,
   normalizeProfileCalendarView,
   normalizeProfileTodoView,
@@ -251,7 +253,32 @@ export function createProfilesRouter(
       }
     }
 
-    // Admin (God Mode) has full control; Parent editing a member can NEVER modify Admin-exclusive permissions or adminOverrides
+    // Delegation is a strict subset: a parent hands out only rights, rooms and cameras it holds itself
+    // (admin locks on the child win). Without the right the request is refused, nothing is written.
+    if (!actorIsGodAdmin && session.profile) {
+      const cameraConfig = state.settings.cameras;
+      const viewableCameraIds = (cameraConfig?.enabled ? cameraConfig.cameras ?? [] : [])
+        .filter((camera) => canProfileViewCamera(camera, session.profile as FamilyProfile))
+        .map((camera) => camera.id);
+      const violations = delegationViolations(
+        session.profile,
+        target,
+        { permissions: payload.permissions, parentOverrides: payload.parentOverrides },
+        viewableCameraIds
+      );
+      if (violations.length > 0) {
+        res.status(403).json({
+          ok: false,
+          code: 'delegation_exceeds_rights',
+          error: 'Forbidden: Rechte, Module, Räume oder Kameras lassen sich nur vergeben, wenn das eigene Profil sie selbst hat.',
+          violations,
+        });
+        return;
+      }
+    }
+
+    // Admin (God Mode) has full control; Parent editing a member can NEVER modify Admin-exclusive permissions or adminOverrides.
+    // Cameras are delegated only within the parent's own camera right (checked above).
     const mergedPermissions = actorIsGodAdmin
       ? (payload.permissions ?? target.permissions)
       : {
@@ -259,8 +286,6 @@ export function createProfilesRouter(
           canAccessAdmin: target.permissions.canAccessAdmin,
           canManageProfiles: target.permissions.canManageProfiles,
           canManageSettings: target.permissions.canManageSettings,
-          canViewCameras: target.permissions.canViewCameras,
-          allowedCameraIds: target.permissions.allowedCameraIds,
           canViewServices: target.permissions.canViewServices,
           canChangeOwnPin: target.permissions.canChangeOwnPin,
           canManageMembers: target.permissions.canManageMembers,

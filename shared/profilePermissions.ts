@@ -499,3 +499,130 @@ export function applyProfileOverride(
   }
   return { permissions, adminOverrides };
 }
+
+// ── Delegation: nur eine Teilmenge der eigenen Rechte ────────────────────────────
+
+/** Rechte, die nie delegiert werden: nur die Admin-Sitzung vergibt sie. */
+export const ADMIN_ONLY_PERMISSION_KEYS: ReadonlyArray<keyof FamilyPermissions> = [
+  'canAccessAdmin',
+  'canManageProfiles',
+  'canManageSettings',
+  'canViewServices',
+  'canChangeOwnPin',
+  'canManageMembers',
+];
+
+/** Rechte, die einem Modul entsprechen (Ansehen bzw. Nutzen). */
+const PERMISSION_MODULE: Partial<Record<keyof FamilyPermissions, ProfileModuleKey>> = {
+  canManageSmartHome: 'smarthome',
+  canUseMedia: 'media',
+  canViewCalendars: 'calendars',
+  canViewTimetables: 'timetables',
+  canViewTodos: 'todos',
+  canViewShopping: 'shopping',
+  canViewInventory: 'inventory',
+  canViewMeals: 'meals',
+  canViewTransit: 'transit',
+};
+
+/** Rechte, die ohne Angabe eingeschaltet sind (nur ein ausdrückliches `false` schaltet sie ab). */
+const DEFAULT_ON_KEYS: ReadonlyArray<keyof FamilyPermissions> = [
+  'canUseMedia',
+  'canViewCalendars',
+  'canViewTimetables',
+  'canViewTodos',
+  'canViewShopping',
+  'canViewInventory',
+  'canViewMeals',
+  'canViewTransit',
+];
+
+function isPermissionOn(perms: Partial<FamilyPermissions> | undefined, key: keyof FamilyPermissions): boolean {
+  const value = perms?.[key];
+  return DEFAULT_ON_KEYS.includes(key) ? value !== false : value === true;
+}
+
+/**
+ * Whether the acting profile itself holds a right right now (role, exceptions, admin locks and the
+ * PIN rule included; pass the effective profile after `restrictPinlessProfile`).
+ */
+export function actorHoldsPermission(actor: FamilyProfile, key: keyof FamilyPermissions): boolean {
+  if (ADMIN_ONLY_PERMISSION_KEYS.includes(key)) return false;
+  if (key === 'canViewCameras') return isProfileFunctionAllowed(actor, 'cameras');
+  if (key === 'canManageSmartHome') return isProfileFunctionAllowed(actor, 'smartHome');
+  if (key === 'canExitKiosk') return actor.permissions.canExitKiosk === true;
+  if (key === 'canEditTodos') return actor.permissions.canEditTodos === true;
+  if (key === 'canEditShopping') return canEditDomain(actor, false, 'shopping');
+  if (key === 'canEditMeals') return canEditDomain(actor, false, 'meals');
+  if (key === 'canEditInventory') return canEditDomain(actor, false, 'inventory');
+  const module = PERMISSION_MODULE[key];
+  if (module) return resolveEffectiveProfileModules(actor, false).allowed[module];
+  return false;
+}
+
+/** Whether the acting profile may offer this module's options to a child at all. */
+export function actorHoldsModule(actor: FamilyProfile, module: ProfileModuleKey): boolean {
+  if (module === 'cameras') return isProfileFunctionAllowed(actor, 'cameras');
+  if (module === 'services') return false;
+  return resolveEffectiveProfileModules(actor, false).allowed[module];
+}
+
+/**
+ * Rights, rooms and cameras that `actor` would newly give to a child but does not hold itself
+ * (strict subset: nothing is delegated beyond the own rights). Empty = fine. Hard admin locks on the
+ * target win as well: a locked module cannot be granted. `viewableCameraIds` are the cameras the
+ * actor itself may watch. Not an admin session: callers skip this for it.
+ */
+export function delegationViolations(
+  actor: FamilyProfile,
+  target: Pick<FamilyProfile, 'permissions' | 'adminOverrides' | 'parentOverrides'> | null,
+  next: { permissions?: Partial<FamilyPermissions>; parentOverrides?: ProfileAdminOverrides },
+  viewableCameraIds: readonly string[]
+): string[] {
+  const out: string[] = [];
+  const prev = target?.permissions;
+  const locked = new Set(target?.adminOverrides?.lockedModules ?? []);
+  const cameraLocked = Boolean(target?.adminOverrides?.lockCameraAccess) || locked.has('cameras');
+
+  if (next.permissions) {
+    for (const key of Object.keys(next.permissions) as Array<keyof FamilyPermissions>) {
+      if (key === 'allowedCameraIds' || key === 'allowedSmartHomeRooms') continue;
+      if (!(isPermissionOn(next.permissions, key) && !isPermissionOn(prev, key))) continue;
+      const module = key === 'canViewCameras' ? 'cameras' : PERMISSION_MODULE[key];
+      if (!actorHoldsPermission(actor, key)) out.push(key);
+      else if (module && (locked.has(module) || (module === 'cameras' && cameraLocked))) out.push(key);
+    }
+
+    // Cameras: a camera list only changes with the own camera right, and only to cameras the actor sees
+    const nextIds = next.permissions.allowedCameraIds;
+    const prevIds = prev?.allowedCameraIds ?? [];
+    if (Array.isArray(nextIds) && !sameSet(nextIds, prevIds)) {
+      const holds = isProfileFunctionAllowed(actor, 'cameras');
+      const added = nextIds.filter((id) => !prevIds.includes(id));
+      const actorList = actor.permissions.allowedCameraIds ?? [];
+      // An empty list means "every camera"; an actor limited to some cameras cannot hand that out
+      const widensToAll = nextIds.length === 0 && actorList.length > 0 && !actor.permissions.canAccessAdmin;
+      if (!holds || cameraLocked || widensToAll || added.some((id) => !viewableCameraIds.includes(id))) {
+        out.push('allowedCameraIds');
+      }
+    }
+
+    // Rooms: only with the own smart-home right (a parent sees every room of it)
+    const nextRooms = next.permissions.allowedSmartHomeRooms;
+    const prevRooms = prev?.allowedSmartHomeRooms ?? [];
+    if (Array.isArray(nextRooms) && nextRooms.some((room) => !prevRooms.includes(room))) {
+      if (!isProfileFunctionAllowed(actor, 'smartHome') || locked.has('smarthome')) out.push('allowedSmartHomeRooms');
+    }
+  }
+
+  // A parent cannot enforce a module it does not have itself
+  const prevEnforced = target?.parentOverrides?.enforcedModules ?? [];
+  for (const m of next.parentOverrides?.enforcedModules ?? []) {
+    if (!prevEnforced.includes(m) && !actorHoldsModule(actor, m)) out.push(`enforcedModules:${m}`);
+  }
+  return out;
+}
+
+function sameSet(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((x) => b.includes(x));
+}

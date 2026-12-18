@@ -155,7 +155,7 @@ export function CardTabsHeader({
         <div className="card-identity">
           <button
             type="button"
-            onClick={onOpenProfile}
+            onClick={(e) => onOpenProfile(e.currentTarget)}
             data-testid="shell-active-profile-pill"
             data-family-all={familyAllView ? 'true' : 'false'}
             aria-label={
@@ -236,7 +236,7 @@ export function CardTabsHeader({
                     : `${p.name}${p.openTasks > 0 ? ` · ${p.openTasks} ${p.openTasks === 1 ? 'open task' : 'open tasks'}` : ''}`
                 }
                 style={{ '--profile-accent': p.color || '#64748b' } as CSSProperties}
-                onClick={() => (p.active ? onOpenProfile() : onSelectProfile?.(p.id))}
+                onClick={(e) => (p.active ? onOpenProfile(e.currentTarget) : onSelectProfile?.(p.id))}
                 className="oh-shell-touch card-profile-btn"
               >
                 <span className="card-profile-ring">{p.avatar}</span>
@@ -254,7 +254,7 @@ export function CardTabsHeader({
         ) : (
           <button
             type="button"
-            onClick={onOpenProfile}
+            onClick={(e) => onOpenProfile(e.currentTarget)}
             aria-label={lang === 'de' ? `Profil: ${profileName}` : `Profile: ${profileName}`}
             className="oh-shell-touch oh-shell-avatar"
           >

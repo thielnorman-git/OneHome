@@ -42,6 +42,8 @@ import {
   ALL_PROFILE_WEBUNTIS_VIEWS,
   ADMIN_EXCLUSIVE_MODULES,
   PROFILE_OVERRIDE_KEYS,
+  actorHoldsModule,
+  actorHoldsPermission,
   applyProfileOverride,
   getProfileOverride,
   isProfileFunctionAllowed,
@@ -71,6 +73,7 @@ import {
 import { usePointerReorder } from '../hooks/usePointerReorder';
 import { getProfileInitials, getRoleLabel, ProfileAvatar } from './ProfileSwitcher';
 import { useI18n } from '../i18n';
+import { IMAGE_INPUT_ACCEPT, describeImageError, prepareImageDataUrl } from '../imageUpload';
 
 interface FamilyProfilesViewProps {
   profiles: FamilyProfile[];
@@ -80,6 +83,11 @@ interface FamilyProfilesViewProps {
   onProfilesChanged: (next: FamilyProfile[]) => void;
   onTodoListsChanged?: (next: TodoList[]) => void;
   onRequestSelectProfile: (profileId: string | '') => void;
+  /**
+   * Welche Profile diese Ansicht pflegt: `children` (Kinderprofile, Rolle Mitglied; Rolle fix),
+   * `staff` (Admin- und Elternprofile) oder `all` (ohne Filter, Standard).
+   */
+  scope?: 'all' | 'children' | 'staff';
 }
 
 const TODO_CATEGORY_LABELS: Record<TodoCategory, { de: string; en: string }> = {
@@ -210,8 +218,11 @@ export function FamilyProfilesView({
   onProfilesChanged,
   onTodoListsChanged,
   onRequestSelectProfile,
+  scope = 'all',
 }: FamilyProfilesViewProps) {
   const { lang } = useI18n();
+  const inScope = (p: FamilyProfile) =>
+    scope === 'children' ? p.role === 'member' : scope === 'staff' ? p.role !== 'member' : true;
   const [form, setForm] = useState<ProfileFormState | null>(null);
   const [initialForm, setInitialForm] = useState<ProfileFormState | null>(null);
   const [editorTab, setEditorTab] = useState<'identity' | 'permissions' | 'assignments'>('identity');
@@ -243,6 +254,42 @@ export function FamilyProfilesView({
     } finally {
       setOverrideBusy(null);
     }
+  };
+
+  /** Profilfoto oder Banner im Editor: iPhone-Fotos (HEIC, groß) werden vorher passend gemacht. */
+  const uploadProfileImage = async (kind: 'avatar' | 'background', file: File | undefined) => {
+    if (!file || !form?.id) return;
+    const profileId = form.id;
+    setFormError('');
+    let dataUrl: string;
+    try {
+      dataUrl = await prepareImageDataUrl(file, {
+        maxBytes: 3 * 1024 * 1024,
+        maxDimension: kind === 'avatar' ? 1024 : 1920,
+      });
+    } catch (err) {
+      setFormError(describeImageError(err, { maxBytes: 3 * 1024 * 1024, lang: lang === 'de' ? 'de' : 'en' }));
+      return;
+    }
+    const res =
+      kind === 'avatar'
+        ? await uploadProfileAvatarApi(profileId, dataUrl)
+        : await uploadProfileBackgroundApi(profileId, dataUrl);
+    if (!res.ok) {
+      setFormError(res.error || (lang === 'de' ? 'Upload fehlgeschlagen.' : 'Upload failed.'));
+      return;
+    }
+    if (res.profile) {
+      const next = res.profile;
+      setForm((prev) =>
+        prev
+          ? kind === 'avatar'
+            ? { ...prev, avatarImageUrl: next.avatarImageUrl }
+            : { ...prev, backgroundImageUrl: next.backgroundImageUrl }
+          : prev
+      );
+    }
+    if (res.profiles) onProfilesChanged(res.profiles);
   };
 
   const commitProfileOrder = async (nextOrdered: FamilyProfile[]) => {
@@ -480,7 +527,9 @@ export function FamilyProfilesView({
     setTaskCategoryFilter('all');
     setEditorTab('identity');
     setInitialForm(null);
-    setForm(createBlankForm());
+    const blank = createBlankForm();
+    // Im Admincenter entstehen hier Eltern-/Admin-Profile, Kinder legt „Kinderprofile verwalten“ an
+    setForm(scope === 'staff' ? { ...blank, role: 'parent', permissions: rolePresetPermissions('parent') } : blank);
     void hydrateAllTodoLists();
   };
 
@@ -811,12 +860,22 @@ export function FamilyProfilesView({
           </div>
           <div>
             <h2 className="text-lg font-bold text-white">
-              {lang === 'de' ? 'Familienverwaltung & Rollen' : 'Family Management & Roles'}
+              {scope === 'children'
+                ? lang === 'de'
+                  ? 'Kinderprofile verwalten'
+                  : 'Manage child profiles'
+                : lang === 'de'
+                  ? 'Familienverwaltung & Rollen'
+                  : 'Family Management & Roles'}
             </h2>
             <p className="text-xs text-slate-400">
-              {lang === 'de'
-                ? 'Profile, Rollen, 4-stelliger PIN-Schutz, Berechtigungsmatrix sowie Kalender-, Stundenplan-, Aufgaben- & Essens-Zuweisungen.'
-                : 'Profiles, roles, 4-digit PIN protection, permission matrix, and calendar, timetable, task & meal assignments.'}
+              {scope === 'children'
+                ? lang === 'de'
+                  ? 'Basisdaten, Module, Smart-Home-Räume und Kameras je Kind sowie Kalender-, Stundenplan-, Aufgaben- & Essens-Zuweisungen. Änderungen an Rechten verlangen eine erneute Bestätigung.'
+                  : 'Basics, modules, smart home rooms and cameras per child, plus calendar, timetable, task & meal assignments. Changes to rights need a fresh confirmation.'
+                : lang === 'de'
+                  ? 'Profile, Rollen, 4-stelliger PIN-Schutz, Berechtigungsmatrix sowie Kalender-, Stundenplan-, Aufgaben- & Essens-Zuweisungen.'
+                  : 'Profiles, roles, 4-digit PIN protection, permission matrix, and calendar, timetable, task & meal assignments.'}
             </p>
           </div>
         </div>
@@ -829,7 +888,11 @@ export function FamilyProfilesView({
               className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-cyan-400"
             >
               <Plus className="h-4 w-4" />
-              <span>{lang === 'de' ? 'Neues Profil' : 'New Profile'}</span>
+              <span>
+                {scope === 'children'
+                  ? lang === 'de' ? 'Neues Kinderprofil' : 'New child profile'
+                  : lang === 'de' ? 'Neues Profil' : 'New Profile'}
+              </span>
             </button>
           )}
         </div>
@@ -873,6 +936,7 @@ export function FamilyProfilesView({
       {/* Profile Cards Grid */}
       <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
         {profiles.map((profile, idx) => {
+          if (!inScope(profile)) return null;
           const isActive = activeProfile?.id === profile.id;
           const isLastAdmin = profile.role === 'admin' && adminCount <= 1;
           const calCount = profile.assignedCalendarIds.length;
@@ -1281,6 +1345,11 @@ export function FamilyProfilesView({
                   </div>
 
                   {/* Role Selector */}
+                  {scope === 'children' ? (
+                    <p className="text-[11px] text-slate-400" data-testid="child-role-fixed">
+                      {lang === 'de' ? 'Rolle: Benutzer / Kind (fest in dieser Ansicht).' : 'Role: member / child (fixed in this view).'}
+                    </p>
+                  ) : (
                   <div>
                     <label className="mb-1.5 block text-[11px] font-semibold text-slate-400 uppercase">
                       {lang === 'de' ? 'Rolle (setzt Standard-Berechtigungen)' : 'Role (applies default permissions)'}
@@ -1304,7 +1373,9 @@ export function FamilyProfilesView({
                             sub: lang === 'de' ? 'Einheitliches Familienmitglied' : 'Unified family member',
                           },
                         ] as const
-                      ).map((r) => (
+                      )
+                        .filter((r) => scope !== 'staff' || r.id !== 'member')
+                        .map((r) => (
                         <button
                           key={r.id}
                           type="button"
@@ -1324,6 +1395,7 @@ export function FamilyProfilesView({
                       ))}
                     </div>
                   </div>
+                  )}
 
                   {/* Avatar / Initials & Color */}
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -1350,43 +1422,12 @@ export function FamilyProfilesView({
                               <span>{lang === 'de' ? 'Profilfoto hochladen' : 'Upload Photo'}</span>
                               <input
                                 type="file"
-                                accept="image/jpeg,image/png,image/webp"
-                                className="hidden"
+                                accept={IMAGE_INPUT_ACCEPT}
+                                className="sr-only"
                                 onChange={(e) => {
                                   const file = e.target.files?.[0];
                                   e.target.value = '';
-                                  if (!file || !form.id) return;
-                                  if (file.size > 3 * 1024 * 1024) {
-                                    setFormError(
-                                      lang === 'de'
-                                        ? 'Das Profilfoto darf maximal 3 MB groß sein.'
-                                        : 'Profile photo must be 3 MB or smaller.'
-                                    );
-                                    return;
-                                  }
-                                  setFormError('');
-                                  const reader = new FileReader();
-                                  reader.onload = async () => {
-                                    const dataUrl = typeof reader.result === 'string' ? reader.result : '';
-                                    if (!dataUrl || !form.id) return;
-                                    const res = await uploadProfileAvatarApi(form.id, dataUrl);
-                                    if (!res.ok) {
-                                      setFormError(
-                                        res.error ||
-                                          (lang === 'de' ? 'Upload fehlgeschlagen.' : 'Upload failed.')
-                                      );
-                                      return;
-                                    }
-                                    if (res.profile) {
-                                      setForm((prev) =>
-                                        prev
-                                          ? { ...prev, avatarImageUrl: res.profile?.avatarImageUrl }
-                                          : prev
-                                      );
-                                    }
-                                    if (res.profiles) onProfilesChanged(res.profiles);
-                                  };
-                                  reader.readAsDataURL(file);
+                                  void uploadProfileImage('avatar', file);
                                 }}
                               />
                             </label>
@@ -1522,43 +1563,12 @@ export function FamilyProfilesView({
                             <span>{lang === 'de' ? 'Foto hochladen' : 'Upload Photo'}</span>
                             <input
                               type="file"
-                              accept="image/jpeg,image/png,image/webp"
-                              className="hidden"
+                              accept={IMAGE_INPUT_ACCEPT}
+                              className="sr-only"
                               onChange={(e) => {
                                 const file = e.target.files?.[0];
                                 e.target.value = '';
-                                if (!file || !form.id) return;
-                                if (file.size > 3 * 1024 * 1024) {
-                                  setFormError(
-                                    lang === 'de'
-                                      ? 'Das Bild darf maximal 3 MB groß sein.'
-                                      : 'Image must be 3 MB or smaller.'
-                                  );
-                                  return;
-                                }
-                                setFormError('');
-                                const reader = new FileReader();
-                                reader.onload = async () => {
-                                  const dataUrl = typeof reader.result === 'string' ? reader.result : '';
-                                  if (!dataUrl || !form.id) return;
-                                  const res = await uploadProfileBackgroundApi(form.id, dataUrl);
-                                  if (!res.ok) {
-                                    setFormError(
-                                      res.error ||
-                                        (lang === 'de' ? 'Upload fehlgeschlagen.' : 'Upload failed.')
-                                    );
-                                    return;
-                                  }
-                                  if (res.profile) {
-                                    setForm((prev) =>
-                                      prev
-                                        ? { ...prev, backgroundImageUrl: res.profile?.backgroundImageUrl }
-                                        : prev
-                                    );
-                                  }
-                                  if (res.profiles) onProfilesChanged(res.profiles);
-                                };
-                                reader.readAsDataURL(file);
+                                void uploadProfileImage('background', file);
                               }}
                             />
                           </label>
@@ -1707,7 +1717,11 @@ export function FamilyProfilesView({
                     </div>
                     <div className="mt-3 space-y-2">
                       {ALL_PROFILE_MODULES.filter(
-                        (mod) => isGodAdmin || !ADMIN_EXCLUSIVE_MODULES.includes(mod)
+                        // Strict subset: a parent only sees the modules it holds itself
+                        (mod) =>
+                          isGodAdmin ||
+                          (!ADMIN_EXCLUSIVE_MODULES.includes(mod) || mod === 'cameras') &&
+                            Boolean(activeProfile && actorHoldsModule(activeProfile, mod))
                       ).map((mod) => {
                         const labels: Record<ProfileModuleKey, { de: string; en: string }> = {
                           calendars: { de: 'Kalender & Termine', en: 'Calendars & Events' },
@@ -1893,7 +1907,10 @@ export function FamilyProfilesView({
                   </div>
 
                   <div className="space-y-2.5">
-                    {permissionDefs.map((perm) => {
+                    {permissionDefs
+                      // Strict subset: rights the acting profile does not hold are not shown at all
+                      .filter((perm) => isGodAdmin || Boolean(activeProfile && actorHoldsPermission(activeProfile, perm.key)))
+                      .map((perm) => {
                     const enabled = form.permissions[perm.key];
                     return (
                       <button

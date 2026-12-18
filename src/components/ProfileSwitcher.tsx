@@ -269,6 +269,8 @@ interface ProfileSwitcherProps {
   onRequestSelectProfile: (profileId: string | '') => void;
   onSelectAdmin?: () => void;
   onOpenMyProfile?: () => void;
+  /** Nur Admin und Eltern: „Kinderprofile verwalten“. */
+  onOpenChildProfiles?: () => void;
   onOpenManage?: () => void;
   onLogout?: () => void;
 }
@@ -281,6 +283,7 @@ function ProfileSwitcherSwiss({
   onRequestSelectProfile,
   onSelectAdmin,
   onOpenMyProfile,
+  onOpenChildProfiles,
   onOpenManage,
   onLogout,
 }: ProfileSwitcherProps) {
@@ -442,7 +445,7 @@ function ProfileSwitcherSwiss({
               )}
             </div>
 
-            {(onOpenMyProfile || (onLogout && (activeProfile || isAdmin))) && (
+            {(onOpenMyProfile || onOpenChildProfiles || (onLogout && (activeProfile || isAdmin))) && (
               <div className="divide-y divide-slate-800 border-t border-slate-800 bg-slate-950">
                 {onOpenMyProfile && activeProfile && (
                   <button
@@ -459,6 +462,20 @@ function ProfileSwitcherSwiss({
                         ? `Mein Profil (${activeProfile.displayName || activeProfile.name})`
                         : `My Profile (${activeProfile.displayName || activeProfile.name})`}
                     </span>
+                  </button>
+                )}
+                {onOpenChildProfiles && activeProfile && (
+                  <button
+                    type="button"
+                    data-testid="switcher-child-profiles"
+                    onClick={() => {
+                      setOpen(false);
+                      onOpenChildProfiles();
+                    }}
+                    className="flex min-h-[44px] w-full items-center justify-center gap-1.5 py-2.5 text-xs font-medium text-amber-400 transition-colors hover:bg-slate-900"
+                  >
+                    <Users className="h-3.5 w-3.5" />
+                    <span>{lang === 'de' ? 'Kinderprofile verwalten' : 'Manage child profiles'}</span>
                   </button>
                 )}
                 {onLogout && (activeProfile || isAdmin) && (

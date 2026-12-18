@@ -57,7 +57,8 @@ export interface ShellProps {
   onChangeNavLayout: (nav: NavLayout) => void;
   onChangeColorMode: (mode: ColorMode) => void;
   onResetDeviceAppearance?: () => void;
-  onOpenProfile: () => void;
+  /** Profilfoto oder Profil-Pille angetippt: öffnet das Profilmenü am Anker. */
+  onOpenProfile: (anchor: HTMLElement) => void;
   /** Familien-Avatare mit Aufgaben-Badge. */
   profiles?: ShellProfile[];
   /** Klick auf ein anderes Profil; das aktive öffnet onOpenProfile. */

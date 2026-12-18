@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { House } from 'lucide-react';
-import { canManageTargetProfile } from '@shared/profilePermissions';
+import { canManageTargetProfile, isProfileFunctionAllowed } from '@shared/profilePermissions';
 import type { SmartHomeRoomOption } from '@shared/smartHomeRooms';
 import type { FamilyProfile } from '@shared/types';
 import { updateFamilyProfileApi } from '../api';
@@ -12,20 +12,27 @@ interface Props {
   activeProfile: FamilyProfile;
   options: SmartHomeRoomOption[];
   onProfilesChanged: (profiles: FamilyProfile[]) => void;
+  /** Räume der Kinder zuweisen (nur „Kinderprofile verwalten“); sonst sieht ein Kind nur die eigenen. */
+  manage?: boolean;
 }
 
-/** "Mein Profil": parents assign rooms to the children, children see their own. */
-export function ProfileRoomsCard({ profiles, activeProfile, options, onProfilesChanged }: Props) {
+/** Children see their own rooms in "Mein Profil"; admin and parents assign them in "Kinderprofile verwalten". */
+export function ProfileRoomsCard({ profiles, activeProfile, options, onProfilesChanged, manage = false }: Props) {
   const { lang } = useI18n();
   const de = lang === 'de';
   const [savingId, setSavingId] = useState<string | null>(null);
   const [error, setError] = useState('');
 
   const children = profiles.filter(
-    (p) => p.role === 'member' && canManageTargetProfile(activeProfile, false, p)
+    (p) =>
+      p.role === 'member' &&
+      (activeProfile.role === 'admin' || canManageTargetProfile(activeProfile, false, p))
   );
   const isChild = activeProfile.role === 'member';
-  if (!isChild && children.length === 0) return null;
+  // Zuweisen nur in "Kinderprofile verwalten"; in "Mein Profil" sehen nur Kinder ihre eigenen Räume.
+  // Teilmenge der eigenen Rechte: Räume vergibt nur, wer Smart Home selbst hat (sonst gar nicht sichtbar).
+  const ownsSmartHome = activeProfile.role === 'admin' || isProfileFunctionAllowed(activeProfile, 'smartHome');
+  if (!isChild && (!manage || children.length === 0 || !ownsSmartHome)) return null;
 
   const save = async (child: FamilyProfile, rooms: string[]) => {
     setSavingId(child.id);

@@ -161,7 +161,8 @@ import { ScreensaverKioskView } from './components/ScreensaverKioskView';
 import { SleepModeOverlay } from './components/SleepModeOverlay';
 import { SystemRestartDialog } from './components/SystemRestartDialog';
 import { SystemUpdateModal } from './components/SystemUpdateModal';
-import { ProfileSelfEditModal } from './components/ProfileSelfEditModal';
+import { ProfileMenu } from './components/ProfileMenu';
+import { ChildProfilesView } from './components/ChildProfilesView';
 import { Dialog } from './components/ui/Dialog';
 import { OneHomeMark, OneHomeWordmark } from './components/ui/OneHomeLogo';
 import { DeviceAppearanceMenu } from './components/DeviceAppearanceMenu';
@@ -226,7 +227,8 @@ export default function App() {
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const [screensaverOpen, setScreensaverOpen] = useState(false);
-  const [profileEditOpen, setProfileEditOpen] = useState(false);
+  /** Anker des Profilmenüs (Profilfoto bzw. Profil-Pille); null = zu. */
+  const [profileMenuAnchor, setProfileMenuAnchor] = useState<HTMLElement | null>(null);
   const [familyAllView, setFamilyAllViewState] = useState<boolean>(() => {
     try {
       return sessionStorage.getItem('oh-family-all-view') === '1';
@@ -1311,6 +1313,7 @@ export default function App() {
     const tabForbidden =
       (tab === 'admin' && !nextIsAdmin && !targetProf?.permissions.canAccessAdmin) ||
       (tab === 'profile' && !targetProf) ||
+      tab === 'children' ||
       (tab === 'smarthome' && !nextEff.visible.smarthome) ||
       (tab === 'services' && !nextEff.visible.services) ||
       (tab === 'media' && !nextEff.visible.media) ||
@@ -1613,6 +1616,24 @@ export default function App() {
 
   const canToggleFamilyAllView = Boolean((activeProfile || isAdmin) && familyProfiles.length > 0);
   const isFamilyAllActive = canToggleFamilyAllView && familyAllView;
+
+  /** „Kinderprofile verwalten“: nur Admin und Eltern (mit PIN, siehe restrictPinlessProfile), und nur wenn es Kinder gibt. */
+  const canManageChildren = Boolean(
+    activeProfile &&
+      !isFamilyAllActive &&
+      (activeProfile.role === 'admin' ||
+        (activeProfile.role === 'parent' && activeProfile.permissions.canManageMembers !== false)) &&
+      familyProfiles.some((p) => p.role === 'member')
+  );
+  const openProfileMenu = (anchor: HTMLElement) => {
+    // Im Kiosk-Modus bleibt das Profilfoto ohne Menü; ohne Profil geht es wie bisher zur Profilwahl
+    if (kioskMode) return;
+    if (isFamilyAllActive || !activeProfile) {
+      setProfileGateOpen(true);
+      return;
+    }
+    setProfileMenuAnchor(anchor);
+  };
   const effectiveSnapshot = isFamilyAllActive ? familyAllSnapshot : snapshot;
 
   const hiddenServiceIds = settings?.dashboardPrefs?.hiddenServiceIds ?? [];
@@ -1650,7 +1671,11 @@ export default function App() {
       ? lang === 'de'
         ? 'Admin-Zentrale'
         : 'Admin Center'
-      : tab === 'profile'
+      : tab === 'children'
+        ? lang === 'de'
+          ? 'Kinderprofile verwalten'
+          : 'Manage child profiles'
+        : tab === 'profile'
         ? lang === 'de'
           ? 'Mein Profil'
           : 'My Profile'
@@ -2150,6 +2175,21 @@ export default function App() {
                     })}
                   />
                 )}
+                {tab === 'children' && activeProfile && canManageChildren && (
+                  <ChildProfilesView
+                    profiles={familyProfiles}
+                    activeProfile={activeProfile}
+                    calendarSources={enabledCalendarSources}
+                    todoLists={hub.todoLists}
+                    smartHomeRooms={smartHomeRoomOptions(snapshot.smartHome, snapshot.hueScenes ?? [], {
+                      aliases: settings?.dashboardPrefs?.roomNameAliases,
+                      roomless: settings?.roomlessDeviceRooms,
+                    })}
+                    onProfilesChanged={handleProfilesChanged}
+                    onTodoListsChanged={handleSaveTodoLists}
+                    onRequestSelectProfile={(id) => requestSelectProfile(id)}
+                  />
+                )}
                 {tab === 'todos' && (
                   <TodoListsView
                     isAdmin={isAdmin}
@@ -2326,9 +2366,7 @@ export default function App() {
             onChangeNavLayout={(next) => handleUpdateDeviceAppearance({ navLayout: next })}
             onChangeColorMode={(next) => handleUpdateDeviceAppearance({ colorMode: next })}
             onResetDeviceAppearance={handleResetDeviceAppearance}
-            onOpenProfile={() =>
-              !isFamilyAllActive && activeProfile ? setProfileEditOpen(true) : setProfileGateOpen(true)
-            }
+            onOpenProfile={openProfileMenu}
             onOpenSettings={() => (isAdmin ? openAdminArea('settings') : void openAdminAuthModal('settings'))}
             onOpenUpdateModal={() => setUpdateModalOpen(true)}
             updateAvailable={updateAvailable}
@@ -2490,7 +2528,7 @@ export default function App() {
                         <button
                           key={prof.id}
                           type="button"
-                          onClick={() => (isCurrent ? setProfileEditOpen(true) : handleSelectShellProfile(prof.id))}
+                          onClick={(e) => (isCurrent ? openProfileMenu(e.currentTarget) : handleSelectShellProfile(prof.id))}
                           title={`${prof.displayName}${assignedTotal > 0 ? ` (${assignedDone}/${assignedTotal})` : ''}`}
                           className={`relative inline-flex items-center justify-center rounded-full transition ${
                             isCurrent
@@ -2677,6 +2715,7 @@ export default function App() {
                   onRequestSelectProfile={handleSelectShellProfile}
                   onSelectAdmin={handleOpenAdminProfilePrompt}
                   onOpenMyProfile={() => selectTab('profile')}
+                  onOpenChildProfiles={canManageChildren ? () => selectTab('children') : undefined}
                   onLogout={() => handleLogout()}
                 />
               )}
@@ -3373,13 +3412,19 @@ export default function App() {
           onCancel={() => setPendingPinPrompt(null)}
         />
       )}
-      <ProfileSelfEditModal
-        open={profileEditOpen}
-        profile={activeProfile}
-        onClose={() => setProfileEditOpen(false)}
-        onProfilesChanged={handleProfilesChanged}
-        onOpenPersonalSettings={() => selectTab('profile')}
-      />
+      {/* Profilmenü am Profilfoto (im Kiosk-Modus gibt es keins) */}
+      {!kioskMode && (
+        <ProfileMenu
+          anchor={profileMenuAnchor}
+          lang={lang === 'de' ? 'de' : 'en'}
+          canManageChildren={canManageChildren}
+          onClose={() => setProfileMenuAnchor(null)}
+          onOpenMyProfile={() => selectTab('profile')}
+          onOpenChildProfiles={() => selectTab('children')}
+          onSwitchProfile={() => setProfileGateOpen(true)}
+          onSignOut={() => requestSelectProfile('')}
+        />
+      )}
 
       {/* Bildschirmschoner-Kioskmodus (Kioskmode.jpeg): nutzt stets die vollständige Familien-„Alle“-Datenbasis; Tippen öffnet ohne Passwort direkt den Profilwechsel */}
       <ScreensaverKioskView
