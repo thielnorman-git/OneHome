@@ -70,5 +70,8 @@ if (-not $ok) { throw "Instance did not start, see $data\err.log" }
 # The first unlock of an instance without admin password sets it
 Invoke-WebRequest "$base/api/admin/auth/unlock" -Method Post -ContentType 'application/json' `
   -Body (@{ password = $password } | ConvertTo-Json) -UseBasicParsing | Out-Null
+# Realistic family (parents with PIN, smart-home right, released cameras), if the branch carries the seed
+$profileSeed = Join-Path $wt 'scripts\dev\seed-test-profiles.mjs'
+if (Test-Path $profileSeed) { node $profileSeed $base $password | Out-Null; if ($LASTEXITCODE -ne 0) { throw 'Profile seed failed' } }
 $health = (Invoke-WebRequest "$base/api/health" -UseBasicParsing).Content
 Write-Output "OK $Branch -> $base (PID $($p.Id)); $health; admin password: $password; data: $data"

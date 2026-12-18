@@ -796,44 +796,67 @@ export function MyProfileView({
               );
             })}
           </div>
-
-          {activeProfile.permissions.canChangeOwnPin && (
-            <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-800/80 pt-4">
-              <span className="text-xs font-semibold text-slate-200">
-                {lang === 'de' ? 'Eigene 4-stellige PIN ändern:' : 'Change own 4-digit PIN:'}
-              </span>
-              <input
-                type="password"
-                inputMode="numeric"
-                maxLength={4}
-                value={newPin}
-                onChange={(e) => setNewPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                placeholder="••••"
-                className="w-24 rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-center font-mono text-xs tracking-[0.3em] text-white"
-              />
-              <button
-                type="button"
-                disabled={saving || newPin.length !== 4}
-                onClick={() => void handleSaveOwnPin(newPin)}
-                className="rounded-xl bg-cyan-500/20 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/30 disabled:opacity-40"
-              >
-                {lang === 'de' ? 'PIN setzen' : 'Set PIN'}
-              </button>
-              {activeProfile.hasPin && (
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => void handleSaveOwnPin('')}
-                  className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs text-rose-200 hover:bg-rose-500/20"
-                >
-                  {lang === 'de' ? 'PIN entfernen' : 'Remove PIN'}
-                </button>
-              )}
-              {pinMsg && <span className="text-xs text-emerald-300">{pinMsg}</span>}
-            </div>
-          )}
         </section>
       )}
+
+      {/* Own PIN: its own card, independent of the visible-modules card */}
+      <section className="np-card space-y-3 rounded-3xl border border-slate-800 p-5" data-testid="own-pin-card">
+        <div>
+          <h3 className="text-sm font-bold text-white">{lang === 'de' ? 'Meine PIN' : 'My PIN'}</h3>
+          <p className="mt-0.5 text-xs text-slate-400">
+            {activeProfile.hasPin
+              ? lang === 'de' ? 'Dein Profil ist mit einer 4-stelligen PIN geschützt.' : 'Your profile is protected by a 4-digit PIN.'
+              : lang === 'de' ? 'Dein Profil hat keine PIN.' : 'Your profile has no PIN.'}
+          </p>
+        </div>
+        {activeProfile.permissions.canChangeOwnPin ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold text-slate-200">
+              {lang === 'de' ? 'Eigene 4-stellige PIN ändern:' : 'Change own 4-digit PIN:'}
+            </span>
+            <input
+              type="password"
+              inputMode="numeric"
+              maxLength={4}
+              value={newPin}
+              data-testid="own-pin-input"
+              aria-label={lang === 'de' ? 'Neue PIN' : 'New PIN'}
+              onChange={(e) => setNewPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+              placeholder="••••"
+              className="min-h-[44px] w-24 rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-center font-mono text-xs tracking-[0.3em] text-white"
+            />
+            <button
+              type="button"
+              disabled={saving || newPin.length !== 4}
+              onClick={() => void handleSaveOwnPin(newPin)}
+              className="min-h-[44px] rounded-xl bg-cyan-500/20 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/30 disabled:opacity-40"
+            >
+              {lang === 'de' ? 'PIN setzen' : 'Set PIN'}
+            </button>
+            {activeProfile.hasPin && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void handleSaveOwnPin('')}
+                className="min-h-[44px] rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs text-rose-200 hover:bg-rose-500/20"
+              >
+                {lang === 'de' ? 'PIN entfernen' : 'Remove PIN'}
+              </button>
+            )}
+            {pinMsg && <span className="text-xs text-emerald-300">{pinMsg}</span>}
+          </div>
+        ) : (
+          <p data-testid="own-pin-note" className="text-xs leading-snug text-amber-300">
+            {activeProfile.role !== 'member' && !activeProfile.hasPin
+              ? lang === 'de'
+                ? 'Die erste PIN eines Eltern- oder Admin-Profils setzt ein Administrator (Admincenter › Benutzer › Profil bearbeiten). Danach kannst du sie hier ändern.'
+                : 'The first PIN of a parent or admin profile is set by an administrator (Admin center › Users › Edit profile). Afterwards you can change it here.'
+              : lang === 'de'
+                ? 'Das Ändern der eigenen PIN ist für dieses Profil nicht freigegeben. Ein Administrator kann sie unter Admincenter › Benutzer setzen.'
+                : 'Changing your own PIN is not enabled for this profile. An administrator can set it under Admin center › Users.'}
+          </p>
+        )}
+      </section>
 
       <ProfileRoomsCard
         profiles={profiles}
