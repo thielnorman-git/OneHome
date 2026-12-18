@@ -204,8 +204,8 @@ export function ProfileGateModal({
                       </div>
                       <div className="text-[11px] text-slate-400">
                         {lang === 'de'
-                          ? 'Öffentliche Basis-Ansicht (Wetter, ÖPNV, Uhr & Radio — ohne Kameras & private Daten)'
-                          : 'Public basic view (weather, transit, clock & radio — no cameras or private data)'}
+                          ? 'Öffentliche Basis-Ansicht (Wetter, ÖPNV, Uhr & Radio — ohne private Daten)'
+                          : 'Public basic view (weather, transit, clock & radio — no private data)'}
                       </div>
                     </div>
                   </div>

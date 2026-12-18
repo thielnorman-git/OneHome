@@ -869,8 +869,8 @@ export function FamilyProfilesView({
             <p className="text-xs text-slate-400">
               {scope === 'children'
                 ? lang === 'de'
-                  ? 'Basisdaten, Module, Smart-Home-Räume und Kameras je Kind sowie Kalender-, Stundenplan-, Aufgaben- & Essens-Zuweisungen. Änderungen an Rechten verlangen eine erneute Bestätigung.'
-                  : 'Basics, modules, smart home rooms and cameras per child, plus calendar, timetable, task & meal assignments. Changes to rights need a fresh confirmation.'
+                  ? 'Basisdaten, Rechte und Zuweisungen je Kind. Änderungen an Rechten verlangen eine erneute Bestätigung.'
+                  : 'Basics, rights and assignments per child. Changes to rights need a fresh confirmation.'
                 : lang === 'de'
                   ? 'Profile, Rollen, 4-stelliger PIN-Schutz, Berechtigungsmatrix sowie Kalender-, Stundenplan-, Aufgaben- & Essens-Zuweisungen.'
                   : 'Profiles, roles, 4-digit PIN protection, permission matrix, and calendar, timetable, task & meal assignments.'}
@@ -1010,8 +1010,12 @@ export function FamilyProfilesView({
                           className="mt-1.5 text-[11px] leading-snug text-amber-300"
                         >
                           {lang === 'de'
-                            ? 'Ohne PIN gelten nur Mitgliederrechte: Smart Home, Kameras und Verwaltung wirken erst, wenn eine PIN gesetzt ist.'
-                            : 'Without a PIN only member rights apply: smart home, cameras and management take effect once a PIN is set.'}
+                            ? isGodAdmin
+                              ? 'Ohne PIN gelten nur Mitgliederrechte: Smart Home, Kameras und Verwaltung wirken erst, wenn eine PIN gesetzt ist.'
+                              : 'Ohne PIN gelten eingeschränkte Mitgliederrechte. Lege eine PIN fest, um alle für dein Profil vorgesehenen Funktionen zu nutzen.'
+                            : isGodAdmin
+                              ? 'Without a PIN only member rights apply: smart home, cameras and management take effect once a PIN is set.'
+                              : 'Without a PIN only limited member rights apply. Set a PIN to use all functions intended for your profile.'}
                         </p>
                       )}
                     </div>
@@ -1071,7 +1075,9 @@ export function FamilyProfilesView({
                         ['canEditInventory', lang === 'de' ? 'Vorräte' : 'Pantry'],
                         ['canEditTodos', lang === 'de' ? 'Aufgaben' : 'Tasks'],
                       ] as Array<[keyof FamilyPermissions, string]>
-                    ).map(([key, label]) => {
+                    )
+                      .filter(([key]) => isGodAdmin || Boolean(activeProfile && actorHoldsPermission(activeProfile, key)))
+                      .map(([key, label]) => {
                       const allowed = profile.permissions[key];
                       return (
                         <span
@@ -1091,6 +1097,7 @@ export function FamilyProfilesView({
                 </div>
 
                 {/* Exceptions to the role: what this profile may use beyond or below its role */}
+                {isGodAdmin && (
                 <div data-testid={`profile-overrides-${profile.id}`}>
                   <div className="mb-1.5 text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
                     {lang === 'de' ? 'Ausnahmen zur Rolle' : 'Exceptions to the role'}
@@ -1135,6 +1142,7 @@ export function FamilyProfilesView({
                     })}
                   </div>
                 </div>
+                )}
 
                 {/* Assignments Summary */}
                 <div className="grid grid-cols-3 gap-2 rounded-2xl border border-slate-800/80 bg-slate-950/60 p-2.5 text-center text-[11px]">
@@ -1368,7 +1376,7 @@ export function FamilyProfilesView({
                           {
                             id: 'admin' as FamilyRole,
                             title: lang === 'de' ? 'Admin (Verwaltung)' : 'Admin (God Mode)',
-                            sub: lang === 'de' ? 'Vollzugriff, Kameras & Delegation' : 'Full access, cameras & delegation',
+                            sub: lang === 'de' ? 'Vollzugriff & Delegation' : 'Full access & delegation',
                           },
                           {
                             id: 'parent' as FamilyRole,

@@ -123,8 +123,8 @@ export function ProfilePinCard({ profile, onProfilesChanged }: ProfilePinCardPro
       {profile.role !== 'member' && !hasPin && (
         <p data-testid="own-pin-note" className="text-xs leading-snug text-amber-300">
           {de
-            ? 'Ohne PIN gelten für Eltern- und Admin-Profile nur Mitgliederrechte. Smart Home, Kameras und Verwaltung wirken erst mit PIN.'
-            : 'Without a PIN, parent and admin profiles only get member rights. Smart home, cameras and management take effect with a PIN.'}
+            ? 'Ohne PIN gelten eingeschränkte Mitgliederrechte. Lege eine PIN fest, um alle für dein Profil vorgesehenen Funktionen zu nutzen.'
+            : 'Without a PIN only limited member rights apply. Set a PIN to use all functions intended for your profile.'}
         </p>
       )}
 

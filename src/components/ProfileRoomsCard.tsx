@@ -32,7 +32,7 @@ export function ProfileRoomsCard({ profiles, activeProfile, options, onProfilesC
   // Zuweisen nur in "Kinderprofile verwalten"; in "Mein Profil" sehen nur Kinder ihre eigenen Räume.
   // Teilmenge der eigenen Rechte: Räume vergibt nur, wer Smart Home selbst hat (sonst gar nicht sichtbar).
   const ownsSmartHome = activeProfile.role === 'admin' || isProfileFunctionAllowed(activeProfile, 'smartHome');
-  if (!isChild && (!manage || children.length === 0 || !ownsSmartHome)) return null;
+  if (isChild ? !ownsSmartHome : !manage || children.length === 0 || !ownsSmartHome) return null;
 
   const save = async (child: FamilyProfile, rooms: string[]) => {
     setSavingId(child.id);
@@ -71,11 +71,6 @@ export function ProfileRoomsCard({ profiles, activeProfile, options, onProfilesC
           <div key={child.id} className="space-y-1.5" data-testid={`rooms-of-${child.id}`}>
             <div className="text-xs font-semibold text-slate-200">
               {child.displayName}
-              {!child.permissions.canManageSmartHome && (
-                <span className="ml-2 text-[11px] font-normal text-amber-300">
-                  {de ? 'Modul Smart Home ist für dieses Profil aus' : 'Smart Home module is off for this profile'}
-                </span>
-              )}
             </div>
             <SmartHomeRoomChips
               options={options}
