@@ -29,6 +29,8 @@ export function sanitizeSettingsForClient(
         adminPasswordHash: '',
         adminPinHash: '',
       },
+      // Never the remote admin password, not even for admins (status via configuredSecrets)
+      wallDisplay: settings.wallDisplay ? { ...settings.wallDisplay, password: '' } : settings.wallDisplay,
       configuredSecrets,
     } as IntegrationSettings;
   }
@@ -40,6 +42,8 @@ export function sanitizeSettingsForClient(
       adminPinHash: '',
       adminPin: '',
     },
+    // Zero-leakage: other profiles learn nothing about the wall display integration
+    wallDisplay: undefined,
     homeAssistant: {
       ...settings.homeAssistant,
       token: '',
@@ -96,6 +100,6 @@ export function sanitizeSettingsForClient(
           })),
         }
       : settings.cameras,
-    configuredSecrets,
+    configuredSecrets: { ...configuredSecrets, wallDisplayPassword: false },
   } as IntegrationSettings;
 }

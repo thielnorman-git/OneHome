@@ -37,6 +37,7 @@ import { createKioskMediaRouter } from './routes/kioskMediaRouter.js';
 import { createLanProxyRouter } from './routes/lanProxyRouter.js';
 import { createMediaRouter } from './routes/mediaRouter.js';
 import { createModuleResetRouter } from './routes/moduleResetRouter.js';
+import { createWallDisplayRouter } from './routes/wallDisplayRouter.js';
 import { createProfilesRouter } from './routes/profilesRouter.js';
 import { createRecipesRouter } from './routes/recipesRouter.js';
 import { createRewardsRouter } from './routes/rewardsRouter.js';
@@ -150,6 +151,7 @@ app.use(
 );
 app.use(createKioskMediaRouter({ requireAdminProfile, broadcastKioskMediaChanged }));
 app.use(createModuleResetRouter(ctx, { requireAdminProfile, requireStepUp, broadcastHubChanged }));
+app.use(createWallDisplayRouter(ctx, { requireAdminProfile, requireStepUp }));
 app.use(createCalendarRouter(ctx, {
     broadcastSnapshot,
     runAutomationPass,

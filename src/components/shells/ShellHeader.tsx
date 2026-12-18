@@ -80,7 +80,7 @@ type HeaderProps = Pick<
   | 'lang'
   | 'onOpenProfile'
 > &
-  Partial<Pick<ShellProps, 'profiles' | 'onSelectProfile'>> & {
+  Partial<Pick<ShellProps, 'profiles' | 'onSelectProfile' | 'headerExtra'>> & {
     /** Zeigt den Hamburger-Knopf im Header (schmale Viewports); das Logo erscheint dort nur im NavDrawer. */
     showMenuButton: boolean;
     onOpenMenu: () => void;
@@ -114,6 +114,7 @@ export function CardTabsHeader({
   toolbarHasContent = false,
   profiles,
   onSelectProfile,
+  headerExtra,
   showMenuButton,
   onOpenMenu,
 }: HeaderProps) {
@@ -261,6 +262,8 @@ export function CardTabsHeader({
             {initial}
           </button>
         )}
+
+        {headerExtra}
 
         {/* Ein zentraler Zahnrad-Button öffnet das Rechts-Drawer (Filter, Schnellaktionen & Einstellungen). */}
         <button

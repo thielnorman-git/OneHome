@@ -1,5 +1,6 @@
 import type { AutomationRule, ConfiguredSecretFlags, IntegrationSettings } from '../shared/types.js';
 import { sanitizeRoomlessAssignments } from '../shared/roomName.js';
+import { DEFAULT_WALL_DISPLAY, normalizeWallDisplay } from '../shared/wallDisplay.js';
 import { openDatabase } from './db/connection.js';
 import { readSettings, writeSettings } from './db/repo.js';
 
@@ -256,6 +257,7 @@ export const DEFAULT_SETTINGS: IntegrationSettings = {
     enabled: false,
     url: 'http://localhost:8080',
   },
+  wallDisplay: { ...DEFAULT_WALL_DISPLAY },
   customServices: [],
   calendars: [],
   automations: DEFAULT_AUTOMATIONS,
@@ -273,6 +275,7 @@ export async function loadSettings(): Promise<IntegrationSettings> {
     boschSmartHome: { ...DEFAULT_SETTINGS.boschSmartHome, ...parsed.boschSmartHome },
     fritzBox: { ...DEFAULT_SETTINGS.fritzBox, ...parsed.fritzBox },
     zigbee2mqtt: { ...DEFAULT_SETTINGS.zigbee2mqtt, ...parsed.zigbee2mqtt },
+    wallDisplay: normalizeWallDisplay(parsed.wallDisplay),
     weather: { ...DEFAULT_SETTINGS.weather, ...parsed.weather },
     dashboardPrefs: {
       ...DEFAULT_SETTINGS.dashboardPrefs,
@@ -451,6 +454,7 @@ export function getConfiguredSecretFlags(settings: IntegrationSettings): Configu
     bringConnected: isBringConnected(settings.bring),
     transitXBearerToken: Boolean(settings.transitSocial?.xBearerToken?.trim()),
     transitInstagramToken: Boolean(settings.transitSocial?.instagramAccessToken?.trim()),
+    wallDisplayPassword: Boolean(settings.wallDisplay?.password),
   };
 }
 
@@ -472,6 +476,8 @@ export function preserveExistingSecrets(
 
   return {
     ...incoming,
+    // The wall display config (incl. password) belongs to the server: only `PUT /api/display/config` writes it
+    wallDisplay: normalizeWallDisplay(existing.wallDisplay),
     dashboardPrefs: {
       ...incoming.dashboardPrefs,
       adminPasswordHash: existing.dashboardPrefs?.adminPasswordHash ?? '',

@@ -64,6 +64,7 @@ import { ProfileSwitcher } from './ProfileSwitcher';
 import { toLocalDateKey } from './calendar/calendarUtils';
 import { findCatalogMatch } from '../data/foodCatalog';
 import { useI18n } from '../i18n';
+import { WallDisplayControl } from './WallDisplayControl';
 import { usePointerReorder } from '../hooks/usePointerReorder';
 
 export const DEFAULT_KIOSK_LAYOUT: KioskModuleConfig[] = [
@@ -228,6 +229,8 @@ interface KioskViewProps {
   onRequestSelectProfile: (profileId: string | '') => void;
   onOpenUpdateModal?: () => void;
   onEnterSleepMode?: () => void;
+  /** The signed-in session may switch the wall display (admin session or admin/parent with PIN). */
+  wallDisplayAllowed?: boolean;
   onUpdateKioskLayout?: (next: KioskModuleConfig[]) => Promise<void>;
   onUpdateKioskHiddenRooms?: (next: string[]) => Promise<void>;
   onToggleCalendarVisibility: (id: string) => void;
@@ -258,6 +261,7 @@ export function KioskView({
   onRequestSelectProfile,
   onOpenUpdateModal,
   onEnterSleepMode,
+  wallDisplayAllowed = false,
   onUpdateKioskLayout,
   onUpdateKioskHiddenRooms,
   onToggleCalendarVisibility,
@@ -624,6 +628,7 @@ export function KioskView({
             >
               {autoHideControls ? <EyeOff className="h-3.5 w-3.5" aria-hidden="true" /> : <Eye className="h-3.5 w-3.5" aria-hidden="true" />}
             </button>
+            <WallDisplayControl allowed={wallDisplayAllowed} kioskMode sessionKey={activeProfile?.id ?? ''} size="kiosk" />
             {onEnterSleepMode && (
               <button
                 type="button"

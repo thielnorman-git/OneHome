@@ -59,6 +59,8 @@ export interface ShellProps {
   onResetDeviceAppearance?: () => void;
   /** Profilfoto oder Profil-Pille angetippt: öffnet das Profilmenü am Anker. */
   onOpenProfile: (anchor: HTMLElement) => void;
+  /** Optionale Schnellsteuerung in der Kopfzeile (z. B. Wanddisplay ein/aus), vor dem Zahnrad. */
+  headerExtra?: ReactNode;
   /** Familien-Avatare mit Aufgaben-Badge. */
   profiles?: ShellProfile[];
   /** Klick auf ein anderes Profil; das aktive öffnet onOpenProfile. */

@@ -43,6 +43,7 @@ import { DEFAULT_KIOSK_ROTATION_SEC, normalizeKioskDisplayMode } from '@shared/k
 import { DEFAULT_KIOSK_SLEEP_SCHEDULE, normalizeKioskSleepSchedule } from '@shared/kioskSleep';
 import { getKioskModuleLabel, normalizeKioskLayout } from './KioskView';
 import { KioskMediaManager } from './KioskMediaManager';
+import { WallDisplayAdminCard } from './WallDisplayAdminCard';
 import { SystemRestartCard } from './SystemRestartDialog';
 import { HuePairingWidget } from './HuePairingWidget';
 import { CleanupCenterCard } from './CleanupCenterCard';
@@ -2167,6 +2168,8 @@ export function SettingsView({
           </div>
         </section>
       )}
+
+      {isOpen('kiosk') && <WallDisplayAdminCard settings={savedBaseline ?? form} />}
 
       {/* ── 3a-sleep. Zeitgesteuerter Ruhemodus (Screen off / Nachtmodus) ────── */}
       {isOpen('kiosk') && (() => {

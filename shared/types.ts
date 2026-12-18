@@ -1,3 +1,4 @@
+import type { WallDisplaySettings } from './wallDisplay.js';
 export type DeviceCategory =
   | 'router'
   | 'switch_ap'
@@ -1665,6 +1666,8 @@ export interface IntegrationSettings {
     enabled: boolean;
     url: string;
   };
+  /** Fully Kiosk wall display control. Server-owned: only `PUT /api/display/config` writes it; clients never get the password. */
+  wallDisplay?: WallDisplaySettings;
   customServices: Array<{
     id: string;
     name: string;
@@ -1694,6 +1697,8 @@ export interface ConfiguredSecretFlags {
   bringConnected: boolean;
   transitXBearerToken: boolean;
   transitInstagramToken: boolean;
+  /** Fully Kiosk remote admin password is set. */
+  wallDisplayPassword: boolean;
 }
 
 export interface ScanProgress {
