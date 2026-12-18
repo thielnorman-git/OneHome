@@ -294,7 +294,7 @@ export function AdminCenterView({
   const activeAutomations = snapshot.automations.filter((r) => r.enabled).length;
 
   const tabs: Array<{ id: AdminTab; label: string; icon: typeof LayoutGrid; badge?: number }> = [
-    { id: 'users', label: lang === 'de' ? 'Benutzer & Rollen' : 'Users & Roles', icon: Users, badge: profiles.filter((p) => p.role !== 'member').length },
+    { id: 'users', label: lang === 'de' ? 'Benutzer & Rollen' : 'Users & Roles', icon: Users, badge: profiles.length },
     { id: 'integrations', label: lang === 'de' ? 'APIs & Integrationen' : 'APIs & Integrations', icon: Plug },
     { id: 'network', label: lang === 'de' ? 'Netzwerk' : 'Network', icon: Network },
     { id: 'maintenance', label: lang === 'de' ? 'Aufräumen' : 'Clean up', icon: Eraser },
@@ -414,11 +414,11 @@ export function AdminCenterView({
         </div>
       </div>
 
-      {/* Benutzer: Rollen, PINs sowie Admin- und Elternprofile; Kinderprofile pflegt das Profilmenü */}
+      {/* Benutzer: alle Profile (Admin, Eltern, Kinder) mit Rollen, PINs und Rechten; dieselbe Komponente wie „Kinderprofile verwalten“ */}
       {target.tab === 'users' && (
         <div className="space-y-5">
           <FamilyProfilesView
-            scope="staff"
+            scope="all"
             profiles={profiles}
             activeProfile={activeProfile}
             calendarSources={calendarSources}
@@ -427,11 +427,6 @@ export function AdminCenterView({
             onTodoListsChanged={onTodoListsChanged}
             onRequestSelectProfile={onSwitchToProfile}
           />
-          <p className="text-xs text-slate-400" data-testid="children-hint">
-            {lang === 'de'
-              ? 'Kinderprofile (Basisdaten, Module, Räume, Kameras) pflegen Admin und Eltern über das Profilfoto › „Kinderprofile verwalten“.'
-              : 'Child profiles (basics, modules, rooms, cameras) are managed by admin and parents via the profile photo › “Manage child profiles”.'}
-          </p>
         </div>
       )}
 

@@ -52,12 +52,20 @@ test.describe.serial('Admincenter: fünf Bereiche und persönliche Karten (E2E)'
       expect((await tabs.nth(i).boundingBox())!.height).toBeGreaterThanOrEqual(44);
     }
 
-    // Users is the landing area: admin and parent profiles only, children live in the profile menu
+    // Users is the landing area: every profile incl. children, same component as "Kinderprofile verwalten"
     await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByRole('heading', { name: /Familienverwaltung/ })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Paula Eltern' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Lina Kind' })).toHaveCount(0);
-    await expect(page.getByTestId('children-hint')).toBeVisible();
+    const kid = page.getByRole('heading', { name: 'Lina Kind' });
+    await expect(kid).toBeVisible();
+    await expect(page.getByTestId('children-hint')).toHaveCount(0);
+    // The child is fully manageable here: the editor opens with all roles and the permission matrix
+    await kid.locator('xpath=ancestor::*[.//button[@aria-label="Profil bearbeiten"]][1]').getByRole('button', { name: 'Profil bearbeiten' }).click();
+    const editor = page.getByRole('dialog');
+    await expect(editor.getByTestId('child-role-fixed')).toHaveCount(0);
+    await editor.getByRole('button', { name: /Berechtigungsmatrix/ }).click();
+    await expect(editor.getByText('Kameras anzeigen')).toBeVisible();
+    await expect(editor.getByText('Smart Home steuern')).toBeVisible();
     await page.context().close();
   });
 

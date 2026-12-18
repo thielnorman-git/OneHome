@@ -85,9 +85,9 @@ interface FamilyProfilesViewProps {
   onRequestSelectProfile: (profileId: string | '') => void;
   /**
    * Welche Profile diese Ansicht pflegt: `children` (Kinderprofile, Rolle Mitglied; Rolle fix),
-   * `staff` (Admin- und Elternprofile) oder `all` (ohne Filter, Standard).
+   * oder `all` (ohne Filter, Standard; Admincenter › Benutzer).
    */
-  scope?: 'all' | 'children' | 'staff';
+  scope?: 'all' | 'children';
 }
 
 const TODO_CATEGORY_LABELS: Record<TodoCategory, { de: string; en: string }> = {
@@ -221,8 +221,7 @@ export function FamilyProfilesView({
   scope = 'all',
 }: FamilyProfilesViewProps) {
   const { lang } = useI18n();
-  const inScope = (p: FamilyProfile) =>
-    scope === 'children' ? p.role === 'member' : scope === 'staff' ? p.role !== 'member' : true;
+  const inScope = (p: FamilyProfile) => (scope === 'children' ? p.role === 'member' : true);
   const [form, setForm] = useState<ProfileFormState | null>(null);
   const [initialForm, setInitialForm] = useState<ProfileFormState | null>(null);
   const [editorTab, setEditorTab] = useState<'identity' | 'permissions' | 'assignments'>('identity');
@@ -528,8 +527,7 @@ export function FamilyProfilesView({
     setEditorTab('identity');
     setInitialForm(null);
     const blank = createBlankForm();
-    // Im Admincenter entstehen hier Eltern-/Admin-Profile, Kinder legt „Kinderprofile verwalten“ an
-    setForm(scope === 'staff' ? { ...blank, role: 'parent', permissions: rolePresetPermissions('parent') } : blank);
+    setForm(blank);
     void hydrateAllTodoLists();
   };
 
@@ -1006,6 +1004,16 @@ export function FamilyProfilesView({
                           </span>
                         )}
                       </div>
+                      {profile.role !== 'member' && !profile.hasPin && (
+                        <p
+                          data-testid={`pinless-note-${profile.id}`}
+                          className="mt-1.5 text-[11px] leading-snug text-amber-300"
+                        >
+                          {lang === 'de'
+                            ? 'Ohne PIN gelten nur Mitgliederrechte: Smart Home, Kameras und Verwaltung wirken erst, wenn eine PIN gesetzt ist.'
+                            : 'Without a PIN only member rights apply: smart home, cameras and management take effect once a PIN is set.'}
+                        </p>
+                      )}
                     </div>
                   </div>
                   {canManage && profiles.length > 1 && (
@@ -1374,7 +1382,6 @@ export function FamilyProfilesView({
                           },
                         ] as const
                       )
-                        .filter((r) => scope !== 'staff' || r.id !== 'member')
                         .map((r) => (
                         <button
                           key={r.id}

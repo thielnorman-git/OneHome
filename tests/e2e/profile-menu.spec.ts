@@ -94,7 +94,7 @@ test.describe.serial('Profilmenü am Profilfoto und Kinderprofile verwalten (E2E
     await page.context().close();
   });
 
-  test('"Mein Profil" no longer lets a parent assign rooms; the Admincenter lists staff only', async ({ browser }) => {
+  test('"Mein Profil" no longer lets a parent assign rooms', async ({ browser }) => {
     const parent = await signIn(browser, 'Paula Eltern', '4321');
     await parent.getByTestId('shell-active-profile-pill').click();
     await parent.getByTestId('profile-menu-my-profile').click();
