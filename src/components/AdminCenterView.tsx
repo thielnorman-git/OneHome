@@ -4,11 +4,14 @@ import {
   Activity,
   AlertTriangle,
   Calendar,
+  Eraser,
   LayoutGrid,
+  Lock,
   LogOut,
+  Network,
+  Plug,
   Power,
   RefreshCw,
-  Settings,
   Shield,
   ShieldCheck,
   Unlock,
@@ -37,7 +40,8 @@ import { FamilyProfilesView } from './FamilyProfilesView';
 import { CamerasView } from './CamerasView';
 import { RewardsAdminView } from './RewardsAdminView';
 
-import { resolveAdminTarget, type AdminSection, type AdminTab } from '../adminSections';
+import { ADMIN_TAB_GROUPS, resolveAdminTarget, type AdminSection, type AdminTab } from '../adminSections';
+import { ProfileRoomsOverview } from './ProfileRoomsOverview';
 
 export type { AdminSection } from '../adminSections';
 
@@ -291,13 +295,16 @@ export function AdminCenterView({
   const activeAutomations = snapshot.automations.filter((r) => r.enabled).length;
 
   const tabs: Array<{ id: AdminTab; label: string; icon: typeof LayoutGrid; badge?: number }> = [
-    { id: 'profiles', label: lang === 'de' ? 'Profile & Rollen' : 'Profiles & Roles', icon: Users, badge: profiles.length },
-    { id: 'system', label: 'System', icon: Settings },
+    { id: 'users', label: lang === 'de' ? 'Benutzer & Rollen' : 'Users & Roles', icon: Users, badge: profiles.length },
+    { id: 'integrations', label: lang === 'de' ? 'APIs & Integrationen' : 'APIs & Integrations', icon: Plug },
+    { id: 'network', label: lang === 'de' ? 'Netzwerk' : 'Network', icon: Network },
+    { id: 'maintenance', label: lang === 'de' ? 'Aufräumen' : 'Clean up', icon: Eraser },
+    { id: 'security', label: lang === 'de' ? 'Sicherheit & Zugang' : 'Security & Access', icon: Lock },
   ];
 
   return (
     <div className="space-y-5">
-      {/* Admincenter: zwei Hauptbereiche, Profile & Rollen sowie System */}
+      {/* Admincenter: fünf Bereiche, System und Rechte; Persönliches liegt in „Mein Profil“ */}
       <div className="np-card rounded-3xl border border-amber-500/30 p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -315,8 +322,8 @@ export function AdminCenterView({
               </div>
               <p className="text-xs text-slate-400">
                 {lang === 'de'
-                  ? 'Profile, Rollen und Freigaben sowie die Systemverwaltung an einem Ort'
-                  : 'Profiles, roles and permissions plus system administration in one place'}
+                  ? 'Benutzer, Integrationen, Netzwerk, Aufräumen und Sicherheit. Persönliches steht in „Mein Profil“.'
+                  : 'Users, integrations, network, clean-up and security. Personal options live in “My profile”.'}
               </p>
             </div>
           </div>
@@ -408,21 +415,92 @@ export function AdminCenterView({
         </div>
       </div>
 
-      {/* Profile & Rollen: Profile, Rollen, PINs, Modul- und Kamerafreigaben */}
-      {target.tab === 'profiles' && (
-        <FamilyProfilesView
-          profiles={profiles}
-          activeProfile={activeProfile}
-          calendarSources={calendarSources}
-          todoLists={todoLists}
-          onProfilesChanged={onProfilesChanged}
-          onTodoListsChanged={onTodoListsChanged}
-          onRequestSelectProfile={onSwitchToProfile}
-        />
+      {/* Benutzer: Profile, Rollen, PINs, Modul- und Kamerafreigaben; Raumfreigaben nur als Übersicht */}
+      {target.tab === 'users' && (
+        <div className="space-y-5">
+          <FamilyProfilesView
+            profiles={profiles}
+            activeProfile={activeProfile}
+            calendarSources={calendarSources}
+            todoLists={todoLists}
+            onProfilesChanged={onProfilesChanged}
+            onTodoListsChanged={onTodoListsChanged}
+            onRequestSelectProfile={onSwitchToProfile}
+          />
+          <ProfileRoomsOverview profiles={profiles} />
+        </div>
       )}
 
-      {/* System: Status, Integrationen, Kiosk/Display, Geräte, Wartung und Logs als einklappbare Karten */}
-      {target.tab === 'system' && (
+      {/* Integrationen: Anbindungen, Tokens und URLs */}
+      {target.tab === 'integrations' && (
+        <div className="space-y-5">
+          <SettingsView
+            smartHomeRooms={smartHomeRooms}
+            allSmartHomeRooms={allSmartHomeRooms}
+            smartHomeEntities={snapshot.smartHome}
+            smartHomeScenes={snapshot.hueScenes}
+            profiles={profiles}
+            onSaveSettings={onSaveSettings}
+            onBringSettingsChanged={onBringSettingsChanged}
+            onUpdateAppearance={onUpdateAppearance}
+            onEnterSleepMode={onEnterSleepMode}
+            onOpenRestartDialog={onOpenRestartDialog}
+            groups={ADMIN_TAB_GROUPS.integrations}
+            openGroup={target.group}
+            groupBadges={{
+              cameras: settings?.cameras?.cameras?.length ?? 0,
+              devices: snapshot.stats.totalDevices,
+              services: snapshot.services.length,
+              automations: activeAutomations,
+            }}
+            groupExtras={{
+              cameras: (
+                <CamerasView
+                  isAdmin={true}
+                  activeProfile={activeProfile}
+                  onOpenAdminSettings={() => onSelectSection('cameras')}
+                />
+              ),
+              devices: (
+                <NetworkDevicesView
+                  devices={snapshot.devices}
+                  scanSubnet={snapshot.scan.subnet}
+                  scanLocalIp={snapshot.scan.localIp}
+                  hiddenCategories={settings?.dashboardPrefs?.hiddenDeviceCategories ?? []}
+                  onWakeOnLan={onWakeOnLan}
+                  onToggleTrust={onToggleTrust}
+                  onUpdateDevice={onUpdateDevice}
+                  onToggleHiddenCategory={onToggleHiddenDeviceCategory}
+                />
+              ),
+              services: (
+                <ServicesDashboardsView
+                  services={snapshot.services}
+                  hiddenServiceIds={hiddenServiceIds}
+                  isAdmin={true}
+                  onToggleServiceVisibility={onToggleServiceVisibility}
+                  onPinService={onPinService}
+                  onOpenInApp={onOpenInApp}
+                />
+              ),
+              automations: (
+                <AutomationsView
+                  rules={snapshot.automations}
+                  logs={snapshot.automationLogs}
+                  smartHome={snapshot.smartHome}
+                  devices={snapshot.devices}
+                  onSaveRules={onSaveRules}
+                  onRunRule={onRunRule}
+                />
+              ),
+              logs: <AdminLogsView />,
+            }}
+          />
+        </div>
+      )}
+
+      {/* Netzwerk: Geräteerkennung, Netzwerkgeräte, Dienste und Automationen */}
+      {target.tab === 'network' && (
         <div className="space-y-5">
           {/* Quick KPIs */}
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -538,6 +616,143 @@ export function AdminCenterView({
             onUpdateAppearance={onUpdateAppearance}
             onEnterSleepMode={onEnterSleepMode}
             onOpenRestartDialog={onOpenRestartDialog}
+            groups={ADMIN_TAB_GROUPS.network}
+            openGroup={target.group}
+            groupBadges={{
+              cameras: settings?.cameras?.cameras?.length ?? 0,
+              devices: snapshot.stats.totalDevices,
+              services: snapshot.services.length,
+              automations: activeAutomations,
+            }}
+            groupExtras={{
+              cameras: (
+                <CamerasView
+                  isAdmin={true}
+                  activeProfile={activeProfile}
+                  onOpenAdminSettings={() => onSelectSection('cameras')}
+                />
+              ),
+              devices: (
+                <NetworkDevicesView
+                  devices={snapshot.devices}
+                  scanSubnet={snapshot.scan.subnet}
+                  scanLocalIp={snapshot.scan.localIp}
+                  hiddenCategories={settings?.dashboardPrefs?.hiddenDeviceCategories ?? []}
+                  onWakeOnLan={onWakeOnLan}
+                  onToggleTrust={onToggleTrust}
+                  onUpdateDevice={onUpdateDevice}
+                  onToggleHiddenCategory={onToggleHiddenDeviceCategory}
+                />
+              ),
+              services: (
+                <ServicesDashboardsView
+                  services={snapshot.services}
+                  hiddenServiceIds={hiddenServiceIds}
+                  isAdmin={true}
+                  onToggleServiceVisibility={onToggleServiceVisibility}
+                  onPinService={onPinService}
+                  onOpenInApp={onOpenInApp}
+                />
+              ),
+              automations: (
+                <AutomationsView
+                  rules={snapshot.automations}
+                  logs={snapshot.automationLogs}
+                  smartHome={snapshot.smartHome}
+                  devices={snapshot.devices}
+                  onSaveRules={onSaveRules}
+                  onRunRule={onRunRule}
+                />
+              ),
+              logs: <AdminLogsView />,
+            }}
+          />
+        </div>
+      )}
+
+      {/* Aufräumen: Bereinigen, Zurücksetzen, Backup und Logs */}
+      {target.tab === 'maintenance' && (
+        <div className="space-y-5">
+          <SettingsView
+            smartHomeRooms={smartHomeRooms}
+            allSmartHomeRooms={allSmartHomeRooms}
+            smartHomeEntities={snapshot.smartHome}
+            smartHomeScenes={snapshot.hueScenes}
+            profiles={profiles}
+            onSaveSettings={onSaveSettings}
+            onBringSettingsChanged={onBringSettingsChanged}
+            onUpdateAppearance={onUpdateAppearance}
+            onEnterSleepMode={onEnterSleepMode}
+            onOpenRestartDialog={onOpenRestartDialog}
+            groups={ADMIN_TAB_GROUPS.maintenance}
+            openGroup={target.group}
+            groupBadges={{
+              cameras: settings?.cameras?.cameras?.length ?? 0,
+              devices: snapshot.stats.totalDevices,
+              services: snapshot.services.length,
+              automations: activeAutomations,
+            }}
+            groupExtras={{
+              cameras: (
+                <CamerasView
+                  isAdmin={true}
+                  activeProfile={activeProfile}
+                  onOpenAdminSettings={() => onSelectSection('cameras')}
+                />
+              ),
+              devices: (
+                <NetworkDevicesView
+                  devices={snapshot.devices}
+                  scanSubnet={snapshot.scan.subnet}
+                  scanLocalIp={snapshot.scan.localIp}
+                  hiddenCategories={settings?.dashboardPrefs?.hiddenDeviceCategories ?? []}
+                  onWakeOnLan={onWakeOnLan}
+                  onToggleTrust={onToggleTrust}
+                  onUpdateDevice={onUpdateDevice}
+                  onToggleHiddenCategory={onToggleHiddenDeviceCategory}
+                />
+              ),
+              services: (
+                <ServicesDashboardsView
+                  services={snapshot.services}
+                  hiddenServiceIds={hiddenServiceIds}
+                  isAdmin={true}
+                  onToggleServiceVisibility={onToggleServiceVisibility}
+                  onPinService={onPinService}
+                  onOpenInApp={onOpenInApp}
+                />
+              ),
+              automations: (
+                <AutomationsView
+                  rules={snapshot.automations}
+                  logs={snapshot.automationLogs}
+                  smartHome={snapshot.smartHome}
+                  devices={snapshot.devices}
+                  onSaveRules={onSaveRules}
+                  onRunRule={onRunRule}
+                />
+              ),
+              logs: <AdminLogsView />,
+            }}
+          />
+        </div>
+      )}
+
+      {/* Sicherheit: Admin-Passwort, Admin-PIN und automatischer Logout */}
+      {target.tab === 'security' && (
+        <div className="space-y-5">
+          <SettingsView
+            smartHomeRooms={smartHomeRooms}
+            allSmartHomeRooms={allSmartHomeRooms}
+            smartHomeEntities={snapshot.smartHome}
+            smartHomeScenes={snapshot.hueScenes}
+            profiles={profiles}
+            onSaveSettings={onSaveSettings}
+            onBringSettingsChanged={onBringSettingsChanged}
+            onUpdateAppearance={onUpdateAppearance}
+            onEnterSleepMode={onEnterSleepMode}
+            onOpenRestartDialog={onOpenRestartDialog}
+            groups={ADMIN_TAB_GROUPS.security}
             openGroup={target.group}
             groupBadges={{
               cameras: settings?.cameras?.cameras?.length ?? 0,

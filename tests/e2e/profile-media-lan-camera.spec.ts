@@ -62,7 +62,7 @@ test.describe.serial('Profile media, network devices & shared cameras (E2E)', ()
     await page.keyboard.press('Enter');
     await expect(page.getByRole('dialog')).toHaveCount(0, { timeout: 10_000 });
 
-    await page.getByTestId('admin-tab-system').click();
+    await page.getByTestId('admin-tab-network').click();
     await page.getByTestId('system-group-devices').click();
     const add = page.getByRole('button', { name: /Gerät hinzufügen|Add Device/ });
     // Die Systemseite hat oben ein eigenes "Speichern" (Einstellungen); das Formular der Geräte steht darunter

@@ -46,6 +46,7 @@ import { KioskMediaManager } from './KioskMediaManager';
 import { SystemRestartCard } from './SystemRestartDialog';
 import { HuePairingWidget } from './HuePairingWidget';
 import { CleanupCenterCard } from './CleanupCenterCard';
+import { ModuleResetCard } from './ModuleResetCard';
 import { AppearancePickers } from './AppearancePickers';
 import { SYSTEM_GROUPS, type SystemGroup } from '../adminSections';
 import { SmartHomeRoomAdmin } from './SmartHomeRoomAdmin';
@@ -77,6 +78,8 @@ interface SettingsViewProps {
   }) => Promise<void>;
   onEnterSleepMode?: () => void;
   onOpenRestartDialog?: (mode?: 'choose' | 'confirm-server') => void;
+  /** Welche Karten diese Ansicht zeigt (ein Admincenter-Bereich); ohne Angabe alle. */
+  groups?: readonly SystemGroup[];
   /** Karte, die beim Öffnen aufgeklappt und ins Bild geholt wird (Sprung aus anderen Ansichten). */
   openGroup?: SystemGroup;
   /** Weitere Inhalte, die ein Admincenter-Bereich oben in seiner Karte zeigt (Geräte, Dienste, Logs …). */
@@ -91,12 +94,16 @@ const GROUP_TITLES: Record<SystemGroup, { de: string; en: string }> = {
   media: { de: 'Medien & Einkauf', en: 'Media & Shopping' },
   transit: { de: 'ÖPNV & Feeds', en: 'Transit & Feeds' },
   kiosk: { de: 'Display & Kiosk', en: 'Display & Kiosk' },
-  cameras: { de: 'Kameras', en: 'Cameras' },
+  cameras: { de: 'Kameras (RTSP)', en: 'Cameras (RTSP)' },
+  weather: { de: 'Wetter-API', en: 'Weather API' },
+  discovery: { de: 'LAN-Discovery', en: 'LAN Discovery' },
   devices: { de: 'Netzwerkgeräte', en: 'Network Devices' },
   services: { de: 'Dienste & Apps', en: 'Services & Apps' },
   automations: { de: 'Automationen', en: 'Automations' },
-  system: { de: 'Wartung, Backup & Wetter', en: 'Maintenance, Backup & Weather' },
+  cleanup: { de: 'Bereinigen & Zurücksetzen', en: 'Clean up & Reset' },
+  data: { de: 'Backup, Export & Neustart', en: 'Backup, Export & Restart' },
   logs: { de: 'Debug-Logs', en: 'Debug Logs' },
+  security: { de: 'Sicherheit & Zugang', en: 'Security & Access' },
 };
 
 const COLORS = ['#06b6d4', '#10b981', '#f59e0b', '#a855f7', '#ec4899', '#3b82f6'];
@@ -122,13 +129,15 @@ export function SettingsView({
   onUpdateAppearance,
   onEnterSleepMode,
   onOpenRestartDialog,
+  groups,
   openGroup,
   groupExtras,
   groupBadges,
 }: SettingsViewProps) {
   const { lang, setLang } = useI18n();
   const [openGroups, setOpenGroups] = useState<Set<SystemGroup>>(() => new Set(openGroup ? [openGroup] : []));
-  const isOpen = (g: SystemGroup) => openGroups.has(g);
+  const shows = (g: SystemGroup) => !groups || groups.includes(g);
+  const isOpen = (g: SystemGroup) => shows(g) && openGroups.has(g);
   const toggleGroup = (g: SystemGroup) =>
     setOpenGroups((prev) => {
       const next = new Set(prev);
@@ -454,6 +463,7 @@ export function SettingsView({
 
   /** Kopf einer einklappbaren Karte im Bereich „System“. */
   const groupHeader = (g: SystemGroup) => {
+    if (!shows(g)) return null;
     const open = isOpen(g);
     const badge = groupBadges?.[g];
     return (
@@ -2904,6 +2914,176 @@ export function SettingsView({
         );
       })()}
 
+      {groupHeader('weather')}
+      {/* ── Weather & Forecast Configuration (System Tab) ────────────────────── */}
+      {isOpen('weather') && (
+      <section className="np-card space-y-4 rounded-2xl p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-white">Weather &amp; Forecast Module</h2>
+            <p className="text-xs text-slate-400">
+              Powered by Open-Meteo (no API key required). Search your city to set coordinates.
+            </p>
+          </div>
+          <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-200">
+            <input
+              type="checkbox"
+              checked={form.weather.enabled}
+              onChange={(e) => setForm({ ...form, weather: { ...form.weather, enabled: e.target.checked } })}
+              className="accent-cyan-400"
+            />
+            <span>Enabled</span>
+          </label>
+        </div>
+
+        <div className="flex gap-2">
+          <input
+            type="text"
+            value={cityQuery}
+            onChange={(e) => setCityQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                void searchWeatherLocationsApi(cityQuery).then(setCityResults);
+              }
+            }}
+            placeholder="Search city (e.g. Munich, Berlin, Zurich)..."
+            className="flex-1 rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
+          />
+          <button
+            type="button"
+            onClick={() => void searchWeatherLocationsApi(cityQuery).then(setCityResults)}
+            className="rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-3.5 py-2 text-xs font-medium text-cyan-300 hover:bg-cyan-500/20"
+          >
+            Search City
+          </button>
+        </div>
+
+        {cityResults.length > 0 && (
+          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+            {cityResults.map((c, idx) => (
+              <button
+                key={`${c.name}-${idx}`}
+                type="button"
+                onClick={() => {
+                  setForm({
+                    ...form,
+                    weather: {
+                      ...form.weather,
+                      locationName: [c.name, c.country].filter(Boolean).join(', '),
+                      latitude: c.latitude,
+                      longitude: c.longitude,
+                    },
+                  });
+                  setCityResults([]);
+                  setCityQuery('');
+                }}
+                className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-left text-xs text-slate-200 hover:border-cyan-500/50"
+              >
+                <span>
+                  {c.name}
+                  {c.admin1 ? `, ${c.admin1}` : ''} {c.country ? `(${c.country})` : ''}
+                </span>
+                <span className="font-mono text-[10px] text-slate-500">
+                  {c.latitude.toFixed(2)}, {c.longitude.toFixed(2)}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
+          <div className="md:col-span-2">
+            <label className="mb-1 block text-[11px] text-slate-400">Location Name</label>
+            <input
+              type="text"
+              value={form.weather.locationName}
+              onChange={(e) => setForm({ ...form, weather: { ...form.weather, locationName: e.target.value } })}
+              className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-white"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-[11px] text-slate-400">Latitude / Longitude</label>
+            <div className="flex gap-1.5">
+              <input
+                type="number"
+                step="0.01"
+                value={form.weather.latitude}
+                onChange={(e) => setForm({ ...form, weather: { ...form.weather, latitude: Number(e.target.value) } })}
+                className="w-1/2 rounded-xl border border-slate-800 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200"
+              />
+              <input
+                type="number"
+                step="0.01"
+                value={form.weather.longitude}
+                onChange={(e) => setForm({ ...form, weather: { ...form.weather, longitude: Number(e.target.value) } })}
+                className="w-1/2 rounded-xl border border-slate-800 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="mb-1 block text-[11px] text-slate-400">Units</label>
+            <select
+              value={form.weather.units}
+              onChange={(e) =>
+                setForm({ ...form, weather: { ...form.weather, units: e.target.value as 'C' | 'F' } })
+              }
+              className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-white"
+            >
+              <option value="C">Celsius (°C)</option>
+              <option value="F">Fahrenheit (°F)</option>
+            </select>
+          </div>
+        </div>
+      </section>
+      )}
+
+      {groupHeader('discovery')}
+      {isOpen('discovery') && groupExtras?.discovery}
+      {isOpen('discovery') && (
+      <section className="np-card space-y-4 rounded-2xl p-4 sm:p-5">
+        <div>
+          <h2 className="text-base font-semibold text-white">Discovery Engine & Scheduler</h2>
+          <p className="text-xs text-slate-400">
+            Control background LAN scanning and automation cooldowns.
+          </p>
+        </div>
+
+        {/* Summary row + Configure button */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+          <div className="flex flex-wrap gap-4 text-xs text-slate-400">
+            <span>Scan interval: <strong className="text-slate-200">{form.autoScanIntervalSec}s</strong></span>
+            <span>Ports: <strong className="text-slate-200">{form.scanPorts.length} ports</strong></span>
+            <span>Subnet: <strong className="text-slate-200">{form.customSubnet || 'auto'}</strong></span>
+            <span>Trusted MACs: <strong className="text-slate-200">{form.trustedMacs.length}</strong></span>
+            <span>Automation cooldown: <strong className="text-slate-200">{form.automationCooldownMin}min</strong></span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowNetworkDialog(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-xs font-medium text-cyan-300 hover:bg-cyan-500/20"
+          >
+            <Network className="h-3.5 w-3.5" /> Configure Discovery
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-400">Automation Rule Cooldown</label>
+            <select
+              value={form.automationCooldownMin}
+              onChange={(e) => setForm({ ...form, automationCooldownMin: Number(e.target.value) })}
+              className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+            >
+              <option value={0}>No cooldown</option>
+              <option value={5}>5 minutes</option>
+              <option value={15}>15 minutes (Recommended)</option>
+              <option value={60}>60 minutes</option>
+            </select>
+          </div>
+        </div>
+      </section>
+      )}
+
       {groupHeader('devices')}
       {isOpen('devices') && groupExtras?.devices}
 
@@ -2998,10 +3178,9 @@ export function SettingsView({
       {groupHeader('automations')}
       {isOpen('automations') && groupExtras?.automations}
 
-      {groupHeader('system')}
-      {isOpen('system') && groupExtras?.system}
-      {/* ── 1. Discovery Engine & Scheduler (System Tab) ────────────────────── */}
-      {isOpen('system') && (
+      {groupHeader('cleanup')}
+      {isOpen('cleanup') && groupExtras?.cleanup}
+      {isOpen('cleanup') && (
         <CleanupCenterCard
           onAfterPurge={() => {
             void fetchSettings().then((s) => {
@@ -3012,13 +3191,17 @@ export function SettingsView({
         />
       )}
 
-      {isOpen('system') && (
+      {isOpen('cleanup') && <ModuleResetCard />}
+
+      {groupHeader('data')}
+      {isOpen('data') && groupExtras?.data}
+      {isOpen('data') && (
       <section className="np-card space-y-4 rounded-2xl p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold text-white">Discovery Engine & Scheduler</h2>
+            <h2 className="text-base font-semibold text-white">Backup &amp; Export</h2>
             <p className="text-xs text-slate-400">
-              Control background LAN scanning, automation cooldowns, and backup/restore your configuration.
+              Backup/restore your configuration as JSON. The Raspberry Pi update script makes full data backups.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -3041,40 +3224,29 @@ export function SettingsView({
             </label>
           </div>
         </div>
+      </section>
+      )}
+      {/* ── App & System Restart (System Tab) ────────────────────────────────── */}
+      {isOpen('data') && onOpenRestartDialog && (
+        <SystemRestartCard onOpenRestartDialog={onOpenRestartDialog} />
+      )}
 
-        {/* Summary row + Configure button */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
-          <div className="flex flex-wrap gap-4 text-xs text-slate-400">
-            <span>Scan interval: <strong className="text-slate-200">{form.autoScanIntervalSec}s</strong></span>
-            <span>Ports: <strong className="text-slate-200">{form.scanPorts.length} ports</strong></span>
-            <span>Subnet: <strong className="text-slate-200">{form.customSubnet || 'auto'}</strong></span>
-            <span>Trusted MACs: <strong className="text-slate-200">{form.trustedMacs.length}</strong></span>
-            <span>Automation cooldown: <strong className="text-slate-200">{form.automationCooldownMin}min</strong></span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowNetworkDialog(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-xs font-medium text-cyan-300 hover:bg-cyan-500/20"
-          >
-            <Network className="h-3.5 w-3.5" /> Configure Discovery
-          </button>
+      {groupHeader('logs')}
+      {isOpen('logs') && groupExtras?.logs}
+
+      {groupHeader('security')}
+      {isOpen('security') && groupExtras?.security}
+      {isOpen('security') && (
+      <section className="np-card space-y-4 rounded-2xl p-4 sm:p-5" data-testid="security-card">
+        <div>
+          <h2 className="text-base font-semibold text-white">{lang === 'de' ? 'Sicherheit & Zugang' : 'Security & Access'}</h2>
+          <p className="text-xs text-slate-400">
+            {lang === 'de'
+              ? 'Admin-Passwort, Admin-PIN und automatischer Logout. PIN setzen oder ändern geht nur mit dem Admin-Passwort.'
+              : 'Admin password, admin PIN and auto-logout. Setting or changing the PIN needs the admin password.'}
+          </p>
         </div>
-
-        {/* Automation cooldown & Admin PIN */}
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-400">Automation Rule Cooldown</label>
-            <select
-              value={form.automationCooldownMin}
-              onChange={(e) => setForm({ ...form, automationCooldownMin: Number(e.target.value) })}
-              className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100"
-            >
-              <option value={0}>No cooldown</option>
-              <option value={5}>5 minutes</option>
-              <option value={15}>15 minutes (Recommended)</option>
-              <option value={60}>60 minutes</option>
-            </select>
-          </div>
+        <div className="max-w-xl">
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-400">
               Admin Password Protection (Change Password)
@@ -3258,136 +3430,6 @@ export function SettingsView({
         </div>
       </section>
       )}
-
-      {/* ── Weather & Forecast Configuration (System Tab) ────────────────────── */}
-      {isOpen('system') && (
-      <section className="np-card space-y-4 rounded-2xl p-4 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-base font-semibold text-white">Weather &amp; Forecast Module</h2>
-            <p className="text-xs text-slate-400">
-              Powered by Open-Meteo (no API key required). Search your city to set coordinates.
-            </p>
-          </div>
-          <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-200">
-            <input
-              type="checkbox"
-              checked={form.weather.enabled}
-              onChange={(e) => setForm({ ...form, weather: { ...form.weather, enabled: e.target.checked } })}
-              className="accent-cyan-400"
-            />
-            <span>Enabled</span>
-          </label>
-        </div>
-
-        <div className="flex gap-2">
-          <input
-            type="text"
-            value={cityQuery}
-            onChange={(e) => setCityQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                void searchWeatherLocationsApi(cityQuery).then(setCityResults);
-              }
-            }}
-            placeholder="Search city (e.g. Munich, Berlin, Zurich)..."
-            className="flex-1 rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
-          />
-          <button
-            type="button"
-            onClick={() => void searchWeatherLocationsApi(cityQuery).then(setCityResults)}
-            className="rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-3.5 py-2 text-xs font-medium text-cyan-300 hover:bg-cyan-500/20"
-          >
-            Search City
-          </button>
-        </div>
-
-        {cityResults.length > 0 && (
-          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-            {cityResults.map((c, idx) => (
-              <button
-                key={`${c.name}-${idx}`}
-                type="button"
-                onClick={() => {
-                  setForm({
-                    ...form,
-                    weather: {
-                      ...form.weather,
-                      locationName: [c.name, c.country].filter(Boolean).join(', '),
-                      latitude: c.latitude,
-                      longitude: c.longitude,
-                    },
-                  });
-                  setCityResults([]);
-                  setCityQuery('');
-                }}
-                className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-left text-xs text-slate-200 hover:border-cyan-500/50"
-              >
-                <span>
-                  {c.name}
-                  {c.admin1 ? `, ${c.admin1}` : ''} {c.country ? `(${c.country})` : ''}
-                </span>
-                <span className="font-mono text-[10px] text-slate-500">
-                  {c.latitude.toFixed(2)}, {c.longitude.toFixed(2)}
-                </span>
-              </button>
-            ))}
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
-          <div className="md:col-span-2">
-            <label className="mb-1 block text-[11px] text-slate-400">Location Name</label>
-            <input
-              type="text"
-              value={form.weather.locationName}
-              onChange={(e) => setForm({ ...form, weather: { ...form.weather, locationName: e.target.value } })}
-              className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-white"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-[11px] text-slate-400">Latitude / Longitude</label>
-            <div className="flex gap-1.5">
-              <input
-                type="number"
-                step="0.01"
-                value={form.weather.latitude}
-                onChange={(e) => setForm({ ...form, weather: { ...form.weather, latitude: Number(e.target.value) } })}
-                className="w-1/2 rounded-xl border border-slate-800 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200"
-              />
-              <input
-                type="number"
-                step="0.01"
-                value={form.weather.longitude}
-                onChange={(e) => setForm({ ...form, weather: { ...form.weather, longitude: Number(e.target.value) } })}
-                className="w-1/2 rounded-xl border border-slate-800 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200"
-              />
-            </div>
-          </div>
-          <div>
-            <label className="mb-1 block text-[11px] text-slate-400">Units</label>
-            <select
-              value={form.weather.units}
-              onChange={(e) =>
-                setForm({ ...form, weather: { ...form.weather, units: e.target.value as 'C' | 'F' } })
-              }
-              className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-white"
-            >
-              <option value="C">Celsius (°C)</option>
-              <option value="F">Fahrenheit (°F)</option>
-            </select>
-          </div>
-        </div>
-      </section>
-      )}
-
-      {/* ── App & System Restart (System Tab) ────────────────────────────────── */}
-      {isOpen('system') && onOpenRestartDialog && (
-        <SystemRestartCard onOpenRestartDialog={onOpenRestartDialog} />
-      )}
-
-      {groupHeader('logs')}
-      {isOpen('logs') && groupExtras?.logs}
 
     </div>
   );

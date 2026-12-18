@@ -625,6 +625,35 @@ export async function stepUpApi(secret: { password?: string; pin?: string }): Pr
   };
 }
 
+export type ModuleReset = { module: 'rewards' } | { module: 'tasks'; mode: 'progress' | 'all' };
+
+/**
+ * Admin cleanup: resets one module on purpose. The server wants the admin session, a fresh
+ * password/PIN (the fetch wrapper asks for it) and the matching confirmation word.
+ */
+export async function resetModuleApi(
+  reset: ModuleReset
+): Promise<{ ok: boolean; error?: string; accounts?: number; vouchers?: number; tasks?: number }> {
+  const isTasks = reset.module === 'tasks';
+  const res = await fetch(`/api/admin/reset/${reset.module}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(
+      isTasks
+        ? { mode: reset.mode, confirm: reset.mode === 'all' ? 'tasks-all' : 'tasks' }
+        : { confirm: 'rewards' }
+    ),
+  });
+  const body = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+    accounts?: number;
+    vouchers?: number;
+    tasks?: number;
+  };
+  return { ...body, ok: res.ok && body.ok === true };
+}
+
 /** Sets (4-8 digits) or removes (empty) the admin PIN; needs the current admin password. */
 export async function setAdminPinApi(currentPassword: string, pin: string): Promise<{ ok: boolean; error?: string; pinConfigured?: boolean }> {
   const res = await fetch('/api/admin/auth/pin', {

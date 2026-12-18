@@ -32,6 +32,7 @@ interface Deps {
   refreshHueLightsLive: () => Promise<unknown>;
   performFullRefresh: (force?: boolean) => Promise<void>;
   requireAdminProfile: (req: express.Request, res: express.Response) => boolean;
+  requireStepUp: (req: express.Request, res: express.Response) => boolean;
   /** Gracefully terminates the running server/container so Docker or systemd restarts it. */
   requestRestart?: () => void;
 }
@@ -39,7 +40,7 @@ interface Deps {
 /** Health, in-app update, live stream, snapshot, scan and data cleanup. */
 export function createSystemRouter(ctx: AppContext, deps: Deps) {
   const { state, sessionAuth } = ctx;
-  const { sseClients, broadcastSnapshot, refreshHueLightsLive, performFullRefresh, requireAdminProfile, requestRestart } = deps;
+  const { sseClients, broadcastSnapshot, refreshHueLightsLive, performFullRefresh, requireAdminProfile, requireStepUp, requestRestart } = deps;
   const router = express.Router();
 
   // Resolve once at startup, before a later `git pull` can move HEAD under the running process
@@ -355,7 +356,7 @@ export function createSystemRouter(ctx: AppContext, deps: Deps) {
   });
 
   router.post('/api/cleanup/purge', async (req, res) => {
-    if (!requireAdminProfile(req, res)) return;
+    if (!requireAdminProfile(req, res) || !requireStepUp(req, res)) return;
     const body = (req.body ?? {}) as { itemIds?: string[]; category?: string };
     const currentAudit = buildCleanupAudit(state.settings, state.hub, state.snapshot);
     const targetIds =

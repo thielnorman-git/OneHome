@@ -36,6 +36,7 @@ import { createHubRouter } from './routes/hubRouter.js';
 import { createKioskMediaRouter } from './routes/kioskMediaRouter.js';
 import { createLanProxyRouter } from './routes/lanProxyRouter.js';
 import { createMediaRouter } from './routes/mediaRouter.js';
+import { createModuleResetRouter } from './routes/moduleResetRouter.js';
 import { createProfilesRouter } from './routes/profilesRouter.js';
 import { createRecipesRouter } from './routes/recipesRouter.js';
 import { createRewardsRouter } from './routes/rewardsRouter.js';
@@ -140,6 +141,7 @@ app.use(
     refreshHueLightsLive,
     performFullRefresh,
     requireAdminProfile,
+    requireStepUp,
     requestRestart: () => {
       if (shutdownServer) shutdownServer(0);
       else process.exit(0);
@@ -147,6 +149,7 @@ app.use(
   })
 );
 app.use(createKioskMediaRouter({ requireAdminProfile, broadcastKioskMediaChanged }));
+app.use(createModuleResetRouter(ctx, { requireAdminProfile, requireStepUp, broadcastHubChanged }));
 app.use(createCalendarRouter(ctx, {
     broadcastSnapshot,
     runAutomationPass,

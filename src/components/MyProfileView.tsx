@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import type { SmartHomeRoomOption } from '@shared/smartHomeRooms';
 import { ProfileRoomsCard } from './ProfileRoomsCard';
-import { ProfileDeviceCard } from './ProfileDeviceCard';
+import { ProfileAppearanceCard } from './ProfileAppearanceCard';
+import { ProfileKitchenTimerCard } from './ProfileKitchenTimerCard';
+import { ProfileWeatherCard } from './ProfileWeatherCard';
 import type { AppearanceValues } from './AppearancePickers';
 import {
   Check,
@@ -638,7 +640,7 @@ export function MyProfileView({
       <section className="np-card space-y-4 rounded-2xl border border-slate-800 p-5">
         <div>
           <h3 className="text-sm font-bold text-white">
-            {lang === 'de' ? 'Standard-Ansichten' : 'Default Views'}
+            {lang === 'de' ? 'Persönliche Ansichten' : 'Personal Views'}
           </h3>
           <p className="mt-0.5 text-xs text-slate-400">
             {lang === 'de'
@@ -840,7 +842,9 @@ export function MyProfileView({
         onProfilesChanged={onProfilesChanged}
       />
 
-      <ProfileDeviceCard {...deviceAppearance} />
+      <ProfileAppearanceCard {...deviceAppearance} />
+      <ProfileKitchenTimerCard />
+      <ProfileWeatherCard />
 
       {/* Connected Accounts (per user profile: Google, Apple-ID, Facebook or Email) */}
       <section className="np-card space-y-2.5 rounded-3xl p-4">

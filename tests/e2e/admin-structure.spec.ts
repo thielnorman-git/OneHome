@@ -5,7 +5,7 @@ import { createFeedbackProfiles } from '../helpers/feedbackFixtures.js';
 
 const ADMIN_PASSWORD = 'AdminIA!2026';
 
-test.describe.serial('Admincenter: zwei Hauptbereiche und Profiloptionen (E2E)', () => {
+test.describe.serial('Admincenter: fünf Bereiche und persönliche Karten (E2E)', () => {
   let srv: IsolatedServer;
 
   test.beforeAll(async () => {
@@ -40,19 +40,23 @@ test.describe.serial('Admincenter: zwei Hauptbereiche und Profiloptionen (E2E)',
     await expect(gate).toBeHidden();
   }
 
-  test('the admin center has exactly two areas: profiles & roles, and system', async ({ browser }) => {
+  test('the admin center has exactly five areas', async ({ browser }) => {
     const page = await open(browser);
     await unlockAdmin(page);
 
     const tabs = page.getByRole('tablist', { name: 'Admin Sections' }).getByRole('tab');
-    await expect(tabs).toHaveCount(2);
-    await expect(tabs.nth(0)).toContainText('Profile & Rollen');
-    await expect(tabs.nth(1)).toContainText('System');
-    for (let i = 0; i < 2; i++) expect((await tabs.nth(i).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await expect(tabs).toHaveCount(5);
+    const names = [/Benutzer/, /Integrationen/, /Netzwerk/, /Aufräumen/, /Sicherheit/];
+    for (let i = 0; i < 5; i++) {
+      await expect(tabs.nth(i)).toContainText(names[i]);
+      expect((await tabs.nth(i).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    }
 
-    // Profiles & roles is the landing area
+    // Users is the landing area; rooms are only an overview there
     await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByRole('heading', { name: /Familienverwaltung/ })).toBeVisible();
+    await expect(page.getByTestId('profile-rooms-overview')).toBeVisible();
+    await expect(page.getByTestId('profile-rooms-overview').getByRole('combobox')).toHaveCount(0);
     await page.context().close();
   });
 
@@ -69,43 +73,70 @@ test.describe.serial('Admincenter: zwei Hauptbereiche und Profiloptionen (E2E)',
     await page.context().close();
   });
 
-  test('system holds collapsible cards, each setting lives in one card', async ({ browser }) => {
+  test('each area holds its own collapsible cards, each setting lives in one card', async ({ browser }) => {
     const page = await open(browser);
     await unlockAdmin(page);
-    await page.getByTestId('admin-tab-system').click();
 
-    const groups = ['smarthome', 'calendars', 'media', 'transit', 'kiosk', 'cameras', 'devices', 'services', 'automations', 'system', 'logs'];
-    for (const g of groups) {
-      const header = page.getByTestId(`system-group-${g}`);
-      await expect(header).toHaveAttribute('aria-expanded', 'false');
-      expect((await header.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    const areas: Record<string, string[]> = {
+      integrations: ['smarthome', 'calendars', 'media', 'transit', 'kiosk', 'cameras', 'weather'],
+      network: ['discovery', 'devices', 'services', 'automations'],
+      maintenance: ['cleanup', 'data', 'logs'],
+    };
+    for (const [tab, groups] of Object.entries(areas)) {
+      await page.getByTestId(`admin-tab-${tab}`).click();
+      for (const g of groups) {
+        const header = page.getByTestId(`system-group-${g}`);
+        await expect(header).toHaveAttribute('aria-expanded', 'false');
+        expect((await header.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      }
+      // Cards of the other areas are not rendered here
+      await expect(page.getByTestId('system-group-security')).toHaveCount(0);
     }
 
-    // Kiosk & display: default design for new devices, screensaver; the device picker exists once
+    // Kiosk & display belongs to the integrations; the device picker exists once
+    await page.getByTestId('admin-tab-integrations').click();
     await page.getByTestId('system-group-kiosk').click();
     await expect(page.getByTestId('system-group-kiosk')).toHaveAttribute('aria-expanded', 'true');
     await expect(page.getByTestId('screensaver-settings')).toBeVisible();
     await expect(page.getByTestId('design-picker')).toHaveCount(1);
-
-    // Only the opened card shows its content
     await expect(page.getByTestId('smarthome-room-admin')).toHaveCount(0);
     await page.getByTestId('system-group-kiosk').click();
     await expect(page.getByTestId('screensaver-settings')).toHaveCount(0);
+
+    // Security opens its card right away
+    await page.getByTestId('admin-tab-security').click();
+    await expect(page.getByTestId('system-group-security')).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByTestId('admin-pin-card')).toBeVisible();
     await page.context().close();
   });
 
   test('former jump targets still land on the right card', async ({ browser }) => {
     const page = await open(browser);
     await unlockAdmin(page);
-    await page.getByTestId('admin-tab-system').click();
+    await page.getByTestId('admin-tab-network').click();
 
-    // The status tile "Netzwerkgeräte" opens the devices card inside the system area
+    // The status tile "Netzwerkgeräte" opens the devices card inside the network area
     await page.getByRole('button', { name: /^Netzwerkgeräte/ }).first().click();
     await expect(page.getByTestId('system-group-devices')).toHaveAttribute('aria-expanded', 'true');
     await page.context().close();
   });
 
-  test('"Mein Profil" holds appearance and kitchen timer tone of this device', async ({ browser }) => {
+  test('cleanup asks before it resets a module', async ({ browser }) => {
+    const page = await open(browser);
+    await unlockAdmin(page);
+    await page.getByTestId('admin-tab-maintenance').click();
+    await page.getByTestId('system-group-cleanup').click();
+
+    const reset = page.getByTestId('reset-rewards');
+    expect((await reset.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await reset.click();
+    await expect(page.getByTestId('module-reset-dialog')).toBeVisible();
+    await page.getByTestId('module-reset-cancel').click();
+    await expect(page.getByTestId('module-reset-dialog')).toHaveCount(0);
+    await expect(page.getByTestId('module-reset-feedback')).toHaveCount(0);
+    await page.context().close();
+  });
+  test('"Mein Profil" has separate cards for appearance, kitchen timer and weather unit', async ({ browser }) => {
     const page = await open(browser);
     await page.getByRole('dialog').getByRole('button', { name: /Paula Eltern/ }).click();
     const pinPad = page.getByRole('dialog', { name: /Paula Eltern/ });
@@ -116,21 +147,33 @@ test.describe.serial('Admincenter: zwei Hauptbereiche und Profiloptionen (E2E)',
     await page.getByRole('button', { name: 'Menü öffnen' }).click();
     await page.getByRole('button', { name: /Mein Profil/ }).click();
 
-    const toggle = page.getByTestId('profile-device-toggle');
+    const toggle = page.getByTestId('profile-appearance-toggle');
     expect((await toggle.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await toggle.click();
     await expect(page.getByTestId('design-picker')).toBeVisible();
     await expect(page.getByTestId('nav-position-picker')).toBeVisible();
     await expect(page.getByTestId('color-mode-picker')).toBeVisible();
-    await expect(page.getByTestId('kitchen-timer-tone-select')).toBeVisible();
+    // No timer or weather controls inside the appearance card
+    await expect(page.getByTestId('profile-appearance-card').getByTestId('kitchen-timer-tone-select')).toHaveCount(0);
 
     // The choice applies to this device only: stored locally, no admin password needed
     await page.getByTestId('colormode-option-dark').click();
     await expect(page.getByTestId('colormode-option-dark')).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByTestId('profile-device-reset')).toBeVisible();
-    await page.getByTestId('profile-device-reset').click();
-    await expect(page.getByTestId('profile-device-reset')).toHaveCount(0);
+    await expect(page.getByTestId('profile-appearance-reset')).toBeVisible();
+    await page.getByTestId('profile-appearance-reset').click();
+    await expect(page.getByTestId('profile-appearance-reset')).toHaveCount(0);
 
+    // Kitchen timer card on its own
+    await page.getByTestId('profile-timer-toggle').click();
+    await expect(page.getByTestId('profile-timer-card').getByTestId('kitchen-timer-tone-select')).toBeVisible();
+
+    // Weather unit: stored in localStorage only
+    await page.getByTestId('profile-weather-toggle').click();
+    await page.getByTestId('weather-unit-F').click();
+    await expect(page.getByTestId('weather-unit-F')).toHaveAttribute('aria-checked', 'true');
+    expect(await page.evaluate(() => localStorage.getItem('onehome_weather_unit'))).toBe('F');
+    await page.getByTestId('weather-unit-default').click();
+    expect(await page.evaluate(() => localStorage.getItem('onehome_weather_unit'))).toBeNull();
     // No horizontal overflow on the phone
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow).toBeLessThanOrEqual(0);

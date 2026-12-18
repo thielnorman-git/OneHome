@@ -1,3 +1,4 @@
+import { useDeviceWeather } from '../weatherUnits';
 import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -910,5 +911,7 @@ function WeatherWidgetSwiss({ weather, compact = false, size, onRefresh, onConfi
 }
 
 export function WeatherWidget(props: WeatherWidgetProps) {
-  return <WeatherWidgetSwiss {...props} />;
+  // Die persönliche Einheit dieses Geräts (Mein Profil) rechnet nur die Anzeige um
+  const weather = useDeviceWeather(props.weather);
+  return <WeatherWidgetSwiss {...props} weather={weather} />;
 }

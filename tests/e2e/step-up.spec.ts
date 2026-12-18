@@ -96,15 +96,14 @@ test.describe.serial('Step-up: erneute Bestätigung, Admin-PIN und Ausnahmen (E2
     await expect(dialog).toBeVisible();
     await dialog.getByLabel(/Admin-Passwort/).fill(ADMIN_PASSWORD);
     await page.getByTestId('step-up-submit').click();
-    await expect(page.getByTestId('admin-tab-profiles')).toBeVisible();
+    await expect(page.getByTestId('admin-tab-users')).toBeVisible();
     await page.context().close();
   });
 
   test('the admin PIN is set with the password and then unlocks and confirms with the number pad', async ({ browser }) => {
     const page = await open(browser);
     await unlockAdmin(page);
-    await page.getByTestId('admin-tab-system').click();
-    await page.getByTestId('system-group-system').click();
+    await page.getByTestId('admin-tab-security').click();
 
     await page.getByPlaceholder('Current password').fill(ADMIN_PASSWORD);
     await page.locator('#admin-pin-input').fill('2468');
@@ -113,7 +112,7 @@ test.describe.serial('Step-up: erneute Bestätigung, Admin-PIN und Ausnahmen (E2
     await expect(page.getByTestId('admin-pin-card')).toContainText('Admin-PIN gespeichert');
 
     // A stale confirmation can now be given with the PIN pad
-    await page.getByTestId('admin-tab-profiles').click();
+    await page.getByTestId('admin-tab-users').click();
     await pastWindow(page);
     await cameraSwitch(page).click();
     const dialog = page.getByTestId('step-up-dialog');

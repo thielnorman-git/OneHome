@@ -13,6 +13,7 @@ import {
   Bot,
   Calendar,
   CheckSquare,
+  Eraser,
   Gift,
   Globe,
   GraduationCap,
@@ -25,6 +26,8 @@ import {
   Monitor,
   Moon,
   Music,
+  Network,
+  Plug,
   Plus,
   Server,
   Settings,
@@ -183,14 +186,17 @@ const PRIMARY_NAV_ITEMS: Array<{
   { id: 'cameras', labelKey: 'nav.cameras', icon: Video },
 ];
 
-// Admincenter: zwei Hauptbereiche (alte Bereichs-IDs bleiben als Sprungziel gültig, siehe adminSections.ts)
+// Admincenter: fünf Bereiche (alte Bereichs-IDs bleiben als Sprungziel gültig, siehe adminSections.ts)
 const ADMIN_SUB_ITEMS: Array<{
   id: AdminSection;
   labelKey: TranslationKey;
   icon: typeof Settings;
 }> = [
-  { id: 'profiles', labelKey: 'nav.adminProfiles', icon: Users },
-  { id: 'system', labelKey: 'nav.adminSystem', icon: Settings },
+  { id: 'users', labelKey: 'nav.adminUsers', icon: Users },
+  { id: 'integrations', labelKey: 'nav.adminIntegrations', icon: Plug },
+  { id: 'network', labelKey: 'nav.adminNetwork', icon: Network },
+  { id: 'maintenance', labelKey: 'nav.adminMaintenance', icon: Eraser },
+  { id: 'security', labelKey: 'nav.adminSecurity', icon: Lock },
 ];
 
 const ADMIN_SUBTAB_IDS = new Set<NavTab>(['family', 'devices', 'automations', 'logs', 'settings']);
@@ -2806,7 +2812,7 @@ export default function App() {
                       {ADMIN_SUB_ITEMS.map((sub) => {
                         const Icon = sub.icon;
                         const active = tab === 'admin' && resolveAdminTarget(adminSection).tab === sub.id;
-                        const badge = sub.id === 'profiles' ? familyProfiles.length : undefined;
+                        const badge = sub.id === 'users' ? familyProfiles.length : undefined;
                         return (
                           <button
                             key={sub.id}
@@ -3029,7 +3035,7 @@ export default function App() {
                     setMobileNavOpen(false);
                   }}
                   className={`flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${
-                    tab === 'admin' && resolveAdminTarget(adminSection).tab === 'system'
+                    tab === 'admin' && resolveAdminTarget(adminSection).tab === 'integrations'
                       ? 'bg-amber-500/15 text-amber-200 ring-1 ring-amber-500/40'
                       : 'text-slate-300 hover:bg-slate-900 hover:text-white'
                   }`}
@@ -3041,11 +3047,11 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    openAdminArea('profiles');
+                    openAdminArea('users');
                     setMobileNavOpen(false);
                   }}
                   className={`flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${
-                    tab === 'admin' && resolveAdminTarget(adminSection).tab !== 'system'
+                    tab === 'admin' && resolveAdminTarget(adminSection).tab !== 'integrations'
                       ? 'bg-amber-500/15 text-amber-200 ring-1 ring-amber-500/40'
                       : 'text-slate-300 hover:bg-slate-900 hover:text-white'
                   }`}
