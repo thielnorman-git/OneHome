@@ -167,7 +167,8 @@ import { Dialog } from './components/ui/Dialog';
 import { OneHomeMark, OneHomeWordmark } from './components/ui/OneHomeLogo';
 import { DeviceAppearanceMenu } from './components/DeviceAppearanceMenu';
 import { WallDisplayControl } from './components/WallDisplayControl';
-import { canControlWallDisplay } from '../shared/wallDisplay';
+import { canControlWallDisplay, isFullyKioskUserAgent } from '../shared/wallDisplay';
+import { setWallDisplaySleep } from './wallDisplayApi';
 import { normalizeKioskSleepSchedule, shouldActivateSleepMode } from '@shared/kioskSleep';
 
 const PRIMARY_NAV_ITEMS: Array<{
@@ -492,10 +493,15 @@ export default function App() {
     return () => document.documentElement.removeAttribute('data-sleep-mode');
   }, [sleepActive]);
 
+  // With Fully Kiosk configured the same sleep mode also switches the wall display (server side, once per change).
+  // The black overlay always works on its own; a refused or failed display command never affects it.
+  const wallDisplayAllowedRef = useRef(false);
+
   const handleEnterSleepMode = useCallback(() => {
     setSleepWokeUntilMs(null);
     setManualSleep(true);
     setSleepActive(true);
+    if (wallDisplayAllowedRef.current) void setWallDisplaySleep(true);
   }, []);
 
   const handleWakeFromSleep = useCallback(() => {
@@ -503,7 +509,10 @@ export default function App() {
     setManualSleep(false);
     setSleepWokeUntilMs(Date.now() + graceMs);
     setSleepActive(false);
-  }, [sleepSchedule.wakeGraceMinutes]);
+    // Only a wake on the wall display itself wakes the wall display (a tap on an iPad must not)
+    const onWallDisplay = kioskMode || isFullyKioskUserAgent(navigator.userAgent);
+    if (wallDisplayAllowedRef.current && onWallDisplay) void setWallDisplaySleep(false);
+  }, [sleepSchedule.wakeGraceMinutes, kioskMode]);
 
   const handleOpenRestartDialog = useCallback((mode: 'choose' | 'confirm-server' = 'choose') => {
     setRestartDialogMode(mode);
@@ -1365,6 +1374,7 @@ export default function App() {
 
   // Wall display (Fully Kiosk) control: admin session or admin/parent with PIN; the server decides again
   const wallDisplayAllowed = canControlWallDisplay(activeProfile, isAdmin);
+  wallDisplayAllowedRef.current = wallDisplayAllowed;
 
   useEffect(() => {
     document.documentElement.dataset.uiStyle = 'swiss';

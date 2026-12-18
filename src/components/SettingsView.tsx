@@ -43,7 +43,7 @@ import { DEFAULT_KIOSK_ROTATION_SEC, normalizeKioskDisplayMode } from '@shared/k
 import { DEFAULT_KIOSK_SLEEP_SCHEDULE, normalizeKioskSleepSchedule } from '@shared/kioskSleep';
 import { getKioskModuleLabel, normalizeKioskLayout } from './KioskView';
 import { KioskMediaManager } from './KioskMediaManager';
-import { WallDisplayAdminCard } from './WallDisplayAdminCard';
+import { WallDisplaySleepCard } from './WallDisplaySleepCard';
 import { SystemRestartCard } from './SystemRestartDialog';
 import { HuePairingWidget } from './HuePairingWidget';
 import { CleanupCenterCard } from './CleanupCenterCard';
@@ -2169,9 +2169,7 @@ export function SettingsView({
         </section>
       )}
 
-      {isOpen('kiosk') && <WallDisplayAdminCard settings={savedBaseline ?? form} />}
-
-      {/* ── 3a-sleep. Zeitgesteuerter Ruhemodus (Screen off / Nachtmodus) ────── */}
+      {/* ── 3a-sleep. Wanddisplay & Ruhemodus (Zeitplan, Jetzt-Knopf und Fully Kiosk in einer Karte) ── */}
       {isOpen('kiosk') && (() => {
         const sleep = normalizeKioskSleepSchedule(form.dashboardPrefs?.kioskSleepSchedule ?? DEFAULT_KIOSK_SLEEP_SCHEDULE);
         const patchSleep = (patch: Partial<KioskSleepSchedule>) =>
@@ -2182,176 +2180,15 @@ export function SettingsView({
               kioskSleepSchedule: normalizeKioskSleepSchedule({ ...sleep, ...patch }),
             },
           });
-
         return (
-          <section className="np-card space-y-4 rounded-2xl p-5" data-testid="sleep-mode-settings">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h2 className="text-base font-semibold text-white">
-                  {lang === 'de' ? 'Ruhemodus (Nachtmodus / Screen off)' : 'Sleep Mode (Night Mode / Screen off)'}
-                </h2>
-                <p className="text-xs text-slate-400">
-                  {lang === 'de'
-                    ? 'Schaltet den Bildschirm im gewählten Zeitfenster tiefschwarz und pausiert Polling & Animationen. Tippen oder eine Taste weckt sofort auf.'
-                    : 'Switches the display to pure black during the configured window and pauses polling & animations. Tap or press any key to wake immediately.'}
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {onEnterSleepMode && (
-                  <button
-                    type="button"
-                    data-testid="sleep-mode-activate-now"
-                    onClick={onEnterSleepMode}
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 text-xs font-semibold text-slate-200 transition hover:border-cyan-500/50 hover:text-white"
-                  >
-                    <Moon className="h-4 w-4 text-cyan-400" aria-hidden="true" />
-                    <span>{lang === 'de' ? 'Jetzt aktivieren' : 'Activate now'}</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={sleep.enabled}
-                  data-testid="sleep-mode-toggle"
-                  onClick={() => patchSleep({ enabled: !sleep.enabled })}
-                  className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3.5 text-xs font-semibold transition ${
-                    sleep.enabled
-                      ? 'border-emerald-500/55 bg-emerald-500/15 text-emerald-200'
-                      : 'border-slate-700 bg-slate-900 text-slate-300'
-                  }`}
-                >
-                  <span>{sleep.enabled ? (lang === 'de' ? 'Zeitplan aktiv' : 'Schedule active') : (lang === 'de' ? 'Aus' : 'Off')}</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="space-y-1">
-                <label htmlFor="sleep-start-time" className="block text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-                  {sleep.weekendSeparate
-                    ? lang === 'de'
-                      ? 'Startzeit (Mo–Fr)'
-                      : 'Start time (Mon–Fri)'
-                    : lang === 'de'
-                      ? 'Startzeit (täglich)'
-                      : 'Start time (daily)'}
-                </label>
-                <input
-                  id="sleep-start-time"
-                  type="time"
-                  value={sleep.startTime}
-                  onChange={(e) => patchSleep({ startTime: e.target.value })}
-                  className="min-h-[44px] w-full rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
-                />
-              </div>
-              <div className="space-y-1">
-                <label htmlFor="sleep-end-time" className="block text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-                  {sleep.weekendSeparate
-                    ? lang === 'de'
-                      ? 'Endzeit (Mo–Fr)'
-                      : 'End time (Mon–Fri)'
-                    : lang === 'de'
-                      ? 'Endzeit (täglich)'
-                      : 'End time (daily)'}
-                </label>
-                <input
-                  id="sleep-end-time"
-                  type="time"
-                  value={sleep.endTime}
-                  onChange={(e) => patchSleep({ endTime: e.target.value })}
-                  className="min-h-[44px] w-full rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
-                />
-              </div>
-            </div>
-
-            <div className="space-y-3 border-t border-slate-800/80 pt-3">
-              <button
-                type="button"
-                role="switch"
-                aria-checked={Boolean(sleep.weekendSeparate)}
-                data-testid="sleep-weekend-toggle"
-                onClick={() => patchSleep({ weekendSeparate: !sleep.weekendSeparate })}
-                className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3 text-xs font-medium transition ${
-                  sleep.weekendSeparate
-                    ? 'border-cyan-500/55 bg-cyan-500/15 text-cyan-200'
-                    : 'border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700'
-                }`}
-              >
-                <span>
-                  {lang === 'de'
-                    ? 'Wochenende (Sa/So) separat regeln'
-                    : 'Separate weekend schedule (Sat/Sun)'}
-                </span>
-              </button>
-
-              {sleep.weekendSeparate && (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div className="space-y-1">
-                    <label htmlFor="sleep-weekend-start" className="block text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-                      {lang === 'de' ? 'Startzeit (Sa–So)' : 'Start time (Sat–Sun)'}
-                    </label>
-                    <input
-                      id="sleep-weekend-start"
-                      type="time"
-                      value={sleep.weekendStartTime ?? '23:30'}
-                      onChange={(e) => patchSleep({ weekendStartTime: e.target.value })}
-                      className="min-h-[44px] w-full rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label htmlFor="sleep-weekend-end" className="block text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-                      {lang === 'de' ? 'Endzeit (Sa–So)' : 'End time (Sat–Sun)'}
-                    </label>
-                    <input
-                      id="sleep-weekend-end"
-                      type="time"
-                      value={sleep.weekendEndTime ?? '08:00'}
-                      onChange={(e) => patchSleep({ weekendEndTime: e.target.value })}
-                      className="min-h-[44px] w-full rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="space-y-2 border-t border-slate-800/80 pt-3">
-              <label htmlFor="sleep-wake-grace" className="block text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-                {lang === 'de' ? 'Schonzeit nach Aufwecken (Minuten)' : 'Wake grace period (minutes)'}
-              </label>
-              <div className="flex flex-wrap items-center gap-2">
-                {[1, 2, 5, 10, 15].map((mins) => {
-                  const active = (sleep.wakeGraceMinutes ?? 5) === mins;
-                  return (
-                    <button
-                      key={mins}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => patchSleep({ wakeGraceMinutes: mins })}
-                      className={`min-h-[44px] rounded-xl border px-3 text-xs font-semibold transition ${
-                        active
-                          ? 'border-cyan-500/70 bg-cyan-500/15 text-cyan-200'
-                          : 'border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700'
-                      }`}
-                    >
-                      {mins} min
-                    </button>
-                  );
-                })}
-                <input
-                  id="sleep-wake-grace"
-                  type="number"
-                  min={1}
-                  max={120}
-                  value={sleep.wakeGraceMinutes ?? 5}
-                  onChange={(e) => patchSleep({ wakeGraceMinutes: Number(e.target.value) || 5 })}
-                  className="min-h-[44px] w-24 rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
-                />
-              </div>
-            </div>
-          </section>
+          <WallDisplaySleepCard
+            settings={savedBaseline ?? form}
+            sleep={sleep}
+            onPatchSleep={patchSleep}
+            onEnterSleepMode={onEnterSleepMode}
+          />
         );
       })()}
-
       {/* ── 3a-kiosk. Kiosk Mode Widgets & Visible Rooms ────────────────────── */}
       {isOpen('kiosk') && (() => {
         const kLayout = normalizeKioskLayout(form.dashboardPrefs?.kioskLayout);

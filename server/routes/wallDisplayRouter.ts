@@ -17,6 +17,7 @@ import {
   wallDisplayHttpStatus,
   wallDisplayMessage,
 } from '../lib/fullyKiosk.js';
+import { createWallDisplaySleep } from '../lib/wallDisplaySleep.js';
 import { logEvent } from '../logger.js';
 import { extractRequestSession } from '../profileStore.js';
 
@@ -34,6 +35,15 @@ interface Deps {
 export function createWallDisplayRouter(ctx: AppContext, { requireAdminProfile, requireStepUp }: Deps) {
   const { state, sessionAuth } = ctx;
   const router = express.Router();
+
+  // Schedule + button share one state machine; it commands the display only when the sleep state changes
+  const sleep = createWallDisplaySleep({
+    getSchedule: () => state.settings.dashboardPrefs?.kioskSleepSchedule,
+    getConfig: () => normalizeWallDisplay(state.settings.wallDisplay),
+    setScreen: fullySetScreen,
+  });
+  const tickMs = Number(process.env.ONEHOME_WALL_SLEEP_TICK_MS) > 0 ? Number(process.env.ONEHOME_WALL_SLEEP_TICK_MS) : 20_000;
+  setInterval(() => void sleep.tick(), tickMs).unref();
 
   function allowed(req: express.Request): boolean {
     const session = extractRequestSession(req, state.hub.familyProfiles ?? [], sessionAuth);
@@ -114,6 +124,31 @@ export function createWallDisplayRouter(ctx: AppContext, { requireAdminProfile, 
     } catch (err) {
       fail(res, err);
     }
+  });
+
+  /**
+   * Sleep mode for the wall display: `active: true` = "Ruhemodus jetzt" (screenOff), `false` = woken up on the wall
+   * display (screenOn, then the schedule applies again after the grace period). Without a usable Fully Kiosk
+   * configuration it answers 409 and the clients keep to the black overlay.
+   */
+  router.post('/api/display/sleep', async (req, res) => {
+    if (!requireController(req, res)) return;
+    const active = (req.body as { active?: unknown } | undefined)?.active;
+    if (typeof active !== 'boolean') {
+      res.status(400).json({ ok: false, error: '`active` must be true or false.' });
+      return;
+    }
+    if (!enabledConfig(res)) return;
+    const outcome = await (active ? sleep.enter() : sleep.wake());
+    if (outcome.result === 'error') {
+      res.status(wallDisplayHttpStatus(outcome.code)).json({ ok: false, code: outcome.code, error: wallDisplayMessage(outcome.code) });
+      return;
+    }
+    if (outcome.result === 'inactive') {
+      res.status(409).json({ ok: false, code: 'not_configured', error: wallDisplayMessage('not_configured') });
+      return;
+    }
+    res.json({ ok: true, sleeping: outcome.sleeping, sent: outcome.result === 'sent' });
   });
 
   /**

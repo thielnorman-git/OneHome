@@ -45,6 +45,8 @@ async function post(path: string, payload: object): Promise<WallDisplayCallResul
 }
 
 export const setWallDisplayScreen = (on: boolean) => post('/api/display/screen', { on });
+/** Sleep mode of the wall display: `true` = sleep now (screenOff), `false` = woken (screenOn). 409 = not configured, ignore. */
+export const setWallDisplaySleep = (active: boolean) => post('/api/display/sleep', { active });
 export const setWallDisplayBrightness = (value: number) => post('/api/display/brightness', { value });
 
 export interface WallDisplayConfigInput {
