@@ -78,6 +78,7 @@ import {
   logoutAdminSessionApi,
   ADMIN_REQUIRED_EVENT,
   requestStepUp,
+  resetStepUpApi,
   SESSION_CHANGED_EVENT,
   HUB_CHANGED_EVENT,
   KIOSK_MEDIA_CHANGED_EVENT,
@@ -168,7 +169,9 @@ import { OneHomeMark, OneHomeWordmark } from './components/ui/OneHomeLogo';
 import { DeviceAppearanceMenu } from './components/DeviceAppearanceMenu';
 import { WallDisplayControl } from './components/WallDisplayControl';
 import { canControlWallDisplay, isFullyKioskUserAgent } from '../shared/wallDisplay';
-import { setWallDisplaySleep } from './wallDisplayApi';
+import { fetchSleepPausedUntil, reportSleepInhibit, setSleepSchedulePaused, setWallDisplaySleep } from './wallDisplayApi';
+import { useKitchenTimers } from './context/KitchenTimerContext';
+import { isMediaPlaying, kioskTimers } from './kioskActivity';
 import { normalizeKioskSleepSchedule, shouldActivateSleepMode } from '@shared/kioskSleep';
 
 const PRIMARY_NAV_ITEMS: Array<{
@@ -478,14 +481,64 @@ export default function App() {
     [settings?.dashboardPrefs?.kioskSleepSchedule]
   );
 
+  // "3 Stunden Ruhe": server-held pause of the schedule (all devices share it), refreshed regularly
+  const [sleepPausedUntilMs, setSleepPausedUntilMs] = useState<number | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const load = () => void fetchSleepPausedUntil().then((v) => alive && setSleepPausedUntilMs(v));
+    load();
+    const id = window.setInterval(load, 60_000);
+    return () => {
+      alive = false;
+      window.clearInterval(id);
+    };
+  }, []);
+
+  // Sleep inhibitor: a running/ringing timer, the recipe view or playing music keep the schedule from sleeping
+  const { timers: sleepTimers, nowMs: sleepNowMs } = useKitchenTimers();
+  const sleepInhibited =
+    kioskTimers(sleepTimers, sleepNowMs).length > 0 || tab === 'meals' || isMediaPlaying(mediaPlayback);
+  const sleepInhibitedRef = useRef(false);
+  sleepInhibitedRef.current = sleepInhibited;
+
   useEffect(() => {
     const evaluate = () => {
-      setSleepActive(shouldActivateSleepMode(sleepSchedule, new Date(), sleepWokeUntilMs, manualSleep));
+      setSleepActive(
+        shouldActivateSleepMode(sleepSchedule, new Date(), sleepWokeUntilMs, manualSleep, {
+          pausedUntilMs: sleepPausedUntilMs,
+          inhibited: sleepInhibited,
+        })
+      );
     };
     evaluate();
     const id = window.setInterval(evaluate, 15_000);
     return () => window.clearInterval(id);
-  }, [sleepSchedule, sleepWokeUntilMs, manualSleep]);
+  }, [sleepSchedule, sleepWokeUntilMs, manualSleep, sleepPausedUntilMs, sleepInhibited]);
+
+  // Tell the server (it switches the real wall display) while this client is busy; heartbeat, then a short buffer
+  useEffect(() => {
+    // Only the wall display itself or a controlling profile speaks for the display (a phone timer must not hold it awake)
+    if (!sleepInhibited || !(kioskMode || isFullyKioskUserAgent(navigator.userAgent) || wallDisplayAllowedRef.current)) return;
+    void reportSleepInhibit(true);
+    const id = window.setInterval(() => void reportSleepInhibit(true), 60_000);
+    return () => {
+      window.clearInterval(id);
+      void reportSleepInhibit(false);
+    };
+  }, [sleepInhibited, kioskMode]);
+
+  // Sensitive areas drop their confirmation when the display goes to sleep; everyday views stay open without a PIN
+  useEffect(() => {
+    if (!sleepActive) return;
+    void resetStepUpApi();
+    setTab((t) => (t === 'children' ? 'overview' : t));
+  }, [sleepActive]);
+
+  const handleToggleSleepPause = useCallback(async () => {
+    const paused = !(sleepPausedUntilMs !== null && sleepPausedUntilMs > Date.now());
+    const res = await setSleepSchedulePaused(paused);
+    if (res.ok) setSleepPausedUntilMs(res.pausedUntil);
+  }, [sleepPausedUntilMs]);
 
   useEffect(() => {
     if (sleepActive) document.documentElement.setAttribute('data-sleep-mode', 'true');
@@ -1201,6 +1254,19 @@ export default function App() {
   const handleSaveTodoLists = async (todoLists: TodoList[]) => {
     await handleSaveHub({ todoLists });
   };
+
+  /** "Kinderprofile verwalten" always asks for the password/PIN again, even in an open admin/parent session. */
+  const openChildProfiles = async () => {
+    await resetStepUpApi();
+    if (!(await requestStepUp())) return;
+    selectTab('children');
+  };
+
+  // Leaving the child management drops the confirmation again
+  useEffect(() => {
+    if (tab !== 'children') return;
+    return () => void resetStepUpApi();
+  }, [tab]);
 
   const selectTab = (next: NavTab) => {
     setEmbeddedTarget(null);
@@ -2391,6 +2457,11 @@ export default function App() {
             updateAvailable={updateAvailable}
             onEnterScreensaver={() => setScreensaverOpen(true)}
             onEnterSleepMode={handleEnterSleepMode}
+            sleepPause={
+              wallDisplayAllowed && sleepSchedule.enabled
+                ? { pausedUntilMs: sleepPausedUntilMs, onToggle: () => void handleToggleSleepPause() }
+                : undefined
+            }
             onOpenRestart={() => handleOpenRestartDialog('choose')}
             profiles={shellProfiles}
             onSelectProfile={handleSelectShellProfile}
@@ -2736,7 +2807,7 @@ export default function App() {
                   onRequestSelectProfile={handleSelectShellProfile}
                   onSelectAdmin={handleOpenAdminProfilePrompt}
                   onOpenMyProfile={() => selectTab('profile')}
-                  onOpenChildProfiles={canManageChildren ? () => selectTab('children') : undefined}
+                  onOpenChildProfiles={canManageChildren ? () => void openChildProfiles() : undefined}
                   onLogout={() => handleLogout()}
                 />
               )}
@@ -3273,8 +3344,8 @@ export default function App() {
             setProfileGateNotice(null);
             requestSelectProfile(pid);
           }}
-          onUnlockAdmin={async (pwd) => {
-            const res = await handleUnlockAdminDirect(pwd);
+          onUnlockAdmin={async (pwd, pin) => {
+            const res = await handleUnlockAdminDirect(pwd, pin);
             if (res.ok) {
               lastAdminActivityRef.current = Date.now();
               setApiSessionContext({ profileId: '', isAdmin: true, chosen: true });
@@ -3441,7 +3512,7 @@ export default function App() {
           canManageChildren={canManageChildren}
           onClose={() => setProfileMenuAnchor(null)}
           onOpenMyProfile={() => selectTab('profile')}
-          onOpenChildProfiles={() => selectTab('children')}
+          onOpenChildProfiles={() => void openChildProfiles()}
           onSwitchProfile={() => setProfileGateOpen(true)}
           onSignOut={() => requestSelectProfile('')}
         />

@@ -1,5 +1,5 @@
 import type { KioskSleepSchedule } from '../../shared/types.js';
-import { normalizeKioskSleepSchedule, shouldActivateSleepMode } from '../../shared/kioskSleep.js';
+import { SLEEP_INHIBIT_BUFFER_MS, SLEEP_PAUSE_MS, normalizeKioskSleepSchedule, shouldActivateSleepMode } from '../../shared/kioskSleep.js';
 import type { WallDisplayErrorCode, WallDisplaySettings } from '../../shared/wallDisplay.js';
 import { FullyKioskError } from './fullyKiosk.js';
 
@@ -31,6 +31,10 @@ export function createWallDisplaySleep(deps: WallDisplaySleepDeps) {
   let lastSent = false;
   let manual = false;
   let wokeUntil: number | null = null;
+  /** "3 Stunden Ruhe": the schedule must not put the display to sleep before this time. */
+  let pausedUntil: number | null = null;
+  /** Timer, recipe or music active (reported by a client) plus a short buffer. */
+  let inhibitUntil: number | null = null;
   let lastError: WallDisplayErrorCode | null = null;
   let queue: Promise<unknown> = Promise.resolve();
 
@@ -39,7 +43,11 @@ export function createWallDisplaySleep(deps: WallDisplaySleepDeps) {
   async function run(): Promise<SleepOutcome> {
     const cfg = deps.getConfig();
     const schedule = normalizeKioskSleepSchedule(deps.getSchedule());
-    const target = shouldActivateSleepMode(schedule, new Date(now()), wokeUntil, manual);
+    const t = now();
+    const target = shouldActivateSleepMode(schedule, new Date(t), wokeUntil, manual, {
+      pausedUntilMs: pausedUntil,
+      inhibited: inhibitUntil !== null && t < inhibitUntil,
+    });
     if (!usable(cfg)) return { result: 'inactive', sleeping: target };
     if (target === lastSent) return { result: 'unchanged', sleeping: target };
     try {
@@ -76,7 +84,17 @@ export function createWallDisplaySleep(deps: WallDisplaySleepDeps) {
       wokeUntil = now() + (schedule.wakeGraceMinutes ?? 5) * 60_000;
       return evaluate();
     },
-    state: () => ({ lastSent, manual, wokeUntil, lastError }),
+    /** Pause (3 h) or resume the automatic schedule; a running sleep from the schedule ends at once on pause. */
+    setPaused(paused: boolean): Promise<SleepOutcome> {
+      pausedUntil = paused ? now() + SLEEP_PAUSE_MS : null;
+      return evaluate();
+    },
+    /** A client reports timer/recipe/music activity. `false` keeps the display awake for a short buffer. */
+    setInhibited(active: boolean, heartbeatMs = 120_000): Promise<SleepOutcome> {
+      inhibitUntil = now() + (active ? heartbeatMs : SLEEP_INHIBIT_BUFFER_MS);
+      return evaluate();
+    },
+    state: () => ({ lastSent, manual, wokeUntil, pausedUntil: pausedUntil !== null && pausedUntil > now() ? pausedUntil : null, lastError }),
   };
 }
 

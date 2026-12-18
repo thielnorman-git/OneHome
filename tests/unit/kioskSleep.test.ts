@@ -77,5 +77,10 @@ describe('kioskSleep schedule logic', () => {
     expect(shouldActivateSleepMode(enabled, now, now.getTime() - 1, false)).toBe(true);
     // Manual sleep ignores grace period
     expect(shouldActivateSleepMode(enabled, now, now.getTime() + 60_000, true)).toBe(true);
+    // Pause ("3 Stunden Ruhe") and inhibitor hold back the schedule, but never the manual sleep
+    expect(shouldActivateSleepMode(enabled, now, null, false, { pausedUntilMs: now.getTime() + 1000 })).toBe(false);
+    expect(shouldActivateSleepMode(enabled, now, null, false, { pausedUntilMs: now.getTime() - 1 })).toBe(true);
+    expect(shouldActivateSleepMode(enabled, now, null, false, { inhibited: true })).toBe(false);
+    expect(shouldActivateSleepMode(enabled, now, null, true, { inhibited: true, pausedUntilMs: now.getTime() + 1000 })).toBe(true);
   });
 });

@@ -1,10 +1,12 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   DownloadCloud,
   LayoutPanelLeft,
   LayoutPanelTop,
   Monitor,
   Moon,
+  Pause,
+  Play,
   Power,
   RotateCcw,
   Settings,
@@ -13,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ColorMode, DesignPreset, NavLayout } from '@shared/types';
+import { formatPauseRemaining } from '@shared/kioskSleep';
 
 interface ToolbarDrawerProps {
   open: boolean;
@@ -32,6 +35,8 @@ interface ToolbarDrawerProps {
   onOpenSettings: () => void;
   onEnterScreensaver: () => void;
   onEnterSleepMode?: () => void;
+  /** Only for profiles that control the wall display, and only while a schedule exists. */
+  sleepPause?: { pausedUntilMs: number | null; onToggle: () => void };
   onOpenRestart?: () => void;
   onOpenUpdateModal: () => void;
   onPortalTarget: (el: HTMLDivElement | null) => void;
@@ -60,11 +65,21 @@ export default function ToolbarDrawer({
   onOpenSettings,
   onEnterScreensaver,
   onEnterSleepMode,
+  sleepPause,
   onOpenRestart,
   onOpenUpdateModal,
   onPortalTarget,
 }: ToolbarDrawerProps) {
   const touchStartX = useRef<number | null>(null);
+  // Re-render each minute while open so the remaining time stays current
+  const [clockMs, setClockMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (!open || !sleepPause?.pausedUntilMs) return;
+    setClockMs(Date.now());
+    const id = window.setInterval(() => setClockMs(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, [open, sleepPause?.pausedUntilMs]);
+  const sleepPauseRemaining = formatPauseRemaining(sleepPause?.pausedUntilMs, clockMs);
 
   useEffect(() => {
     if (!open) return;
@@ -163,18 +178,53 @@ export default function ToolbarDrawer({
                 {updateAvailable && <span className="oh-update-dot" aria-hidden="true" />}
               </button>
               {onEnterSleepMode && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onEnterSleepMode();
-                  }}
-                  data-testid="toolbar-drawer-sleep"
-                  className="oh-toolbar-quick-tile"
-                >
-                  <Moon className="h-5 w-5" />
-                  <span>{lang === 'de' ? 'Ruhemodus' : 'Sleep mode'}</span>
-                </button>
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onEnterSleepMode();
+                    }}
+                    data-testid="toolbar-drawer-sleep"
+                    className="oh-toolbar-quick-tile w-full"
+                  >
+                    <Moon className="h-5 w-5" />
+                    <span>{lang === 'de' ? 'Ruhemodus' : 'Sleep mode'}</span>
+                    {sleepPause && sleepPauseRemaining && (
+                      <span className="text-[11px] font-normal opacity-80" data-testid="sleep-pause-remaining">
+                        {sleepPauseRemaining}
+                      </span>
+                    )}
+                  </button>
+                  {sleepPause && (
+                    // Pause icon = schedule paused (3 h awake), Play icon = automatic schedule active
+                    <button
+                      type="button"
+                      onClick={sleepPause.onToggle}
+                      data-testid="sleep-pause-toggle"
+                      data-paused={sleepPauseRemaining ? 'true' : 'false'}
+                      aria-pressed={Boolean(sleepPauseRemaining)}
+                      aria-label={
+                        sleepPauseRemaining
+                          ? lang === 'de'
+                            ? `Ruhemodus-Zeitplan pausiert, noch ${sleepPauseRemaining}. Wieder aktivieren`
+                            : `Sleep schedule paused, ${sleepPauseRemaining} left. Resume`
+                          : lang === 'de'
+                            ? 'Ruhemodus-Zeitplan für 3 Stunden pausieren'
+                            : 'Pause the sleep schedule for 3 hours'
+                      }
+                      title={
+                        sleepPauseRemaining
+                          ? lang === 'de' ? 'Zeitplan pausiert – tippen zum Aktivieren' : 'Schedule paused – tap to resume'
+                          : lang === 'de' ? 'Zeitplan aktiv – tippen für 3 Stunden Ruhe' : 'Schedule active – tap for 3 hours off'
+                      }
+                      style={{ minWidth: 44, minHeight: 44 }}
+                      className="absolute right-0 top-0 flex items-center justify-center rounded-lg text-[var(--text-primary)] opacity-90 hover:opacity-100"
+                    >
+                      {sleepPauseRemaining ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+                    </button>
+                  )}
+                </div>
               )}
               {onOpenRestart && (
                 <button

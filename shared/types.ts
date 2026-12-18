@@ -204,6 +204,10 @@ export interface CalendarSource {
   refreshToken?: string;
   createdByProfileId?: string;
   createdByName?: string;
+  /** Google role of the account on this calendar (`owner`, `writer`, `reader`, …); `reader` is never written to. */
+  accessRole?: string;
+  /** Own calendar of this member profile; without it, a calendar assigned to exactly one member counts as theirs. */
+  ownerProfileId?: string;
   clientId?: string;
   clientSecret?: string;
   tokenExpiry?: number;

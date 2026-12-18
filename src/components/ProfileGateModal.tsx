@@ -1,9 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowLeft, Home, Lock, Shield, Unlock } from 'lucide-react';
 import type { FamilyProfile } from '@shared/types';
 import { needsPinForElevatedRights } from '@shared/profilePermissions';
 import { useI18n } from '../i18n';
 import { Dialog } from './ui/Dialog';
+import { PinPad } from './PinPad';
+import { fetchAdminAuthStatusApi } from '../api';
 
 interface ProfileGateModalProps {
   profiles: FamilyProfile[];
@@ -11,7 +13,7 @@ interface ProfileGateModalProps {
   initialAdminPrompt?: boolean;
   notice?: string | null;
   onSelectProfile: (profileId: string) => void;
-  onUnlockAdmin: (password: string) => Promise<{ ok: boolean; error?: string }>;
+  onUnlockAdmin: (password: string, pin?: string) => Promise<{ ok: boolean; error?: string }>;
   onContinueAsGuest?: () => void;
   onClose?: () => void;
 }
@@ -33,6 +35,37 @@ export function ProfileGateModal({
   const [submitting, setSubmitting] = useState(false);
 
   const adminLabel = lang === 'de' ? 'Verwaltung' : 'Administration';
+
+  // With an admin PIN set, the PIN pad is the default way in; the password stays one tap away
+  const [pinConfigured, setPinConfigured] = useState(false);
+  const [useProfilePin, setUseProfilePin] = useState(true);
+  const [pin, setPin] = useState('');
+  useEffect(() => {
+    if (!adminStep || !adminPwdConfigured) return;
+    let alive = true;
+    void fetchAdminAuthStatusApi()
+      .then((s) => alive && setPinConfigured(Boolean(s.pinConfigured)))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [adminStep, adminPwdConfigured]);
+  const pinMode = adminPwdConfigured && pinConfigured && useProfilePin;
+
+  const handleSubmitPin = async () => {
+    if (submitting || pin.length < 4) return;
+    setSubmitting(true);
+    setError('');
+    try {
+      const res = await onUnlockAdmin('', pin);
+      if (!res.ok) {
+        setPin('');
+        setError(res.error || (lang === 'de' ? 'PIN falsch.' : 'Wrong PIN.'));
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   const handleSubmitAdmin = async () => {
     if (!pwd.trim()) {
@@ -236,7 +269,11 @@ export function ProfileGateModal({
               <div className="min-w-0 flex-1">
                 <h2 className="text-lg font-bold text-white">{adminLabel}</h2>
                 <p className="text-xs text-slate-400">
-                  {adminPwdConfigured
+                  {pinMode
+                    ? lang === 'de'
+                      ? 'Gib die Admin-PIN ein, um fortzufahren.'
+                      : 'Enter the admin PIN to continue.'
+                    : adminPwdConfigured
                     ? lang === 'de'
                       ? 'Gib das Administrator-Passwort ein, um fortzufahren.'
                       : 'Enter the administrator password to continue.'
@@ -247,7 +284,41 @@ export function ProfileGateModal({
               </div>
             </div>
 
-            <div className="space-y-2.5">
+            {pinMode && (
+              <div className="mx-auto max-w-xs space-y-2.5" data-testid="gate-admin-pin">
+                <PinPad
+                  lang={lang}
+                  value={pin}
+                  maxLength={8}
+                  disabled={submitting}
+                  onChange={(v) => {
+                    setPin(v);
+                    setError('');
+                  }}
+                  onSubmit={() => void handleSubmitPin()}
+                />
+                {error && <p role="alert" className="text-center text-xs font-medium text-rose-400">{error}</p>}
+              </div>
+            )}
+            {adminPwdConfigured && pinConfigured && (
+              <button
+                type="button"
+                data-testid="gate-admin-mode-toggle"
+                onClick={() => {
+                  setUseProfilePin((v) => !v);
+                  setError('');
+                  setPin('');
+                  setPwd('');
+                }}
+                className="min-h-[44px] w-full rounded-xl border border-slate-700 px-4 text-xs font-semibold text-slate-200 hover:border-slate-500"
+              >
+                {pinMode
+                  ? lang === 'de' ? 'Stattdessen Administrator-Passwort' : 'Use administrator password instead'
+                  : lang === 'de' ? 'Stattdessen Admin-PIN' : 'Use admin PIN instead'}
+              </button>
+            )}
+
+            <div className={`space-y-2.5 ${pinMode ? 'hidden' : ''}`}>
               <input
                 type="password"
                 autoFocus
@@ -275,7 +346,7 @@ export function ProfileGateModal({
                   {lang === 'de' ? 'Abbrechen' : 'Cancel'}
                 </button>
               )}
-              <button
+              {!pinMode && <button
                 type="button"
                 disabled={submitting}
                 onClick={() => void handleSubmitAdmin()}
@@ -283,7 +354,7 @@ export function ProfileGateModal({
               >
                 <Unlock className="h-4 w-4" />
                 <span>{lang === 'de' ? 'Entsperren' : 'Unlock'}</span>
-              </button>
+              </button>}
             </div>
           </div>
         )}

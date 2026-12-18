@@ -70,6 +70,7 @@ export interface ShellProps {
   updateAvailable?: boolean;
   onEnterScreensaver: () => void;
   onEnterSleepMode?: () => void;
+  sleepPause?: { pausedUntilMs: number | null; onToggle: () => void };
   onOpenRestart?: () => void;
   children: ReactNode;
 }
