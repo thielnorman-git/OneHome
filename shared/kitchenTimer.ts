@@ -289,3 +289,26 @@ export function sortKitchenTimers(timers: KitchenTimer[], nowMs: number): Kitche
     return a.createdAtMs - b.createdAtMs;
   });
 }
+
+export interface KitchenTimerOrder {
+  ids: string[];
+  ringingIds: string[];
+}
+
+/**
+ * Keeps the timers where they are while they are operated: adding time or pausing must not move another
+ * timer under the finger. Sorted anew only when a timer is added or removed or starts to ring.
+ */
+export function stableTimerOrder(
+  previous: KitchenTimerOrder | null,
+  timers: KitchenTimer[],
+  nowMs: number
+): KitchenTimerOrder {
+  const ringingIds = timers.filter((t) => isTimerFinished(t, nowMs) && !t.acknowledged).map((t) => t.id);
+  const keep =
+    previous !== null &&
+    previous.ids.length === timers.length &&
+    timers.every((t) => previous.ids.includes(t.id)) &&
+    ringingIds.every((id) => previous.ringingIds.includes(id));
+  return { ids: keep ? previous.ids : sortKitchenTimers(timers, nowMs).map((t) => t.id), ringingIds };
+}

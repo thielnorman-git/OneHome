@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { useI18n } from '../i18n';
+import { guardFavicons } from '../faviconGuard';
 
 interface EmbeddedWebViewerProps {
   url: string;
@@ -100,6 +101,8 @@ export function EmbeddedWebViewer({ url, title, onClose }: EmbeddedWebViewerProp
   const isLan = useMemo(() => isLanUrl(activeUrl), [activeUrl]);
   const canUseProxy = useMemo(() => isHttpOrHttpsUrl(activeUrl), [activeUrl]);
   const [useProxy, setUseProxy] = useState<boolean>(() => isHttpOrHttpsUrl(url));
+
+  useEffect(() => guardFavicons(document.head), []);
 
   // Reset navigation stack when the caller opens a new top-level target URL
   useEffect(() => {

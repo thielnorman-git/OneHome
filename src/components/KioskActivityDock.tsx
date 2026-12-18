@@ -3,6 +3,7 @@ import { BellRing, Check, Music2, Pause, Play, Timer } from 'lucide-react';
 import { formatTimerClock, getTimerRemainingMs, isTimerFinished } from '@shared/kitchenTimer';
 import { useKitchenTimers } from '../context/KitchenTimerContext';
 import { isMediaPlaying, kioskTimers } from '../kioskActivity';
+import { useStableTimerOrder } from '../hooks/useStableTimerOrder';
 import type { MediaPlaybackSnapshot } from './MediaPlayerView';
 
 interface KioskActivityDockProps {
@@ -22,7 +23,8 @@ export function KioskActivityDock({ media, onToggleMedia, lang }: KioskActivityD
   const [pausedTimerId, setPausedTimerId] = useState<string | null>(null);
   const [pausedMediaUrl, setPausedMediaUrl] = useState<string | null>(null);
 
-  const shown = kioskTimers(timers, nowMs, pausedTimerId);
+  const visible = new Set(kioskTimers(timers, nowMs, pausedTimerId).map((t) => t.id));
+  const shown = useStableTimerOrder(timers, nowMs).filter((t) => visible.has(t.id));
   const timer = shown[0];
   const playing = isMediaPlaying(media);
   const showMedia = Boolean(media?.media && (playing || (media.sessionActive && media.media.url === pausedMediaUrl)));

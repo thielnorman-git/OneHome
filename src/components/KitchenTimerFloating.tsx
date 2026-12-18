@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { BellRing, Check, Pause, Play, Timer, X } from 'lucide-react';
 import {
   formatTimerClock,
@@ -20,9 +20,13 @@ export function KitchenTimerFloating({ hidden = false }: { hidden?: boolean }) {
   const { timers, nowMs, setDialogOpen, toggleTimer, acknowledgeAll } = useKitchenTimers();
 
   const sorted = useMemo(() => sortKitchenTimers(timers, nowMs), [timers, nowMs]);
+  // A timer paused from the pill stays in it, so that "resume" means the same one
+  const [pausedId, setPausedId] = useState<string | null>(null);
   if (hidden || sorted.length === 0) return null;
 
-  const primary = sorted[0];
+  const urgent = sorted[0];
+  const pinned = sorted.find((t) => t.id === pausedId && t.status === 'paused');
+  const primary = pinned && !(isTimerFinished(urgent, nowMs) && !urgent.acknowledged) ? pinned : urgent;
   const remaining = getTimerRemainingMs(primary, nowMs);
   const finished = isTimerFinished(primary, nowMs);
   const ringing = finished && !primary.acknowledged;
@@ -79,7 +83,10 @@ export function KitchenTimerFloating({ hidden = false }: { hidden?: boolean }) {
           <button
             type="button"
             data-testid="kitchen-timer-floating-toggle"
-            onClick={() => toggleTimer(primary.id)}
+            onClick={() => {
+              setPausedId(primary.status === 'running' ? primary.id : null);
+              toggleTimer(primary.id);
+            }}
             aria-label={
               primary.status === 'running'
                 ? lang === 'de'

@@ -358,6 +358,50 @@ test.describe.serial('3×2×3 Designs, Card Board & Bildschirmschoner (E2E)', ()
     }
   });
 
+  test('Kochtimer: zweimal +1m an derselben Stelle trifft nur diesen Timer, Pause lässt die Karten stehen', async ({ page }) => {
+    await page.addInitScript(() => {
+      const now = Date.now();
+      const timer = (id: string, name: string, ms: number) => ({
+        id,
+        name,
+        durationMs: ms,
+        remainingMs: ms,
+        status: 'running',
+        endsAtMs: now + ms,
+        createdAtMs: now,
+      });
+      localStorage.setItem(
+        'oh-kitchen-timers-v1',
+        JSON.stringify([timer('kt-a', 'Nudeln', 480_000), timer('kt-b', 'Ofen', 510_000)])
+      );
+    });
+    await open(page, { width: 1440, height: 900 }, { preset: 'card_board', nav: 'left' });
+    await page.getByTestId('kitchen-timer-floating-open').click();
+    const card = (name: string) => page.getByTestId('kitchen-timer-card').filter({ hasText: name });
+    const left = (name: string) => card(name).getByTestId('kitchen-timer-remaining');
+
+    // Tapping twice on the same spot, as on the wall display
+    const box = (await card('Nudeln').getByTestId('kitchen-timer-plus-1').boundingBox())!;
+    for (let tap = 0; tap < 2; tap++) await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(left('Nudeln')).toHaveText(/^(10:00|09:[345]\d)$/);
+    await expect(left('Ofen')).toHaveText(/^0(8:30|8:[012]\d)$/);
+
+    const first = page.getByTestId('kitchen-timer-card').first();
+    await expect(first).toContainText('Nudeln');
+    await card('Nudeln').getByTestId('kitchen-timer-toggle').click();
+    await expect(card('Nudeln')).toHaveAttribute('data-status', 'paused');
+    await expect(card('Ofen')).toHaveAttribute('data-status', 'running');
+    await expect(first).toContainText('Nudeln');
+
+    // The floating pill keeps the timer it just paused, so "resume" means the same one
+    await page.getByRole('dialog').getByRole('button', { name: 'Schließen' }).click();
+    const pill = page.getByTestId('kitchen-timer-floating');
+    await expect(pill).toContainText('Ofen');
+    await page.getByTestId('kitchen-timer-floating-toggle').click();
+    await expect(pill).toContainText('Ofen');
+    await expect(page.getByTestId('kitchen-timer-floating-toggle')).toHaveAccessibleName('Timer fortsetzen');
+  });
+
   test('Swiss Grid & OneHome Klassisch unterstützen beide Navigations-Positionen (Seite & Oben)', async ({ page }) => {
     await open(page, { width: 1440, height: 900 }, { preset: 'swiss_grid', nav: 'left', colorMode: 'dark' });
     await expect(page.locator('html')).toHaveAttribute('data-theme-preset', 'swiss_grid');
@@ -999,6 +1043,23 @@ test.describe.serial('3×2×3 Designs, Card Board & Bildschirmschoner (E2E)', ()
     await expect(iframe).toHaveAttribute('src', 'https://demo.example.org/start');
     await page.getByTestId('embedded-proxy-toggle').click();
     await expect(iframe).toHaveAttribute('src', /\/api\/lan-proxy\/.+\/start/);
+
+    // A script of the proxied page reaches into OneHome's head: its icon does not stay
+    const icons = () =>
+      page.evaluate(() =>
+        Array.from(document.head.querySelectorAll('link[rel~="icon"], link[rel~="apple-touch-icon"]')).map((l) =>
+          l.getAttribute('href')
+        )
+      );
+    const own = await icons();
+    await page.evaluate(() => {
+      document.head.querySelector('link[rel="icon"]')!.setAttribute('href', 'https://demo.example.org/changed.ico');
+      const link = document.createElement('link');
+      link.rel = 'shortcut icon';
+      link.href = 'https://demo.example.org/added.ico';
+      document.head.appendChild(link);
+    });
+    await expect.poll(icons).toEqual(own);
 
     // Schließen kehrt sauber zur Anwendung zurück
     await page.getByTestId('embedded-close').click();

@@ -158,6 +158,26 @@ describe('lanProxy — HTML / CSS / JS rewriting', () => {
     expect(rewritten).toContain(`data-src="${prefix}/lazy.png"`);
   });
 
+  it('removes the icons and manifest of the target page but keeps its other links and images', () => {
+    const html = [
+      '<html><head>',
+      '<link rel="icon" href="/favicon.ico">',
+      "<link rel='shortcut icon' href='https://example.org/f.png'>",
+      '<link href="/touch.png" rel="apple-touch-icon-precomposed">',
+      '<LINK REL=ICON HREF=/f.svg>',
+      '<link rel="icon" href="data:image/svg+xml,<svg xmlns=\'x\'></svg>">',
+      '<link rel="mask-icon" href="/mask.svg"><link rel="manifest" href="/app.webmanifest">',
+      '<link rel="stylesheet" href="/icon.css"><link rel="preload" as="image" href="/icon.png">',
+      '</head><body><img src="/favicon.ico"></body></html>',
+    ].join('');
+    const rewritten = rewriteHtmlForProxy(html, prefix, origin);
+    expect(rewritten).not.toMatch(/rel=["']?[^"'>]*(icon|manifest)/i);
+    expect(rewritten).not.toContain('svg>');
+    expect(rewritten).toContain(`<link rel="stylesheet" href="${prefix}/icon.css">`);
+    expect(rewritten).toContain(`href="${prefix}/icon.png"`);
+    expect(rewritten).toContain(`<img src="${prefix}/favicon.ico">`);
+  });
+
   it('rewrites root-relative and self-origin URLs in CSS and JS', () => {
     const css = `@import "/base.css"; body { background: url("/bg.png"); } .x { background: url(https://example.org/a.svg); }`;
     const rewrittenCss = rewriteCssForProxy(css, prefix, origin);

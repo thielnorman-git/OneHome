@@ -23,6 +23,7 @@ import {
   resumeKitchenTimer,
   sortKitchenTimers,
   volumeToGain,
+  stableTimerOrder,
 } from '../../shared/kitchenTimer.js';
 
 describe('kitchenTimer pure logic', () => {
@@ -182,5 +183,33 @@ describe('kitchenTimer sound settings & normalization', () => {
     expect(volumeToGain(100, 0.3)).toBeCloseTo(0.3, 5);
     expect(volumeToGain(30)).toBeLessThan(volumeToGain(70));
     expect(volumeToGain(70)).toBeLessThan(volumeToGain(100));
+  });
+});
+
+describe('parallel timers', () => {
+  const t0 = 1_000_000;
+  const pair = () => [
+    createKitchenTimer(480_000, 'Nudeln', t0, 'a'),
+    createKitchenTimer(510_000, 'Ofen', t0, 'b'),
+  ];
+
+  it('adds time to the chosen timer only and leaves the order alone', () => {
+    const timers = pair();
+    const first = stableTimerOrder(null, timers, t0);
+    const next = timers.map((t) => (t.id === 'a' ? adjustKitchenTimer(t, 60_000, t0) : t));
+    expect(next[0].endsAtMs).toBe(t0 + 540_000);
+    expect(next[1]).toBe(timers[1]);
+    // By remaining time "a" would now come second
+    expect(stableTimerOrder(first, next, t0).ids).toEqual(['a', 'b']);
+    expect(stableTimerOrder(first, [pauseKitchenTimer(next[0], t0), next[1]], t0).ids).toEqual(['a', 'b']);
+  });
+
+  it('sorts anew when a timer is added or starts to ring', () => {
+    const timers = pair();
+    const first = stableTimerOrder(null, timers, t0);
+    const more = [...timers, createKitchenTimer(60_000, 'Ei', t0, 'c')];
+    expect(stableTimerOrder(first, more, t0).ids).toEqual(['c', 'a', 'b']);
+    const ringing = [adjustKitchenTimer(timers[0], 60_000, t0), timers[1]];
+    expect(stableTimerOrder(first, ringing, t0 + 520_000).ids).toEqual(['b', 'a']);
   });
 });

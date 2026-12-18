@@ -539,6 +539,18 @@ export function rewriteCssForProxy(css: string, proxyPrefix: string, origin: str
   return out;
 }
 
+/** Icons and manifest of the target page: they describe that site and must not reach the OneHome tab. */
+function stripForeignIconLinks(html: string): string {
+  // Quoted values may contain ">" (inline SVG icons)
+  return html.replace(/<link\b(?:"[^"]*"|'[^']*'|[^'">])*>/gi, (tag) => {
+    const rel = /\srel\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tag);
+    const tokens = (rel?.[1] ?? rel?.[2] ?? rel?.[3] ?? '').toLowerCase().split(/\s+/);
+    return tokens.some((t) => t === 'icon' || t === 'manifest' || t === 'mask-icon' || t.startsWith('apple-touch-icon'))
+      ? ''
+      : tag;
+  });
+}
+
 export function rewriteHtmlForProxy(html: string, proxyPrefix: string, origin: string): string {
   const safeOrigin = origin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   let out = html;
@@ -548,6 +560,8 @@ export function rewriteHtmlForProxy(html: string, proxyPrefix: string, origin: s
     /<meta[^>]+http-equiv\s*=\s*["']?\s*(?:content-security-policy|x-frame-options)\s*["']?[^>]*>/gi,
     ''
   );
+
+  out = stripForeignIconLinks(out);
 
   // 0b. Strip SRI integrity attributes so rewritten scripts/stylesheets execute cleanly
   out = out.replace(/\s+integrity\s*=\s*(?:"[^"]*"|'[^']*')/gi, '');

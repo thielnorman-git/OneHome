@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import {
   BellRing,
   Check,
@@ -21,11 +21,11 @@ import {
   getTimerProgress,
   getTimerRemainingMs,
   isTimerFinished,
-  sortKitchenTimers,
   type KitchenTimerToneId,
 } from '@shared/kitchenTimer';
 import { useKitchenTimers } from '../context/KitchenTimerContext';
 import { useI18n } from '../i18n';
+import { useStableTimerOrder } from '../hooks/useStableTimerOrder';
 
 const QUICK_ADD_MINUTES = [1, 5, 10] as const;
 const VOLUME_PRESETS = [
@@ -65,7 +65,7 @@ export function KitchenTimerPanel({ compact = false }: KitchenTimerPanelProps) {
   const [draftMinutes, setDraftMinutes] = useState(0);
   const [soundPanelOpen, setSoundPanelOpen] = useState(false);
 
-  const sortedTimers = useMemo(() => sortKitchenTimers(timers, nowMs), [timers, nowMs]);
+  const sortedTimers = useStableTimerOrder(timers, nowMs);
   const activeTone = getKitchenTimerTone(soundSettings.tone);
 
   const handleStartDraft = () => {
