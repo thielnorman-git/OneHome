@@ -12,7 +12,6 @@ test.describe.serial('PIN setzen (E2E)', () => {
     const profiles = createTestProfilesFixture();
     const pinless = { ...createParentShoppingProfile(), id: 'profile-pinless', name: 'Pia Ohnepin', displayName: 'Pia Ohnepin', initials: 'PO', pinHash: undefined };
     const withPin = { ...createParentShoppingProfile(), id: 'profile-pin', name: 'Paul Mitpin', displayName: 'Paul Mitpin', initials: 'PM', pinHash: hashTestPin('1111') };
-    Object.assign(withPin.permissions, { canChangeOwnPin: true });
     const waiting = { ...createParentShoppingProfile(), id: 'profile-waiting', name: 'Willi Wartet', displayName: 'Willi Wartet', initials: 'WW', pinHash: undefined };
     profiles.profiles.push(pinless as never, withPin as never, waiting as never);
     srv = await startIsolatedServer({
@@ -74,34 +73,71 @@ test.describe.serial('PIN setzen (E2E)', () => {
     await login.context().close();
   });
 
-  test('a parent without PIN sees why it cannot set one and where an admin does it', async ({ browser }) => {
-    const page = await open(browser);
-    await page.getByRole('dialog').getByRole('button', { name: /Willi Wartet/ }).click();
-    await expect(page.getByTestId('shell-header')).toContainText('Willi Wartet');
+  async function openMyProfile(page: Page, name: string) {
+    await expect(page.getByTestId('shell-header')).toContainText(name);
     await page.getByTestId('shell-active-profile-pill').click();
     await expect(page.getByTestId('profile-menu')).toBeVisible();
     await page.getByTestId('profile-menu-my-profile').click();
     await expect(page.getByTestId('own-pin-card')).toBeVisible();
-    await expect(page.getByTestId('own-pin-note')).toContainText('Administrator');
-    await expect(page.getByTestId('own-pin-input')).toHaveCount(0);
+  }
+
+  test('a parent without PIN sets its own first PIN in "Mein Profil": reload, hasPin, login with it', async ({ browser }) => {
+    const page = await open(browser);
+    await page.getByRole('dialog').getByRole('button', { name: /Willi Wartet/ }).click();
+    await openMyProfile(page, 'Willi Wartet');
+    const card = page.getByTestId('own-pin-card');
+    await expect(card.getByTestId('own-pin-note')).toContainText('Mitgliederrechte');
+    await expect(card.getByTestId('own-pin-current')).toHaveCount(0);
+    for (const id of ['own-pin-new', 'own-pin-repeat', 'own-pin-save']) {
+      expect((await card.getByTestId(id).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    }
+
+    await card.getByTestId('own-pin-new').fill('2468');
+    await card.getByTestId('own-pin-repeat').fill('2469');
+    await card.getByTestId('own-pin-save').click();
+    await expect(card.getByTestId('own-pin-error')).toContainText('stimmen nicht überein');
+    expect(await hasPin(page, 'profile-waiting')).toBe(false);
+
+    await card.getByTestId('own-pin-repeat').fill('2468');
+    await card.getByTestId('own-pin-save').click();
+    await expect(card.getByTestId('own-pin-message')).toContainText('PIN festgelegt');
+
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    expect(await hasPin(page, 'profile-waiting')).toBe(true);
     await page.context().close();
+
+    const login = await open(browser);
+    await login.getByRole('dialog').getByRole('button', { name: /Willi Wartet/ }).click();
+    const pad = login.getByRole('dialog', { name: /Willi Wartet/ });
+    for (const digit of '2468') await pad.getByRole('button', { name: digit, exact: true }).click();
+    await expect(login.getByRole('dialog')).toHaveCount(0);
+    await expect(login.getByTestId('shell-header')).toContainText('Willi Wartet');
+    await login.context().close();
   });
 
-  test('a profile with PIN and the delegated right changes its own PIN in "Mein Profil"', async ({ browser }) => {
+  test('a profile with PIN needs the current PIN to change it', async ({ browser }) => {
     const page = await open(browser);
     await page.getByRole('dialog').getByRole('button', { name: /Paul Mitpin/ }).click();
     const pad = page.getByRole('dialog', { name: /Paul Mitpin/ });
     for (const digit of '1111') await pad.getByRole('button', { name: digit, exact: true }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
+    await openMyProfile(page, 'Paul Mitpin');
+    const card = page.getByTestId('own-pin-card');
+    await expect(card.getByTestId('own-pin-note')).toHaveCount(0);
 
-    await expect(page.getByTestId('shell-header')).toContainText('Paul Mitpin');
-    await page.getByTestId('shell-active-profile-pill').click();
-    await expect(page.getByTestId('profile-menu')).toBeVisible();
-    await page.getByTestId('profile-menu-my-profile').click();
-    await page.getByPlaceholder('••••').fill('9999');
-    await page.getByRole('button', { name: 'PIN setzen' }).click();
-    await expect(page.getByText('Eigene PIN aktualisiert.')).toBeVisible();
+    // Without the current PIN the form does not even send
+    await card.getByTestId('own-pin-new').fill('9999');
+    await card.getByTestId('own-pin-repeat').fill('9999');
+    await card.getByTestId('own-pin-save').click();
+    await expect(card.getByTestId('own-pin-error')).toContainText('bisherige PIN');
+    // A wrong current PIN is refused by the server
+    await card.getByTestId('own-pin-current').fill('0000');
+    await card.getByTestId('own-pin-save').click();
+    await expect(card.getByTestId('own-pin-error')).toContainText('falsch');
 
+    await card.getByTestId('own-pin-current').fill('1111');
+    await card.getByTestId('own-pin-save').click();
+    await expect(card.getByTestId('own-pin-message')).toContainText('PIN geändert');
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.context().close();
 

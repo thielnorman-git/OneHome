@@ -37,6 +37,7 @@ const PROTECTED: Array<['get' | 'put' | 'post' | 'patch', string, object?]> = [
   ['post', '/api/calendars/events', { title: 'x' }],
   ['post', '/api/bring/reconcile', {}],
   ['patch', `/api/profiles/${PARENT}/personal`, { pin: '0000' }],
+  ['post', `/api/profiles/${PARENT}/pin`, { currentPin: '4321', newPin: '0000' }],
 ];
 
 describe('Profile rights require a server-verified profile session', () => {
@@ -139,14 +140,17 @@ describe('Profile rights require a server-verified profile session', () => {
     expect(shopping.status).toBe(403);
   });
 
-  it('does not let a PIN-less parent set a first PIN to gain parent rights', async () => {
+  it('lets a PIN-less parent set its own first PIN: parent rights then apply, a stranger cannot do it for it', async () => {
+    const stranger = await loginAsProfile(srv, KID, '1234');
+    expect(
+      (await request(srv.baseUrl).post(`/api/profiles/${OPEN_PARENT}/pin`).set('Cookie', stranger).send({ newPin: '9876' })).status
+    ).toBe(403);
     const open = await loginAsProfile(srv, OPEN_PARENT);
-    const self = await request(srv.baseUrl)
-      .patch(`/api/profiles/${OPEN_PARENT}/personal`)
-      .set('Cookie', open)
-      .send({ pin: '1111' });
-    expect(self.status).toBe(403);
     expect(await canAdjustPoints(open)).toBe(403);
+    const self = await request(srv.baseUrl).post(`/api/profiles/${OPEN_PARENT}/pin`).set('Cookie', open).send({ newPin: '1111' });
+    expect(self.status).toBe(200);
+    // The old session still counts as signed in with the new PIN: the rights follow the PIN
+    expect(await canAdjustPoints(open)).toBe(200);
   });
 
   it('ends the sessions of other devices when the PIN changes', async () => {
@@ -188,7 +192,7 @@ describe('Profile rights require a server-verified profile session', () => {
     await request(srv.baseUrl).post('/api/admin/auth/logout').set('Cookie', loggedOut);
     expect(await whoAmI(loggedOut)).toBe('');
 
-    const doomed = await loginAsProfile(srv, OPEN_PARENT);
+    const doomed = await loginAsProfile(srv, OPEN_PARENT, '1111');
     const admin = await loginAsAdmin(srv, PASSWORD);
     await request(srv.baseUrl).delete(`/api/profiles/${OPEN_PARENT}`).set('Cookie', admin);
     expect(await whoAmI(doomed)).toBe('');

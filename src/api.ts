@@ -1571,6 +1571,26 @@ export async function updateProfilePersonalSettingsApi(
   };
 }
 
+/** Own PIN: first PIN freely, later changes with the current PIN (`newPin: ''` removes it). */
+export async function setProfilePinApi(
+  id: string,
+  payload: { currentPin?: string; newPin: string }
+): Promise<{ ok: boolean; code?: string; profile?: FamilyProfile; profiles?: FamilyProfile[]; error?: string }> {
+  const res = await fetch(`/api/profiles/${encodeURIComponent(id)}/pin`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    code?: string;
+    profile?: FamilyProfile;
+    profiles?: FamilyProfile[];
+    error?: string;
+  };
+  return { ...data, ok: res.ok && data.ok !== false };
+}
+
 export interface CreateCalendarEventPayload {
   sourceId: string;
   title: string;

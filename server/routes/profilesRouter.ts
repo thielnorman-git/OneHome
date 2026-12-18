@@ -243,6 +243,8 @@ export function createProfilesRouter(
     let nextPinHash = target.pinHash;
     if (payload.pin !== undefined) {
       const trimmedPin = String(payload.pin).trim();
+      // Changing someone's PIN without the old one is an admin act: fresh password/PIN needed
+      if (actorIsGodAdmin && (trimmedPin === '' ? Boolean(target.pinHash) : true) && !requireStepUp(req, res)) return;
       if (trimmedPin === '') {
         nextPinHash = undefined;
       } else if (!/^\d{4}$/.test(trimmedPin)) {
@@ -388,28 +390,12 @@ export function createProfilesRouter(
 
     const session = extractRequestSession(req, existing, sessionAuth);
 
-    // Optional self-service PIN change — ONLY allowed if Admin delegated `canChangeOwnPin` or Admin session
-    let nextPinHash = target.pinHash;
+    // PINs only change through POST /api/profiles/:id/pin (initial PIN freely, later changes need the old PIN)
     if (body.pin !== undefined) {
-      if (!session.isAdmin && !target.permissions.canChangeOwnPin) {
-        res.status(403).json({ ok: false, error: 'PIN change is not delegated for this profile.' });
-        return;
-      }
-      const trimmedPin = String(body.pin).trim();
-      // Otherwise anyone could pick a PIN-less parent/admin profile, set a PIN and gain its rights
-      if (trimmedPin && !session.isAdmin && needsPinForElevatedRights(target.role, Boolean(target.pinHash))) {
-        res.status(403).json({ ok: false, error: 'The first PIN of this profile must be set by an admin.' });
-        return;
-      }
-      if (trimmedPin === '') {
-        nextPinHash = undefined;
-      } else if (!/^\d{4}$/.test(trimmedPin)) {
-        res.status(400).json({ ok: false, error: 'PIN must be exactly 4 digits (0-9).' });
-        return;
-      } else {
-        nextPinHash = hashProfilePin(trimmedPin);
-      }
+      res.status(400).json({ ok: false, code: 'use_pin_route', error: 'Use POST /api/profiles/:id/pin to change a PIN.' });
+      return;
     }
+    const nextPinHash = target.pinHash;
 
     // Non-admins may NOT manipulate their assigned task lists via self-service PATCH
     if (
@@ -808,6 +794,75 @@ export function createProfilesRouter(
     });
 
     logEvent('info', 'profiles', `Removed circular avatar photo for profile "${updated.displayName}"`);
+    res.json({
+      ok: true,
+      profile: sanitizeProfileForClient(updated),
+      profiles: (state.hub.familyProfiles ?? []).map(sanitizeProfileForClient),
+    });
+  });
+
+  /**
+   * Own PIN. No PIN yet: the signed-in owner sets the first one freely (no step-up). With a PIN: changing or
+   * removing needs the current PIN (wrong PINs count towards the lock). An admin session (fresh step-up) may set,
+   * overwrite or remove any PIN without the old one. The route never touches rights, locks or overrides.
+   */
+  router.post('/api/profiles/:id/pin', async (req, res) => {
+    const { id } = req.params;
+    const body = (req.body ?? {}) as { currentPin?: unknown; newPin?: unknown };
+    const existing = state.hub.familyProfiles ?? [];
+    const target = existing.find((p) => p.id === id);
+    if (!target) {
+      res.status(404).json({ ok: false, error: 'Profile not found.' });
+      return;
+    }
+    const session = extractRequestSession(req, existing, sessionAuth);
+    const isOwner = Boolean(session.profile && session.profile.id === id);
+    if (!session.isAdmin && !isOwner) {
+      res.status(403).json({ ok: false, error: 'Forbidden: only the profile owner or an admin can change this PIN.' });
+      return;
+    }
+    const newPin = typeof body.newPin === 'string' ? body.newPin.trim() : '';
+    if (newPin !== '' && !/^\d{4}$/.test(newPin)) {
+      res.status(400).json({ ok: false, error: 'PIN must be exactly 4 digits (0-9).' });
+      return;
+    }
+    if (newPin === '' && !target.pinHash) {
+      res.json({ ok: true, profile: sanitizeProfileForClient(target), profiles: existing.map(sanitizeProfileForClient) });
+      return;
+    }
+
+    if (session.isAdmin) {
+      if (!requireStepUp(req, res)) return;
+    } else if (target.pinHash) {
+      const currentPin = typeof body.currentPin === 'string' ? body.currentPin.trim() : '';
+      if (!currentPin) {
+        res.status(403).json({ ok: false, code: 'current_pin_required', error: 'The current PIN is required.' });
+        return;
+      }
+      const locked = pinGuard.retryAfterSeconds(id);
+      if (locked > 0) {
+        res.setHeader('Retry-After', String(locked));
+        res.status(429).json({ ok: false, code: 'pin_locked', error: 'Too many wrong PINs. Try again later.' });
+        return;
+      }
+      if (!(await checkProfilePin(id, currentPin))) {
+        res.status(403).json({ ok: false, code: 'current_pin_invalid', error: 'The current PIN is wrong.' });
+        return;
+      }
+    }
+
+    // Re-read: checkProfilePin may have upgraded a legacy hash in the meantime
+    const latest = state.hub.familyProfiles ?? [];
+    const current = latest.find((p) => p.id === id) ?? target;
+    const updated = normalizeProfile({
+      ...current,
+      pinHash: newPin === '' ? undefined : hashProfilePin(newPin),
+      updatedAt: new Date().toISOString(),
+    });
+    const persistedProfiles = await saveProfilesStore(latest.map((p) => (p.id === id ? updated : p)));
+    state.hub = await saveHubData({ ...state.hub, familyProfiles: persistedProfiles });
+    await endSessionsAfterPinChange(req, id);
+    logEvent('info', 'profiles', `PIN ${newPin === '' ? 'removed' : target.pinHash ? 'changed' : 'set'} for profile "${updated.displayName}"`);
     res.json({
       ok: true,
       profile: sanitizeProfileForClient(updated),
