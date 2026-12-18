@@ -48,7 +48,7 @@ const camera = (id, name, accessMode, allowedProfileIds = []) => ({
   id, name, room: 'Test', enabled: true, mainStreamUrl: 'rtsp://127.0.0.1:1/main', subStreamUrl: '', defaultQuality: 'sub',
   accessMode, allowedProfileIds, showOnOverview: false, showInKiosk: false, allowRecording: false, segmentSeconds: 600,
 });
-const settings = (await api('GET', '/api/settings')).settings;
+const settings = await api('GET', '/api/settings');
 await api('PUT', '/api/settings', {
   ...settings,
   cameras: {
