@@ -416,4 +416,66 @@ test.describe.serial('Task editing and calendar (E2E)', () => {
     await expect(page.getByTestId('todo-board-col-profile-sibling').locator(card)).toHaveCount(0);
     await context.close();
   });
+
+  test('"every 2 days" shows on exactly those days in board, week, month and calendar', async ({ browser }) => {
+    const { context, page, errors } = await openAsAdmin(browser, /^Aufgaben/);
+    const day = (offset: number) => {
+      const date = new Date();
+      date.setDate(date.getDate() + offset);
+      return date.toLocaleDateString('sv-SE');
+    };
+    await page.getByTestId('todo-view-board').click();
+    await page.getByRole('button', { name: 'Aufgabe für Familie hinzufügen' }).click();
+    const editor = page.getByRole('dialog', { name: 'Neue Aufgabe' });
+    await editor.getByTestId('todo-title-input').fill('Filter spülen');
+    await editor.getByTestId('todo-due-date-input').fill('');
+    await editor.getByTestId('todo-recurrence-select').selectOption('custom');
+    await expect(editor.getByTestId('todo-due-date-input')).toHaveValue(today);
+    await editor.getByTestId('todo-recurrence-interval-input').fill('2');
+    await editor.getByRole('button', { name: 'Speichern' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect((await stored(page))[0].items.find((i) => i.title === 'Filter spülen')).toMatchObject({
+      recurrence: 'custom',
+      recurrenceIntervalDays: 2,
+      dueDate: today,
+    });
+
+    const card = page.locator('[data-task="Filter spülen"]');
+    await expect(card).toBeVisible();
+    await card.getByText('Filter spülen').click();
+    const again = page.getByRole('dialog', { name: 'Aufgabe bearbeiten' });
+    await expect(again.getByTestId('todo-recurrence-interval-input')).toHaveValue('2');
+    await again.getByRole('button', { name: 'Abbrechen' }).click();
+    for (const offset of [1, 2, 3, 4]) {
+      await page.getByTestId('todo-board-next').click();
+      await expect(card).toHaveCount(offset % 2 === 0 ? 1 : 0);
+    }
+
+    for (const view of ['week', 'month']) {
+      await page.getByTestId(`todo-view-${view}`).click();
+      await page.getByTestId('todo-cal-today').click();
+      // Every other day from today, among the days the view shows
+      const cells = page.getByTestId('todo-cal-day');
+      for (const date of await cells.evaluateAll((els) => els.map((el) => el.getAttribute('data-date') ?? ''))) {
+        const distance = Math.round((Date.parse(date) - Date.parse(today)) / 86_400_000);
+        if (view === 'month' && date.slice(0, 7) !== today.slice(0, 7)) continue;
+        const entry = cells.and(page.locator(`[data-date="${date}"]`)).getByText('Filter spülen');
+        const expected = distance >= 0 && distance % 2 === 0;
+        // A month cell folds away more than three entries
+        if (view === 'week' || !expected) await expect(entry).toHaveCount(expected ? 1 : 0);
+        else await expect(entry.first()).toBeAttached();
+      }
+    }
+
+    await page.getByRole('tab', { name: /^Kalender/ }).first().click();
+    const toggle = page.getByTestId('calendar-tasks-toggle');
+    if ((await page.getByTestId('shell-toolbar-drawer').count()) > 0) {
+      await page.getByTestId('shell-toolbar-trigger').click();
+    }
+    if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: /Filter spülen/ }).first()).toBeVisible();
+    expect(errors).toEqual([]);
+    await context.close();
+  });
 });

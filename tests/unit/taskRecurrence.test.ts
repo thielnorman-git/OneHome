@@ -18,6 +18,21 @@ const baseTask = (extra: Partial<TodoItem>): TodoItem => ({
 });
 
 describe('task recurrence calculation', () => {
+  it('projects "every 2 days" from the due date across month and year ends', () => {
+    const item = { recurrence: 'custom' as const, recurrenceIntervalDays: 2, dueDate: '2026-12-29' };
+    expect(projectTaskOccurrencesInRange(item, '2026-12-28', '2027-01-05').map((o) => o.date)).toEqual([
+      '2026-12-29',
+      '2026-12-31',
+      '2027-01-02',
+      '2027-01-04',
+    ]);
+    // A later window keeps the rhythm of the due date
+    expect(projectTaskOccurrencesInRange(item, '2027-02-01', '2027-02-04').map((o) => o.date)).toEqual([
+      '2027-02-01',
+      '2027-02-03',
+    ]);
+  });
+
   it('returns undefined for non-recurring tasks', () => {
     expect(calculateNextDueDate(baseTask({ recurrence: 'once' }), '2026-05-10')).toBeUndefined();
     expect(calculateNextDueDate(baseTask({ recurrence: 'bonus' }), '2026-05-10')).toBeUndefined();

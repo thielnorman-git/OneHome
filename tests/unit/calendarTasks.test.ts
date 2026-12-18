@@ -30,6 +30,34 @@ describe('tasks as calendar entries', () => {
     expect(days([{ recurrence: 'once' }, { recurrence: 'weekly' }, { recurrence: 'monthly' }])).toEqual([]);
   });
 
+  it('places "every 2 days" on every other day, with and without a due date, across the month end', () => {
+    const days = (item: Partial<TodoItem>) =>
+      buildTaskEvents(
+        list([{ recurrence: 'custom', recurrenceIntervalDays: 2, ...item }]),
+        '2026-04-27',
+        '2026-05-06',
+        '2026-04-28'
+      ).map((e) => [e.start.slice(5, 10), e.meta?.task?.projected]);
+
+    expect(days({ dueDate: '2026-04-29' })).toEqual([
+      ['04-29', false],
+      ['05-01', true],
+      ['05-03', true],
+      ['05-05', true],
+    ]);
+    // Without one it counts from the creation day and starts today
+    expect(days({ createdAt: '2026-04-26T12:00:00' })).toEqual([
+      ['04-28', false],
+      ['04-30', true],
+      ['05-02', true],
+      ['05-04', true],
+      ['05-06', true],
+    ]);
+    expect(days({ createdAt: '2026-04-27T12:00:00' })[0]).toEqual(['04-29', true]);
+    // Created late in the evening: still that local day, no shift through UTC
+    expect(days({ createdAt: new Date(2026, 3, 29, 23, 30).toISOString() })[0]).toEqual(['04-29', true]);
+  });
+
   it('keeps the completion of a recurring task on the day it was done', () => {
     const events = buildTaskEvents(
       list([{ recurrence: 'daily', dueDate: '2026-05-08', done: true, status: 'done', completedAt: '2026-05-07T12:00:00Z' }]),

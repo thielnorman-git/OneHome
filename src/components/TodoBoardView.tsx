@@ -29,6 +29,7 @@ import type {
 } from '@shared/types';
 import { formatRecurrenceLabel, parseIsoDateOnly, projectTaskOccurrencesInRange } from '@shared/taskRules';
 import { addDays, atLocalNoon, toLocalDateKey } from './calendar/calendarUtils';
+import { scheduleTaskOccurrences } from '../todoSchedule';
 import { ProfileAvatar } from './ProfileSwitcher';
 import { useI18n } from '../i18n';
 
@@ -200,6 +201,11 @@ export function TodoBoardView({
           include = true;
           isProjected = occ[0].isProjected;
         }
+      } else if (item.recurrence === 'custom') {
+        // "Every X days" has its own days, the same as in week, month and calendar
+        const occ = scheduleTaskOccurrences(item, selectedKey, selectedKey, todayKey);
+        include = occ.length > 0;
+        isProjected = occ[0]?.isProjected ?? false;
       } else {
         // Tasks without dueDate ("Beliebiger Tag") show on Today; daily recurring also project forward
         if (selectedKey === todayKey) {

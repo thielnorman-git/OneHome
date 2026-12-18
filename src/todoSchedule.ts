@@ -4,6 +4,7 @@ import {
   addDaysIso,
   isRecurringRecurrence,
   isoWeekday,
+  normalizeRecurrenceIntervalDays,
   parseIsoDateOnly,
   projectTaskOccurrencesInRange,
 } from '@shared/taskRules';
@@ -17,9 +18,21 @@ export interface ScheduledOccurrence {
   isPastCompletion?: boolean;
 }
 
-/** Daily tasks, and weekly ones with chosen weekdays, have a day even without a due date. */
+/** Daily, "every X days" and weekly tasks with chosen weekdays have a day even without a due date. */
 export function hasOwnSchedule(item: TodoItem): boolean {
-  return item.recurrence === 'daily' || (item.recurrence === 'weekly' && (item.recurrenceDays?.length ?? 0) > 0);
+  return (
+    item.recurrence === 'daily' ||
+    item.recurrence === 'custom' ||
+    (item.recurrence === 'weekly' && (item.recurrenceDays?.length ?? 0) > 0)
+  );
+}
+
+/** "Every X days" without a due date counts from the local day the task was created (else from today). */
+function isIntervalDay(item: TodoItem, date: string, todayIso: string): boolean {
+  const created = new Date(item.createdAt ?? '');
+  const anchor = Number.isNaN(created.getTime()) ? todayIso : toLocalDateKey(created);
+  const days = Math.round((Date.parse(date) - Date.parse(anchor)) / 86_400_000);
+  return days >= 0 && days % normalizeRecurrenceIntervalDays(item.recurrenceIntervalDays) === 0;
 }
 
 /** An empty result for the whole range of a task without due date and schedule means "any day". */
@@ -40,7 +53,11 @@ export function scheduleTaskOccurrences(
   } else if (hasOwnSchedule(item)) {
     const days = item.recurrenceDays ?? [];
     for (let date = todayIso > startIso ? todayIso : startIso; date <= endIso; date = addDaysIso(date, 1)) {
-      if (days.length === 0 || days.includes(isoWeekday(date))) out.push({ date, isProjected: date !== todayIso });
+      const due =
+        item.recurrence === 'custom'
+          ? isIntervalDay(item, date, todayIso)
+          : days.length === 0 || days.includes(isoWeekday(date));
+      if (due) out.push({ date, isProjected: date !== todayIso });
     }
   }
 

@@ -494,6 +494,7 @@ export function TodoListsView({
           createdAt: new Date().toISOString(),
           createdByProfileId: activeProfile?.id,
           createdByName: activeProfile?.displayName || activeProfile?.name,
+          dueDate: quickRecurrence === 'custom' ? toLocalDateKey(new Date()) : undefined,
         }
       : {
           id: `task-${Date.now()}`,
@@ -2480,7 +2481,13 @@ export function TodoListsView({
                       <select
                         data-testid="todo-recurrence-select"
                         value={taskModal.recurrence}
-                        onChange={(e) => setTaskModal({ ...taskModal, recurrence: e.target.value as TodoRecurrence })}
+                        onChange={(e) => {
+                        const recurrence = e.target.value as TodoRecurrence;
+                        // "Every X days" counts from a date: start today unless one is set
+                        const dueDate =
+                          recurrence === 'custom' && !taskModal.dueDate ? toLocalDateKey(new Date()) : taskModal.dueDate;
+                        setTaskModal({ ...taskModal, recurrence, dueDate });
+                      }}
                         className="min-h-[44px] w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"
                       >
                         {(Object.keys(RECURRENCE_META) as TodoRecurrence[]).map((r) => (
@@ -2555,6 +2562,7 @@ export function TodoListsView({
 
                   {taskModal.recurrence !== 'once' &&
                     taskModal.recurrence !== 'daily' &&
+                    taskModal.recurrence !== 'custom' &&
                     !(taskModal.recurrence === 'weekly' && taskModal.recurrenceDays.length > 0) &&
                     !taskModal.dueDate && (
                     <p className="text-[11px] text-slate-400">
