@@ -56,7 +56,7 @@ test('iPhone viewport: kiosk media upload button is accessible, unobstructed, an
   expect((await unlocked).status()).toBe(200);
   await expect(gate).toBeHidden({ timeout: 10_000 });
 
-  // Open Design & Kiosk settings via Card Board toolbar drawer or mobile menu
+  // Open the Display & Kiosk card of the system area via Card Board toolbar drawer or mobile menu
   const toolbarBtn = page.getByTestId('shell-toolbar-trigger');
   if (await toolbarBtn.isVisible()) {
     await toolbarBtn.click();
@@ -66,7 +66,7 @@ test('iPhone viewport: kiosk media upload button is accessible, unobstructed, an
     await page.getByRole('button', { name: /Einstellungen|Settings/i }).first().click();
   }
 
-  await page.getByRole('button', { name: /Design & Kiosk/i }).first().click();
+  await page.getByTestId('system-group-kiosk').click();
   const manager = page.getByTestId('kiosk-media-manager');
   await expect(manager).toBeVisible({ timeout: 10_000 });
 

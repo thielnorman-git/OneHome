@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  AlertTriangle, ArrowDown, ArrowUp, CheckCircle2, Download, LayoutPanelLeft, LayoutPanelTop,
-  Monitor, Moon, Network, Palette, Plus, Save, Search,
-  Settings2, Shield, Sun, TrainFront, Trash2, Upload, Video, XCircle,
+  AlertTriangle, ArrowDown, ArrowUp, CheckCircle2, Download,
+  Moon, Network, Palette, Plus, Save, Search,
+  Settings2, Shield, TrainFront, Trash2, Upload, Video, XCircle, ChevronDown,
 } from 'lucide-react';
 import type {
   CalendarSource,
@@ -44,6 +44,8 @@ import { KioskMediaManager } from './KioskMediaManager';
 import { SystemRestartCard } from './SystemRestartDialog';
 import { HuePairingWidget } from './HuePairingWidget';
 import { CleanupCenterCard } from './CleanupCenterCard';
+import { AppearancePickers } from './AppearancePickers';
+import { SYSTEM_GROUPS, type SystemGroup } from '../adminSections';
 import { SmartHomeRoomAdmin } from './SmartHomeRoomAdmin';
 import { HomeAssistantDialog } from './dialogs/HomeAssistantDialog';
 import { WebUntisDialog } from './dialogs/WebUntisDialog';
@@ -73,7 +75,27 @@ interface SettingsViewProps {
   }) => Promise<void>;
   onEnterSleepMode?: () => void;
   onOpenRestartDialog?: (mode?: 'choose' | 'confirm-server') => void;
+  /** Karte, die beim Öffnen aufgeklappt und ins Bild geholt wird (Sprung aus anderen Ansichten). */
+  openGroup?: SystemGroup;
+  /** Weitere Inhalte, die ein Admincenter-Bereich oben in seiner Karte zeigt (Geräte, Dienste, Logs …). */
+  groupExtras?: Partial<Record<SystemGroup, ReactNode>>;
+  /** Zähler neben dem Kartentitel. */
+  groupBadges?: Partial<Record<SystemGroup, number | string>>;
 }
+
+const GROUP_TITLES: Record<SystemGroup, { de: string; en: string }> = {
+  smarthome: { de: 'Smart Home & Räume', en: 'Smart Home & Rooms' },
+  calendars: { de: 'Kalender & WebUntis', en: 'Calendars & WebUntis' },
+  media: { de: 'Medien & Einkauf', en: 'Media & Shopping' },
+  transit: { de: 'ÖPNV & Feeds', en: 'Transit & Feeds' },
+  kiosk: { de: 'Display & Kiosk', en: 'Display & Kiosk' },
+  cameras: { de: 'Kameras', en: 'Cameras' },
+  devices: { de: 'Netzwerkgeräte', en: 'Network Devices' },
+  services: { de: 'Dienste & Apps', en: 'Services & Apps' },
+  automations: { de: 'Automationen', en: 'Automations' },
+  system: { de: 'Wartung, Backup & Wetter', en: 'Maintenance, Backup & Weather' },
+  logs: { de: 'Debug-Logs', en: 'Debug Logs' },
+};
 
 const COLORS = ['#06b6d4', '#10b981', '#f59e0b', '#a855f7', '#ec4899', '#3b82f6'];
 
@@ -98,11 +120,28 @@ export function SettingsView({
   onUpdateAppearance,
   onEnterSleepMode,
   onOpenRestartDialog,
+  openGroup,
+  groupExtras,
+  groupBadges,
 }: SettingsViewProps) {
   const { lang, setLang } = useI18n();
-  const [activeSettingsTab, setActiveSettingsTab] = useState<
-    'design' | 'smarthome' | 'calendars' | 'media' | 'transit' | 'services' | 'system'
-  >('design');
+  const [openGroups, setOpenGroups] = useState<Set<SystemGroup>>(() => new Set(openGroup ? [openGroup] : []));
+  const isOpen = (g: SystemGroup) => openGroups.has(g);
+  const toggleGroup = (g: SystemGroup) =>
+    setOpenGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(g)) next.delete(g);
+      else next.add(g);
+      return next;
+    });
+  useEffect(() => {
+    if (!openGroup || !SYSTEM_GROUPS.includes(openGroup)) return;
+    setOpenGroups((prev) => new Set(prev).add(openGroup));
+    const timer = window.setTimeout(() => {
+      document.querySelector(`[data-testid="system-group-${openGroup}"]`)?.scrollIntoView({ block: 'start' });
+    }, 50);
+    return () => window.clearTimeout(timer);
+  }, [openGroup]);
   const [form, setForm] = useState<IntegrationSettings | null>(null);
   const [savedBaseline, setSavedBaseline] = useState<IntegrationSettings | null>(null);
   const [saving, setSaving] = useState(false);
@@ -148,11 +187,11 @@ export function SettingsView({
     lang === 'de' ? 'Bring!-Listen konnten nicht geladen werden.' : 'Could not load Bring! lists.';
 
   useEffect(() => {
-    if (activeSettingsTab === 'media' && bringConnected && bringLists.length === 0) {
+    if (openGroups.has('media') && bringConnected && bringLists.length === 0) {
       void loadStoredBringLists();
     }
     // Only when the section is opened or the account gets connected, not on every list change
-  }, [activeSettingsTab, bringConnected]);
+  }, [openGroups.has('media'), bringConnected]);
 
   const [editingWebUntisId, setEditingWebUntisId] = useState<string | null>(null);
   const [editingIcsCalId, setEditingIcsCalId] = useState<string | null>(null);
@@ -405,8 +444,36 @@ export function SettingsView({
   const editingWebUntisSource = form.calendars.find((c) => c.id === editingWebUntisId);
   const editingIcsSource = form.calendars.find((c) => c.id === editingIcsCalId);
 
+  /** Kopf einer einklappbaren Karte im Bereich „System“. */
+  const groupHeader = (g: SystemGroup) => {
+    const open = isOpen(g);
+    const badge = groupBadges?.[g];
+    return (
+      <button
+        key={`group-${g}`}
+        type="button"
+        aria-expanded={open}
+        data-testid={`system-group-${g}`}
+        onClick={() => toggleGroup(g)}
+        className={`np-card flex min-h-[44px] w-full items-center justify-between gap-3 rounded-2xl px-4 py-3 text-left transition hover:border-cyan-500/40 ${
+          open ? 'border-cyan-500/40' : ''
+        }`}
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="truncate text-sm font-bold text-white">{GROUP_TITLES[g][lang === 'de' ? 'de' : 'en']}</span>
+          {badge !== undefined && (
+            <span className="rounded-md bg-slate-950 px-2 py-0.5 font-mono text-[11px] text-slate-300 tabular-nums">
+              {badge}
+            </span>
+          )}
+        </span>
+        <ChevronDown className={`h-4 w-4 shrink-0 text-slate-400 transition ${open ? 'rotate-180' : ''}`} />
+      </button>
+    );
+  };
+
   return (
-    <div className="max-w-5xl space-y-6">
+    <div className="max-w-5xl space-y-4">
 
       {/* ── Dialogs ─────────────────────────────────────────────────────────── */}
       {showHaDialog && (
@@ -607,351 +674,12 @@ export function SettingsView({
             </button>
           </div>
         </div>
-
-        {/* Scrollable / Responsive Tab Bar */}
-        <div role="tablist" className="oh-tab-strip mt-3 pb-0.5">
-          {(
-            [
-              { id: 'design', label: lang === 'de' ? 'Design & Kiosk' : 'Design & Kiosk' },
-              { id: 'smarthome', label: 'Smart Home' },
-              { id: 'calendars', label: lang === 'de' ? 'Kalender & WebUntis' : 'Calendars & WebUntis' },
-              { id: 'media', label: lang === 'de' ? 'Medien & Einkauf' : 'Media & Shopping' },
-              { id: 'transit', label: lang === 'de' ? 'ÖPNV & Feeds' : 'Transit & Feeds' },
-              { id: 'services', label: lang === 'de' ? 'Dienste & Kameras' : 'Services & Cameras' },
-              { id: 'system', label: lang === 'de' ? 'System & Wetter' : 'System & Weather' },
-            ] as const
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveSettingsTab(tab.id)}
-              className={`min-h-[44px] shrink-0 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
-                activeSettingsTab === tab.id
-                  ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
-                  : 'border-slate-800 bg-slate-900/60 text-slate-400 hover:border-slate-700 hover:text-white'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
       </div>
 
-      {/* ── 1. Discovery Engine & Scheduler (System Tab) ────────────────────── */}
-      {activeSettingsTab === 'system' && (
-        <CleanupCenterCard
-          onAfterPurge={() => {
-            void fetchSettings().then((s) => {
-              setForm(s);
-              setSavedBaseline(structuredClone(s));
-            });
-          }}
-        />
-      )}
-
-      {activeSettingsTab === 'system' && (
-      <section className="np-card space-y-4 rounded-2xl p-4 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-semibold text-white">Discovery Engine & Scheduler</h2>
-            <p className="text-xs text-slate-400">
-              Control background LAN scanning, automation cooldowns, and backup/restore your configuration.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handleExport}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
-            >
-              <Download className="h-3.5 w-3.5" /> Export JSON
-            </button>
-            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800">
-              <Upload className="h-3.5 w-3.5" /> Import JSON
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="application/json,.json"
-                className="hidden"
-                onChange={(e) => handleImportFile(e.target.files?.[0])}
-              />
-            </label>
-          </div>
-        </div>
-
-        {/* Summary row + Configure button */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
-          <div className="flex flex-wrap gap-4 text-xs text-slate-400">
-            <span>Scan interval: <strong className="text-slate-200">{form.autoScanIntervalSec}s</strong></span>
-            <span>Ports: <strong className="text-slate-200">{form.scanPorts.length} ports</strong></span>
-            <span>Subnet: <strong className="text-slate-200">{form.customSubnet || 'auto'}</strong></span>
-            <span>Trusted MACs: <strong className="text-slate-200">{form.trustedMacs.length}</strong></span>
-            <span>Automation cooldown: <strong className="text-slate-200">{form.automationCooldownMin}min</strong></span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowNetworkDialog(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-xs font-medium text-cyan-300 hover:bg-cyan-500/20"
-          >
-            <Network className="h-3.5 w-3.5" /> Configure Discovery
-          </button>
-        </div>
-
-        {/* Automation cooldown & Admin PIN */}
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-400">Automation Rule Cooldown</label>
-            <select
-              value={form.automationCooldownMin}
-              onChange={(e) => setForm({ ...form, automationCooldownMin: Number(e.target.value) })}
-              className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100"
-            >
-              <option value={0}>No cooldown</option>
-              <option value={5}>5 minutes</option>
-              <option value={15}>15 minutes (Recommended)</option>
-              <option value={60}>60 minutes</option>
-            </select>
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-400">
-              Admin Password Protection (Change Password)
-            </label>
-            <div className="flex flex-wrap gap-2">
-              <input
-                type="password"
-                value={currentAdminPwd}
-                onChange={(e) => setCurrentAdminPwd(e.target.value)}
-                placeholder="Current password"
-                className="min-w-[120px] flex-1 rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100"
-              />
-              <input
-                type="password"
-                value={newAdminPwd}
-                onChange={(e) => setNewAdminPwd(e.target.value)}
-                placeholder="New password (min 4 chars)"
-                className="min-w-[140px] flex-1 rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100"
-              />
-              <button
-                type="button"
-                onClick={async () => {
-                  const res = await updateAdminPasswordApi({
-                    currentPassword: currentAdminPwd,
-                    newPassword: newAdminPwd,
-                  });
-                  setPwdFeedback({
-                    ok: res.ok,
-                    text: res.ok ? 'Admin password updated.' : res.error || 'Failed to update password.',
-                  });
-                  if (res.ok) {
-                    setCurrentAdminPwd('');
-                    setNewAdminPwd('');
-                  }
-                }}
-                className="rounded-xl bg-amber-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400"
-              >
-                Update
-              </button>
-            </div>
-            {pwdFeedback && (
-              <p className={`mt-1 text-[11px] ${pwdFeedback.ok ? 'text-emerald-400' : 'text-rose-400'}`}>
-                {pwdFeedback.text}
-              </p>
-            )}
-
-            {/* Configurable Admin Auto-Logout on Inactivity (Default 60 min) */}
-            <div className="mt-4 space-y-2 border-t border-slate-800/80 pt-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="text-xs font-semibold text-slate-200">
-                  {lang === 'de'
-                    ? 'Automatischer Admin-Logout bei Inaktivität (Minuten)'
-                    : 'Auto-Logout Admin on Inactivity (Minutes)'}
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  max={1440}
-                  value={form.dashboardPrefs?.adminAutoLogoutMinutes ?? 60}
-                  onChange={(e) => {
-                    const val = Math.max(0, Math.min(1440, Number(e.target.value) || 0));
-                    setForm({
-                      ...form,
-                      dashboardPrefs: {
-                        ...form.dashboardPrefs,
-                        adminAutoLogoutMinutes: val,
-                      },
-                    });
-                  }}
-                  className="w-24 rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 font-mono text-xs text-white"
-                />
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {[
-                  { mins: 0, label: lang === 'de' ? 'Deaktiviert (0)' : 'Disabled (0)' },
-                  { mins: 15, label: '15 min' },
-                  { mins: 30, label: '30 min' },
-                  { mins: 60, label: lang === 'de' ? '60 min (Standard)' : '60 min (Default)' },
-                  { mins: 120, label: '120 min' },
-                ].map((opt) => {
-                  const active = (form.dashboardPrefs?.adminAutoLogoutMinutes ?? 60) === opt.mins;
-                  return (
-                    <button
-                      key={opt.mins}
-                      type="button"
-                      onClick={() =>
-                        setForm({
-                          ...form,
-                          dashboardPrefs: {
-                            ...form.dashboardPrefs,
-                            adminAutoLogoutMinutes: opt.mins,
-                          },
-                        })
-                      }
-                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
-                        active
-                          ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
-                          : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-      )}
-
-      {/* ── Weather & Forecast Configuration (System Tab) ────────────────────── */}
-      {activeSettingsTab === 'system' && (
-      <section className="np-card space-y-4 rounded-2xl p-4 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-base font-semibold text-white">Weather &amp; Forecast Module</h2>
-            <p className="text-xs text-slate-400">
-              Powered by Open-Meteo (no API key required). Search your city to set coordinates.
-            </p>
-          </div>
-          <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-200">
-            <input
-              type="checkbox"
-              checked={form.weather.enabled}
-              onChange={(e) => setForm({ ...form, weather: { ...form.weather, enabled: e.target.checked } })}
-              className="accent-cyan-400"
-            />
-            <span>Enabled</span>
-          </label>
-        </div>
-
-        <div className="flex gap-2">
-          <input
-            type="text"
-            value={cityQuery}
-            onChange={(e) => setCityQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                void searchWeatherLocationsApi(cityQuery).then(setCityResults);
-              }
-            }}
-            placeholder="Search city (e.g. Munich, Berlin, Zurich)..."
-            className="flex-1 rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
-          />
-          <button
-            type="button"
-            onClick={() => void searchWeatherLocationsApi(cityQuery).then(setCityResults)}
-            className="rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-3.5 py-2 text-xs font-medium text-cyan-300 hover:bg-cyan-500/20"
-          >
-            Search City
-          </button>
-        </div>
-
-        {cityResults.length > 0 && (
-          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-            {cityResults.map((c, idx) => (
-              <button
-                key={`${c.name}-${idx}`}
-                type="button"
-                onClick={() => {
-                  setForm({
-                    ...form,
-                    weather: {
-                      ...form.weather,
-                      locationName: [c.name, c.country].filter(Boolean).join(', '),
-                      latitude: c.latitude,
-                      longitude: c.longitude,
-                    },
-                  });
-                  setCityResults([]);
-                  setCityQuery('');
-                }}
-                className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-left text-xs text-slate-200 hover:border-cyan-500/50"
-              >
-                <span>
-                  {c.name}
-                  {c.admin1 ? `, ${c.admin1}` : ''} {c.country ? `(${c.country})` : ''}
-                </span>
-                <span className="font-mono text-[10px] text-slate-500">
-                  {c.latitude.toFixed(2)}, {c.longitude.toFixed(2)}
-                </span>
-              </button>
-            ))}
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
-          <div className="md:col-span-2">
-            <label className="mb-1 block text-[11px] text-slate-400">Location Name</label>
-            <input
-              type="text"
-              value={form.weather.locationName}
-              onChange={(e) => setForm({ ...form, weather: { ...form.weather, locationName: e.target.value } })}
-              className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-white"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-[11px] text-slate-400">Latitude / Longitude</label>
-            <div className="flex gap-1.5">
-              <input
-                type="number"
-                step="0.01"
-                value={form.weather.latitude}
-                onChange={(e) => setForm({ ...form, weather: { ...form.weather, latitude: Number(e.target.value) } })}
-                className="w-1/2 rounded-xl border border-slate-800 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200"
-              />
-              <input
-                type="number"
-                step="0.01"
-                value={form.weather.longitude}
-                onChange={(e) => setForm({ ...form, weather: { ...form.weather, longitude: Number(e.target.value) } })}
-                className="w-1/2 rounded-xl border border-slate-800 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200"
-              />
-            </div>
-          </div>
-          <div>
-            <label className="mb-1 block text-[11px] text-slate-400">Units</label>
-            <select
-              value={form.weather.units}
-              onChange={(e) =>
-                setForm({ ...form, weather: { ...form.weather, units: e.target.value as 'C' | 'F' } })
-              }
-              className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-white"
-            >
-              <option value="C">Celsius (°C)</option>
-              <option value="F">Fahrenheit (°F)</option>
-            </select>
-          </div>
-        </div>
-      </section>
-      )}
-
-      {/* ── App & System Restart (System Tab) ────────────────────────────────── */}
-      {activeSettingsTab === 'system' && onOpenRestartDialog && (
-        <SystemRestartCard onOpenRestartDialog={onOpenRestartDialog} />
-      )}
-
+      {groupHeader('smarthome')}
+      {isOpen('smarthome') && groupExtras?.smarthome}
       {/* ── 2. Smart Home & Router Integrations ──────────────────────────────── */}
-      {activeSettingsTab === 'smarthome' && (
+      {isOpen('smarthome') && (
       <section className="np-card space-y-5 rounded-2xl p-4 sm:p-5">
         <div>
           <h2 className="text-base font-semibold text-white">Smart Home & Router Integrations</h2>
@@ -1225,8 +953,161 @@ export function SettingsView({
       </section>
       )}
 
+      {groupHeader('calendars')}
+      {isOpen('calendars') && groupExtras?.calendars}
+      {/* ── 3. Calendars & WebUntis ───────────────────────────────────────────── */}
+      {isOpen('calendars') && (
+      <section className="np-card space-y-4 rounded-2xl p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-white">Calendars & WebUntis Schedules</h2>
+            <p className="text-xs text-slate-400">
+              Add Google Calendar iCal URLs, CalDAV feeds, or WebUntis school accounts.
+              WebUntis sources open a dedicated setup dialog with field-level guidance.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => addCalendar('google_ics')}
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-700"
+            >
+              <Plus className="h-3.5 w-3.5" /> Google ICS
+            </button>
+            <button
+              type="button"
+              onClick={() => addCalendar('webuntis')}
+              className="inline-flex items-center gap-1 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-300 hover:bg-amber-500/20"
+            >
+              <Plus className="h-3.5 w-3.5" /> WebUntis
+            </button>
+            <button
+              type="button"
+              onClick={() => addCalendar('caldav')}
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-700"
+            >
+              <Plus className="h-3.5 w-3.5" /> CalDAV
+            </button>
+          </div>
+        </div>
+
+        {form.calendars.length === 0 ? (
+          <p className="text-xs text-slate-500">No external calendar feeds added yet.</p>
+        ) : (
+          <div className="space-y-3">
+            {form.calendars.map((cal) => (
+              <div
+                key={cal.id}
+                className={`space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4 transition ${
+                  cal.enabled ? '' : 'opacity-60'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={cal.enabled}
+                      onChange={(e) => updateCalendar(cal.id, { enabled: e.target.checked })}
+                      className="accent-cyan-400"
+                    />
+                    <span
+                      className="rounded px-2 py-0.5 text-[10px] font-semibold uppercase"
+                      style={{ backgroundColor: `${cal.color}22`, color: cal.color }}
+                    >
+                      {cal.type}
+                    </span>
+                    <span className="text-sm font-medium text-white">{cal.name || '(unnamed)'}</span>
+                    {!cal.enabled && (
+                      <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] text-slate-400">
+                        {lang === 'de' ? 'Deaktiviert (ausgeblendet)' : 'Disabled (hidden)'}
+                      </span>
+                    )}
+                    {cal.error && (
+                      <span className="rounded bg-rose-900/30 px-2 py-0.5 text-[10px] text-rose-300" title={cal.error}>
+                        Error
+                      </span>
+                    )}
+                    {cal.lastSynced && !cal.error && (
+                      <span className="text-[10px] text-slate-500">
+                        {cal.eventCount ?? 0} events · synced {new Date(cal.lastSynced).toLocaleTimeString()}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {testResults[cal.id] && (
+                      <span className={`text-xs ${testResults[cal.id].ok ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {testResults[cal.id].message}
+                      </span>
+                    )}
+                    {cal.type !== 'webuntis' && (
+                      <button
+                        type="button"
+                        onClick={() => void runTest(cal.id, 'calendar', cal as unknown as Record<string, unknown>)}
+                        className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] text-cyan-300 hover:bg-slate-700"
+                      >
+                        Test
+                      </button>
+                    )}
+                    {cal.type === 'webuntis' ? (
+                      <button
+                        type="button"
+                        onClick={() => setEditingWebUntisId(cal.id)}
+                        className="inline-flex items-center gap-1 rounded-xl border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-300 hover:bg-amber-500/20"
+                      >
+                        <Settings2 className="h-3 w-3" /> Configure
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setEditingIcsCalId(cal.id)}
+                        className="inline-flex items-center gap-1 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-medium text-cyan-300 hover:bg-cyan-500/20"
+                      >
+                        <Settings2 className="h-3 w-3" /> Configure
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => removeCalendar(cal.id)}
+                      className="rounded-lg p-1.5 text-slate-500 hover:bg-rose-500/10 hover:text-rose-400"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Inline summary / URL field */}
+                {cal.type === 'webuntis' ? (
+                  <div className="grid grid-cols-2 gap-2 text-xs text-slate-400 md:grid-cols-4">
+                    <div><span className="text-slate-500">Server:</span> <span className="font-mono text-slate-300">{cal.url || '—'}</span></div>
+                    <div><span className="text-slate-500">School ID:</span> <span className="font-mono text-slate-300">{cal.school || 'auto'}</span></div>
+                    <div><span className="text-slate-500">User:</span> <span className="text-slate-300">{cal.username || '—'}</span></div>
+                    <div><span className="text-slate-500">Password:</span> <span className="text-slate-300">{cal.password ? '••••••' : '—'}</span></div>
+                  </div>
+                ) : cal.type === 'google_oauth' ? (
+                  <div className="flex flex-wrap items-center gap-4 text-xs text-slate-400">
+                    <div><span className="text-slate-500">Google Calendar ID:</span> <span className="font-mono text-slate-300">{cal.googleCalendarId || 'primary'}</span></div>
+                    <div><span className="text-slate-500">Auth:</span> <span className="text-emerald-300">{cal.refreshToken ? 'OAuth Refresh Token' : cal.accessToken ? 'OAuth Access Token' : 'Missing token'}</span></div>
+                  </div>
+                ) : (
+                  <input
+                    type="text"
+                    value={cal.url ?? ''}
+                    onChange={(e) => updateCalendar(cal.id, { url: e.target.value })}
+                    placeholder="https://calendar.google.com/calendar/ical/.../basic.ics"
+                    className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-slate-100"
+                  />
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+      )}
+
+      {groupHeader('media')}
+      {isOpen('media') && groupExtras?.media}
       {/* ── Spotify & Bring! Integrations ────────────────────────────────────── */}
-      {activeSettingsTab === 'media' && (
+      {isOpen('media') && (
       <section className="np-card space-y-4 rounded-2xl p-4 sm:p-5">
         <div>
           <h2 className="text-base font-semibold text-white">Spotify &amp; Bring! Integrations</h2>
@@ -1383,996 +1264,8 @@ export function SettingsView({
       </section>
       )}
 
-      {/* ── 3. Calendars & WebUntis ───────────────────────────────────────────── */}
-      {activeSettingsTab === 'calendars' && (
-      <section className="np-card space-y-4 rounded-2xl p-4 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-base font-semibold text-white">Calendars & WebUntis Schedules</h2>
-            <p className="text-xs text-slate-400">
-              Add Google Calendar iCal URLs, CalDAV feeds, or WebUntis school accounts.
-              WebUntis sources open a dedicated setup dialog with field-level guidance.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => addCalendar('google_ics')}
-              className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-700"
-            >
-              <Plus className="h-3.5 w-3.5" /> Google ICS
-            </button>
-            <button
-              type="button"
-              onClick={() => addCalendar('webuntis')}
-              className="inline-flex items-center gap-1 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-300 hover:bg-amber-500/20"
-            >
-              <Plus className="h-3.5 w-3.5" /> WebUntis
-            </button>
-            <button
-              type="button"
-              onClick={() => addCalendar('caldav')}
-              className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-700"
-            >
-              <Plus className="h-3.5 w-3.5" /> CalDAV
-            </button>
-          </div>
-        </div>
-
-        {form.calendars.length === 0 ? (
-          <p className="text-xs text-slate-500">No external calendar feeds added yet.</p>
-        ) : (
-          <div className="space-y-3">
-            {form.calendars.map((cal) => (
-              <div
-                key={cal.id}
-                className={`space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4 transition ${
-                  cal.enabled ? '' : 'opacity-60'
-                }`}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={cal.enabled}
-                      onChange={(e) => updateCalendar(cal.id, { enabled: e.target.checked })}
-                      className="accent-cyan-400"
-                    />
-                    <span
-                      className="rounded px-2 py-0.5 text-[10px] font-semibold uppercase"
-                      style={{ backgroundColor: `${cal.color}22`, color: cal.color }}
-                    >
-                      {cal.type}
-                    </span>
-                    <span className="text-sm font-medium text-white">{cal.name || '(unnamed)'}</span>
-                    {!cal.enabled && (
-                      <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] text-slate-400">
-                        {lang === 'de' ? 'Deaktiviert (ausgeblendet)' : 'Disabled (hidden)'}
-                      </span>
-                    )}
-                    {cal.error && (
-                      <span className="rounded bg-rose-900/30 px-2 py-0.5 text-[10px] text-rose-300" title={cal.error}>
-                        Error
-                      </span>
-                    )}
-                    {cal.lastSynced && !cal.error && (
-                      <span className="text-[10px] text-slate-500">
-                        {cal.eventCount ?? 0} events · synced {new Date(cal.lastSynced).toLocaleTimeString()}
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {testResults[cal.id] && (
-                      <span className={`text-xs ${testResults[cal.id].ok ? 'text-emerald-400' : 'text-rose-400'}`}>
-                        {testResults[cal.id].message}
-                      </span>
-                    )}
-                    {cal.type !== 'webuntis' && (
-                      <button
-                        type="button"
-                        onClick={() => void runTest(cal.id, 'calendar', cal as unknown as Record<string, unknown>)}
-                        className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] text-cyan-300 hover:bg-slate-700"
-                      >
-                        Test
-                      </button>
-                    )}
-                    {cal.type === 'webuntis' ? (
-                      <button
-                        type="button"
-                        onClick={() => setEditingWebUntisId(cal.id)}
-                        className="inline-flex items-center gap-1 rounded-xl border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-300 hover:bg-amber-500/20"
-                      >
-                        <Settings2 className="h-3 w-3" /> Configure
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setEditingIcsCalId(cal.id)}
-                        className="inline-flex items-center gap-1 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-medium text-cyan-300 hover:bg-cyan-500/20"
-                      >
-                        <Settings2 className="h-3 w-3" /> Configure
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => removeCalendar(cal.id)}
-                      className="rounded-lg p-1.5 text-slate-500 hover:bg-rose-500/10 hover:text-rose-400"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Inline summary / URL field */}
-                {cal.type === 'webuntis' ? (
-                  <div className="grid grid-cols-2 gap-2 text-xs text-slate-400 md:grid-cols-4">
-                    <div><span className="text-slate-500">Server:</span> <span className="font-mono text-slate-300">{cal.url || '—'}</span></div>
-                    <div><span className="text-slate-500">School ID:</span> <span className="font-mono text-slate-300">{cal.school || 'auto'}</span></div>
-                    <div><span className="text-slate-500">User:</span> <span className="text-slate-300">{cal.username || '—'}</span></div>
-                    <div><span className="text-slate-500">Password:</span> <span className="text-slate-300">{cal.password ? '••••••' : '—'}</span></div>
-                  </div>
-                ) : cal.type === 'google_oauth' ? (
-                  <div className="flex flex-wrap items-center gap-4 text-xs text-slate-400">
-                    <div><span className="text-slate-500">Google Calendar ID:</span> <span className="font-mono text-slate-300">{cal.googleCalendarId || 'primary'}</span></div>
-                    <div><span className="text-slate-500">Auth:</span> <span className="text-emerald-300">{cal.refreshToken ? 'OAuth Refresh Token' : cal.accessToken ? 'OAuth Access Token' : 'Missing token'}</span></div>
-                  </div>
-                ) : (
-                  <input
-                    type="text"
-                    value={cal.url ?? ''}
-                    onChange={(e) => updateCalendar(cal.id, { url: e.target.value })}
-                    placeholder="https://calendar.google.com/calendar/ical/.../basic.ics"
-                    className="w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-slate-100"
-                  />
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-      )}
-
-      {/* ── 3a. Design, Navigation & Farbmodus (exakt 3×2×3) ───────────────── */}
-      {activeSettingsTab === 'design' && (
-      <section className="np-card space-y-5 rounded-2xl p-4 sm:p-5" data-testid="design-settings-section">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-cyan-500/15 text-cyan-400">
-              <Palette className="h-4 w-4" />
-            </div>
-            <div>
-              <h2 className="text-base font-semibold text-white">
-                {lang === 'de'
-                  ? 'Standard-Design für neue Geräte'
-                  : 'Default Design for New Devices'}
-              </h2>
-              <p className="text-xs text-slate-400">
-                {lang === 'de'
-                  ? 'Globaler Initial-/Fallback-Standard. Jedes Gerät kann seine eigene Ansicht jederzeit lokal über das Menü umschalten.'
-                  : 'Global initial/fallback default. Each device can switch its own view locally at any time.'}
-              </p>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex rounded-xl border border-slate-800 bg-slate-950 p-0.5 text-xs font-bold">
-              <button
-                type="button"
-                onClick={() => void setLang('de')}
-                className={`min-h-[44px] rounded-lg px-3 py-1 transition ${
-                  lang === 'de' ? 'bg-cyan-500 text-slate-950' : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                DE
-              </button>
-              <button
-                type="button"
-                onClick={() => void setLang('en')}
-                className={`min-h-[44px] rounded-lg px-3 py-1 transition ${
-                  lang === 'en' ? 'bg-cyan-500 text-slate-950' : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                EN
-              </button>
-            </div>
-            {((form.dashboardPrefs?.designPreset ?? 'card_board') !== 'card_board' ||
-              (form.dashboardPrefs?.colorMode ?? 'light') !== 'light' ||
-              (form.dashboardPrefs?.navLayout ?? 'left') !== 'left') && (
-              <button
-                type="button"
-                data-testid="design-reset-default"
-                onClick={() => {
-                  setForm({
-                    ...form,
-                    dashboardPrefs: {
-                      ...form.dashboardPrefs,
-                      designPreset: 'card_board',
-                      colorMode: 'light',
-                      navLayout: 'left',
-                    },
-                  });
-                  void onUpdateAppearance?.({
-                    designPreset: 'card_board',
-                    colorMode: 'light',
-                    navLayout: 'left',
-                  });
-                }}
-                className="min-h-[44px] rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-cyan-500/40 hover:text-cyan-300"
-              >
-                {lang === 'de' ? 'Standard wiederherstellen' : 'Reset to Default'}
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* 1. Design (3 Designs) */}
-        <div className="space-y-2.5" data-testid="design-picker">
-          <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-            {lang === 'de' ? '1. Design' : '1. Design'}
-          </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            {(
-              [
-                {
-                  id: 'card_board' as DesignPreset,
-                  title: 'Card Board',
-                  badge: lang === 'de' ? 'Standard' : 'Default',
-                  desc:
-                    lang === 'de'
-                      ? 'Ruhiges Karteikarten-Board im Papier-/Schiefer-Look für Wanddisplay, iPad & iPhone.'
-                      : 'Calm paper/slate card board optimized for wall display, iPad & iPhone.',
-                  swatches: ['#d8dadf', '#eef0f4', '#222733', '#c75320'],
-                },
-                {
-                  id: 'swiss_grid' as DesignPreset,
-                  title: 'Swiss Grid',
-                  desc:
-                    lang === 'de'
-                      ? 'Präzises technisches Raster mit scharfen 2-px-Kanten, 1-px-Linien & Gold-Akzent.'
-                      : 'Precise technical grid with sharp 2px geometry, hairlines & gold accents.',
-                  swatches: ['#09090b', '#111113', '#f59e0b', '#f4f4f5'],
-                },
-                {
-                  id: 'classic' as DesignPreset,
-                  title: lang === 'de' ? 'OneHome Klassisch' : 'OneHome Classic',
-                  desc:
-                    lang === 'de'
-                      ? 'Desktop-orientiertes klassisches Layout mit weichen Karten & kompakter Kopfzeile.'
-                      : 'Desktop-oriented classic layout with soft rounded cards & compact header.',
-                  swatches: ['#0f141e', '#171e2c', '#38bdf8', '#f4f6f9'],
-                },
-              ] as Array<{
-                id: DesignPreset;
-                title: string;
-                badge?: string;
-                desc: string;
-                swatches: string[];
-              }>
-            ).map((preset) => {
-              const currentPreset: DesignPreset = form.dashboardPrefs?.designPreset ?? 'card_board';
-              const active = currentPreset === preset.id;
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  aria-pressed={active}
-                  data-testid={`design-option-${preset.id}`}
-                  onClick={() => {
-                    setForm({
-                      ...form,
-                      dashboardPrefs: {
-                        ...form.dashboardPrefs,
-                        designPreset: preset.id,
-                      },
-                    });
-                    void onUpdateAppearance?.({ designPreset: preset.id });
-                  }}
-                  className={`flex min-h-[44px] flex-col justify-between rounded-2xl border p-3.5 text-left transition ${
-                    active
-                      ? 'border-cyan-500/70 bg-cyan-500/10 ring-1 ring-cyan-500/35'
-                      : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
-                  }`}
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-white">{preset.title}</span>
-                      {preset.badge && (
-                        <span className="rounded-md bg-cyan-500/15 px-1.5 py-0.5 text-[9px] font-bold text-cyan-300 uppercase">
-                          {preset.badge}
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-1.5 text-[11px] leading-relaxed text-slate-400">{preset.desc}</p>
-                  </div>
-                  <div className="mt-3 flex items-center justify-between">
-                    <div className="flex items-center gap-1.5">
-                      {preset.swatches.map((hex, i) => (
-                        <span
-                          key={i}
-                          className="h-4 w-4 rounded-full border border-slate-600/60"
-                          style={{ backgroundColor: hex }}
-                        />
-                      ))}
-                    </div>
-                    <span
-                      className={`h-3.5 w-3.5 rounded-full border-2 ${
-                        active ? 'border-cyan-400 bg-cyan-400' : 'border-slate-600'
-                      }`}
-                    />
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* 2. Navigations-Position (2 Positionen: Seite | Oben) */}
-        <div className="space-y-2.5" data-testid="nav-position-picker">
-          <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-            {lang === 'de' ? '2. Navigations-Position' : '2. Navigation Position'}
-          </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {(
-              [
-                {
-                  id: 'left' as NavLayout,
-                  icon: LayoutPanelLeft,
-                  title: lang === 'de' ? 'Seite' : 'Side',
-                  desc:
-                    lang === 'de'
-                      ? 'Vertikale Seitenleiste / Karteikarten-Rail links (Standard).'
-                      : 'Vertical sidebar / left card rail (default).',
-                },
-                {
-                  id: 'top' as NavLayout,
-                  icon: LayoutPanelTop,
-                  title: lang === 'de' ? 'Oben' : 'Top',
-                  desc:
-                    lang === 'de'
-                      ? 'Horizontale Navigationsleiste oben — volle Breite für Inhalte.'
-                      : 'Horizontal top navigation bar — full width for content.',
-                },
-              ] as const
-            ).map((opt) => {
-              const Icon = opt.icon;
-              const active = (form.dashboardPrefs?.navLayout ?? 'left') === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  aria-pressed={active}
-                  data-testid={`nav-option-${opt.id}`}
-                  onClick={() => {
-                    setForm({
-                      ...form,
-                      dashboardPrefs: { ...form.dashboardPrefs, navLayout: opt.id },
-                    });
-                    void onUpdateAppearance?.({ navLayout: opt.id });
-                  }}
-                  className={`flex min-h-[44px] items-start gap-3 rounded-2xl border p-3.5 text-left transition ${
-                    active
-                      ? 'border-cyan-500/70 bg-cyan-500/10 ring-1 ring-cyan-500/35'
-                      : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
-                  }`}
-                >
-                  <div
-                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
-                      active ? 'bg-cyan-500/20 text-cyan-300' : 'bg-slate-900 text-slate-400'
-                    }`}
-                  >
-                    <Icon className="h-4 w-4" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-white">{opt.title}</span>
-                      <span
-                        className={`h-3.5 w-3.5 shrink-0 rounded-full border-2 ${
-                          active ? 'border-cyan-400 bg-cyan-400' : 'border-slate-600'
-                        }`}
-                      />
-                    </div>
-                    <p className="mt-1 text-[11px] leading-relaxed text-slate-400">{opt.desc}</p>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* 3. Farbmodus (3 Modi: Hell | Dunkel | Auto) */}
-        <div className="space-y-2.5" data-testid="color-mode-picker">
-          <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-            {lang === 'de' ? '3. Farbmodus' : '3. Color Mode'}
-          </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            {(
-              [
-                {
-                  id: 'light' as ColorMode,
-                  icon: Sun,
-                  title: lang === 'de' ? 'Hell' : 'Light',
-                  desc:
-                    lang === 'de'
-                      ? 'Helle, tageslichttaugliche Oberflächen mit klarem Kontrast.'
-                      : 'Bright daylight-friendly surfaces with calibrated contrast.',
-                },
-                {
-                  id: 'dark' as ColorMode,
-                  icon: Moon,
-                  title: lang === 'de' ? 'Dunkel' : 'Dark',
-                  desc:
-                    lang === 'de'
-                      ? 'Augenschonender Dunkelmodus für Abend & Wanddisplay.'
-                      : 'Eye-friendly dark mode for evening & wall display.',
-                },
-                {
-                  id: 'system' as ColorMode,
-                  icon: Monitor,
-                  title: 'Auto',
-                  desc:
-                    lang === 'de'
-                      ? 'Folgt automatisch den Hell-/Dunkel-Einstellungen deines Geräts.'
-                      : 'Automatically follows your device light/dark preference.',
-                },
-              ] as const
-            ).map((opt) => {
-              const Icon = opt.icon;
-              const currentMode: ColorMode = form.dashboardPrefs?.colorMode ?? 'light';
-              const active = currentMode === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  aria-pressed={active}
-                  data-testid={`colormode-option-${opt.id}`}
-                  onClick={() => {
-                    setForm({
-                      ...form,
-                      dashboardPrefs: {
-                        ...form.dashboardPrefs,
-                        colorMode: opt.id,
-                      },
-                    });
-                    void onUpdateAppearance?.({ colorMode: opt.id });
-                  }}
-                  className={`flex min-h-[44px] items-start gap-3 rounded-2xl border p-3.5 text-left transition ${
-                    active
-                      ? 'border-cyan-500/70 bg-cyan-500/10 ring-1 ring-cyan-500/35'
-                      : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
-                  }`}
-                >
-                  <div
-                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
-                      active ? 'bg-cyan-500/20 text-cyan-300' : 'bg-slate-900 text-slate-400'
-                    }`}
-                  >
-                    <Icon className="h-4 w-4" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-white">{opt.title}</span>
-                      <span
-                        className={`h-3.5 w-3.5 shrink-0 rounded-full border-2 ${
-                          active ? 'border-cyan-400 bg-cyan-400' : 'border-slate-600'
-                        }`}
-                      />
-                    </div>
-                    <p className="mt-1 text-[11px] leading-relaxed text-slate-400">{opt.desc}</p>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </section>
-      )}
-
-      {/* ── 3a-screensaver. Bildschirmschoner-Kioskmodus (Inaktivitätszeit x) ── */}
-      {activeSettingsTab === 'design' && (
-        <section className="np-card space-y-4 rounded-2xl p-5" data-testid="screensaver-settings">
-          <div>
-            <h2 className="text-base font-semibold text-white">
-              {lang === 'de' ? 'Bildschirmschoner-Kioskmodus' : 'Screensaver Kiosk Mode'}
-            </h2>
-            <p className="text-xs text-slate-400">
-              {lang === 'de'
-                ? 'Aktiviert sich automatisch nach der eingestellten Inaktivitätszeit mit Hintergrundbild, Terminen, Uhrzeit & Wetter. Tippen beendet ohne Passwort und öffnet direkt den Profilwechsel.'
-                : 'Activates automatically after the configured idle timeout with wallpaper, upcoming events, clock & weather. Tap anywhere to exit without password and open the profile switcher.'}
-            </p>
-          </div>
-
-          <div className="space-y-2">
-            <label
-              htmlFor="kiosk-idle-minutes"
-              className="block text-[11px] font-semibold tracking-wider text-slate-400 uppercase"
-            >
-              {lang === 'de' ? 'Inaktivitätszeit bis Bildschirmschoner (Minuten)' : 'Idle timeout before screensaver (minutes)'}
-            </label>
-            <div className="flex flex-wrap items-center gap-2">
-              {[0, 1, 3, 5, 10, 15, 30].map((mins) => {
-                const current = form.dashboardPrefs?.kioskIdleMinutes ?? 5;
-                const active = current === mins;
-                return (
-                  <button
-                    key={mins}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() =>
-                      setForm({
-                        ...form,
-                        dashboardPrefs: { ...form.dashboardPrefs, kioskIdleMinutes: mins },
-                      })
-                    }
-                    className={`min-h-[44px] rounded-xl border px-3 text-xs font-semibold transition ${
-                      active
-                        ? 'border-cyan-500/70 bg-cyan-500/15 text-cyan-200'
-                        : 'border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700'
-                    }`}
-                  >
-                    {mins === 0 ? (lang === 'de' ? 'Aus' : 'Off') : `${mins} min`}
-                  </button>
-                );
-              })}
-              <input
-                id="kiosk-idle-minutes"
-                type="number"
-                min={0}
-                max={240}
-                value={form.dashboardPrefs?.kioskIdleMinutes ?? 5}
-                onChange={(e) => {
-                  const val = Math.max(0, Math.min(240, Number(e.target.value) || 0));
-                  setForm({
-                    ...form,
-                    dashboardPrefs: { ...form.dashboardPrefs, kioskIdleMinutes: val },
-                  });
-                }}
-                className="min-h-[44px] w-24 rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-2 border-t border-slate-800/80 pt-3">
-            <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-              {lang === 'de' ? 'Anzeigemodus für Hintergründe' : 'Background display mode'}
-            </div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3" role="group" aria-label={lang === 'de' ? 'Anzeigemodus' : 'Display mode'}>
-              {(
-                [
-                  {
-                    id: 'custom' as KioskMediaDisplayMode,
-                    labelDe: 'Eigene Bilder',
-                    labelEn: 'Custom images',
-                    descDe: 'Nur aktive („Rahmen an“) Uploads',
-                    descEn: 'Only active (Frame on) uploads',
-                  },
-                  {
-                    id: 'default' as KioskMediaDisplayMode,
-                    labelDe: 'Standard-Motive',
-                    labelEn: 'Default motifs',
-                    descDe: 'Ruhige integrierte Farbverläufe',
-                    descEn: 'Calm built-in ambient gradients',
-                  },
-                  {
-                    id: 'mixed' as KioskMediaDisplayMode,
-                    labelDe: 'Gemischt',
-                    labelEn: 'Mixed',
-                    descDe: 'Eigene Bilder & Standard-Motive',
-                    descEn: 'Custom images & default motifs',
-                  },
-                ] as const
-              ).map((opt) => {
-                const active = normalizeKioskDisplayMode(form.dashboardPrefs?.kioskDisplayMode) === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    aria-pressed={active}
-                    data-testid={`kiosk-display-mode-${opt.id}`}
-                    onClick={() =>
-                      setForm({
-                        ...form,
-                        dashboardPrefs: { ...form.dashboardPrefs, kioskDisplayMode: opt.id },
-                      })
-                    }
-                    className={`flex min-h-[44px] flex-col items-start rounded-xl border px-3 py-2 text-left transition ${
-                      active
-                        ? 'border-cyan-500/70 bg-cyan-500/15 text-cyan-200'
-                        : 'border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700'
-                    }`}
-                  >
-                    <span className="text-xs font-semibold">{lang === 'de' ? opt.labelDe : opt.labelEn}</span>
-                    <span className="text-[10px] opacity-80">{lang === 'de' ? opt.descDe : opt.descEn}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <label
-              htmlFor="kiosk-rotation-sec"
-              className="block text-[11px] font-semibold tracking-wider text-slate-400 uppercase"
-            >
-              {lang === 'de' ? 'Wechselintervall (Sekunden)' : 'Rotation interval (seconds)'}
-            </label>
-            <div className="flex flex-wrap items-center gap-2">
-              {[10, 20, 30, 60, 120, 300].map((secs) => {
-                const current = form.dashboardPrefs?.kioskRotationIntervalSec ?? DEFAULT_KIOSK_ROTATION_SEC;
-                const active = current === secs;
-                return (
-                  <button
-                    key={secs}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() =>
-                      setForm({
-                        ...form,
-                        dashboardPrefs: { ...form.dashboardPrefs, kioskRotationIntervalSec: secs },
-                      })
-                    }
-                    className={`min-h-[44px] rounded-xl border px-3 text-xs font-semibold transition ${
-                      active
-                        ? 'border-cyan-500/70 bg-cyan-500/15 text-cyan-200'
-                        : 'border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700'
-                    }`}
-                  >
-                    {secs >= 60 ? `${secs / 60} min` : `${secs} s`}
-                  </button>
-                );
-              })}
-              <input
-                id="kiosk-rotation-sec"
-                type="number"
-                min={5}
-                max={3600}
-                value={form.dashboardPrefs?.kioskRotationIntervalSec ?? DEFAULT_KIOSK_ROTATION_SEC}
-                onChange={(e) => {
-                  const val = Math.max(5, Math.min(3600, Number(e.target.value) || DEFAULT_KIOSK_ROTATION_SEC));
-                  setForm({
-                    ...form,
-                    dashboardPrefs: { ...form.dashboardPrefs, kioskRotationIntervalSec: val },
-                  });
-                }}
-                className="min-h-[44px] w-24 rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <KioskMediaManager />
-
-          <div className="space-y-1.5 border-t border-slate-800/80 pt-3">
-            <label
-              htmlFor="kiosk-bg-url"
-              className="block text-[11px] font-semibold tracking-wider text-slate-400 uppercase"
-            >
-              {lang === 'de' ? 'Fallback-Hintergrundbild-URL (optional)' : 'Fallback background image URL (optional)'}
-            </label>
-            <input
-              id="kiosk-bg-url"
-              type="text"
-              value={form.dashboardPrefs?.kioskBackgroundUrl ?? ''}
-              onChange={(e) =>
-                setForm({
-                  ...form,
-                  dashboardPrefs: { ...form.dashboardPrefs, kioskBackgroundUrl: e.target.value },
-                })
-              }
-              placeholder={
-                lang === 'de'
-                  ? 'Leer lassen für hochgeladene Bilder, Profil-Hintergrund oder Standard-Motive'
-                  : 'Leave empty to use uploaded images, active profile wallpaper or default motifs'
-              }
-              className="min-h-[44px] w-full rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs text-white placeholder-slate-500 focus:border-cyan-500/60 focus:outline-none"
-            />
-          </div>
-        </section>
-      )}
-
-      {/* ── 3a-sleep. Zeitgesteuerter Ruhemodus (Screen off / Nachtmodus) ────── */}
-      {activeSettingsTab === 'design' && (() => {
-        const sleep = normalizeKioskSleepSchedule(form.dashboardPrefs?.kioskSleepSchedule ?? DEFAULT_KIOSK_SLEEP_SCHEDULE);
-        const patchSleep = (patch: Partial<KioskSleepSchedule>) =>
-          setForm({
-            ...form,
-            dashboardPrefs: {
-              ...form.dashboardPrefs,
-              kioskSleepSchedule: normalizeKioskSleepSchedule({ ...sleep, ...patch }),
-            },
-          });
-
-        return (
-          <section className="np-card space-y-4 rounded-2xl p-5" data-testid="sleep-mode-settings">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h2 className="text-base font-semibold text-white">
-                  {lang === 'de' ? 'Ruhemodus (Nachtmodus / Screen off)' : 'Sleep Mode (Night Mode / Screen off)'}
-                </h2>
-                <p className="text-xs text-slate-400">
-                  {lang === 'de'
-                    ? 'Schaltet den Bildschirm im gewählten Zeitfenster tiefschwarz und pausiert Polling & Animationen. Tippen oder eine Taste weckt sofort auf.'
-                    : 'Switches the display to pure black during the configured window and pauses polling & animations. Tap or press any key to wake immediately.'}
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {onEnterSleepMode && (
-                  <button
-                    type="button"
-                    data-testid="sleep-mode-activate-now"
-                    onClick={onEnterSleepMode}
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 text-xs font-semibold text-slate-200 transition hover:border-cyan-500/50 hover:text-white"
-                  >
-                    <Moon className="h-4 w-4 text-cyan-400" aria-hidden="true" />
-                    <span>{lang === 'de' ? 'Jetzt aktivieren' : 'Activate now'}</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={sleep.enabled}
-                  data-testid="sleep-mode-toggle"
-                  onClick={() => patchSleep({ enabled: !sleep.enabled })}
-                  className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3.5 text-xs font-semibold transition ${
-                    sleep.enabled
-                      ? 'border-emerald-500/55 bg-emerald-500/15 text-emerald-200'
-                      : 'border-slate-700 bg-slate-900 text-slate-300'
-                  }`}
-                >
-                  <span>{sleep.enabled ? (lang === 'de' ? 'Zeitplan aktiv' : 'Schedule active') : (lang === 'de' ? 'Aus' : 'Off')}</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="space-y-1">
-                <label htmlFor="sleep-start-time" className="block text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-                  {sleep.weekendSeparate
-                    ? lang === 'de'
-                      ? 'Startzeit (Mo–Fr)'
-                      : 'Start time (Mon–Fri)'
-                    : lang === 'de'
-                      ? 'Startzeit (täglich)'
-                      : 'Start time (daily)'}
-                </label>
-                <input
-                  id="sleep-start-time"
-                  type="time"
-                  value={sleep.startTime}
-                  onChange={(e) => patchSleep({ startTime: e.target.value })}
-                  className="min-h-[44px] w-full rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
-                />
-              </div>
-              <div className="space-y-1">
-                <label htmlFor="sleep-end-time" className="block text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-                  {sleep.weekendSeparate
-                    ? lang === 'de'
-                      ? 'Endzeit (Mo–Fr)'
-                      : 'End time (Mon–Fri)'
-                    : lang === 'de'
-                      ? 'Endzeit (täglich)'
-                      : 'End time (daily)'}
-                </label>
-                <input
-                  id="sleep-end-time"
-                  type="time"
-                  value={sleep.endTime}
-                  onChange={(e) => patchSleep({ endTime: e.target.value })}
-                  className="min-h-[44px] w-full rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
-                />
-              </div>
-            </div>
-
-            <div className="space-y-3 border-t border-slate-800/80 pt-3">
-              <button
-                type="button"
-                role="switch"
-                aria-checked={Boolean(sleep.weekendSeparate)}
-                data-testid="sleep-weekend-toggle"
-                onClick={() => patchSleep({ weekendSeparate: !sleep.weekendSeparate })}
-                className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3 text-xs font-medium transition ${
-                  sleep.weekendSeparate
-                    ? 'border-cyan-500/55 bg-cyan-500/15 text-cyan-200'
-                    : 'border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700'
-                }`}
-              >
-                <span>
-                  {lang === 'de'
-                    ? 'Wochenende (Sa/So) separat regeln'
-                    : 'Separate weekend schedule (Sat/Sun)'}
-                </span>
-              </button>
-
-              {sleep.weekendSeparate && (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div className="space-y-1">
-                    <label htmlFor="sleep-weekend-start" className="block text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-                      {lang === 'de' ? 'Startzeit (Sa–So)' : 'Start time (Sat–Sun)'}
-                    </label>
-                    <input
-                      id="sleep-weekend-start"
-                      type="time"
-                      value={sleep.weekendStartTime ?? '23:30'}
-                      onChange={(e) => patchSleep({ weekendStartTime: e.target.value })}
-                      className="min-h-[44px] w-full rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label htmlFor="sleep-weekend-end" className="block text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-                      {lang === 'de' ? 'Endzeit (Sa–So)' : 'End time (Sat–Sun)'}
-                    </label>
-                    <input
-                      id="sleep-weekend-end"
-                      type="time"
-                      value={sleep.weekendEndTime ?? '08:00'}
-                      onChange={(e) => patchSleep({ weekendEndTime: e.target.value })}
-                      className="min-h-[44px] w-full rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="space-y-2 border-t border-slate-800/80 pt-3">
-              <label htmlFor="sleep-wake-grace" className="block text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-                {lang === 'de' ? 'Schonzeit nach Aufwecken (Minuten)' : 'Wake grace period (minutes)'}
-              </label>
-              <div className="flex flex-wrap items-center gap-2">
-                {[1, 2, 5, 10, 15].map((mins) => {
-                  const active = (sleep.wakeGraceMinutes ?? 5) === mins;
-                  return (
-                    <button
-                      key={mins}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => patchSleep({ wakeGraceMinutes: mins })}
-                      className={`min-h-[44px] rounded-xl border px-3 text-xs font-semibold transition ${
-                        active
-                          ? 'border-cyan-500/70 bg-cyan-500/15 text-cyan-200'
-                          : 'border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700'
-                      }`}
-                    >
-                      {mins} min
-                    </button>
-                  );
-                })}
-                <input
-                  id="sleep-wake-grace"
-                  type="number"
-                  min={1}
-                  max={120}
-                  value={sleep.wakeGraceMinutes ?? 5}
-                  onChange={(e) => patchSleep({ wakeGraceMinutes: Number(e.target.value) || 5 })}
-                  className="min-h-[44px] w-24 rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
-                />
-              </div>
-            </div>
-          </section>
-        );
-      })()}
-
-      {/* ── 3a-kiosk. Kiosk Mode Widgets & Visible Rooms ────────────────────── */}
-      {activeSettingsTab === 'design' && (() => {
-        const kLayout = normalizeKioskLayout(form.dashboardPrefs?.kioskLayout);
-        const hiddenRooms = form.dashboardPrefs?.kioskHiddenRooms ?? [];
-        const hiddenRoomSet = new Set(hiddenRooms);
-        const updateKiosk = (next: KioskModuleConfig[]) =>
-          setForm({ ...form, dashboardPrefs: { ...form.dashboardPrefs, kioskLayout: next } });
-        const moveKiosk = (idx: number, dir: -1 | 1) => {
-          const target = idx + dir;
-          if (target < 0 || target >= kLayout.length) return;
-          const copy = [...kLayout];
-          [copy[idx], copy[target]] = [copy[target], copy[idx]];
-          updateKiosk(copy);
-        };
-        const toggleRoom = (roomName: string) => {
-          const set = new Set(hiddenRooms);
-          if (set.has(roomName)) set.delete(roomName);
-          else set.add(roomName);
-          setForm({
-            ...form,
-            dashboardPrefs: { ...form.dashboardPrefs, kioskHiddenRooms: Array.from(set) },
-          });
-        };
-
-        return (
-          <section className="np-card space-y-4 rounded-2xl p-5">
-            <div>
-              <h2 className="text-base font-semibold text-white">
-                {lang === 'de' ? 'Kiosk-Modus: Widgets & sichtbare Räume' : 'Kiosk Mode: Widgets & Visible Rooms'}
-              </h2>
-              <p className="text-xs text-slate-400">
-                {lang === 'de'
-                  ? 'Lege fest, welche dedizierten Kiosk-Widgets (Raum-Lichter, Szenen, Heizung, Kalender, Stundenplan, Essensplan, ÖPNV, Mini-Player) und welche Licht-Räume im Kiosk erscheinen.'
-                  : 'Choose which dedicated Kiosk widgets (Room Lighting, Scenes, Heating, Calendar, Timetable, Meals, Transit, Mini-Player) and rooms appear in Kiosk mode.'}
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {kLayout.map((mod, idx) => (
-                <div
-                  key={mod.id}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs"
-                >
-                  <label className="flex min-w-0 items-center gap-2 text-slate-200">
-                    <input
-                      type="checkbox"
-                      checked={mod.visible}
-                      onChange={(e) =>
-                        updateKiosk(
-                          kLayout.map((m) => (m.id === mod.id ? { ...m, visible: e.target.checked } : m))
-                        )
-                      }
-                      className="h-4 w-4 accent-cyan-500"
-                    />
-                    <span className="truncate font-medium">{getKioskModuleLabel(mod.id, lang)}</span>
-                  </label>
-                  <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateKiosk(
-                          kLayout.map((m) =>
-                            m.id === mod.id ? { ...m, colSpan: m.colSpan === 2 ? 1 : 2 } : m
-                          )
-                        )
-                      }
-                      className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-[10px] text-slate-300"
-                    >
-                      {mod.colSpan === 2 ? '2 Sp.' : '1 Sp.'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={idx === 0}
-                      onClick={() => moveKiosk(idx, -1)}
-                      className="rounded-lg border border-slate-700 bg-slate-900 p-1 text-slate-300 disabled:opacity-30"
-                    >
-                      <ArrowUp className="h-3 w-3" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={idx === kLayout.length - 1}
-                      onClick={() => moveKiosk(idx, 1)}
-                      className="rounded-lg border border-slate-700 bg-slate-900 p-1 text-slate-300 disabled:opacity-30"
-                    >
-                      <ArrowDown className="h-3 w-3" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {smartHomeRooms.length > 0 && (
-              <div className="space-y-2 border-t border-slate-800/80 pt-3">
-                <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-                  {lang === 'de'
-                    ? 'Sichtbare Beleuchtungs-Räume im Kiosk (Raum-Kacheln statt Einzellampen)'
-                    : 'Visible Lighting Rooms in Kiosk (Room Tiles instead of single lamps)'}
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {smartHomeRooms.map((rm) => {
-                    const visible = !hiddenRoomSet.has(rm.room);
-                    return (
-                      <button
-                        key={rm.room}
-                        type="button"
-                        onClick={() => toggleRoom(rm.room)}
-                        className={`rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
-                          visible
-                            ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
-                            : 'border-slate-800 bg-slate-950 text-slate-500 line-through'
-                        }`}
-                      >
-                        {rm.room} ({rm.count})
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </section>
-        );
-      })()}
-
       {/* ── 3b. Media Player & Background Playback ─────────────────────────── */}
-      {activeSettingsTab === 'media' && (
+      {isOpen('media') && (
       <section className="np-card space-y-4 rounded-2xl p-4 sm:p-5">
         <div>
           <h2 className="text-base font-semibold text-white">
@@ -2451,8 +1344,10 @@ export function SettingsView({
       </section>
       )}
 
+      {groupHeader('transit')}
+      {isOpen('transit') && groupExtras?.transit}
       {/* ── 3c. Transit & Traffic Social Channels (X / Instagram + ÖPNV Filter) */}
-      {activeSettingsTab === 'transit' && (() => {
+      {isOpen('transit') && (() => {
         const ts = form.transitSocial ?? {
           enabled: true,
           channels: [],
@@ -2967,94 +1862,602 @@ export function SettingsView({
         );
       })()}
 
-      {/* ── 4. Pinned Web Services & Homelab Presets ─────────────────────────── */}
-      {activeSettingsTab === 'services' && (
-      <section className="np-card space-y-4 rounded-2xl p-4 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-base font-semibold text-white">Pinned Web Services & Homelab Presets</h2>
-            <p className="text-xs text-slate-400">Pin dashboards directly or use a quick homelab preset below.</p>
+      {groupHeader('kiosk')}
+      {isOpen('kiosk') && groupExtras?.kiosk}
+      {/* ── 3a. Design, Navigation & Farbmodus (exakt 3×2×3) ───────────────── */}
+      {isOpen('kiosk') && (
+      <section className="np-card space-y-5 rounded-2xl p-4 sm:p-5" data-testid="design-settings-section">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-cyan-500/15 text-cyan-400">
+              <Palette className="h-4 w-4" />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-white">
+                {lang === 'de'
+                  ? 'Standard-Design für neue Geräte'
+                  : 'Default Design for New Devices'}
+              </h2>
+              <p className="text-xs text-slate-400">
+                {lang === 'de'
+                  ? 'Globaler Initial-/Fallback-Standard. Jedes Gerät kann seine eigene Ansicht jederzeit lokal über das Menü umschalten.'
+                  : 'Global initial/fallback default. Each device can switch its own view locally at any time.'}
+              </p>
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={() => addCustomService()}
-            className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-700"
-          >
-            <Plus className="h-3.5 w-3.5" /> Add Service
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex rounded-xl border border-slate-800 bg-slate-950 p-0.5 text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => void setLang('de')}
+                className={`min-h-[44px] rounded-lg px-3 py-1 transition ${
+                  lang === 'de' ? 'bg-cyan-500 text-slate-950' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                DE
+              </button>
+              <button
+                type="button"
+                onClick={() => void setLang('en')}
+                className={`min-h-[44px] rounded-lg px-3 py-1 transition ${
+                  lang === 'en' ? 'bg-cyan-500 text-slate-950' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                EN
+              </button>
+            </div>
+            {((form.dashboardPrefs?.designPreset ?? 'card_board') !== 'card_board' ||
+              (form.dashboardPrefs?.colorMode ?? 'light') !== 'light' ||
+              (form.dashboardPrefs?.navLayout ?? 'left') !== 'left') && (
+              <button
+                type="button"
+                data-testid="design-reset-default"
+                onClick={() => {
+                  setForm({
+                    ...form,
+                    dashboardPrefs: {
+                      ...form.dashboardPrefs,
+                      designPreset: 'card_board',
+                      colorMode: 'light',
+                      navLayout: 'left',
+                    },
+                  });
+                  void onUpdateAppearance?.({
+                    designPreset: 'card_board',
+                    colorMode: 'light',
+                    navLayout: 'left',
+                  });
+                }}
+                className="min-h-[44px] rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-cyan-500/40 hover:text-cyan-300"
+              >
+                {lang === 'de' ? 'Standard wiederherstellen' : 'Reset to Default'}
+              </button>
+            )}
+          </div>
         </div>
 
-        <div className="flex flex-wrap gap-1.5">
-          {HOMELAB_PRESETS.map((p) => (
-            <button
-              key={p.name}
-              type="button"
-              onClick={() => addCustomService(p)}
-              className="rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1 text-[11px] text-slate-300 hover:border-cyan-500/40 hover:text-cyan-200"
-            >
-              + {p.name}
-            </button>
-          ))}
-        </div>
-
-        {form.customServices.map((svc, idx) => (
-          <div key={svc.id} className="grid grid-cols-1 gap-2 md:grid-cols-12">
-            <input
-              type="text"
-              value={svc.name}
-              onChange={(e) => {
-                const next = [...form.customServices];
-                next[idx] = { ...svc, name: e.target.value };
-                setForm({ ...form, customServices: next });
-              }}
-              placeholder="Name"
-              className="rounded-lg border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-white md:col-span-3"
-            />
-            <input
-              type="text"
-              value={svc.url}
-              onChange={(e) => {
-                const next = [...form.customServices];
-                next[idx] = { ...svc, url: e.target.value };
-                setForm({ ...form, customServices: next });
-              }}
-              placeholder="http://..."
-              className="rounded-lg border border-slate-800 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-200 md:col-span-5"
-            />
-            <select
-              value={svc.kind}
-              onChange={(e) => {
-                const next = [...form.customServices];
-                next[idx] = { ...svc, kind: e.target.value as ServiceKind };
-                setForm({ ...form, customServices: next });
-              }}
-              className="rounded-lg border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 md:col-span-3"
-            >
-              <option value="dashboard">Dashboard</option>
-              <option value="smarthome">Smart Home</option>
-              <option value="monitoring">Monitoring</option>
-              <option value="storage">Storage</option>
-              <option value="media">Media</option>
-              <option value="network">Network</option>
-              <option value="webservice">Web Service</option>
-            </select>
-            <button
-              type="button"
-              onClick={() => setForm({ ...form, customServices: form.customServices.filter((s) => s.id !== svc.id) })}
-              className="flex items-center justify-center rounded-lg text-slate-500 hover:bg-rose-500/10 hover:text-rose-400 md:col-span-1"
-            >
-              <Trash2 className="h-4 w-4" />
-            </button>
-          </div>
-        ))}
-        {form.customServices.length === 0 && (
-          <p className="text-xs text-slate-500">No pinned services yet. Click a preset above or add manually.</p>
-        )}
+        <AppearancePickers
+          lang={lang === 'de' ? 'de' : 'en'}
+          designPreset={form.dashboardPrefs?.designPreset ?? 'card_board'}
+          navLayout={form.dashboardPrefs?.navLayout ?? 'left'}
+          colorMode={form.dashboardPrefs?.colorMode ?? 'light'}
+          onChange={(patch) => {
+            setForm({ ...form, dashboardPrefs: { ...form.dashboardPrefs, ...patch } });
+            void onUpdateAppearance?.(patch);
+          }}
+        />
       </section>
       )}
 
+      {/* ── 3a-screensaver. Bildschirmschoner-Kioskmodus (Inaktivitätszeit x) ── */}
+      {isOpen('kiosk') && (
+        <section className="np-card space-y-4 rounded-2xl p-5" data-testid="screensaver-settings">
+          <div>
+            <h2 className="text-base font-semibold text-white">
+              {lang === 'de' ? 'Bildschirmschoner-Kioskmodus' : 'Screensaver Kiosk Mode'}
+            </h2>
+            <p className="text-xs text-slate-400">
+              {lang === 'de'
+                ? 'Aktiviert sich automatisch nach der eingestellten Inaktivitätszeit mit Hintergrundbild, Terminen, Uhrzeit & Wetter. Tippen beendet ohne Passwort und öffnet direkt den Profilwechsel.'
+                : 'Activates automatically after the configured idle timeout with wallpaper, upcoming events, clock & weather. Tap anywhere to exit without password and open the profile switcher.'}
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <label
+              htmlFor="kiosk-idle-minutes"
+              className="block text-[11px] font-semibold tracking-wider text-slate-400 uppercase"
+            >
+              {lang === 'de' ? 'Inaktivitätszeit bis Bildschirmschoner (Minuten)' : 'Idle timeout before screensaver (minutes)'}
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              {[0, 1, 3, 5, 10, 15, 30].map((mins) => {
+                const current = form.dashboardPrefs?.kioskIdleMinutes ?? 5;
+                const active = current === mins;
+                return (
+                  <button
+                    key={mins}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() =>
+                      setForm({
+                        ...form,
+                        dashboardPrefs: { ...form.dashboardPrefs, kioskIdleMinutes: mins },
+                      })
+                    }
+                    className={`min-h-[44px] rounded-xl border px-3 text-xs font-semibold transition ${
+                      active
+                        ? 'border-cyan-500/70 bg-cyan-500/15 text-cyan-200'
+                        : 'border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700'
+                    }`}
+                  >
+                    {mins === 0 ? (lang === 'de' ? 'Aus' : 'Off') : `${mins} min`}
+                  </button>
+                );
+              })}
+              <input
+                id="kiosk-idle-minutes"
+                type="number"
+                min={0}
+                max={240}
+                value={form.dashboardPrefs?.kioskIdleMinutes ?? 5}
+                onChange={(e) => {
+                  const val = Math.max(0, Math.min(240, Number(e.target.value) || 0));
+                  setForm({
+                    ...form,
+                    dashboardPrefs: { ...form.dashboardPrefs, kioskIdleMinutes: val },
+                  });
+                }}
+                className="min-h-[44px] w-24 rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-2 border-t border-slate-800/80 pt-3">
+            <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+              {lang === 'de' ? 'Anzeigemodus für Hintergründe' : 'Background display mode'}
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3" role="group" aria-label={lang === 'de' ? 'Anzeigemodus' : 'Display mode'}>
+              {(
+                [
+                  {
+                    id: 'custom' as KioskMediaDisplayMode,
+                    labelDe: 'Eigene Bilder',
+                    labelEn: 'Custom images',
+                    descDe: 'Nur aktive („Rahmen an“) Uploads',
+                    descEn: 'Only active (Frame on) uploads',
+                  },
+                  {
+                    id: 'default' as KioskMediaDisplayMode,
+                    labelDe: 'Standard-Motive',
+                    labelEn: 'Default motifs',
+                    descDe: 'Ruhige integrierte Farbverläufe',
+                    descEn: 'Calm built-in ambient gradients',
+                  },
+                  {
+                    id: 'mixed' as KioskMediaDisplayMode,
+                    labelDe: 'Gemischt',
+                    labelEn: 'Mixed',
+                    descDe: 'Eigene Bilder & Standard-Motive',
+                    descEn: 'Custom images & default motifs',
+                  },
+                ] as const
+              ).map((opt) => {
+                const active = normalizeKioskDisplayMode(form.dashboardPrefs?.kioskDisplayMode) === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={active}
+                    data-testid={`kiosk-display-mode-${opt.id}`}
+                    onClick={() =>
+                      setForm({
+                        ...form,
+                        dashboardPrefs: { ...form.dashboardPrefs, kioskDisplayMode: opt.id },
+                      })
+                    }
+                    className={`flex min-h-[44px] flex-col items-start rounded-xl border px-3 py-2 text-left transition ${
+                      active
+                        ? 'border-cyan-500/70 bg-cyan-500/15 text-cyan-200'
+                        : 'border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700'
+                    }`}
+                  >
+                    <span className="text-xs font-semibold">{lang === 'de' ? opt.labelDe : opt.labelEn}</span>
+                    <span className="text-[10px] opacity-80">{lang === 'de' ? opt.descDe : opt.descEn}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <label
+              htmlFor="kiosk-rotation-sec"
+              className="block text-[11px] font-semibold tracking-wider text-slate-400 uppercase"
+            >
+              {lang === 'de' ? 'Wechselintervall (Sekunden)' : 'Rotation interval (seconds)'}
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              {[10, 20, 30, 60, 120, 300].map((secs) => {
+                const current = form.dashboardPrefs?.kioskRotationIntervalSec ?? DEFAULT_KIOSK_ROTATION_SEC;
+                const active = current === secs;
+                return (
+                  <button
+                    key={secs}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() =>
+                      setForm({
+                        ...form,
+                        dashboardPrefs: { ...form.dashboardPrefs, kioskRotationIntervalSec: secs },
+                      })
+                    }
+                    className={`min-h-[44px] rounded-xl border px-3 text-xs font-semibold transition ${
+                      active
+                        ? 'border-cyan-500/70 bg-cyan-500/15 text-cyan-200'
+                        : 'border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700'
+                    }`}
+                  >
+                    {secs >= 60 ? `${secs / 60} min` : `${secs} s`}
+                  </button>
+                );
+              })}
+              <input
+                id="kiosk-rotation-sec"
+                type="number"
+                min={5}
+                max={3600}
+                value={form.dashboardPrefs?.kioskRotationIntervalSec ?? DEFAULT_KIOSK_ROTATION_SEC}
+                onChange={(e) => {
+                  const val = Math.max(5, Math.min(3600, Number(e.target.value) || DEFAULT_KIOSK_ROTATION_SEC));
+                  setForm({
+                    ...form,
+                    dashboardPrefs: { ...form.dashboardPrefs, kioskRotationIntervalSec: val },
+                  });
+                }}
+                className="min-h-[44px] w-24 rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <KioskMediaManager />
+
+          <div className="space-y-1.5 border-t border-slate-800/80 pt-3">
+            <label
+              htmlFor="kiosk-bg-url"
+              className="block text-[11px] font-semibold tracking-wider text-slate-400 uppercase"
+            >
+              {lang === 'de' ? 'Fallback-Hintergrundbild-URL (optional)' : 'Fallback background image URL (optional)'}
+            </label>
+            <input
+              id="kiosk-bg-url"
+              type="text"
+              value={form.dashboardPrefs?.kioskBackgroundUrl ?? ''}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  dashboardPrefs: { ...form.dashboardPrefs, kioskBackgroundUrl: e.target.value },
+                })
+              }
+              placeholder={
+                lang === 'de'
+                  ? 'Leer lassen für hochgeladene Bilder, Profil-Hintergrund oder Standard-Motive'
+                  : 'Leave empty to use uploaded images, active profile wallpaper or default motifs'
+              }
+              className="min-h-[44px] w-full rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs text-white placeholder-slate-500 focus:border-cyan-500/60 focus:outline-none"
+            />
+          </div>
+        </section>
+      )}
+
+      {/* ── 3a-sleep. Zeitgesteuerter Ruhemodus (Screen off / Nachtmodus) ────── */}
+      {isOpen('kiosk') && (() => {
+        const sleep = normalizeKioskSleepSchedule(form.dashboardPrefs?.kioskSleepSchedule ?? DEFAULT_KIOSK_SLEEP_SCHEDULE);
+        const patchSleep = (patch: Partial<KioskSleepSchedule>) =>
+          setForm({
+            ...form,
+            dashboardPrefs: {
+              ...form.dashboardPrefs,
+              kioskSleepSchedule: normalizeKioskSleepSchedule({ ...sleep, ...patch }),
+            },
+          });
+
+        return (
+          <section className="np-card space-y-4 rounded-2xl p-5" data-testid="sleep-mode-settings">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-white">
+                  {lang === 'de' ? 'Ruhemodus (Nachtmodus / Screen off)' : 'Sleep Mode (Night Mode / Screen off)'}
+                </h2>
+                <p className="text-xs text-slate-400">
+                  {lang === 'de'
+                    ? 'Schaltet den Bildschirm im gewählten Zeitfenster tiefschwarz und pausiert Polling & Animationen. Tippen oder eine Taste weckt sofort auf.'
+                    : 'Switches the display to pure black during the configured window and pauses polling & animations. Tap or press any key to wake immediately.'}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {onEnterSleepMode && (
+                  <button
+                    type="button"
+                    data-testid="sleep-mode-activate-now"
+                    onClick={onEnterSleepMode}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 text-xs font-semibold text-slate-200 transition hover:border-cyan-500/50 hover:text-white"
+                  >
+                    <Moon className="h-4 w-4 text-cyan-400" aria-hidden="true" />
+                    <span>{lang === 'de' ? 'Jetzt aktivieren' : 'Activate now'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={sleep.enabled}
+                  data-testid="sleep-mode-toggle"
+                  onClick={() => patchSleep({ enabled: !sleep.enabled })}
+                  className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3.5 text-xs font-semibold transition ${
+                    sleep.enabled
+                      ? 'border-emerald-500/55 bg-emerald-500/15 text-emerald-200'
+                      : 'border-slate-700 bg-slate-900 text-slate-300'
+                  }`}
+                >
+                  <span>{sleep.enabled ? (lang === 'de' ? 'Zeitplan aktiv' : 'Schedule active') : (lang === 'de' ? 'Aus' : 'Off')}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <label htmlFor="sleep-start-time" className="block text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+                  {sleep.weekendSeparate
+                    ? lang === 'de'
+                      ? 'Startzeit (Mo–Fr)'
+                      : 'Start time (Mon–Fri)'
+                    : lang === 'de'
+                      ? 'Startzeit (täglich)'
+                      : 'Start time (daily)'}
+                </label>
+                <input
+                  id="sleep-start-time"
+                  type="time"
+                  value={sleep.startTime}
+                  onChange={(e) => patchSleep({ startTime: e.target.value })}
+                  className="min-h-[44px] w-full rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
+                />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="sleep-end-time" className="block text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+                  {sleep.weekendSeparate
+                    ? lang === 'de'
+                      ? 'Endzeit (Mo–Fr)'
+                      : 'End time (Mon–Fri)'
+                    : lang === 'de'
+                      ? 'Endzeit (täglich)'
+                      : 'End time (daily)'}
+                </label>
+                <input
+                  id="sleep-end-time"
+                  type="time"
+                  value={sleep.endTime}
+                  onChange={(e) => patchSleep({ endTime: e.target.value })}
+                  className="min-h-[44px] w-full rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-3 border-t border-slate-800/80 pt-3">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={Boolean(sleep.weekendSeparate)}
+                data-testid="sleep-weekend-toggle"
+                onClick={() => patchSleep({ weekendSeparate: !sleep.weekendSeparate })}
+                className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3 text-xs font-medium transition ${
+                  sleep.weekendSeparate
+                    ? 'border-cyan-500/55 bg-cyan-500/15 text-cyan-200'
+                    : 'border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700'
+                }`}
+              >
+                <span>
+                  {lang === 'de'
+                    ? 'Wochenende (Sa/So) separat regeln'
+                    : 'Separate weekend schedule (Sat/Sun)'}
+                </span>
+              </button>
+
+              {sleep.weekendSeparate && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <label htmlFor="sleep-weekend-start" className="block text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+                      {lang === 'de' ? 'Startzeit (Sa–So)' : 'Start time (Sat–Sun)'}
+                    </label>
+                    <input
+                      id="sleep-weekend-start"
+                      type="time"
+                      value={sleep.weekendStartTime ?? '23:30'}
+                      onChange={(e) => patchSleep({ weekendStartTime: e.target.value })}
+                      className="min-h-[44px] w-full rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="sleep-weekend-end" className="block text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+                      {lang === 'de' ? 'Endzeit (Sa–So)' : 'End time (Sat–Sun)'}
+                    </label>
+                    <input
+                      id="sleep-weekend-end"
+                      type="time"
+                      value={sleep.weekendEndTime ?? '08:00'}
+                      onChange={(e) => patchSleep({ weekendEndTime: e.target.value })}
+                      className="min-h-[44px] w-full rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-2 border-t border-slate-800/80 pt-3">
+              <label htmlFor="sleep-wake-grace" className="block text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+                {lang === 'de' ? 'Schonzeit nach Aufwecken (Minuten)' : 'Wake grace period (minutes)'}
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                {[1, 2, 5, 10, 15].map((mins) => {
+                  const active = (sleep.wakeGraceMinutes ?? 5) === mins;
+                  return (
+                    <button
+                      key={mins}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => patchSleep({ wakeGraceMinutes: mins })}
+                      className={`min-h-[44px] rounded-xl border px-3 text-xs font-semibold transition ${
+                        active
+                          ? 'border-cyan-500/70 bg-cyan-500/15 text-cyan-200'
+                          : 'border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700'
+                      }`}
+                    >
+                      {mins} min
+                    </button>
+                  );
+                })}
+                <input
+                  id="sleep-wake-grace"
+                  type="number"
+                  min={1}
+                  max={120}
+                  value={sleep.wakeGraceMinutes ?? 5}
+                  onChange={(e) => patchSleep({ wakeGraceMinutes: Number(e.target.value) || 5 })}
+                  className="min-h-[44px] w-24 rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs text-white focus:border-cyan-500/60 focus:outline-none"
+                />
+              </div>
+            </div>
+          </section>
+        );
+      })()}
+
+      {/* ── 3a-kiosk. Kiosk Mode Widgets & Visible Rooms ────────────────────── */}
+      {isOpen('kiosk') && (() => {
+        const kLayout = normalizeKioskLayout(form.dashboardPrefs?.kioskLayout);
+        const hiddenRooms = form.dashboardPrefs?.kioskHiddenRooms ?? [];
+        const hiddenRoomSet = new Set(hiddenRooms);
+        const updateKiosk = (next: KioskModuleConfig[]) =>
+          setForm({ ...form, dashboardPrefs: { ...form.dashboardPrefs, kioskLayout: next } });
+        const moveKiosk = (idx: number, dir: -1 | 1) => {
+          const target = idx + dir;
+          if (target < 0 || target >= kLayout.length) return;
+          const copy = [...kLayout];
+          [copy[idx], copy[target]] = [copy[target], copy[idx]];
+          updateKiosk(copy);
+        };
+        const toggleRoom = (roomName: string) => {
+          const set = new Set(hiddenRooms);
+          if (set.has(roomName)) set.delete(roomName);
+          else set.add(roomName);
+          setForm({
+            ...form,
+            dashboardPrefs: { ...form.dashboardPrefs, kioskHiddenRooms: Array.from(set) },
+          });
+        };
+
+        return (
+          <section className="np-card space-y-4 rounded-2xl p-5">
+            <div>
+              <h2 className="text-base font-semibold text-white">
+                {lang === 'de' ? 'Kiosk-Modus: Widgets & sichtbare Räume' : 'Kiosk Mode: Widgets & Visible Rooms'}
+              </h2>
+              <p className="text-xs text-slate-400">
+                {lang === 'de'
+                  ? 'Lege fest, welche dedizierten Kiosk-Widgets (Raum-Lichter, Szenen, Heizung, Kalender, Stundenplan, Essensplan, ÖPNV, Mini-Player) und welche Licht-Räume im Kiosk erscheinen.'
+                  : 'Choose which dedicated Kiosk widgets (Room Lighting, Scenes, Heating, Calendar, Timetable, Meals, Transit, Mini-Player) and rooms appear in Kiosk mode.'}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {kLayout.map((mod, idx) => (
+                <div
+                  key={mod.id}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs"
+                >
+                  <label className="flex min-w-0 items-center gap-2 text-slate-200">
+                    <input
+                      type="checkbox"
+                      checked={mod.visible}
+                      onChange={(e) =>
+                        updateKiosk(
+                          kLayout.map((m) => (m.id === mod.id ? { ...m, visible: e.target.checked } : m))
+                        )
+                      }
+                      className="h-4 w-4 accent-cyan-500"
+                    />
+                    <span className="truncate font-medium">{getKioskModuleLabel(mod.id, lang)}</span>
+                  </label>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateKiosk(
+                          kLayout.map((m) =>
+                            m.id === mod.id ? { ...m, colSpan: m.colSpan === 2 ? 1 : 2 } : m
+                          )
+                        )
+                      }
+                      className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-[10px] text-slate-300"
+                    >
+                      {mod.colSpan === 2 ? '2 Sp.' : '1 Sp.'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={idx === 0}
+                      onClick={() => moveKiosk(idx, -1)}
+                      className="rounded-lg border border-slate-700 bg-slate-900 p-1 text-slate-300 disabled:opacity-30"
+                    >
+                      <ArrowUp className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={idx === kLayout.length - 1}
+                      onClick={() => moveKiosk(idx, 1)}
+                      className="rounded-lg border border-slate-700 bg-slate-900 p-1 text-slate-300 disabled:opacity-30"
+                    >
+                      <ArrowDown className="h-3 w-3" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {smartHomeRooms.length > 0 && (
+              <div className="space-y-2 border-t border-slate-800/80 pt-3">
+                <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+                  {lang === 'de'
+                    ? 'Sichtbare Beleuchtungs-Räume im Kiosk (Raum-Kacheln statt Einzellampen)'
+                    : 'Visible Lighting Rooms in Kiosk (Room Tiles instead of single lamps)'}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {smartHomeRooms.map((rm) => {
+                    const visible = !hiddenRoomSet.has(rm.room);
+                    return (
+                      <button
+                        key={rm.room}
+                        type="button"
+                        onClick={() => toggleRoom(rm.room)}
+                        className={`rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                          visible
+                            ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                            : 'border-slate-800 bg-slate-950 text-slate-500 line-through'
+                        }`}
+                      >
+                        {rm.room} ({rm.count})
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </section>
+        );
+      })()}
+
+      {groupHeader('cameras')}
+      {isOpen('cameras') && groupExtras?.cameras}
       {/* ── 5b. RTSP Cameras & Access Control ──────────────────────────────── */}
-      {activeSettingsTab === 'services' && (() => {
+      {isOpen('cameras') && (() => {
         const camSettings = form.cameras ?? {
           enabled: true,
           ffmpegPath: '',
@@ -3492,6 +2895,419 @@ export function SettingsView({
           </section>
         );
       })()}
+
+      {groupHeader('devices')}
+      {isOpen('devices') && groupExtras?.devices}
+
+      {groupHeader('services')}
+      {isOpen('services') && groupExtras?.services}
+      {/* ── 4. Pinned Web Services & Homelab Presets ─────────────────────────── */}
+      {isOpen('services') && (
+      <section className="np-card space-y-4 rounded-2xl p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-white">Pinned Web Services & Homelab Presets</h2>
+            <p className="text-xs text-slate-400">Pin dashboards directly or use a quick homelab preset below.</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => addCustomService()}
+            className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-700"
+          >
+            <Plus className="h-3.5 w-3.5" /> Add Service
+          </button>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          {HOMELAB_PRESETS.map((p) => (
+            <button
+              key={p.name}
+              type="button"
+              onClick={() => addCustomService(p)}
+              className="rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1 text-[11px] text-slate-300 hover:border-cyan-500/40 hover:text-cyan-200"
+            >
+              + {p.name}
+            </button>
+          ))}
+        </div>
+
+        {form.customServices.map((svc, idx) => (
+          <div key={svc.id} className="grid grid-cols-1 gap-2 md:grid-cols-12">
+            <input
+              type="text"
+              value={svc.name}
+              onChange={(e) => {
+                const next = [...form.customServices];
+                next[idx] = { ...svc, name: e.target.value };
+                setForm({ ...form, customServices: next });
+              }}
+              placeholder="Name"
+              className="rounded-lg border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-white md:col-span-3"
+            />
+            <input
+              type="text"
+              value={svc.url}
+              onChange={(e) => {
+                const next = [...form.customServices];
+                next[idx] = { ...svc, url: e.target.value };
+                setForm({ ...form, customServices: next });
+              }}
+              placeholder="http://..."
+              className="rounded-lg border border-slate-800 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-200 md:col-span-5"
+            />
+            <select
+              value={svc.kind}
+              onChange={(e) => {
+                const next = [...form.customServices];
+                next[idx] = { ...svc, kind: e.target.value as ServiceKind };
+                setForm({ ...form, customServices: next });
+              }}
+              className="rounded-lg border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 md:col-span-3"
+            >
+              <option value="dashboard">Dashboard</option>
+              <option value="smarthome">Smart Home</option>
+              <option value="monitoring">Monitoring</option>
+              <option value="storage">Storage</option>
+              <option value="media">Media</option>
+              <option value="network">Network</option>
+              <option value="webservice">Web Service</option>
+            </select>
+            <button
+              type="button"
+              onClick={() => setForm({ ...form, customServices: form.customServices.filter((s) => s.id !== svc.id) })}
+              className="flex items-center justify-center rounded-lg text-slate-500 hover:bg-rose-500/10 hover:text-rose-400 md:col-span-1"
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+          </div>
+        ))}
+        {form.customServices.length === 0 && (
+          <p className="text-xs text-slate-500">No pinned services yet. Click a preset above or add manually.</p>
+        )}
+      </section>
+      )}
+
+      {groupHeader('automations')}
+      {isOpen('automations') && groupExtras?.automations}
+
+      {groupHeader('system')}
+      {isOpen('system') && groupExtras?.system}
+      {/* ── 1. Discovery Engine & Scheduler (System Tab) ────────────────────── */}
+      {isOpen('system') && (
+        <CleanupCenterCard
+          onAfterPurge={() => {
+            void fetchSettings().then((s) => {
+              setForm(s);
+              setSavedBaseline(structuredClone(s));
+            });
+          }}
+        />
+      )}
+
+      {isOpen('system') && (
+      <section className="np-card space-y-4 rounded-2xl p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-white">Discovery Engine & Scheduler</h2>
+            <p className="text-xs text-slate-400">
+              Control background LAN scanning, automation cooldowns, and backup/restore your configuration.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleExport}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
+            >
+              <Download className="h-3.5 w-3.5" /> Export JSON
+            </button>
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800">
+              <Upload className="h-3.5 w-3.5" /> Import JSON
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="application/json,.json"
+                className="hidden"
+                onChange={(e) => handleImportFile(e.target.files?.[0])}
+              />
+            </label>
+          </div>
+        </div>
+
+        {/* Summary row + Configure button */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+          <div className="flex flex-wrap gap-4 text-xs text-slate-400">
+            <span>Scan interval: <strong className="text-slate-200">{form.autoScanIntervalSec}s</strong></span>
+            <span>Ports: <strong className="text-slate-200">{form.scanPorts.length} ports</strong></span>
+            <span>Subnet: <strong className="text-slate-200">{form.customSubnet || 'auto'}</strong></span>
+            <span>Trusted MACs: <strong className="text-slate-200">{form.trustedMacs.length}</strong></span>
+            <span>Automation cooldown: <strong className="text-slate-200">{form.automationCooldownMin}min</strong></span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowNetworkDialog(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-xs font-medium text-cyan-300 hover:bg-cyan-500/20"
+          >
+            <Network className="h-3.5 w-3.5" /> Configure Discovery
+          </button>
+        </div>
+
+        {/* Automation cooldown & Admin PIN */}
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-400">Automation Rule Cooldown</label>
+            <select
+              value={form.automationCooldownMin}
+              onChange={(e) => setForm({ ...form, automationCooldownMin: Number(e.target.value) })}
+              className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+            >
+              <option value={0}>No cooldown</option>
+              <option value={5}>5 minutes</option>
+              <option value={15}>15 minutes (Recommended)</option>
+              <option value={60}>60 minutes</option>
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-400">
+              Admin Password Protection (Change Password)
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <input
+                type="password"
+                value={currentAdminPwd}
+                onChange={(e) => setCurrentAdminPwd(e.target.value)}
+                placeholder="Current password"
+                className="min-w-[120px] flex-1 rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+              />
+              <input
+                type="password"
+                value={newAdminPwd}
+                onChange={(e) => setNewAdminPwd(e.target.value)}
+                placeholder="New password (min 4 chars)"
+                className="min-w-[140px] flex-1 rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await updateAdminPasswordApi({
+                    currentPassword: currentAdminPwd,
+                    newPassword: newAdminPwd,
+                  });
+                  setPwdFeedback({
+                    ok: res.ok,
+                    text: res.ok ? 'Admin password updated.' : res.error || 'Failed to update password.',
+                  });
+                  if (res.ok) {
+                    setCurrentAdminPwd('');
+                    setNewAdminPwd('');
+                  }
+                }}
+                className="rounded-xl bg-amber-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+              >
+                Update
+              </button>
+            </div>
+            {pwdFeedback && (
+              <p className={`mt-1 text-[11px] ${pwdFeedback.ok ? 'text-emerald-400' : 'text-rose-400'}`}>
+                {pwdFeedback.text}
+              </p>
+            )}
+
+            {/* Configurable Admin Auto-Logout on Inactivity (Default 60 min) */}
+            <div className="mt-4 space-y-2 border-t border-slate-800/80 pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-slate-200">
+                  {lang === 'de'
+                    ? 'Automatischer Admin-Logout bei Inaktivität (Minuten)'
+                    : 'Auto-Logout Admin on Inactivity (Minutes)'}
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={1440}
+                  value={form.dashboardPrefs?.adminAutoLogoutMinutes ?? 60}
+                  onChange={(e) => {
+                    const val = Math.max(0, Math.min(1440, Number(e.target.value) || 0));
+                    setForm({
+                      ...form,
+                      dashboardPrefs: {
+                        ...form.dashboardPrefs,
+                        adminAutoLogoutMinutes: val,
+                      },
+                    });
+                  }}
+                  className="w-24 rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 font-mono text-xs text-white"
+                />
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { mins: 0, label: lang === 'de' ? 'Deaktiviert (0)' : 'Disabled (0)' },
+                  { mins: 15, label: '15 min' },
+                  { mins: 30, label: '30 min' },
+                  { mins: 60, label: lang === 'de' ? '60 min (Standard)' : '60 min (Default)' },
+                  { mins: 120, label: '120 min' },
+                ].map((opt) => {
+                  const active = (form.dashboardPrefs?.adminAutoLogoutMinutes ?? 60) === opt.mins;
+                  return (
+                    <button
+                      key={opt.mins}
+                      type="button"
+                      onClick={() =>
+                        setForm({
+                          ...form,
+                          dashboardPrefs: {
+                            ...form.dashboardPrefs,
+                            adminAutoLogoutMinutes: opt.mins,
+                          },
+                        })
+                      }
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                        active
+                          ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                          : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+      )}
+
+      {/* ── Weather & Forecast Configuration (System Tab) ────────────────────── */}
+      {isOpen('system') && (
+      <section className="np-card space-y-4 rounded-2xl p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-white">Weather &amp; Forecast Module</h2>
+            <p className="text-xs text-slate-400">
+              Powered by Open-Meteo (no API key required). Search your city to set coordinates.
+            </p>
+          </div>
+          <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-200">
+            <input
+              type="checkbox"
+              checked={form.weather.enabled}
+              onChange={(e) => setForm({ ...form, weather: { ...form.weather, enabled: e.target.checked } })}
+              className="accent-cyan-400"
+            />
+            <span>Enabled</span>
+          </label>
+        </div>
+
+        <div className="flex gap-2">
+          <input
+            type="text"
+            value={cityQuery}
+            onChange={(e) => setCityQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                void searchWeatherLocationsApi(cityQuery).then(setCityResults);
+              }
+            }}
+            placeholder="Search city (e.g. Munich, Berlin, Zurich)..."
+            className="flex-1 rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white"
+          />
+          <button
+            type="button"
+            onClick={() => void searchWeatherLocationsApi(cityQuery).then(setCityResults)}
+            className="rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-3.5 py-2 text-xs font-medium text-cyan-300 hover:bg-cyan-500/20"
+          >
+            Search City
+          </button>
+        </div>
+
+        {cityResults.length > 0 && (
+          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+            {cityResults.map((c, idx) => (
+              <button
+                key={`${c.name}-${idx}`}
+                type="button"
+                onClick={() => {
+                  setForm({
+                    ...form,
+                    weather: {
+                      ...form.weather,
+                      locationName: [c.name, c.country].filter(Boolean).join(', '),
+                      latitude: c.latitude,
+                      longitude: c.longitude,
+                    },
+                  });
+                  setCityResults([]);
+                  setCityQuery('');
+                }}
+                className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-left text-xs text-slate-200 hover:border-cyan-500/50"
+              >
+                <span>
+                  {c.name}
+                  {c.admin1 ? `, ${c.admin1}` : ''} {c.country ? `(${c.country})` : ''}
+                </span>
+                <span className="font-mono text-[10px] text-slate-500">
+                  {c.latitude.toFixed(2)}, {c.longitude.toFixed(2)}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
+          <div className="md:col-span-2">
+            <label className="mb-1 block text-[11px] text-slate-400">Location Name</label>
+            <input
+              type="text"
+              value={form.weather.locationName}
+              onChange={(e) => setForm({ ...form, weather: { ...form.weather, locationName: e.target.value } })}
+              className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-white"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-[11px] text-slate-400">Latitude / Longitude</label>
+            <div className="flex gap-1.5">
+              <input
+                type="number"
+                step="0.01"
+                value={form.weather.latitude}
+                onChange={(e) => setForm({ ...form, weather: { ...form.weather, latitude: Number(e.target.value) } })}
+                className="w-1/2 rounded-xl border border-slate-800 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200"
+              />
+              <input
+                type="number"
+                step="0.01"
+                value={form.weather.longitude}
+                onChange={(e) => setForm({ ...form, weather: { ...form.weather, longitude: Number(e.target.value) } })}
+                className="w-1/2 rounded-xl border border-slate-800 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-200"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="mb-1 block text-[11px] text-slate-400">Units</label>
+            <select
+              value={form.weather.units}
+              onChange={(e) =>
+                setForm({ ...form, weather: { ...form.weather, units: e.target.value as 'C' | 'F' } })
+              }
+              className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-white"
+            >
+              <option value="C">Celsius (°C)</option>
+              <option value="F">Fahrenheit (°F)</option>
+            </select>
+          </div>
+        </div>
+      </section>
+      )}
+
+      {/* ── App & System Restart (System Tab) ────────────────────────────────── */}
+      {isOpen('system') && onOpenRestartDialog && (
+        <SystemRestartCard onOpenRestartDialog={onOpenRestartDialog} />
+      )}
+
+      {groupHeader('logs')}
+      {isOpen('logs') && groupExtras?.logs}
+
     </div>
   );
 }

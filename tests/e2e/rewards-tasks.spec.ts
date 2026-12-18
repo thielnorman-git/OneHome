@@ -59,8 +59,9 @@ test.describe.serial('Rewards and task assignment (E2E)', () => {
     await page.getByLabel(/Administrator-Passwort/).fill(PASSWORD);
     await page.getByRole('button', { name: /Entsperren/ }).click();
     await expect(gate).toBeHidden();
-    // Nach Verwaltung-Unlock über das Gate ist das AdminCenter bereits aktiv
-    await page.getByRole('main').getByRole('button', { name: /Belohnungen/ }).first().click();
+    // Belohnungen verwaltet man unter Aufgaben › Verwalten (kein eigener Admin-Reiter mehr)
+    await page.getByRole('tab', { name: /^Aufgaben/ }).first().click();
+    await page.getByRole('button', { name: /^Verwalten/ }).first().click();
     await page.getByRole('button', { name: /^Belohnungs-Pool/ }).click();
 
     const trash = page.getByRole('button', { name: /extra Bildschirm.*löschen/ });

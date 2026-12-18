@@ -141,7 +141,8 @@ import { SuggestionCountBadge, SuggestionNotice } from './components/SuggestionB
 import { useOpenSuggestionCount } from './useOpenSuggestionCount';
 import { fetchInventoryApi } from './api';
 import type { PantryItem } from '@shared/types';
-import { AdminCenterView, type AdminSection } from './components/AdminCenterView';
+import { AdminCenterView } from './components/AdminCenterView';
+import { resolveAdminTarget, type AdminSection } from './adminSections';
 import { CommandPalette } from './components/CommandPalette';
 import AppShell from './components/shells/AppShell';
 import { HeaderWeatherPill } from './components/shells/ShellHeader';
@@ -179,19 +180,14 @@ const PRIMARY_NAV_ITEMS: Array<{
   { id: 'cameras', labelKey: 'nav.cameras', icon: Video },
 ];
 
+// Admincenter: zwei Hauptbereiche (alte Bereichs-IDs bleiben als Sprungziel gültig, siehe adminSections.ts)
 const ADMIN_SUB_ITEMS: Array<{
   id: AdminSection;
   labelKey: TranslationKey;
   icon: typeof Settings;
 }> = [
-  { id: 'family', labelKey: 'nav.family', icon: Users },
-  { id: 'rewards', labelKey: 'nav.rewards', icon: Gift },
-  { id: 'cameras', labelKey: 'nav.cameras', icon: Video },
-  { id: 'settings', labelKey: 'nav.settings', icon: Settings },
-  { id: 'devices', labelKey: 'nav.devices', icon: Server },
-  { id: 'services', labelKey: 'nav.services', icon: Globe },
-  { id: 'automations', labelKey: 'nav.automations', icon: Bot },
-  { id: 'logs', labelKey: 'nav.logs', icon: Terminal },
+  { id: 'profiles', labelKey: 'nav.adminProfiles', icon: Users },
+  { id: 'system', labelKey: 'nav.adminSystem', icon: Settings },
 ];
 
 const ADMIN_SUBTAB_IDS = new Set<NavTab>(['family', 'devices', 'automations', 'logs', 'settings']);
@@ -2017,7 +2013,7 @@ export default function App() {
                     isAdmin={isAdmin}
                     activeProfile={activeProfile}
                     accessibleCamerasCount={canViewCameras ? accessibleCamerasCount : 0}
-                    onOpenCameraAdminSettings={canAccessAdmin ? () => openAdminArea('settings') : undefined}
+                    onOpenCameraAdminSettings={canAccessAdmin ? () => openAdminArea('cameras') : undefined}
                     onAction={handleSmartAction}
                     onRoomLights={handleRoomLights}
                     onActivateScene={handleActivateScene}
@@ -2090,8 +2086,8 @@ export default function App() {
                     isAdmin={isAdmin}
                     onRefresh={handleRefreshTransit}
                     onOpenSettings={() => {
-                      if (isAdmin) openAdminArea('settings');
-                      else void openAdminAuthModal('settings');
+                      if (isAdmin) openAdminArea('transit');
+                      else void openAdminAuthModal('transit');
                     }}
                     onOpenInApp={(url, title) => setEmbeddedTarget({ url, title })}
                   />
@@ -2113,6 +2109,14 @@ export default function App() {
                     onOpenTransit={() => selectTab('transit')}
                     onOpenTodos={() => selectTab('todos')}
                     onOpenMeals={() => selectTab('meals')}
+                    deviceAppearance={{
+                      designPreset,
+                      navLayout,
+                      colorMode,
+                      hasDeviceOverride,
+                      onChange: handleUpdateDeviceAppearance,
+                      onReset: handleResetDeviceAppearance,
+                    }}
                     smartHomeRooms={smartHomeRoomOptions(snapshot.smartHome, snapshot.hueScenes ?? [], {
                       aliases: settings?.dashboardPrefs?.roomNameAliases,
                       roomless: settings?.roomlessDeviceRooms,
@@ -2780,19 +2784,8 @@ export default function App() {
                     <div className="mt-1 space-y-0.5 border-l border-slate-800 pl-2">
                       {ADMIN_SUB_ITEMS.map((sub) => {
                         const Icon = sub.icon;
-                        const active = tab === 'admin' && adminSection === sub.id;
-                        const badge =
-                          sub.id === 'family'
-                            ? familyProfiles.length
-                            : sub.id === 'cameras'
-                              ? settings?.cameras?.cameras?.length ?? 0
-                              : sub.id === 'devices'
-                              ? snapshot?.stats.totalDevices
-                              : sub.id === 'services'
-                                ? snapshot?.services.length
-                                : sub.id === 'automations'
-                                  ? snapshot?.automations.filter((r) => r.enabled).length
-                                  : undefined;
+                        const active = tab === 'admin' && resolveAdminTarget(adminSection).tab === sub.id;
+                        const badge = sub.id === 'profiles' ? familyProfiles.length : undefined;
                         return (
                           <button
                             key={sub.id}
@@ -3015,7 +3008,7 @@ export default function App() {
                     setMobileNavOpen(false);
                   }}
                   className={`flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${
-                    tab === 'admin' && adminSection === 'settings'
+                    tab === 'admin' && resolveAdminTarget(adminSection).tab === 'system'
                       ? 'bg-amber-500/15 text-amber-200 ring-1 ring-amber-500/40'
                       : 'text-slate-300 hover:bg-slate-900 hover:text-white'
                   }`}
@@ -3027,11 +3020,11 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    openAdminArea('dashboard');
+                    openAdminArea('profiles');
                     setMobileNavOpen(false);
                   }}
                   className={`flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${
-                    tab === 'admin' && adminSection !== 'settings'
+                    tab === 'admin' && resolveAdminTarget(adminSection).tab !== 'system'
                       ? 'bg-amber-500/15 text-amber-200 ring-1 ring-amber-500/40'
                       : 'text-slate-300 hover:bg-slate-900 hover:text-white'
                   }`}

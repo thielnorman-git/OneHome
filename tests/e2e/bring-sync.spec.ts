@@ -201,7 +201,7 @@ test.describe.serial('Bring! sync & shopping permissions for non-admin profiles 
       } else {
         await settingsBtn.click();
       }
-      await page.getByRole('button', { name: /Medien|Media/ }).first().click();
+      await page.getByTestId('system-group-media').click();
     };
 
     await page.goto(srv.baseUrl, { waitUntil: 'domcontentloaded' });

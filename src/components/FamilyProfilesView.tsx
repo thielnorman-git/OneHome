@@ -1,6 +1,4 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { SmartHomeRoomOption } from '@shared/smartHomeRooms';
-import { SmartHomeRoomChips } from './SmartHomeRoomChips';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -77,7 +75,6 @@ interface FamilyProfilesViewProps {
   onProfilesChanged: (next: FamilyProfile[]) => void;
   onTodoListsChanged?: (next: TodoList[]) => void;
   onRequestSelectProfile: (profileId: string | '') => void;
-  smartHomeRooms: SmartHomeRoomOption[];
 }
 
 const TODO_CATEGORY_LABELS: Record<TodoCategory, { de: string; en: string }> = {
@@ -208,7 +205,6 @@ export function FamilyProfilesView({
   onProfilesChanged,
   onTodoListsChanged,
   onRequestSelectProfile,
-  smartHomeRooms,
 }: FamilyProfilesViewProps) {
   const { lang } = useI18n();
   const [form, setForm] = useState<ProfileFormState | null>(null);
@@ -1072,7 +1068,7 @@ export function FamilyProfilesView({
                       type="button"
                       onClick={() => openEdit(profile)}
                       title={lang === 'de' ? 'Profil bearbeiten' : 'Edit profile'}
-                      className="rounded-xl border border-slate-700 bg-slate-900 p-2 text-slate-300 hover:border-cyan-500/40 hover:text-cyan-300"
+                      aria-label={lang === 'de' ? 'Profil bearbeiten' : 'Edit profile'} className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-slate-700 bg-slate-900 p-2 text-slate-300 hover:border-cyan-500/40 hover:text-cyan-300"
                     >
                       <Edit3 className="h-3.5 w-3.5" />
                     </button>
@@ -1089,7 +1085,7 @@ export function FamilyProfilesView({
                             ? 'Profil löschen'
                             : 'Delete profile'
                       }
-                      className="rounded-xl border border-slate-700 bg-slate-900 p-2 text-slate-400 hover:border-rose-500/40 hover:text-rose-400 disabled:cursor-not-allowed disabled:opacity-35"
+                      aria-label={lang === 'de' ? 'Profil löschen' : 'Delete profile'} className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-slate-700 bg-slate-900 p-2 text-slate-400 hover:border-rose-500/40 hover:text-rose-400 disabled:cursor-not-allowed disabled:opacity-35"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -1209,109 +1205,6 @@ export function FamilyProfilesView({
                         placeholder={lang === 'de' ? 'z. B. Papa' : 'e.g. Dad'}
                         className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-cyan-500/60 focus:outline-none"
                       />
-                    </div>
-                  </div>
-
-                  {/* Default Calendar, WebUntis & Tasks Sub-Views */}
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                    <div>
-                      <label className="mb-1.5 block text-[11px] font-semibold text-slate-400 uppercase">
-                        {lang === 'de' ? 'Standard-Kalenderansicht' : 'Default Calendar View'}
-                      </label>
-                      <select
-                        data-testid="admin-profile-default-calendar-view-select"
-                        value={form.userPreferences?.defaultCalendarView ?? ''}
-                        onChange={(e) => {
-                          const next = normalizeProfileCalendarView(e.target.value);
-                          setForm({
-                            ...form,
-                            userPreferences: {
-                              hiddenModules: form.userPreferences?.hiddenModules ?? [],
-                              ...(next ? { defaultCalendarView: next as ProfileCalendarView } : {}),
-                              ...(form.userPreferences?.defaultWebUntisView
-                                ? { defaultWebUntisView: form.userPreferences.defaultWebUntisView }
-                                : {}),
-                              ...(form.userPreferences?.defaultTodoView
-                                ? { defaultTodoView: form.userPreferences.defaultTodoView }
-                                : {}),
-                            },
-                          });
-                        }}
-                        className="min-h-[44px] w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-cyan-500/60 focus:outline-none"
-                      >
-                        <option value="">{lang === 'de' ? 'Standard (Woche)' : 'Default (Week)'}</option>
-                        {ALL_PROFILE_CALENDAR_VIEWS.map((view) => (
-                          <option key={view} value={view}>
-                            {CALENDAR_VIEW_LABELS[view][lang]}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="mb-1.5 block text-[11px] font-semibold text-slate-400 uppercase">
-                        {lang === 'de' ? 'Standard-WebUntis-Ansicht' : 'Default WebUntis View'}
-                      </label>
-                      <select
-                        data-testid="admin-profile-default-webuntis-view-select"
-                        value={form.userPreferences?.defaultWebUntisView ?? ''}
-                        onChange={(e) => {
-                          const next = normalizeProfileWebUntisView(e.target.value);
-                          setForm({
-                            ...form,
-                            userPreferences: {
-                              hiddenModules: form.userPreferences?.hiddenModules ?? [],
-                              ...(form.userPreferences?.defaultCalendarView
-                                ? { defaultCalendarView: form.userPreferences.defaultCalendarView }
-                                : {}),
-                              ...(next ? { defaultWebUntisView: next as ProfileWebUntisView } : {}),
-                              ...(form.userPreferences?.defaultTodoView
-                                ? { defaultTodoView: form.userPreferences.defaultTodoView }
-                                : {}),
-                            },
-                          });
-                        }}
-                        className="min-h-[44px] w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-cyan-500/60 focus:outline-none"
-                      >
-                        <option value="">{lang === 'de' ? 'Standard (Wochenplan)' : 'Default (Week)'}</option>
-                        {ALL_PROFILE_WEBUNTIS_VIEWS.map((view) => (
-                          <option key={view} value={view}>
-                            {WEBUNTIS_VIEW_LABELS[view][lang]}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="mb-1.5 block text-[11px] font-semibold text-slate-400 uppercase">
-                        {lang === 'de' ? 'Standard-Aufgabenansicht' : 'Default Tasks View'}
-                      </label>
-                      <select
-                        data-testid="admin-profile-default-todo-view-select"
-                        value={form.userPreferences?.defaultTodoView ?? ''}
-                        onChange={(e) => {
-                          const next = normalizeProfileTodoView(e.target.value);
-                          setForm({
-                            ...form,
-                            userPreferences: {
-                              hiddenModules: form.userPreferences?.hiddenModules ?? [],
-                              ...(form.userPreferences?.defaultCalendarView
-                                ? { defaultCalendarView: form.userPreferences.defaultCalendarView }
-                                : {}),
-                              ...(form.userPreferences?.defaultWebUntisView
-                                ? { defaultWebUntisView: form.userPreferences.defaultWebUntisView }
-                                : {}),
-                              ...(next ? { defaultTodoView: next as ProfileTodoView } : {}),
-                            },
-                          });
-                        }}
-                        className="min-h-[44px] w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-cyan-500/60 focus:outline-none"
-                      >
-                        <option value="">{lang === 'de' ? 'Standard (Woche)' : 'Default (Week)'}</option>
-                        {ALL_PROFILE_TODO_VIEWS.map((view) => (
-                          <option key={view} value={view}>
-                            {TODO_VIEW_LABELS[view][lang]}
-                          </option>
-                        ))}
-                      </select>
                     </div>
                   </div>
 
@@ -1926,26 +1819,6 @@ export function FamilyProfilesView({
                       })}
                     </div>
                   </div>
-
-                  {form.role === 'member' && (
-                    <div className="space-y-2" data-testid="profile-editor-rooms">
-                      <div className="text-xs font-semibold text-white">
-                        {lang === 'de' ? 'Smart-Home-Räume' : 'Smart Home rooms'}
-                      </div>
-                      <div className="text-[11px] text-slate-400">
-                        {lang === 'de'
-                          ? 'Nur diese Räume sieht und schaltet das Kind. Ohne Auswahl keinen. Das Modul Smart Home muss zusätzlich erlaubt sein.'
-                          : 'The child only sees and switches these rooms, none without a selection. The Smart Home module must be allowed as well.'}
-                      </div>
-                      <SmartHomeRoomChips
-                        options={smartHomeRooms}
-                        value={form.permissions.allowedSmartHomeRooms ?? []}
-                        onChange={(rooms) =>
-                          setForm({ ...form, permissions: { ...form.permissions, allowedSmartHomeRooms: rooms } })
-                        }
-                      />
-                    </div>
-                  )}
 
                   <div className="space-y-2.5">
                     {permissionDefs.map((perm) => {

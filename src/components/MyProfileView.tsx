@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { SmartHomeRoomOption } from '@shared/smartHomeRooms';
 import { ProfileRoomsCard } from './ProfileRoomsCard';
+import { ProfileDeviceCard } from './ProfileDeviceCard';
+import type { AppearanceValues } from './AppearancePickers';
 import {
   Check,
   CheckCircle2,
@@ -72,6 +74,12 @@ interface MyProfileViewProps {
   onOpenTodos: () => void;
   onOpenMeals: () => void;
   smartHomeRooms: SmartHomeRoomOption[];
+  /** Darstellung dieses Geräts (Design, Navigation, Farbmodus) samt Rücksetzen auf den Standard. */
+  deviceAppearance: AppearanceValues & {
+    hasDeviceOverride: boolean;
+    onChange: (patch: Partial<AppearanceValues>) => void;
+    onReset: () => void;
+  };
 }
 
 const PROVIDER_LABELS: Record<string, string> = {
@@ -118,6 +126,7 @@ export function MyProfileView({
   onOpenTransit,
   onOpenTodos,
   onOpenMeals,
+  deviceAppearance,
   smartHomeRooms,
 }: MyProfileViewProps) {
   const { lang, locale } = useI18n();
@@ -830,6 +839,8 @@ export function MyProfileView({
         options={smartHomeRooms}
         onProfilesChanged={onProfilesChanged}
       />
+
+      <ProfileDeviceCard {...deviceAppearance} />
 
       {/* Connected Accounts (per user profile: Google, Apple-ID, Facebook or Email) */}
       <section className="np-card space-y-2.5 rounded-3xl p-4">

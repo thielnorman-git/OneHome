@@ -1,25 +1,17 @@
-import { useEffect, useState } from 'react';
-import { smartHomeRoomOptions } from '@shared/smartHomeRooms';
+import { useState } from 'react';
 import {
   Activity,
   AlertTriangle,
-  Bot,
   Calendar,
-  ChevronRight,
-  Gift,
-  Globe,
   LayoutGrid,
   LogOut,
   Power,
   RefreshCw,
-  Server,
   Settings,
   Shield,
   ShieldCheck,
-  Terminal,
   Unlock,
   Users,
-  Video,
 } from 'lucide-react';
 import type {
   AutomationRule,
@@ -35,7 +27,6 @@ import type {
   TodoList,
 } from '@shared/types';
 import { useI18n } from '../i18n';
-import { fetchRewardsApi } from '../api';
 import { NetworkDevicesView } from './NetworkDevicesView';
 import { ServicesDashboardsView } from './ServicesDashboardsView';
 import { AutomationsView } from './AutomationsView';
@@ -45,16 +36,9 @@ import { FamilyProfilesView } from './FamilyProfilesView';
 import { CamerasView } from './CamerasView';
 import { RewardsAdminView } from './RewardsAdminView';
 
-export type AdminSection =
-  | 'dashboard'
-  | 'family'
-  | 'rewards'
-  | 'cameras'
-  | 'settings'
-  | 'devices'
-  | 'services'
-  | 'automations'
-  | 'logs';
+import { resolveAdminTarget, type AdminSection, type AdminTab } from '../adminSections';
+
+export type { AdminSection } from '../adminSections';
 
 interface AdminCenterViewProps {
   isAdmin: boolean;
@@ -144,23 +128,6 @@ export function AdminCenterView({
   const [pwdError, setPwdError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [syncingCal, setSyncingCal] = useState(false);
-  const [rewardsBadge, setRewardsBadge] = useState<number | undefined>(undefined);
-
-  useEffect(() => {
-    if (!isAdmin) return;
-    let cancelled = false;
-    void fetchRewardsApi()
-      .then((res) => {
-        if (cancelled || !res.ok || !res.rewards) return;
-        const openVouchers = (res.rewards.vouchers ?? []).filter((v) => !v.redeemed).length;
-        const activeRewards = (res.rewards.rewards ?? []).filter((r) => r.active).length;
-        setRewardsBadge(openVouchers > 0 ? openVouchers : activeRewards);
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [isAdmin, section]);
 
   const profileBlocked = Boolean(activeProfile && !activeProfile.permissions.canAccessAdmin);
 
@@ -190,101 +157,6 @@ export function AdminCenterView({
     }
   };
 
-  const modules: Array<{
-    id: AdminSection;
-    title: string;
-    desc: string;
-    icon: typeof Settings;
-    badge?: number;
-    accent: string;
-  }> = [
-    {
-      id: 'family',
-      title: lang === 'de' ? 'Familienprofile & Rollen' : 'Family Profiles & Roles',
-      desc:
-        lang === 'de'
-          ? 'Profile anlegen, Rollen & Berechtigungen, 4-stellige PINs, Kalender, Stundenpläne & Aufgaben verknüpfen'
-          : 'Manage profiles, roles & permissions, 4-digit PINs, calendars, timetables & tasks',
-      icon: Users,
-      badge: profiles.length,
-      accent: 'text-pink-400 bg-pink-500/15 border-pink-500/30',
-    },
-    {
-      id: 'rewards',
-      title: lang === 'de' ? 'Belohnungen & Schatztruhen' : 'Rewards & Treasure Chests',
-      desc:
-        lang === 'de'
-          ? 'Bronze-/Silber-/Gold-Truhen, 5-Tage-Streak-Bonus, Belohnungs-Pool, Gutscheine & Aufgaben-Verknüpfung'
-          : 'Bronze/Silver/Gold chests, 5-day streak bonus, reward pool, vouchers & task links',
-      icon: Gift,
-      badge: rewardsBadge,
-      accent: 'text-amber-400 bg-amber-500/15 border-amber-500/30',
-    },
-    {
-      id: 'cameras',
-      title: lang === 'de' ? 'Kameras & Webcams' : 'Cameras & Webcams',
-      desc:
-        lang === 'de'
-          ? 'Live-Ansicht (Sub-/HD-Stream), Schnappschüsse, verlustfreie Segment-Aufnahme & Zugriffssteuerung'
-          : 'Live view (Sub/HD stream), snapshots, lossless segmented recording & access control',
-      icon: Video,
-      badge: settings?.cameras?.cameras?.length ?? 0,
-      accent: 'text-sky-400 bg-sky-500/15 border-sky-500/30',
-    },
-    {
-      id: 'settings',
-      title: lang === 'de' ? 'Einstellungen & Design' : 'Settings & Design',
-      desc:
-        lang === 'de'
-          ? 'Design-Presets, Navigation, Kiosk-Widgets, Smart-Home-Integrationen, ÖPNV-Kanäle & Passwort'
-          : 'Design presets, navigation, kiosk widgets, Smart Home integrations, transit & password',
-      icon: Settings,
-      accent: 'text-cyan-400 bg-cyan-500/15 border-cyan-500/30',
-    },
-    {
-      id: 'devices',
-      title: lang === 'de' ? 'Netzwerkgeräte' : 'Network Devices',
-      desc:
-        lang === 'de'
-          ? 'Gerätetyp & Name bearbeiten, Systemgeräte ausblenden, Trust-Status & Wake-on-LAN'
-          : 'Edit device type & name, hide system devices, trust status & Wake-on-LAN',
-      icon: Server,
-      badge: snapshot.stats.totalDevices,
-      accent: 'text-emerald-400 bg-emerald-500/15 border-emerald-500/30',
-    },
-    {
-      id: 'services',
-      title: lang === 'de' ? 'Dienste & LAN-Dashboards' : 'Services & LAN Dashboards',
-      desc:
-        lang === 'de'
-          ? 'Erkannte Web-UIs ein-/ausblenden, eigene URLs anpinnen und im selben Fenster öffnen'
-          : 'Show/hide discovered web UIs, pin custom URLs and open in the same window',
-      icon: Globe,
-      badge: snapshot.services.length,
-      accent: 'text-indigo-400 bg-indigo-500/15 border-indigo-500/30',
-    },
-    {
-      id: 'automations',
-      title: lang === 'de' ? 'Automationen' : 'Automations',
-      desc:
-        lang === 'de'
-          ? 'Regeln für Smart Home & Netzwerk erstellen, testen und Protokolle prüfen'
-          : 'Create, test and monitor Smart Home & network automation rules',
-      icon: Bot,
-      badge: snapshot.automations.filter((r) => r.enabled).length,
-      accent: 'text-amber-400 bg-amber-500/15 border-amber-500/30',
-    },
-    {
-      id: 'logs',
-      title: lang === 'de' ? 'System- & Debug-Logs' : 'System & Debug Logs',
-      desc:
-        lang === 'de'
-          ? 'Live-Protokoll von LAN-Scans, Integrationen, Proxy und Systemereignissen'
-          : 'Live log of LAN scans, integrations, proxy and system events',
-      icon: Terminal,
-      accent: 'text-violet-400 bg-violet-500/15 border-violet-500/30',
-    },
-  ];
 
   // Parent role may manage Rewards & Treasure Chests directly without full Admin unlock
   const isParentOnlyRewards = !isAdmin && activeProfile?.role === 'parent';
@@ -412,56 +284,18 @@ export function AdminCenterView({
   }
 
   // ── Unlocked Admin Center ──────────────────────────────────────────────────────────────
-  const subTabs: Array<{
-    id: AdminSection;
-    label: string;
-    icon: typeof LayoutGrid;
-    badge?: number;
-  }> = [
-    { id: 'dashboard', label: lang === 'de' ? 'Übersicht' : 'Overview', icon: LayoutGrid },
-    {
-      id: 'family',
-      label: lang === 'de' ? 'Familienprofile' : 'Family Profiles',
-      icon: Users,
-      badge: profiles.length,
-    },
-    {
-      id: 'rewards',
-      label: lang === 'de' ? 'Belohnungen & Schatztruhen' : 'Rewards & Chests',
-      icon: Gift,
-      badge: rewardsBadge,
-    },
-    {
-      id: 'cameras',
-      label: lang === 'de' ? 'Kameras' : 'Cameras',
-      icon: Video,
-      badge: settings?.cameras?.cameras?.length ?? 0,
-    },
-    { id: 'settings', label: lang === 'de' ? 'Einstellungen' : 'Settings', icon: Settings },
-    {
-      id: 'devices',
-      label: lang === 'de' ? 'Netzwerkgeräte' : 'Devices',
-      icon: Server,
-      badge: snapshot.stats.totalDevices,
-    },
-    {
-      id: 'services',
-      label: lang === 'de' ? 'Dienste & Apps' : 'Services',
-      icon: Globe,
-      badge: snapshot.services.length,
-    },
-    {
-      id: 'automations',
-      label: lang === 'de' ? 'Automationen' : 'Automations',
-      icon: Bot,
-      badge: snapshot.automations.filter((r) => r.enabled).length,
-    },
-    { id: 'logs', label: lang === 'de' ? 'Debug-Logs' : 'Debug Logs', icon: Terminal },
+
+  const target = resolveAdminTarget(section);
+  const activeAutomations = snapshot.automations.filter((r) => r.enabled).length;
+
+  const tabs: Array<{ id: AdminTab; label: string; icon: typeof LayoutGrid; badge?: number }> = [
+    { id: 'profiles', label: lang === 'de' ? 'Profile & Rollen' : 'Profiles & Roles', icon: Users, badge: profiles.length },
+    { id: 'system', label: 'System', icon: Settings },
   ];
 
   return (
     <div className="space-y-5">
-      {/* Persistent Admin Header & Structured Sub-Tabs */}
+      {/* Admincenter: zwei Hauptbereiche, Profile & Rollen sowie System */}
       <div className="np-card rounded-3xl border border-amber-500/30 p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -479,8 +313,8 @@ export function AdminCenterView({
               </div>
               <p className="text-xs text-slate-400">
                 {lang === 'de'
-                  ? 'Systemeinstellungen, Netzwerkgeräte, LAN-Dashboards, Automationen & Diagnose an einem Ort'
-                  : 'System settings, network devices, LAN dashboards, automations & diagnostics in one place'}
+                  ? 'Profile, Rollen und Freigaben sowie die Systemverwaltung an einem Ort'
+                  : 'Profiles, roles and permissions plus system administration in one place'}
               </p>
             </div>
           </div>
@@ -490,7 +324,7 @@ export function AdminCenterView({
               type="button"
               onClick={() => void onScan()}
               disabled={snapshot.scan.running}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-60"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-60"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${snapshot.scan.running ? 'animate-spin' : ''}`} />
               <span>{snapshot.scan.running ? t('action.scanning') : t('action.scan')}</span>
@@ -533,23 +367,23 @@ export function AdminCenterView({
           </div>
         </div>
 
-        {/* Responsive Admin Sub-Tabs: single clean row on 15.4" desktop, horizontally scrollable on mobile/tablet */}
         <div
           role="tablist"
           aria-label="Admin Sections"
-          className="mt-4 flex flex-nowrap items-center gap-1.5 overflow-x-auto border-t border-slate-800/80 pt-3.5 pb-1 md:flex-wrap md:overflow-visible md:pb-0"
+          className="mt-4 flex flex-wrap items-center gap-1.5 border-t border-slate-800/80 pt-3.5"
         >
-          {subTabs.map((item) => {
+          {tabs.map((item) => {
             const Icon = item.icon;
-            const active = section === item.id;
+            const active = target.tab === item.id;
             return (
               <button
                 key={item.id}
                 role="tab"
                 aria-selected={active}
+                data-testid={`admin-tab-${item.id}`}
                 type="button"
                 onClick={() => onSelectSection(item.id)}
-                className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 py-2 text-xs font-semibold transition ${
+                className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
                   active
                     ? 'border-amber-400/60 bg-amber-500/20 text-amber-200 shadow-sm'
                     : 'border-slate-800 bg-slate-950/70 text-slate-400 hover:border-slate-700 hover:text-slate-100'
@@ -572,8 +406,21 @@ export function AdminCenterView({
         </div>
       </div>
 
-      {/* Admin Dashboard Overview */}
-      {section === 'dashboard' && (
+      {/* Profile & Rollen: Profile, Rollen, PINs, Modul- und Kamerafreigaben */}
+      {target.tab === 'profiles' && (
+        <FamilyProfilesView
+          profiles={profiles}
+          activeProfile={activeProfile}
+          calendarSources={calendarSources}
+          todoLists={todoLists}
+          onProfilesChanged={onProfilesChanged}
+          onTodoListsChanged={onTodoListsChanged}
+          onRequestSelectProfile={onSwitchToProfile}
+        />
+      )}
+
+      {/* System: Status, Integrationen, Kiosk/Display, Geräte, Wartung und Logs als einklappbare Karten */}
+      {target.tab === 'system' && (
         <div className="space-y-5">
           {/* Quick KPIs */}
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -678,126 +525,68 @@ export function AdminCenterView({
             </div>
           )}
 
-          {/* Direct Admin Module Cards */}
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {modules.map((m) => {
-              const Icon = m.icon;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => onSelectSection(m.id)}
-                  className="np-card group flex flex-col justify-between rounded-2xl p-5 text-left transition hover:border-amber-500/50"
-                >
-                  <div>
-                    <div className="flex items-start justify-between gap-3">
-                      <div className={`flex h-10 w-10 items-center justify-center rounded-2xl border ${m.accent}`}>
-                        <Icon className="h-5 w-5" />
-                      </div>
-                      {m.badge !== undefined && (
-                        <span className="rounded-lg bg-slate-950 px-2 py-0.5 font-mono text-xs text-slate-300 tabular-nums">
-                          {m.badge}
-                        </span>
-                      )}
-                    </div>
-                    <h3 className="mt-3.5 text-sm font-bold text-white group-hover:text-amber-200">
-                      {m.title}
-                    </h3>
-                    <p className="mt-1 text-xs leading-relaxed text-slate-400">{m.desc}</p>
-                  </div>
-                  <div className="mt-4 flex items-center gap-1 text-xs font-semibold text-amber-300">
-                    <span>{lang === 'de' ? 'Bereich öffnen' : 'Open section'}</span>
-                    <ChevronRight className="h-3.5 w-3.5 transition group-hover:translate-x-0.5" />
-                  </div>
-                </button>
-              );
-            })}
-          </div>
+          <SettingsView
+            smartHomeRooms={smartHomeRooms}
+            allSmartHomeRooms={allSmartHomeRooms}
+            smartHomeEntities={snapshot.smartHome}
+            smartHomeScenes={snapshot.hueScenes}
+            profiles={profiles}
+            onSaveSettings={onSaveSettings}
+            onBringSettingsChanged={onBringSettingsChanged}
+            onUpdateAppearance={onUpdateAppearance}
+            onEnterSleepMode={onEnterSleepMode}
+            onOpenRestartDialog={onOpenRestartDialog}
+            openGroup={target.group}
+            groupBadges={{
+              cameras: settings?.cameras?.cameras?.length ?? 0,
+              devices: snapshot.stats.totalDevices,
+              services: snapshot.services.length,
+              automations: activeAutomations,
+            }}
+            groupExtras={{
+              cameras: (
+                <CamerasView
+                  isAdmin={true}
+                  activeProfile={activeProfile}
+                  onOpenAdminSettings={() => onSelectSection('cameras')}
+                />
+              ),
+              devices: (
+                <NetworkDevicesView
+                  devices={snapshot.devices}
+                  scanSubnet={snapshot.scan.subnet}
+                  scanLocalIp={snapshot.scan.localIp}
+                  hiddenCategories={settings?.dashboardPrefs?.hiddenDeviceCategories ?? []}
+                  onWakeOnLan={onWakeOnLan}
+                  onToggleTrust={onToggleTrust}
+                  onUpdateDevice={onUpdateDevice}
+                  onToggleHiddenCategory={onToggleHiddenDeviceCategory}
+                />
+              ),
+              services: (
+                <ServicesDashboardsView
+                  services={snapshot.services}
+                  hiddenServiceIds={hiddenServiceIds}
+                  isAdmin={true}
+                  onToggleServiceVisibility={onToggleServiceVisibility}
+                  onPinService={onPinService}
+                  onOpenInApp={onOpenInApp}
+                />
+              ),
+              automations: (
+                <AutomationsView
+                  rules={snapshot.automations}
+                  logs={snapshot.automationLogs}
+                  smartHome={snapshot.smartHome}
+                  devices={snapshot.devices}
+                  onSaveRules={onSaveRules}
+                  onRunRule={onRunRule}
+                />
+              ),
+              logs: <AdminLogsView />,
+            }}
+          />
         </div>
-      )}
-
-      {section === 'family' && (
-        <FamilyProfilesView
-          profiles={profiles}
-          activeProfile={activeProfile}
-          calendarSources={calendarSources}
-          todoLists={todoLists}
-          onProfilesChanged={onProfilesChanged}
-          onTodoListsChanged={onTodoListsChanged}
-          onRequestSelectProfile={onSwitchToProfile}
-          smartHomeRooms={smartHomeRoomOptions(snapshot?.smartHome ?? [], snapshot?.hueScenes ?? [], {
-            aliases: settings?.dashboardPrefs?.roomNameAliases,
-            roomless: settings?.roomlessDeviceRooms,
-          })}
-        />
-      )}
-
-      {section === 'rewards' && (
-        <RewardsAdminView
-          profiles={profiles}
-          todoLists={todoLists}
-          onTodoListsChanged={onTodoListsChanged}
-        />
-      )}
-
-      {section === 'devices' && (
-        <NetworkDevicesView
-          devices={snapshot.devices}
-          scanSubnet={snapshot.scan.subnet}
-          scanLocalIp={snapshot.scan.localIp}
-          hiddenCategories={settings?.dashboardPrefs?.hiddenDeviceCategories ?? []}
-          onWakeOnLan={onWakeOnLan}
-          onToggleTrust={onToggleTrust}
-          onUpdateDevice={onUpdateDevice}
-          onToggleHiddenCategory={onToggleHiddenDeviceCategory}
-        />
-      )}
-
-      {section === 'services' && (
-        <ServicesDashboardsView
-          services={snapshot.services}
-          hiddenServiceIds={hiddenServiceIds}
-          isAdmin={true}
-          onToggleServiceVisibility={onToggleServiceVisibility}
-          onPinService={onPinService}
-          onOpenInApp={onOpenInApp}
-        />
-      )}
-
-      {section === 'automations' && (
-        <AutomationsView
-          rules={snapshot.automations}
-          logs={snapshot.automationLogs}
-          smartHome={snapshot.smartHome}
-          devices={snapshot.devices}
-          onSaveRules={onSaveRules}
-          onRunRule={onRunRule}
-        />
-      )}
-
-      {section === 'logs' && <AdminLogsView />}
-
-      {section === 'cameras' && (
-        <CamerasView
-          isAdmin={true}
-          activeProfile={activeProfile}
-          onOpenAdminSettings={() => onSelectSection('settings')}
-        />
-      )}
-
-      {section === 'settings' && (
-        <SettingsView
-          smartHomeRooms={smartHomeRooms}
-          allSmartHomeRooms={allSmartHomeRooms}
-          smartHomeEntities={snapshot.smartHome}
-          smartHomeScenes={snapshot.hueScenes}
-          profiles={profiles}
-          onSaveSettings={onSaveSettings}
-          onBringSettingsChanged={onBringSettingsChanged}
-          onUpdateAppearance={onUpdateAppearance}
-          onEnterSleepMode={onEnterSleepMode}
-          onOpenRestartDialog={onOpenRestartDialog}
-        />
       )}
     </div>
   );
