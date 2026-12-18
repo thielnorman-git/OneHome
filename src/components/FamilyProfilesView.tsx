@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
+import type { SmartHomeRoomOption } from '@shared/smartHomeRooms';
+import { SmartHomeRoomChips } from './SmartHomeRoomChips';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -75,6 +77,7 @@ interface FamilyProfilesViewProps {
   onProfilesChanged: (next: FamilyProfile[]) => void;
   onTodoListsChanged?: (next: TodoList[]) => void;
   onRequestSelectProfile: (profileId: string | '') => void;
+  smartHomeRooms: SmartHomeRoomOption[];
 }
 
 const TODO_CATEGORY_LABELS: Record<TodoCategory, { de: string; en: string }> = {
@@ -205,6 +208,7 @@ export function FamilyProfilesView({
   onProfilesChanged,
   onTodoListsChanged,
   onRequestSelectProfile,
+  smartHomeRooms,
 }: FamilyProfilesViewProps) {
   const { lang } = useI18n();
   const [form, setForm] = useState<ProfileFormState | null>(null);
@@ -1922,6 +1926,26 @@ export function FamilyProfilesView({
                       })}
                     </div>
                   </div>
+
+                  {form.role === 'member' && (
+                    <div className="space-y-2" data-testid="profile-editor-rooms">
+                      <div className="text-xs font-semibold text-white">
+                        {lang === 'de' ? 'Smart-Home-Räume' : 'Smart Home rooms'}
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        {lang === 'de'
+                          ? 'Nur diese Räume sieht und schaltet das Kind. Ohne Auswahl keinen. Das Modul Smart Home muss zusätzlich erlaubt sein.'
+                          : 'The child only sees and switches these rooms, none without a selection. The Smart Home module must be allowed as well.'}
+                      </div>
+                      <SmartHomeRoomChips
+                        options={smartHomeRooms}
+                        value={form.permissions.allowedSmartHomeRooms ?? []}
+                        onChange={(rooms) =>
+                          setForm({ ...form, permissions: { ...form.permissions, allowedSmartHomeRooms: rooms } })
+                        }
+                      />
+                    </div>
+                  )}
 
                   <div className="space-y-2.5">
                     {permissionDefs.map((perm) => {

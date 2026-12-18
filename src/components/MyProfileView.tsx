@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import type { SmartHomeRoomOption } from '@shared/smartHomeRooms';
+import { ProfileRoomsCard } from './ProfileRoomsCard';
 import {
   Check,
   CheckCircle2,
@@ -69,6 +71,7 @@ interface MyProfileViewProps {
   onOpenTransit: () => void;
   onOpenTodos: () => void;
   onOpenMeals: () => void;
+  smartHomeRooms: SmartHomeRoomOption[];
 }
 
 const PROVIDER_LABELS: Record<string, string> = {
@@ -115,6 +118,7 @@ export function MyProfileView({
   onOpenTransit,
   onOpenTodos,
   onOpenMeals,
+  smartHomeRooms,
 }: MyProfileViewProps) {
   const { lang, locale } = useI18n();
 
@@ -819,6 +823,13 @@ export function MyProfileView({
           )}
         </section>
       )}
+
+      <ProfileRoomsCard
+        profiles={profiles}
+        activeProfile={activeProfile}
+        options={smartHomeRooms}
+        onProfilesChanged={onProfilesChanged}
+      />
 
       {/* Connected Accounts (per user profile: Google, Apple-ID, Facebook or Email) */}
       <section className="np-card space-y-2.5 rounded-3xl p-4">

@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import request from 'supertest';
@@ -48,6 +51,7 @@ describe('Smart Home route guards', () => {
   let admin: string;
   let smart: string;
   let kid: string;
+  let seedDir: string;
 
   beforeAll(async () => {
     mock = await startMock();
@@ -68,11 +72,22 @@ describe('Smart Home route guards', () => {
       name: 'Sam Smart',
       pinHash: hashTestPin('2468'),
       assignedCalendarIds: ['cal-own'],
-      permissions: { ...child.permissions, canManageSmartHome: true, canControlSmartHome: true },
+      permissions: {
+        ...child.permissions,
+        canManageSmartHome: true,
+        canControlSmartHome: true,
+        // Members only reach assigned rooms
+        allowedSmartHomeRooms: ['Flur'],
+      },
       visibleModules: { ...child.visibleModules, smarthome: true },
     } as (typeof profiles.profiles)[number]);
 
+    seedDir = mkdtempSync(path.join(tmpdir(), 'onehome-test-seed-'));
+    const seed = path.join(seedDir, 'seed.json');
+    writeFileSync(seed, JSON.stringify({ hueScenes: [{ id: 'scene-1', name: 'Abend', room: 'Flur', groupId: '1' }] }));
+
     srv = await startIsolatedServer({
+      env: { ONEHOME_SEED_SMARTHOME_FILE: seed },
       fixtures: {
         settings: {
           ...createTestSettingsFixture({ adminPassword: PASSWORD }),
@@ -91,6 +106,7 @@ describe('Smart Home route guards', () => {
   afterAll(async () => {
     await srv?.stop();
     mock?.close();
+    if (seedDir) rmSync(seedDir, { recursive: true, force: true });
   });
 
   const discover = (url: string, cookie?: string) => {

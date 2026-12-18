@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { sanitizeRoomList } from '../shared/smartHomeRooms.js';
 import type { FamilyPermissions, FamilyProfile, FamilyRole, HubData, MealRecipe } from '../shared/types.js';
 
 import { openDatabase } from './db/connection.js';
@@ -187,6 +188,7 @@ export function normalizeProfile(raw: Partial<FamilyProfile> & { role?: unknown 
           ? p.canManageSettings
           : Boolean(p.canAccessAdmin ?? defaults.canAccessAdmin),
       ...(Array.isArray(p.allowedCameraIds) ? { allowedCameraIds: p.allowedCameraIds.map(String).filter(Boolean) } : {}),
+      ...(Array.isArray(p.allowedSmartHomeRooms) ? { allowedSmartHomeRooms: sanitizeRoomList(p.allowedSmartHomeRooms) } : {}),
       canUseMedia: typeof p.canUseMedia === 'boolean' ? p.canUseMedia : true,
       canViewServices: typeof p.canViewServices === 'boolean' ? p.canViewServices : role === 'admin',
       canViewCalendars: typeof p.canViewCalendars === 'boolean' ? p.canViewCalendars : true,

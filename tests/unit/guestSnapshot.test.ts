@@ -42,7 +42,7 @@ const member = { id: 'profile-member', name: 'Mara', role: 'member', permissions
 
 describe('filterSnapshotForProfile: network readings', () => {
   it('gives a guest no readings, network addresses or automations', () => {
-    const guest = filterSnapshotForProfile(snapshot, null, false);
+    const guest = filterSnapshotForProfile(snapshot, null, false, {});
 
     expect(Object.keys(guest.stats)).toEqual(Object.keys(stats));
     expect(Object.values(guest.stats).every((value) => value === 0)).toBe(true);
@@ -62,10 +62,16 @@ describe('filterSnapshotForProfile: network readings', () => {
     expect(snapshot.automations).toHaveLength(1);
   });
 
-  it('keeps them for signed-in profiles and admin sessions', () => {
+  it('keeps them for parents and admin sessions; children get no automations', () => {
+    const child = filterSnapshotForProfile(snapshot, member, false, {});
+    expect(child.stats).toEqual(stats);
+    expect(child.automations).toEqual([]);
+    expect(child.automationLogs).toEqual([]);
+
+    const parent = { ...member, role: 'parent' } as FamilyProfile;
     for (const filtered of [
-      filterSnapshotForProfile(snapshot, member, false),
-      filterSnapshotForProfile(snapshot, null, true),
+      filterSnapshotForProfile(snapshot, parent, false, {}),
+      filterSnapshotForProfile(snapshot, null, true, {}),
     ]) {
       expect(filtered.stats).toEqual(stats);
       expect(filtered.history).toEqual(snapshot.history);

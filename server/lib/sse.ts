@@ -27,7 +27,10 @@ export function createSseHub(ctx: AppContext) {
         const stored = profileId ? profiles.find((p) => p.id === profileId) ?? null : null;
         const isAdmin = Boolean(client.adminToken) && isValidAdminToken(client.adminToken);
         const profile = stored && !isAdmin ? restrictPinlessProfile(stored, Boolean(stored.pinHash)) : stored;
-        const filtered = filterSnapshotForProfile(state.snapshot, profile, isAdmin);
+        const filtered = filterSnapshotForProfile(state.snapshot, profile, isAdmin, {
+      aliases: state.settings.dashboardPrefs?.roomNameAliases,
+      roomless: state.settings.roomlessDeviceRooms,
+    });
         client.res.write(`event: snapshot\ndata: ${JSON.stringify(filtered)}\n\n`);
       } catch {
         sseClients.delete(client);

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { smartHomeRoomOptions } from '@shared/smartHomeRooms';
 import {
   Activity,
   AlertTriangle,
@@ -724,6 +725,10 @@ export function AdminCenterView({
           onProfilesChanged={onProfilesChanged}
           onTodoListsChanged={onTodoListsChanged}
           onRequestSelectProfile={onSwitchToProfile}
+          smartHomeRooms={smartHomeRoomOptions(snapshot?.smartHome ?? [], snapshot?.hueScenes ?? [], {
+            aliases: settings?.dashboardPrefs?.roomNameAliases,
+            roomless: settings?.roomlessDeviceRooms,
+          })}
         />
       )}
 

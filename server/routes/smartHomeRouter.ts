@@ -10,6 +10,7 @@ import type {
 import { extractRequestSession, filterSnapshotForProfile, type SessionAuth } from '../profileStore.js';
 import { activateHueScene } from '../integrations.js';
 import { resolveRooms, sameRoom } from '../../shared/roomName.js';
+import { filterSmartHomeForProfile, isSmartHomeRoomRestricted } from '../../shared/smartHomeRooms.js';
 import { isSeedScene } from '../lib/seedSmartHome.js';
 import { attemptHuePairing, discoverHueBridges } from '../hueDiscovery.js';
 import { attemptBoschPairing, discoverBoschControllers } from '../boschSmartHome.js';
@@ -41,14 +42,50 @@ export interface SmartHomeRouterDeps {
 export function createSmartHomeRouter(deps: SmartHomeRouterDeps): express.Router {
   const router = express.Router();
 
+  const roomConfig = () => ({
+    aliases: deps.getSettings().dashboardPrefs?.roomNameAliases,
+    roomless: deps.getSettings().roomlessDeviceRooms,
+  });
+
+  /** For members: the devices and scenes of their rooms. null = no room limit. */
+  const roomScope = (req: express.Request) => {
+    const session = extractRequestSession(req, deps.getProfiles(), deps.sessionAuth);
+    if (!isSmartHomeRoomRestricted(session.profile, session.isAdmin)) return null;
+    const snapshot = deps.getSnapshot();
+    return filterSmartHomeForProfile(
+      snapshot.smartHome,
+      snapshot.hueScenes ?? [],
+      roomConfig(),
+      session.profile,
+      session.isAdmin
+    );
+  };
+
+  /** Answers 404 / 403 itself when a member addresses a device outside their rooms. */
+  const allowsEntity = (req: express.Request, res: express.Response, entityId: string): boolean => {
+    const scope = roomScope(req);
+    if (!scope) return true;
+    const known = deps.getSnapshot().smartHome.find((e) => e.id === entityId || e.entityId === entityId);
+    if (!known) {
+      res.status(404).json({ ok: false, error: 'Entity not found' });
+      return false;
+    }
+    if (!scope.entities.includes(known)) {
+      res.status(403).json({ ok: false, error: 'Dieser Raum ist für dein Profil nicht freigegeben.' });
+      return false;
+    }
+    return true;
+  };
+
   /** The snapshot as this client may see it; never send the unfiltered one to a profile. */
   const sessionSnapshot = (req: express.Request) => {
     const session = extractRequestSession(req, deps.getProfiles(), deps.sessionAuth);
-    return filterSnapshotForProfile(deps.getSnapshot(), session.profile, session.isAdmin);
+    return filterSnapshotForProfile(deps.getSnapshot(), session.profile, session.isAdmin, roomConfig());
   };
 
   router.post('/api/smarthome/:id/toggle', async (req, res) => {
     if (!deps.requireSmartHomeAccess(req, res)) return;
+    if (!allowsEntity(req, res, req.params.id)) return;
     const result = await deps.performEntityActionOnSnapshot(req.params.id, { action: 'toggle' });
     if (!result.ok) {
       res.status(result.error === 'Entity not found' ? 404 : 400).json(result);
@@ -63,6 +100,7 @@ export function createSmartHomeRouter(deps: SmartHomeRouterDeps): express.Router
 
   router.post('/api/smarthome/:id/action', async (req, res) => {
     if (!deps.requireSmartHomeAccess(req, res)) return;
+    if (!allowsEntity(req, res, req.params.id)) return;
     const body = req.body as SmartHomeActionRequest;
     const result = await deps.performEntityActionOnSnapshot(req.params.id, body);
     if (!result.ok) {
@@ -78,6 +116,7 @@ export function createSmartHomeRouter(deps: SmartHomeRouterDeps): express.Router
 
   const batteryRoute = (replaced: boolean) => (req: express.Request<{ id: string }>, res: express.Response) => {
     if (!deps.requireSmartHomeAccess(req, res)) return;
+    if (!allowsEntity(req, res, req.params.id)) return;
     const result = deps.setBatteryReplaced(req.params.id, replaced);
     if (!result.ok) {
       res.status(result.status ?? 400).json({ ok: false, error: result.error });
@@ -93,14 +132,17 @@ export function createSmartHomeRouter(deps: SmartHomeRouterDeps): express.Router
     const room = decodeURIComponent(req.params.room);
     const { state, brightness } = req.body as { state?: 'on' | 'off'; brightness?: number };
     // Rooms as the view shows them: admin aliases, Hue/Bosch spellings merged, roomless devices placed
-    const settings = deps.getSettings();
     const snapshot = deps.getSnapshot();
-    const placed = resolveRooms(snapshot.smartHome, snapshot.hueScenes ?? [], {
-      aliases: settings.dashboardPrefs?.roomNameAliases,
-      roomless: settings.roomlessDeviceRooms,
-    }).entities;
-    const targets = placed.filter(
-      (e) => e.controllable && e.domain === 'light' && (room === 'ALL' || sameRoom(e.room, room))
+    const placed = resolveRooms(snapshot.smartHome, snapshot.hueScenes ?? [], roomConfig()).entities;
+    const scope = roomScope(req);
+    const allowedIds = scope ? new Set(scope.entities.map((e) => e.id)) : null;
+    const inRoom = placed.filter((e) => room === 'ALL' || sameRoom(e.room, room));
+    if (allowedIds && room !== 'ALL' && !inRoom.some((e) => allowedIds.has(e.id))) {
+      res.status(403).json({ ok: false, error: 'Dieser Raum ist für dein Profil nicht freigegeben.' });
+      return;
+    }
+    const targets = inRoom.filter(
+      (e) => e.controllable && e.domain === 'light' && (!allowedIds || allowedIds.has(e.id))
     );
     for (const t of targets) {
       if (typeof brightness === 'number') {
@@ -176,7 +218,17 @@ export function createSmartHomeRouter(deps: SmartHomeRouterDeps): express.Router
 
   router.post('/api/hue/scenes/:id/activate', async (req, res) => {
     if (!deps.requireSmartHomeAccess(req, res)) return;
-    const { groupId } = (req.body ?? {}) as { groupId?: string };
+    let { groupId } = (req.body ?? {}) as { groupId?: string };
+    const scope = roomScope(req);
+    if (scope) {
+      const scene = scope.scenes.find((s) => s.id === req.params.id);
+      if (!scene) {
+        res.status(403).json({ ok: false, error: 'Diese Szene ist für dein Profil nicht freigegeben.' });
+        return;
+      }
+      // A foreign group in the request must not be addressed with an allowed scene
+      groupId = scene.groupId;
+    }
     const result = isSeedScene(req.params.id)
       ? { ok: true }
       : await activateHueScene(req.params.id, groupId, deps.getSettings());
@@ -193,6 +245,11 @@ export function createSmartHomeRouter(deps: SmartHomeRouterDeps): express.Router
     const { brightness } = (req.body ?? {}) as { brightness?: unknown };
     if (typeof brightness !== 'number' || !Number.isFinite(brightness) || brightness < 1 || brightness > 100) {
       res.status(400).json({ ok: false, error: 'brightness must be a number from 1 to 100' });
+      return;
+    }
+    const scope = roomScope(req);
+    if (scope && !scope.scenes.some((s) => s.id === req.params.id)) {
+      res.status(403).json({ ok: false, error: 'Diese Szene ist für dein Profil nicht freigegeben.' });
       return;
     }
     const result = await deps.dimHueScene(req.params.id, Math.round(brightness));

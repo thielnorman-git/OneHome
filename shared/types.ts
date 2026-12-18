@@ -752,6 +752,8 @@ export interface FamilyPermissions {
   canViewCameras?: boolean;
   canManageSettings?: boolean;
   allowedCameraIds?: string[];
+  /** Smart Home rooms a member may see and switch (shown names); missing or empty = none */
+  allowedSmartHomeRooms?: string[];
   canUseMedia?: boolean;
   canViewServices?: boolean;
   canViewCalendars?: boolean;

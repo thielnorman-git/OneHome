@@ -311,7 +311,10 @@ export function createSystemRouter(ctx: AppContext, deps: Deps) {
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
     res.flushHeaders();
-    const initialFiltered = filterSnapshotForProfile(state.snapshot, session.profile, session.isAdmin);
+    const initialFiltered = filterSnapshotForProfile(state.snapshot, session.profile, session.isAdmin, {
+      aliases: state.settings.dashboardPrefs?.roomNameAliases,
+      roomless: state.settings.roomlessDeviceRooms,
+    });
     res.write(`event: snapshot\ndata: ${JSON.stringify(initialFiltered)}\n\n`);
     sseClients.add(clientEntry);
     void refreshHueLightsLive();
@@ -333,7 +336,10 @@ export function createSystemRouter(ctx: AppContext, deps: Deps) {
 
   router.get('/api/snapshot', (req, res) => {
     const session = extractRequestSession(req, state.hub.familyProfiles ?? [], sessionAuth);
-    res.json(filterSnapshotForProfile(state.snapshot, session.profile, session.isAdmin));
+    res.json(filterSnapshotForProfile(state.snapshot, session.profile, session.isAdmin, {
+      aliases: state.settings.dashboardPrefs?.roomNameAliases,
+      roomless: state.settings.roomlessDeviceRooms,
+    }));
   });
 
   router.post('/api/scan', (req, res) => {

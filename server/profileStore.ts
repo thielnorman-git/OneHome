@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import type { RoomConfig } from '../shared/roomName.js';
+import { filterSmartHomeForProfile, isSmartHomeRoomRestricted, sanitizeRoomList } from '../shared/smartHomeRooms.js';
 import type express from 'express';
 import type {
   FamilyCalendarBundle,
@@ -56,6 +58,9 @@ export function cleanProfileRecord(raw: Partial<FamilyProfile>): FamilyProfile {
         norm.permissions.canManageSettings ?? Boolean(norm.permissions.canAccessAdmin),
       ...(Array.isArray(norm.permissions.allowedCameraIds)
         ? { allowedCameraIds: norm.permissions.allowedCameraIds.filter(Boolean) }
+        : {}),
+      ...(Array.isArray(norm.permissions.allowedSmartHomeRooms)
+        ? { allowedSmartHomeRooms: sanitizeRoomList(norm.permissions.allowedSmartHomeRooms) }
         : {}),
       canUseMedia: norm.permissions.canUseMedia ?? true,
       canViewServices: norm.permissions.canViewServices ?? norm.role === 'admin',
@@ -296,7 +301,8 @@ export function buildFamilyCalendarBundle(snap: NetworkSnapshot): FamilyCalendar
 export function filterSnapshotForProfile(
   snap: NetworkSnapshot,
   profile: FamilyProfile | null,
-  isAdmin: boolean
+  isAdmin: boolean,
+  roomConfig: RoomConfig
 ): NetworkSnapshot {
   if (isAdmin) {
     return {
@@ -335,6 +341,15 @@ export function filterSnapshotForProfile(
     smartHome = smartHome.filter((e) => e.domain !== 'camera');
   }
 
+  const rooms = filterSmartHomeForProfile(
+    smartHome,
+    eff.visible.smarthome ? (snap.hueScenes ?? []) : [],
+    roomConfig,
+    profile,
+    false
+  );
+  const restricted = isSmartHomeRoomRestricted(profile, false);
+
   const effectiveCals = new Set(getEffectiveCalendarIds(profile));
   const assignedTimetables = new Set(profile.assignedTimetableIds ?? []);
 
@@ -359,8 +374,10 @@ export function filterSnapshotForProfile(
   return {
     ...snap,
     services: eff.visible.services ? snap.services : [],
-    smartHome,
-    hueScenes: eff.visible.smarthome ? snap.hueScenes : [],
+    smartHome: rooms.entities,
+    hueScenes: rooms.scenes,
+    // Automations and their log name devices of all rooms
+    ...(restricted ? { automations: [], automationLogs: [] } : {}),
     calendarSources,
     calendarEvents,
     webUntisData,

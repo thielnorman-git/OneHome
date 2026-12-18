@@ -56,6 +56,7 @@ import { deviceBatteries, unreachableDevices } from '@shared/deviceHealth';
 import { CamerasView } from './CamerasView';
 import { ScenePopover } from './ScenePopover';
 import { resolveRooms } from '@shared/roomName';
+import { isSmartHomeRoomRestricted } from '@shared/smartHomeRooms';
 import { useI18n } from '../i18n';
 import { useLayoutConfig } from '../context/LayoutConfigContext';
 import { ToolbarDrawerPortal, useToolbarDrawer } from '../context/ToolbarDrawerContext';
@@ -1353,7 +1354,11 @@ export function SmartHomeView({
 
           {roomTiles.length === 0 ? (
             <div className="np-card rounded-3xl border border-dashed border-slate-800 p-10 text-center text-sm text-slate-400">
-              {lang === 'de'
+              {isSmartHomeRoomRestricted(activeProfile ?? null, Boolean(isAdmin))
+                ? lang === 'de'
+                  ? 'Dir sind noch keine Räume zugewiesen.'
+                  : 'No rooms assigned to you yet.'
+                : lang === 'de'
                 ? 'Noch keine Smart-Home-Geräte verbunden. Konfiguriere Philips Hue, Bosch Smart Home oder Home Assistant in der Admin-Zentrale.'
                 : 'No Smart Home devices connected yet. Configure Philips Hue, Bosch Smart Home, or Home Assistant in the Admin Center.'}
             </div>

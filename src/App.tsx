@@ -6,6 +6,7 @@ import {
   hasSelectedCamera,
   restrictPinlessProfile,
 } from '@shared/profilePermissions';
+import { smartHomeRoomOptions } from '@shared/smartHomeRooms';
 import {
   Activity,
   AlertTriangle,
@@ -2112,6 +2113,10 @@ export default function App() {
                     onOpenTransit={() => selectTab('transit')}
                     onOpenTodos={() => selectTab('todos')}
                     onOpenMeals={() => selectTab('meals')}
+                    smartHomeRooms={smartHomeRoomOptions(snapshot.smartHome, snapshot.hueScenes ?? [], {
+                      aliases: settings?.dashboardPrefs?.roomNameAliases,
+                      roomless: settings?.roomlessDeviceRooms,
+                    })}
                   />
                 )}
                 {tab === 'todos' && (

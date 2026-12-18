@@ -393,12 +393,12 @@ describe('selectKioskDay', () => {
     } as unknown as NetworkSnapshot;
 
     // Guest gets no familyCalendarData at all
-    const guestSnap = filterSnapshotForProfile(fullSnapshot, null, false);
+    const guestSnap = filterSnapshotForProfile(fullSnapshot, null, false, {});
     expect(guestSnap.familyCalendarData).toBeUndefined();
     expect(guestSnap.calendarEvents).toEqual([]);
 
     // Restricted child's regular snapshot stays isolated, while familyCalendarData holds the full visible household day
-    const childSnap = filterSnapshotForProfile(fullSnapshot, restrictedChild, false);
+    const childSnap = filterSnapshotForProfile(fullSnapshot, restrictedChild, false, {});
     expect(childSnap.calendarSources.map((s) => s.id)).toEqual(['fam', 'wu-max']);
     expect(childSnap.familyCalendarData).toBeDefined();
     expect(childSnap.familyCalendarData!.calendarSources.map((s) => s.id)).toEqual([
