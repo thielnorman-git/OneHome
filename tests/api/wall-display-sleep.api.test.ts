@@ -14,6 +14,11 @@ function windowAroundNow() {
   return { startTime: hhmm(new Date(now - 60 * 60_000)), endTime: hhmm(new Date(now + 2 * 60 * 60_000)) };
 }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Polls until the condition holds (instead of guessing how long a tick takes); gives up after `timeoutMs`. */
+async function waitFor(condition: () => boolean, timeoutMs = 8000): Promise<void> {
+  const until = Date.now() + timeoutMs;
+  while (!condition() && Date.now() < until) await sleep(50);
+}
 
 describe('Wall display sleep mode: schedule and button share one mechanism', () => {
   let srv: IsolatedServer;
@@ -63,10 +68,10 @@ describe('Wall display sleep mode: schedule and button share one mechanism', () 
   it('enabling Fully Kiosk inside the window: screenOff exactly once, no repeat on later ticks', async () => {
     const cfg = await api('put', '/api/display/config', admin).send({ enabled: true, host: '127.0.0.1', port: mock.port, password: FULLY_PASSWORD });
     expect(cfg.status).toBe(200);
-    await sleep(900);
+    await waitFor(() => count('screenOff') >= 1);
     expect(count('screenOff')).toBe(1);
     expect(count('screenOn')).toBe(0);
-    await sleep(700);
+    await sleep(700); // several more ticks: it must not be sent again
     expect(count('screenOff')).toBe(1);
   });
 
@@ -120,7 +125,8 @@ describe('Wall display sleep mode: schedule and button share one mechanism', () 
     expect((await api('get', '/api/health')).status).toBe(200);
     const offBefore = count('screenOff');
     await api('put', '/api/display/config', admin).send({ port: mock.port });
-    await sleep(700); // a tick retries the pending screenOff
+    await waitFor(() => count('screenOff') >= offBefore + 1); // a tick retries the pending screenOff
+    await sleep(500); // and then it is not repeated
     expect(count('screenOff')).toBe(offBefore + 1);
     expect(srv.getLogs()).not.toContain(FULLY_PASSWORD);
   }, 20_000);
