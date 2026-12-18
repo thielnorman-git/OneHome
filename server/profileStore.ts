@@ -71,7 +71,6 @@ export function cleanProfileRecord(raw: Partial<FamilyProfile>): FamilyProfile {
       canViewInventory: norm.permissions.canViewInventory ?? true,
       canViewMeals: norm.permissions.canViewMeals ?? true,
       canViewTransit: norm.permissions.canViewTransit ?? true,
-      canChangeOwnPin: norm.permissions.canChangeOwnPin ?? (norm.role === 'admin' || norm.role === 'parent'),
       canManageMembers: norm.permissions.canManageMembers ?? (norm.role === 'admin' || norm.role === 'parent'),
     },
     assignedCalendarIds: Array.from(new Set((norm.assignedCalendarIds ?? []).filter(Boolean))),

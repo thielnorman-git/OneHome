@@ -32,7 +32,6 @@ export function defaultPermissionsForRole(role: FamilyRole): FamilyPermissions {
       canExitKiosk: true,
       canManageProfiles: true,
       canManageMembers: true,
-      canChangeOwnPin: true,
       canManageSmartHome: true,
       canEditMeals: true,
       canEditShopping: true,
@@ -57,7 +56,6 @@ export function defaultPermissionsForRole(role: FamilyRole): FamilyPermissions {
       canExitKiosk: true,
       canManageProfiles: false,
       canManageMembers: true,
-      canChangeOwnPin: true,
       canManageSmartHome: true,
       canEditMeals: true,
       canEditShopping: true,
@@ -81,7 +79,6 @@ export function defaultPermissionsForRole(role: FamilyRole): FamilyPermissions {
     canExitKiosk: false,
     canManageProfiles: false,
     canManageMembers: false,
-    canChangeOwnPin: false,
     canManageSmartHome: false,
     canEditMeals: false,
     canEditShopping: true,
@@ -198,8 +195,6 @@ export function normalizeProfile(raw: Partial<FamilyProfile> & { role?: unknown 
       canViewInventory: typeof p.canViewInventory === 'boolean' ? p.canViewInventory : true,
       canViewMeals: typeof p.canViewMeals === 'boolean' ? p.canViewMeals : true,
       canViewTransit: typeof p.canViewTransit === 'boolean' ? p.canViewTransit : true,
-      canChangeOwnPin:
-        typeof p.canChangeOwnPin === 'boolean' ? p.canChangeOwnPin : defaults.canChangeOwnPin,
       canManageMembers:
         typeof p.canManageMembers === 'boolean' ? p.canManageMembers : defaults.canManageMembers,
     },

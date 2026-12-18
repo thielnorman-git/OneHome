@@ -289,7 +289,6 @@ export function createProfilesRouter(
           canManageProfiles: target.permissions.canManageProfiles,
           canManageSettings: target.permissions.canManageSettings,
           canViewServices: target.permissions.canViewServices,
-          canChangeOwnPin: target.permissions.canChangeOwnPin,
           canManageMembers: target.permissions.canManageMembers,
         };
 
@@ -802,7 +801,8 @@ export function createProfilesRouter(
   });
 
   /**
-   * Own PIN. No PIN yet: the signed-in owner sets the first one freely (no step-up). With a PIN: changing or
+   * Own PIN. No PIN yet: a signed-in member (child) sets the first one freely (no step-up); for parent/admin
+ * profiles only an admin session may set it (403 first_pin_by_admin). With a PIN: changing or
    * removing needs the current PIN (wrong PINs count towards the lock). An admin session (fresh step-up) may set,
    * overwrite or remove any PIN without the old one. The route never touches rights, locks or overrides.
    */
@@ -833,6 +833,11 @@ export function createProfilesRouter(
 
     if (session.isAdmin) {
       if (!requireStepUp(req, res)) return;
+    } else if (!target.pinHash && needsPinForElevatedRights(target.role, false)) {
+      // Anyone can pick a profile without a PIN: the first PIN of a parent/admin profile (it lifts the member
+      // restriction) is an admin act. Children (member) set their first PIN themselves.
+      res.status(403).json({ ok: false, code: 'first_pin_by_admin', error: 'The first PIN of this profile is set in the admin center.' });
+      return;
     } else if (target.pinHash) {
       const currentPin = typeof body.currentPin === 'string' ? body.currentPin.trim() : '';
       if (!currentPin) {

@@ -42,7 +42,6 @@ export function createTestProfilesFixture() {
           canEditShopping: true,
           canEditInventory: true,
           canExitKiosk: true,
-          canChangeOwnPin: true,
         },
         userPreferences: { defaultTodoView: 'list' },
         visibleModules: {
@@ -86,7 +85,6 @@ export function createTestProfilesFixture() {
           canEditShopping: false,
           canEditInventory: false,
           canExitKiosk: false,
-          canChangeOwnPin: false,
         },
         userPreferences: { defaultTodoView: 'list' },
         visibleModules: {
@@ -137,7 +135,6 @@ export function createParentShoppingProfile() {
       canEditShopping: true,
       canEditInventory: true,
       canExitKiosk: false,
-      canChangeOwnPin: false,
     },
     visibleModules: {
       overview: true,

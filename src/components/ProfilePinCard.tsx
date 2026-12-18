@@ -120,44 +120,44 @@ export function ProfilePinCard({ profile, onProfilesChanged }: ProfilePinCardPro
         </div>
       </div>
 
-      {profile.role !== 'member' && !hasPin && (
+      {profile.role !== 'member' && !hasPin ? (
         <p data-testid="own-pin-note" className="text-xs leading-snug text-amber-300">
           {de
-            ? 'Ohne PIN gelten eingeschränkte Mitgliederrechte. Lege eine PIN fest, um alle für dein Profil vorgesehenen Funktionen zu nutzen.'
-            : 'Without a PIN only limited member rights apply. Set a PIN to use all functions intended for your profile.'}
+            ? 'Die erste PIN für dieses Profil wird im Admincenter vergeben.'
+            : 'The first PIN for this profile is set in the admin center.'}
         </p>
-      )}
-
-      <form
-        className="flex flex-wrap items-end gap-3"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void submit(false);
-        }}
-      >
-        {hasPin && field('own-pin-current', de ? 'Bisherige PIN' : 'Current PIN', currentPin, setCurrentPin, 'current-password')}
-        {field('own-pin-new', hasPin ? (de ? 'Neue PIN' : 'New PIN') : de ? 'PIN' : 'PIN', newPin, setNewPin, 'new-password')}
-        {field('own-pin-repeat', de ? 'Wiederholung' : 'Repeat', repeatPin, setRepeatPin, 'new-password')}
-        <button
-          type="submit"
-          data-testid="own-pin-save"
-          disabled={busy}
-          className={`${buttonClass} bg-cyan-500/20 text-cyan-200 hover:bg-cyan-500/30`}
+      ) : (
+        <form
+          className="flex flex-wrap items-end gap-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit(false);
+          }}
         >
-          {hasPin ? (de ? 'PIN ändern' : 'Change PIN') : de ? 'PIN festlegen' : 'Set PIN'}
-        </button>
-        {hasPin && (
+          {hasPin && field('own-pin-current', de ? 'Bisherige PIN' : 'Current PIN', currentPin, setCurrentPin, 'current-password')}
+          {field('own-pin-new', hasPin ? (de ? 'Neue PIN' : 'New PIN') : de ? 'PIN' : 'PIN', newPin, setNewPin, 'new-password')}
+          {field('own-pin-repeat', de ? 'Wiederholung' : 'Repeat', repeatPin, setRepeatPin, 'new-password')}
           <button
-            type="button"
-            data-testid="own-pin-remove"
+            type="submit"
+            data-testid="own-pin-save"
             disabled={busy}
-            onClick={() => void submit(true)}
-            className={`${buttonClass} border border-rose-500/30 bg-rose-500/10 text-rose-200 hover:bg-rose-500/20`}
+            className={`${buttonClass} bg-cyan-500/20 text-cyan-200 hover:bg-cyan-500/30`}
           >
-            {de ? 'PIN entfernen' : 'Remove PIN'}
+            {hasPin ? (de ? 'PIN ändern' : 'Change PIN') : de ? 'PIN festlegen' : 'Set PIN'}
           </button>
-        )}
-      </form>
+          {hasPin && (
+            <button
+              type="button"
+              data-testid="own-pin-remove"
+              disabled={busy}
+              onClick={() => void submit(true)}
+              className={`${buttonClass} border border-rose-500/30 bg-rose-500/10 text-rose-200 hover:bg-rose-500/20`}
+            >
+              {de ? 'PIN entfernen' : 'Remove PIN'}
+            </button>
+          )}
+        </form>
+      )}
       {error && (
         <p role="alert" data-testid="own-pin-error" className="text-xs text-rose-300">
           {error}

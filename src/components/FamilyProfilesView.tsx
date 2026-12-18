@@ -115,7 +115,6 @@ function rolePresetPermissions(role: FamilyRole): FamilyPermissions {
       canExitKiosk: true,
       canManageProfiles: true,
       canManageMembers: true,
-      canChangeOwnPin: true,
       canManageSmartHome: true,
       canEditMeals: true,
       canEditShopping: true,
@@ -138,7 +137,6 @@ function rolePresetPermissions(role: FamilyRole): FamilyPermissions {
       canExitKiosk: true,
       canManageProfiles: false,
       canManageMembers: true,
-      canChangeOwnPin: true,
       canManageSmartHome: true,
       canEditMeals: true,
       canEditShopping: true,
@@ -160,7 +158,6 @@ function rolePresetPermissions(role: FamilyRole): FamilyPermissions {
     canExitKiosk: false,
     canManageProfiles: false,
     canManageMembers: false,
-    canChangeOwnPin: false,
     canManageSmartHome: false,
     canEditMeals: false,
     canEditShopping: true,
@@ -498,15 +495,6 @@ export function FamilyProfilesView({
       key: 'canEditTodos',
       label: lang === 'de' ? 'Aufgaben bearbeiten' : 'Edit Tasks',
       desc: lang === 'de' ? 'Aufgaben erstellen, abhaken & löschen' : 'Create, complete & delete tasks',
-    },
-    {
-      key: 'canChangeOwnPin',
-      label: lang === 'de' ? 'Eigene PIN ändern (delegierbar)' : 'Change Own PIN (delegatable)',
-      desc:
-        lang === 'de'
-          ? 'Profilinhaber darf seine eigene 4-stellige PIN im Profilbereich ändern'
-          : 'Profile owner may change their own 4-digit PIN in My Profile',
-      sensitive: true,
     },
     {
       key: 'canManageMembers',

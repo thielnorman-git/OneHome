@@ -57,7 +57,7 @@ describe('Own PIN: first PIN freely, later changes with the current PIN', () => 
     ((await request(srv.baseUrl).get('/api/profiles')).body.profiles as Array<Record<string, any>>).find((p) => p.id === id)!;
   const select = (id: string, pin: string) => request(srv.baseUrl).post('/api/session/profile').send({ profileId: id, pin });
 
-  it('lets a signed-in child without PIN set its first PIN, no step-up, then the login needs it', async () => {
+  it('lets a signed-in member (child) without PIN set its first PIN, no step-up, then the login needs it', async () => {
     const cookie = await loginAsProfile(srv, OPEN_KID);
     const res = await setPin(OPEN_KID, cookie, { newPin: '2468' });
     expect(res.status).toBe(200);
@@ -76,10 +76,21 @@ describe('Own PIN: first PIN freely, later changes with the current PIN', () => 
     expect((await profile(OPEN)).hasPin).toBe(false);
   });
 
-  it('setting the first PIN of a locked parent lifts the PIN rule only, never an admin lock or a delegation limit', async () => {
-    const before = await profile(OPEN);
+  it('refuses the first PIN of a parent/admin profile by the profile itself, 403 first_pin_by_admin', async () => {
     const own = await loginAsProfile(srv, OPEN);
-    expect((await setPin(OPEN, own, { newPin: '1357' })).status).toBe(200);
+    const res = await setPin(OPEN, own, { newPin: '1357' });
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('first_pin_by_admin');
+    expect((await profile(OPEN)).hasPin).toBe(false);
+    const adminProfile = await loginAsProfile(srv, 'profile-admin', '1234').catch(() => undefined);
+    if (adminProfile) expect((await setPin(OPEN, adminProfile, { newPin: '1357' })).status).toBe(403);
+    expect((await profile(OPEN)).hasPin).toBe(false);
+  });
+
+  it('the admin session sets the first PIN of a locked parent: it lifts the PIN rule only, never an admin lock or a delegation limit', async () => {
+    const before = await profile(OPEN);
+    const admin = await loginAsAdmin(srv, PASSWORD);
+    expect((await setPin(OPEN, admin, { newPin: '1357' })).status).toBe(200);
     const after = await profile(OPEN);
     expect(after.hasPin).toBe(true);
     for (const key of ['role', 'permissions', 'adminOverrides', 'parentOverrides']) {

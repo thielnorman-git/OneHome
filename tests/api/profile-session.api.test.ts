@@ -140,17 +140,19 @@ describe('Profile rights require a server-verified profile session', () => {
     expect(shopping.status).toBe(403);
   });
 
-  it('lets a PIN-less parent set its own first PIN: parent rights then apply, a stranger cannot do it for it', async () => {
+  it('does not let a PIN-less parent set its own first PIN; only the admin session does, then the rights apply', async () => {
+    const pinRoute = (cookie: string, pin: string) =>
+      request(srv.baseUrl).post(`/api/profiles/${OPEN_PARENT}/pin`).set('Cookie', cookie).send({ newPin: pin });
     const stranger = await loginAsProfile(srv, KID, '1234');
-    expect(
-      (await request(srv.baseUrl).post(`/api/profiles/${OPEN_PARENT}/pin`).set('Cookie', stranger).send({ newPin: '9876' })).status
-    ).toBe(403);
+    expect((await pinRoute(stranger, '9876')).status).toBe(403);
     const open = await loginAsProfile(srv, OPEN_PARENT);
+    const self = await pinRoute(open, '1111');
+    expect(self.status).toBe(403);
+    expect(self.body.code).toBe('first_pin_by_admin');
     expect(await canAdjustPoints(open)).toBe(403);
-    const self = await request(srv.baseUrl).post(`/api/profiles/${OPEN_PARENT}/pin`).set('Cookie', open).send({ newPin: '1111' });
-    expect(self.status).toBe(200);
-    // The old session still counts as signed in with the new PIN: the rights follow the PIN
-    expect(await canAdjustPoints(open)).toBe(200);
+    const admin = await loginAsAdmin(srv, PASSWORD);
+    expect((await pinRoute(admin, '1111')).status).toBe(200);
+    expect(await canAdjustPoints(await loginAsProfile(srv, OPEN_PARENT, '1111'))).toBe(200);
   });
 
   it('ends the sessions of other devices when the PIN changes', async () => {

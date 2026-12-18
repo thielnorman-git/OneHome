@@ -765,8 +765,6 @@ export interface FamilyPermissions {
   canViewInventory?: boolean;
   canViewMeals?: boolean;
   canViewTransit?: boolean;
-  /** Delegatable by Admin: allow profile owner to change their own 4-digit PIN */
-  canChangeOwnPin?: boolean;
   /** Delegatable by Admin (default true for parent): manage member profiles */
   canManageMembers?: boolean;
 }

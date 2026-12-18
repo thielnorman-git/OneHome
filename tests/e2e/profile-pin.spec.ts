@@ -13,7 +13,9 @@ test.describe.serial('PIN setzen (E2E)', () => {
     const pinless = { ...createParentShoppingProfile(), id: 'profile-pinless', name: 'Pia Ohnepin', displayName: 'Pia Ohnepin', initials: 'PO', pinHash: undefined };
     const withPin = { ...createParentShoppingProfile(), id: 'profile-pin', name: 'Paul Mitpin', displayName: 'Paul Mitpin', initials: 'PM', pinHash: hashTestPin('1111') };
     const waiting = { ...createParentShoppingProfile(), id: 'profile-waiting', name: 'Willi Wartet', displayName: 'Willi Wartet', initials: 'WW', pinHash: undefined };
-    profiles.profiles.push(pinless as never, withPin as never, waiting as never);
+    const kidBase = profiles.profiles.find((p) => p.id === 'profile-kid') as Record<string, unknown>;
+    const kim = { ...kidBase, id: 'profile-kim', name: 'Kim Kind', displayName: 'Kim Kind', initials: 'KK', pinHash: undefined };
+    profiles.profiles.push(pinless as never, withPin as never, waiting as never, kim as never);
     srv = await startIsolatedServer({
       serveDist: true,
       fixtures: { settings: createTestSettingsFixture({ adminPassword: ADMIN_PASSWORD }), profiles },
@@ -81,12 +83,12 @@ test.describe.serial('PIN setzen (E2E)', () => {
     await expect(page.getByTestId('own-pin-card')).toBeVisible();
   }
 
-  test('a parent without PIN sets its own first PIN in "Mein Profil": reload, hasPin, login with it', async ({ browser }) => {
+  test('a child without PIN sets its own first PIN in "Mein Profil": reload, hasPin, login with it', async ({ browser }) => {
     const page = await open(browser);
-    await page.getByRole('dialog').getByRole('button', { name: /Willi Wartet/ }).click();
-    await openMyProfile(page, 'Willi Wartet');
+    await page.getByRole('dialog').getByRole('button', { name: /Kim Kind/ }).click();
+    await openMyProfile(page, 'Kim Kind');
     const card = page.getByTestId('own-pin-card');
-    await expect(card.getByTestId('own-pin-note')).toContainText('Mitgliederrechte');
+    await expect(card.getByTestId('own-pin-note')).toHaveCount(0);
     await expect(card.getByTestId('own-pin-current')).toHaveCount(0);
     for (const id of ['own-pin-new', 'own-pin-repeat', 'own-pin-save']) {
       expect((await card.getByTestId(id).boundingBox())!.height).toBeGreaterThanOrEqual(44);
@@ -96,23 +98,34 @@ test.describe.serial('PIN setzen (E2E)', () => {
     await card.getByTestId('own-pin-repeat').fill('2469');
     await card.getByTestId('own-pin-save').click();
     await expect(card.getByTestId('own-pin-error')).toContainText('stimmen nicht überein');
-    expect(await hasPin(page, 'profile-waiting')).toBe(false);
+    expect(await hasPin(page, 'profile-kim')).toBe(false);
 
     await card.getByTestId('own-pin-repeat').fill('2468');
     await card.getByTestId('own-pin-save').click();
     await expect(card.getByTestId('own-pin-message')).toContainText('PIN festgelegt');
 
     await page.reload({ waitUntil: 'domcontentloaded' });
-    expect(await hasPin(page, 'profile-waiting')).toBe(true);
+    expect(await hasPin(page, 'profile-kim')).toBe(true);
     await page.context().close();
 
     const login = await open(browser);
-    await login.getByRole('dialog').getByRole('button', { name: /Willi Wartet/ }).click();
-    const pad = login.getByRole('dialog', { name: /Willi Wartet/ });
+    await login.getByRole('dialog').getByRole('button', { name: /Kim Kind/ }).click();
+    const pad = login.getByRole('dialog', { name: /Kim Kind/ });
     for (const digit of '2468') await pad.getByRole('button', { name: digit, exact: true }).click();
     await expect(login.getByRole('dialog')).toHaveCount(0);
-    await expect(login.getByTestId('shell-header')).toContainText('Willi Wartet');
+    await expect(login.getByTestId('shell-header')).toContainText('Kim Kind');
     await login.context().close();
+  });
+
+  test('a parent without PIN gets only the hint: the first PIN is set in the admin center', async ({ browser }) => {
+    const page = await open(browser);
+    await page.getByRole('dialog').getByRole('button', { name: /Willi Wartet/ }).click();
+    await openMyProfile(page, 'Willi Wartet');
+    const card = page.getByTestId('own-pin-card');
+    await expect(card.getByTestId('own-pin-note')).toHaveText('Die erste PIN für dieses Profil wird im Admincenter vergeben.');
+    await expect(card.getByTestId('own-pin-new')).toHaveCount(0);
+    await expect(card.getByTestId('own-pin-save')).toHaveCount(0);
+    await page.context().close();
   });
 
   test('a profile with PIN needs the current PIN to change it', async ({ browser }) => {

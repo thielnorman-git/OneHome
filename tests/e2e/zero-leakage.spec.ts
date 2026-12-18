@@ -119,7 +119,7 @@ test.describe.serial('Zero leakage: no hint at modules a profile does not hold (
     const page = await signIn(browser, 'Pit Offen');
     await expectClean(page, 'overview');
     await openFromMenu(page, 'profile-menu-my-profile');
-    await expect(page.getByTestId('own-pin-note')).toContainText('eingeschränkte Mitgliederrechte');
+    await expect(page.getByTestId('own-pin-note')).toContainText('wird im Admincenter vergeben');
     await expectClean(page, 'Mein Profil');
     await page.context().close();
   });

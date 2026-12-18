@@ -316,7 +316,6 @@ export function restrictPinlessProfile<T extends FamilyProfile>(profile: T, hasP
       canExitKiosk: false,
       canManageProfiles: false,
       canManageMembers: false,
-      canChangeOwnPin: false,
       canManageSmartHome: false,
       canEditMeals: false,
       canViewCameras: false,
@@ -508,7 +507,6 @@ export const ADMIN_ONLY_PERMISSION_KEYS: ReadonlyArray<keyof FamilyPermissions> 
   'canManageProfiles',
   'canManageSettings',
   'canViewServices',
-  'canChangeOwnPin',
   'canManageMembers',
 ];
 
