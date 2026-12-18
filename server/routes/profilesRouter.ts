@@ -206,6 +206,9 @@ export function createProfilesRouter(
       return;
     }
 
+    // Managing someone else's profile (e.g. "Kinderprofile verwalten") always needs a fresh confirmation
+    if (session.profile?.id !== target.id && !requireStepUp(req, res)) return;
+
     // Strictly enforce Admin-only control over task list & individual task assignments
     const todoListIdsChanged =
       Array.isArray(payload.assignedTodoListIds) &&

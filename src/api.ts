@@ -625,7 +625,12 @@ export async function stepUpApi(secret: { password?: string; pin?: string }): Pr
   };
 }
 
-export type ModuleReset = { module: 'rewards' } | { module: 'tasks'; mode: 'progress' | 'all' };
+/** Drops the step-up confirmation of this device (leaving sensitive areas, sleep mode). */
+export async function resetStepUpApi(): Promise<void> {
+  await fetch('/api/admin/auth/step-up/reset', { method: 'POST' }).catch(() => undefined);
+}
+
+export type ModuleReset ={ module: 'rewards' } | { module: 'tasks'; mode: 'progress' | 'all' };
 
 /**
  * Admin cleanup: resets one module on purpose. The server wants the admin session, a fresh
@@ -1601,6 +1606,25 @@ export interface CreateCalendarEventPayload {
   location?: string;
 }
 
+export interface WritableCalendar {
+  id: string;
+  name: string;
+  /** `family`: shared household calendar (admin/parent only), `own`: this profile's own calendar. */
+  kind: 'family' | 'own';
+}
+
+/** Calendars the server lets this session create events in (empty for guests and when none is writable). */
+export async function fetchWritableCalendarsApi(): Promise<WritableCalendar[]> {
+  try {
+    const res = await fetch('/api/calendars/writable', { cache: 'no-store' });
+    if (!res.ok) return [];
+    const json = (await res.json()) as { calendars?: WritableCalendar[] };
+    return Array.isArray(json.calendars) ? json.calendars : [];
+  } catch {
+    return [];
+  }
+}
+
 export async function createCalendarEventApi(payload: CreateCalendarEventPayload): Promise<{
   ok: boolean;
   event?: import('@shared/types').CalendarEvent;
@@ -1629,7 +1653,9 @@ export async function createCalendarEventApi(payload: CreateCalendarEventPayload
         error:
           json.error ||
           (res.status === 403
-            ? 'Keine Berechtigung oder fehlender Google-Schreib-Scope — bitte den Kalender unter Einstellungen → Kalender → Google Account & Calendar Picker einmalig neu verbinden.'
+            ? json.insufficientScope
+              ? 'Fehlender Google-Schreib-Scope — bitte den Kalender unter Einstellungen → Kalender → Google Account & Calendar Picker einmalig neu verbinden.'
+              : 'Keine Berechtigung für diesen Kalender.'
             : `HTTP ${res.status}`),
       };
     }

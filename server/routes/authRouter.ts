@@ -279,6 +279,16 @@ export function createAuthRouter(deps: AuthRouterDeps): express.Router {
     res.json({ ok: true, stepUpSeconds: deps.stepUp.secondsLeft('p', profileToken) });
   });
 
+  /**
+   * Drops this device's step-up confirmation (leaving "Kinderprofile verwalten", entering sleep mode).
+   * Always allowed: it only makes the session less privileged.
+   */
+  router.post('/api/admin/auth/step-up/reset', (req, res) => {
+    deps.stepUp.revoke('a', getAdminCookieToken(req));
+    deps.stepUp.revoke('p', getProfileSessionToken(req));
+    res.json({ ok: true });
+  });
+
   /** Sets (4-8 digits) or removes (`pin: ''`) the admin PIN. Needs the admin session and the password. */
   router.post('/api/admin/auth/pin', async (req, res) => {
     if (!deps.requireAdminProfile(req, res)) return;

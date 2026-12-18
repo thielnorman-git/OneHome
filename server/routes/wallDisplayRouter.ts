@@ -131,6 +131,39 @@ export function createWallDisplayRouter(ctx: AppContext, { requireAdminProfile, 
    * display (screenOn, then the schedule applies again after the grace period). Without a usable Fully Kiosk
    * configuration it answers 409 and the clients keep to the black overlay.
    */
+  /** Pause state of the sleep schedule (only a timestamp; the clients' overlay needs it, guests included). */
+  router.get('/api/display/sleep', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, pausedUntil: sleep.state().pausedUntil });
+  });
+
+  /** "3 Stunden Ruhe" on/off. Works without Fully Kiosk too (the black overlay honours it). Controllers only. */
+  router.post('/api/display/sleep/pause', async (req, res) => {
+    if (!requireController(req, res)) return;
+    const paused = (req.body as { paused?: unknown } | undefined)?.paused;
+    if (typeof paused !== 'boolean') {
+      res.status(400).json({ ok: false, error: 'paused must be a boolean.' });
+      return;
+    }
+    await sleep.setPaused(paused);
+    res.json({ ok: true, pausedUntil: sleep.state().pausedUntil });
+  });
+
+  /**
+   * A client reports a running timer, an open recipe or playing music (heartbeat every minute); the schedule then
+   * does not switch the display off, plus a short buffer after `active: false`. It never wakes or sleeps by itself
+   * beyond what the schedule decision says, and it never beats the manual "Ruhemodus jetzt".
+   */
+  router.post('/api/display/sleep/inhibit', async (req, res) => {
+    const active = (req.body as { active?: unknown } | undefined)?.active;
+    if (typeof active !== 'boolean') {
+      res.status(400).json({ ok: false, error: 'active must be a boolean.' });
+      return;
+    }
+    await sleep.setInhibited(active);
+    res.json({ ok: true });
+  });
+
   router.post('/api/display/sleep', async (req, res) => {
     if (!requireController(req, res)) return;
     const active = (req.body as { active?: unknown } | undefined)?.active;

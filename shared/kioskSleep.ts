@@ -85,6 +85,25 @@ export function isWithinSleepWindow(schedule: KioskSleepSchedule, now: Date): bo
   return false;
 }
 
+/** "3 Stunden Ruhe": how long the schedule stays paused. */
+export const SLEEP_PAUSE_MS = 3 * 60 * 60_000;
+/** Extra time after the last timer/recipe/music activity before the schedule may sleep again. */
+export const SLEEP_INHIBIT_BUFFER_MS = 5 * 60_000;
+
+export interface SleepHold {
+  pausedUntilMs?: number | null;
+  inhibited?: boolean;
+}
+
+/** `2h 45m` / `45m` for the remaining pause, `''` when it is over. */
+export function formatPauseRemaining(pausedUntilMs: number | null | undefined, nowMs: number): string {
+  if (pausedUntilMs == null || pausedUntilMs <= nowMs) return '';
+  const totalMin = Math.ceil((pausedUntilMs - nowMs) / 60_000);
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  return h > 0 ? `${h}h ${m}m` : `${m}m`;
+}
+
 /**
  * Decides whether the deep-black sleep overlay should be active right now.
  * `manualSleep` overrides the schedule; a recent touch/key wake suppresses scheduled sleep
@@ -94,10 +113,14 @@ export function shouldActivateSleepMode(
   schedule: KioskSleepSchedule,
   now: Date,
   wokeUntilMs: number | null,
-  manualSleep: boolean
+  manualSleep: boolean,
+  /** Keeps the display awake: a paused schedule ("3 Stunden Ruhe") or running timer/recipe/music. Never beats `manualSleep`. */
+  hold: SleepHold = {}
 ): boolean {
   if (manualSleep) return true;
   if (!schedule.enabled) return false;
+  if (hold.inhibited) return false;
+  if (hold.pausedUntilMs != null && now.getTime() < hold.pausedUntilMs) return false;
   if (wokeUntilMs !== null && now.getTime() < wokeUntilMs) return false;
   return isWithinSleepWindow(schedule, now);
 }

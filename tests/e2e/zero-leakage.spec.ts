@@ -79,12 +79,19 @@ test.describe.serial('Zero leakage: no hint at modules a profile does not hold (
     expect(hit, `${where} mentions a module the profile does not hold`).toEqual([]);
   }
 
-  async function openFromMenu(page: Page, item: 'profile-menu-my-profile' | 'profile-menu-children') {
+  async function openFromMenu(page: Page, item: 'profile-menu-my-profile' | 'profile-menu-children', pin?: string) {
     await page.getByTestId('shell-active-profile-pill').click();
     const menu = page.getByTestId('profile-menu');
     await expect(menu).toBeVisible();
     await expectClean(page, 'profile menu');
     await page.getByTestId(item).click();
+    if (item === 'profile-menu-children') {
+      // "Kinderprofile verwalten" asks for the own PIN again; the confirmation dialog must not leak either
+      const stepUp = page.getByTestId('step-up-dialog');
+      await expect(stepUp).toBeVisible();
+      await expectClean(page, 'step-up dialog');
+      for (const digit of pin ?? '') await stepUp.getByTestId(`pin-key-${digit}`).click();
+    }
   }
 
   test('parent without camera and smart home right: overview, menu, Mein Profil, child profiles and editor', async ({ browser }) => {
@@ -95,7 +102,7 @@ test.describe.serial('Zero leakage: no hint at modules a profile does not hold (
     await expect(page.getByTestId('own-pin-card')).toBeVisible();
     await expectClean(page, 'Mein Profil');
 
-    await openFromMenu(page, 'profile-menu-children');
+    await openFromMenu(page, 'profile-menu-children', '2222');
     await expect(page.getByRole('heading', { name: /Kinderprofile verwalten/ })).toBeVisible();
     await expectClean(page, 'Kinderprofile verwalten');
     await expect(page.getByTestId('profile-rooms-card')).toHaveCount(0);

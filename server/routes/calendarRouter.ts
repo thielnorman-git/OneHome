@@ -1,4 +1,5 @@
 import express from 'express';
+import { canWriteCalendar } from '../../shared/calendarWrite.js';
 import type { IntegrationSettings } from '../../shared/types.js';
 import { syncAllCalendars } from '../calendars.js';
 import { saveSettings } from '../configStore.js';
@@ -29,13 +30,22 @@ export function createCalendarRouter(ctx: AppContext, deps: Deps) {
   const { broadcastSnapshot, runAutomationPass, persistRefreshedCalendarTokens, syncHomeworkTasks } = deps;
   const router = express.Router();
 
+  /** Calendars this session may create events in (the target dropdown), with their kind. Guests get an empty list. */
+  router.get('/api/calendars/writable', (req, res) => {
+    const profiles = state.hub.familyProfiles ?? [];
+    const session = extractRequestSession(req, profiles, sessionAuth);
+    const calendars = (state.settings.calendars ?? [])
+      .map((source) => ({ source, ...canWriteCalendar(source, session.profile, session.isAdmin, profiles) }))
+      .filter((c) => c.allowed)
+      .map(({ source, kind }) => ({ id: source.id, name: source.name, kind }));
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, calendars });
+  });
+
   router.post('/api/calendars/events', async (req, res) => {
     const profiles = state.hub.familyProfiles ?? [];
     const session = extractRequestSession(req, profiles, sessionAuth);
-    const allowed =
-      session.isAdmin ||
-      Boolean(session.profile && (session.profile.role === 'admin' || session.profile.role === 'parent'));
-    if (!allowed) {
+    if (!session.isAdmin && !session.profile) {
       res.status(403).json({
         ok: false,
         error: 'Forbidden: Nur Admin oder Eltern dürfen Termine in Google Calendar erstellen.',
@@ -78,6 +88,22 @@ export function createCalendarRouter(ctx: AppContext, deps: Deps) {
       res.status(404).json({
         ok: false,
         error: 'Aktive Google-OAuth-Kalenderquelle wurde nicht gefunden.',
+      });
+      return;
+    }
+
+    // Family calendar: admin/parent only; own calendar: its owner; foreign or read-only calendars stay locked
+    const write = canWriteCalendar(targetSource, session.profile, session.isAdmin, profiles);
+    if (!write.allowed) {
+      res.status(403).json({
+        ok: false,
+        code: write.kind === 'readonly' ? 'calendar_read_only' : write.kind === 'foreign' ? 'calendar_foreign' : 'family_calendar_read_only',
+        error:
+          write.kind === 'readonly'
+            ? 'Forbidden: Dieser Kalender ist schreibgeschützt.'
+            : write.kind === 'foreign'
+              ? 'Forbidden: Das ist der Kalender einer anderen Person.'
+              : 'Forbidden: Im Familienkalender dürfen nur Admin oder Eltern Termine anlegen.',
       });
       return;
     }

@@ -6,7 +6,8 @@ import type {
 
 const GOOGLE_AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
-const GOOGLE_CAL_API = 'https://www.googleapis.com/calendar/v3';
+/** `ONEHOME_GOOGLE_CALENDAR_API_BASE` only redirects to a local mock in tests/test instances. */
+const GOOGLE_CAL_API = process.env.ONEHOME_GOOGLE_CALENDAR_API_BASE?.trim().replace(/\/+$/, '') || 'https://www.googleapis.com/calendar/v3';
 const CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar';
 
 export function buildGoogleOAuthUrl(params: {

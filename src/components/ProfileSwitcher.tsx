@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentProps } from 'react';
+import { useEffect, useRef, useState, type ComponentProps } from 'react';
 import { ChevronDown, Delete, Lock, LogOut, Shield, User, Users, X } from 'lucide-react';
 import type { FamilyProfile, FamilyRole } from '@shared/types';
 import { verifyFamilyProfilePinApi } from '../api';
@@ -157,9 +157,16 @@ function PinPadModalSwiss({ profile, reason, onSuccess, onCancel }: PinPadModalP
     }
   };
 
+  // Ref, so quick taps/keys before the next render never build on a stale PIN (would drop digits)
+  const pinRef = useRef('');
+  const checkingRef = useRef(false);
+  pinRef.current = pin;
+  checkingRef.current = checking;
+
   const pushDigit = (d: string) => {
-    if (checking || pin.length >= 4) return;
-    const next = `${pin}${d}`;
+    if (checkingRef.current || pinRef.current.length >= 4) return;
+    const next = `${pinRef.current}${d}`;
+    pinRef.current = next;
     setPin(next);
     setError('');
     if (next.length === 4) {

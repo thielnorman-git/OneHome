@@ -47,6 +47,20 @@ async function post(path: string, payload: object): Promise<WallDisplayCallResul
 export const setWallDisplayScreen = (on: boolean) => post('/api/display/screen', { on });
 /** Sleep mode of the wall display: `true` = sleep now (screenOff), `false` = woken (screenOn). 409 = not configured, ignore. */
 export const setWallDisplaySleep = (active: boolean) => post('/api/display/sleep', { active });
+/** "3 Stunden Ruhe": pauses (true) or resumes (false) the automatic sleep schedule. Controllers only (403 otherwise). */
+export async function setSleepSchedulePaused(paused: boolean): Promise<{ ok: boolean; pausedUntil: number | null }> {
+  const res = await fetch('/api/display/sleep/pause', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ paused }) }).catch(() => null);
+  const body = res ? await readJson<{ pausedUntil?: number | null }>(res) : null;
+  return { ok: Boolean(res?.ok && body?.ok), pausedUntil: body?.pausedUntil ?? null };
+}
+export async function fetchSleepPausedUntil(): Promise<number | null> {
+  const res = await fetch('/api/display/sleep', { cache: 'no-store' }).catch(() => null);
+  if (!res?.ok) return null;
+  const body = await readJson<{ pausedUntil?: number | null }>(res);
+  return typeof body.pausedUntil === 'number' ? body.pausedUntil : null;
+}
+/** Timer / recipe / music is active: the schedule must not switch the display off (heartbeat, then a short buffer). */
+export const reportSleepInhibit = (active: boolean) => post('/api/display/sleep/inhibit', { active });
 export const setWallDisplayBrightness = (value: number) => post('/api/display/brightness', { value });
 
 export interface WallDisplayConfigInput {

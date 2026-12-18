@@ -26,7 +26,12 @@ import {
 } from 'lucide-react';
 import type { CalendarEvent, CalendarSource, FamilyProfile, TodoList } from '@shared/types';
 import { resolveProfileCalendarView } from '@shared/profilePermissions';
-import { createCalendarEventApi, createGoogleCalendarSourceApi } from '../api';
+import {
+  createCalendarEventApi,
+  createGoogleCalendarSourceApi,
+  fetchWritableCalendarsApi,
+  type WritableCalendar,
+} from '../api';
 import {
   type CalendarLayoutMode,
   addDays,
@@ -147,13 +152,17 @@ export function CalendarsView({
   useEffect(() => setShowTasks(loadShowCalendarTasks(taskPrefProfileId)), [taskPrefProfileId]);
 
   // New Google Calendar Event Modal state
-  const writableGoogleSources = useMemo(
-    () =>
-      sources.filter(
-        (s) => s.enabled && s.type === 'google_oauth' && Boolean(s.googleCalendarId?.trim())
-      ),
-    [sources]
-  );
+  // Only calendars the server lets this session write to (family calendar: admin/parent, own calendar: its owner);
+  // read-only, holiday and other people's calendars never show up, so no misleading error can happen
+  const [writableGoogleSources, setWritableGoogleSources] = useState<WritableCalendar[]>([]);
+  const sourcesKey = sources.map((s) => `${s.id}:${s.enabled ? 1 : 0}`).join('|');
+  useEffect(() => {
+    let alive = true;
+    void fetchWritableCalendarsApi().then((list) => alive && setWritableGoogleSources(list));
+    return () => {
+      alive = false;
+    };
+  }, [activeProfile?.id, isAdmin, sourcesKey]);
   const [newEventOpen, setNewEventOpen] = useState(false);
   const [evSourceId, setEvSourceId] = useState('');
   const [evTitle, setEvTitle] = useState('');
@@ -1885,10 +1894,11 @@ export function CalendarsView({
 
             <div className="space-y-4 p-5">
               <div>
-                <label className="mb-1 block text-[11px] font-semibold text-slate-400 uppercase">
+                <label htmlFor="new-event-target" className="mb-1 block text-[11px] font-semibold text-slate-400 uppercase">
                   {lang === 'de' ? 'Ziel-Kalender' : 'Target Calendar'}
                 </label>
                 <select
+                  id="new-event-target"
                   value={evSourceId}
                   onChange={(e) => setEvSourceId(e.target.value)}
                   className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-cyan-500/60 focus:outline-none"
@@ -1896,6 +1906,9 @@ export function CalendarsView({
                   {writableGoogleSources.map((src) => (
                     <option key={src.id} value={src.id}>
                       {src.name}
+                      {src.kind === 'family'
+                        ? lang === 'de' ? ' (Familienkalender)' : ' (Family calendar)'
+                        : lang === 'de' ? ' (eigener Kalender)' : ' (own calendar)'}
                     </option>
                   ))}
                 </select>

@@ -72,6 +72,11 @@ test.describe.serial('Profilmenü am Profilfoto und Kinderprofile verwalten (E2E
     await page.getByTestId('shell-active-profile-pill').click();
     await expect(page.getByTestId('profile-menu-children')).toBeVisible();
     await page.getByTestId('profile-menu-children').click();
+    // Even signed in as a parent, opening the child management asks for the own PIN again
+    const stepUp = page.getByTestId('step-up-dialog');
+    await expect(stepUp).toBeVisible();
+    await expect(page.getByTestId('child-profiles-view')).toHaveCount(0);
+    for (const digit of '4321') await stepUp.getByTestId(`pin-key-${digit}`).click();
 
     const view = page.getByTestId('child-profiles-view');
     await expect(view).toBeVisible();

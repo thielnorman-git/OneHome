@@ -80,6 +80,9 @@ test.describe.serial('Smart Home rooms of child profiles (E2E)', () => {
     await expect(page.getByTestId('shell-header')).toContainText('Paula Eltern');
     await page.getByTestId('shell-active-profile-pill').click();
     await page.getByTestId('profile-menu-children').click();
+    const stepUp = page.getByTestId('step-up-dialog');
+    await expect(stepUp).toBeVisible();
+    for (const digit of '4321') await stepUp.getByTestId(`pin-key-${digit}`).click();
     const rooms = page.getByTestId('rooms-of-profile-kid');
     const chip = rooms.getByRole('button', { name: /^Kinderzimmer/ });
     await chip.click();

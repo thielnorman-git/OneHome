@@ -114,4 +114,76 @@ describe('wall display sleep state machine', () => {
     await t.sleep.tick();
     expect(t.sent).toEqual([false]);
   });
+
+  describe('3 hours off ("Pause") and the sleep inhibitor', () => {
+    it('a 3 hour pause sets pausedUntil and keeps the schedule from sending screenOff; the pause ends by itself', async () => {
+      const t = setup();
+      t.setClock(at(21, 30));
+      await t.sleep.setPaused(true);
+      expect(t.sleep.state().pausedUntil).toBe(at(21, 30) + 3 * 3_600_000);
+      t.setClock(at(23, 30)); // inside the sleep window, still inside the pause
+      await t.sleep.tick();
+      expect(t.sent).toEqual([]);
+      t.setClock(at(0, 31) + 86_400_000); // pause over (00:30), window still open
+      await t.sleep.tick();
+      expect(t.sent).toEqual([false]);
+      expect(t.sleep.state().pausedUntil).toBeNull();
+    });
+
+    it('Play lifts the pause at once, so the schedule sleeps again in the window', async () => {
+      const t = setup();
+      t.setClock(at(23, 30));
+      await t.sleep.setPaused(true);
+      await t.sleep.tick();
+      expect(t.sent).toEqual([]);
+      await t.sleep.setPaused(false);
+      expect(t.sent).toEqual([false]);
+      expect(t.sleep.state().pausedUntil).toBeNull();
+    });
+
+    it('pausing while asleep by schedule wakes the display', async () => {
+      const t = setup();
+      t.setClock(at(23, 30));
+      await t.sleep.tick();
+      await t.sleep.setPaused(true);
+      expect(t.sent).toEqual([false, true]);
+    });
+
+    it('an active timer / recipe / music keeps the display awake, with a short buffer afterwards', async () => {
+      const t = setup();
+      t.setClock(at(22, 59));
+      await t.sleep.setInhibited(true);
+      t.setClock(at(23, 0) + 30_000);
+      await t.sleep.tick();
+      expect(t.sent).toEqual([]); // heartbeat (2 min) still holds
+      t.setClock(at(23, 2));
+      await t.sleep.setInhibited(true); // next heartbeat
+      await t.sleep.setInhibited(false); // activity ended: 5 minute buffer
+      t.setClock(at(23, 6));
+      await t.sleep.tick();
+      expect(t.sent).toEqual([]);
+      t.setClock(at(23, 8));
+      await t.sleep.tick();
+      expect(t.sent).toEqual([false]);
+    });
+
+    it('a stopped heartbeat does not hold the display awake forever', async () => {
+      const t = setup();
+      t.setClock(at(23, 0));
+      await t.sleep.setInhibited(true);
+      await t.sleep.tick();
+      expect(t.sent).toEqual([]);
+      t.setClock(at(23, 3));
+      await t.sleep.tick();
+      expect(t.sent).toEqual([false]);
+    });
+
+    it('neither pause nor inhibitor overrides the manual "Ruhemodus jetzt"', async () => {
+      const t = setup();
+      await t.sleep.setPaused(true);
+      await t.sleep.setInhibited(true);
+      expect((await t.sleep.enter()).result).toBe('sent');
+      expect(t.sent).toEqual([false]);
+    });
+  });
 });
