@@ -1254,6 +1254,10 @@ test.describe.serial('3×2×3 Designs, Card Board & Bildschirmschoner (E2E)', ()
       }
     });
     await page.route('**/api/hue/refresh**', (r) => r.fulfill({ json: { ok: false } }));
+    // The source only exists in the mocked snapshot; the server decides which calendars are writable
+    await page.route('**/api/calendars/writable', (r) =>
+      r.fulfill({ json: { ok: true, calendars: [{ id: 'gcal-family', name: 'Familie', kind: 'family' }] } })
+    );
 
     await open(page, { width: 1366, height: 768 }, { preset: 'card_board', nav: 'left', colorMode: 'light' }, auditWeather());
 
