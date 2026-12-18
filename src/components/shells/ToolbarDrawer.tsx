@@ -37,9 +37,54 @@ interface ToolbarDrawerProps {
   onEnterSleepMode?: () => void;
   /** Only for profiles that control the wall display, and only while a schedule exists. */
   sleepPause?: { pausedUntilMs: number | null; onToggle: () => void };
+  /** Pause of the automatic screensaver (idle timer) on this device, same 3 h behaviour as the sleep schedule. */
+  screensaverPause?: { pausedUntilMs: number | null; onToggle: () => void };
   onOpenRestart?: () => void;
   onOpenUpdateModal: () => void;
   onPortalTarget: (el: HTMLDivElement | null) => void;
+}
+
+/**
+ * Play/Pause badge on a quick-action tile (44×44 px): Pause icon = automation paused for 3 h (remaining time
+ * shown on the tile), Play icon = automation active. One tap switches.
+ */
+function QuickPauseToggle({
+  testId,
+  remaining,
+  onToggle,
+  lang,
+  what,
+}: {
+  testId: string;
+  remaining: string;
+  onToggle: () => void;
+  lang: 'de' | 'en';
+  what: string;
+}) {
+  const de = lang === 'de';
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      data-testid={testId}
+      data-paused={remaining ? 'true' : 'false'}
+      aria-pressed={Boolean(remaining)}
+      aria-label={
+        remaining
+          ? de ? `${what} pausiert, noch ${remaining}. Wieder aktivieren` : `${what} paused, ${remaining} left. Resume`
+          : de ? `${what} für 3 Stunden pausieren` : `Pause ${what} for 3 hours`
+      }
+      title={
+        remaining
+          ? de ? 'Pausiert – tippen zum Aktivieren' : 'Paused – tap to resume'
+          : de ? 'Aktiv – tippen für 3 Stunden Ruhe' : 'Active – tap for 3 hours off'
+      }
+      style={{ minWidth: 44, minHeight: 44 }}
+      className="absolute right-0 top-0 flex items-center justify-center rounded-lg text-[var(--text-primary)] opacity-90 hover:opacity-100"
+    >
+      {remaining ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+    </button>
+  );
 }
 
 /**
@@ -66,6 +111,7 @@ export default function ToolbarDrawer({
   onEnterScreensaver,
   onEnterSleepMode,
   sleepPause,
+  screensaverPause,
   onOpenRestart,
   onOpenUpdateModal,
   onPortalTarget,
@@ -74,12 +120,13 @@ export default function ToolbarDrawer({
   // Re-render each minute while open so the remaining time stays current
   const [clockMs, setClockMs] = useState(() => Date.now());
   useEffect(() => {
-    if (!open || !sleepPause?.pausedUntilMs) return;
+    if (!open || !(sleepPause?.pausedUntilMs || screensaverPause?.pausedUntilMs)) return;
     setClockMs(Date.now());
     const id = window.setInterval(() => setClockMs(Date.now()), 30_000);
     return () => window.clearInterval(id);
-  }, [open, sleepPause?.pausedUntilMs]);
+  }, [open, sleepPause?.pausedUntilMs, screensaverPause?.pausedUntilMs]);
   const sleepPauseRemaining = formatPauseRemaining(sleepPause?.pausedUntilMs, clockMs);
+  const screensaverPauseRemaining = formatPauseRemaining(screensaverPause?.pausedUntilMs, clockMs);
 
   useEffect(() => {
     if (!open) return;
@@ -144,18 +191,34 @@ export default function ToolbarDrawer({
               {lang === 'de' ? 'Schnellaktionen' : 'Quick Actions'}
             </div>
             <div className="oh-toolbar-quick-grid">
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onEnterScreensaver();
-                }}
-                data-testid="toolbar-drawer-kiosk"
-                className="oh-toolbar-quick-tile"
-              >
-                <Tv className="h-5 w-5" />
-                <span>{lang === 'de' ? 'Bildschirmschoner' : 'Screensaver'}</span>
-              </button>
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onEnterScreensaver();
+                  }}
+                  data-testid="toolbar-drawer-kiosk"
+                  className="oh-toolbar-quick-tile w-full"
+                >
+                  <Tv className="h-5 w-5" />
+                  <span>{lang === 'de' ? 'Bildschirmschoner' : 'Screensaver'}</span>
+                  {screensaverPause && screensaverPauseRemaining && (
+                    <span className="text-[11px] font-normal opacity-80" data-testid="screensaver-pause-remaining">
+                      {screensaverPauseRemaining}
+                    </span>
+                  )}
+                </button>
+                {screensaverPause && (
+                  <QuickPauseToggle
+                    testId="screensaver-pause-toggle"
+                    remaining={screensaverPauseRemaining}
+                    onToggle={screensaverPause.onToggle}
+                    lang={lang}
+                    what={lang === 'de' ? 'Bildschirmschoner-Automatik' : 'Screensaver automation'}
+                  />
+                )}
+              </div>
               <button
                 type="button"
                 onClick={() => {
@@ -197,32 +260,13 @@ export default function ToolbarDrawer({
                     )}
                   </button>
                   {sleepPause && (
-                    // Pause icon = schedule paused (3 h awake), Play icon = automatic schedule active
-                    <button
-                      type="button"
-                      onClick={sleepPause.onToggle}
-                      data-testid="sleep-pause-toggle"
-                      data-paused={sleepPauseRemaining ? 'true' : 'false'}
-                      aria-pressed={Boolean(sleepPauseRemaining)}
-                      aria-label={
-                        sleepPauseRemaining
-                          ? lang === 'de'
-                            ? `Ruhemodus-Zeitplan pausiert, noch ${sleepPauseRemaining}. Wieder aktivieren`
-                            : `Sleep schedule paused, ${sleepPauseRemaining} left. Resume`
-                          : lang === 'de'
-                            ? 'Ruhemodus-Zeitplan für 3 Stunden pausieren'
-                            : 'Pause the sleep schedule for 3 hours'
-                      }
-                      title={
-                        sleepPauseRemaining
-                          ? lang === 'de' ? 'Zeitplan pausiert – tippen zum Aktivieren' : 'Schedule paused – tap to resume'
-                          : lang === 'de' ? 'Zeitplan aktiv – tippen für 3 Stunden Ruhe' : 'Schedule active – tap for 3 hours off'
-                      }
-                      style={{ minWidth: 44, minHeight: 44 }}
-                      className="absolute right-0 top-0 flex items-center justify-center rounded-lg text-[var(--text-primary)] opacity-90 hover:opacity-100"
-                    >
-                      {sleepPauseRemaining ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-                    </button>
+                    <QuickPauseToggle
+                      testId="sleep-pause-toggle"
+                      remaining={sleepPauseRemaining}
+                      onToggle={sleepPause.onToggle}
+                      lang={lang}
+                      what={lang === 'de' ? 'Ruhemodus-Zeitplan' : 'Sleep schedule'}
+                    />
                   )}
                 </div>
               )}

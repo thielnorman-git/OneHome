@@ -71,6 +71,7 @@ export interface ShellProps {
   onEnterScreensaver: () => void;
   onEnterSleepMode?: () => void;
   sleepPause?: { pausedUntilMs: number | null; onToggle: () => void };
+  screensaverPause?: { pausedUntilMs: number | null; onToggle: () => void };
   onOpenRestart?: () => void;
   children: ReactNode;
 }

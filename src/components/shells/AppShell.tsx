@@ -134,6 +134,7 @@ export function CardTabsShell(props: ShellProps) {
     onEnterScreensaver,
     onEnterSleepMode,
     sleepPause,
+    screensaverPause,
     onOpenRestart,
     deviceClass,
     weather,
@@ -345,6 +346,7 @@ export function CardTabsShell(props: ShellProps) {
           onEnterScreensaver={onEnterScreensaver}
           onEnterSleepMode={onEnterSleepMode}
           sleepPause={sleepPause}
+          screensaverPause={screensaverPause}
           onOpenRestart={onOpenRestart}
           onOpenUpdateModal={onOpenUpdateModal}
           onPortalTarget={setPortalTarget}

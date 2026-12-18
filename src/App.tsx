@@ -172,7 +172,7 @@ import { canControlWallDisplay, isFullyKioskUserAgent } from '../shared/wallDisp
 import { fetchSleepPausedUntil, reportSleepInhibit, setSleepSchedulePaused, setWallDisplaySleep } from './wallDisplayApi';
 import { useKitchenTimers } from './context/KitchenTimerContext';
 import { isMediaPlaying, kioskTimers } from './kioskActivity';
-import { normalizeKioskSleepSchedule, shouldActivateSleepMode } from '@shared/kioskSleep';
+import { SLEEP_PAUSE_MS, normalizeKioskSleepSchedule, shouldActivateSleepMode } from '@shared/kioskSleep';
 
 const PRIMARY_NAV_ITEMS: Array<{
   id: NavTab;
@@ -595,9 +595,36 @@ export default function App() {
 
   // Screensaver Kiosk auto-activation after configurable idle minutes
   const kioskIdleMinutes = settings?.dashboardPrefs?.kioskIdleMinutes ?? 5;
+
+  // "3 Stunden Ruhe" for the automatic screensaver: per device (localStorage), same toggle as the sleep schedule
+  const SCREENSAVER_PAUSE_KEY = 'onehome_screensaver_pause_until';
+  const [screensaverPausedUntilMs, setScreensaverPausedUntilMs] = useState<number | null>(() => {
+    try {
+      const v = Number(localStorage.getItem(SCREENSAVER_PAUSE_KEY));
+      return Number.isFinite(v) && v > Date.now() ? v : null;
+    } catch {
+      return null;
+    }
+  });
+  useEffect(() => {
+    if (screensaverPausedUntilMs === null) return;
+    const id = window.setTimeout(() => setScreensaverPausedUntilMs(null), Math.max(0, screensaverPausedUntilMs - Date.now()) + 50);
+    return () => window.clearTimeout(id);
+  }, [screensaverPausedUntilMs]);
+  const handleToggleScreensaverPause = useCallback(() => {
+    const next = screensaverPausedUntilMs !== null && screensaverPausedUntilMs > Date.now() ? null : Date.now() + SLEEP_PAUSE_MS;
+    try {
+      if (next === null) localStorage.removeItem(SCREENSAVER_PAUSE_KEY);
+      else localStorage.setItem(SCREENSAVER_PAUSE_KEY, String(next));
+    } catch {
+      // storage unavailable: the pause then only lasts for this page
+    }
+    setScreensaverPausedUntilMs(next);
+  }, [screensaverPausedUntilMs]);
+
   useEffect(() => {
     if (!kioskIdleMinutes || kioskIdleMinutes <= 0) return;
-    if (screensaverOpen || kioskMode || profileGateOpen || sleepActive) return;
+    if (screensaverOpen || kioskMode || profileGateOpen || sleepActive || screensaverPausedUntilMs !== null) return;
     let timer: number | null = null;
     const resetTimer = () => {
       if (timer !== null) window.clearTimeout(timer);
@@ -612,7 +639,7 @@ export default function App() {
       if (timer !== null) window.clearTimeout(timer);
       for (const ev of events) window.removeEventListener(ev, resetTimer);
     };
-  }, [kioskIdleMinutes, screensaverOpen, kioskMode, profileGateOpen, sleepActive]);
+  }, [kioskIdleMinutes, screensaverOpen, kioskMode, profileGateOpen, sleepActive, screensaverPausedUntilMs]);
 
   // The live stream keeps the rights it was opened with: reopen it after every sign-in or sign-out
   const [sessionEpoch, setSessionEpoch] = useState(0);
@@ -2457,6 +2484,11 @@ export default function App() {
             updateAvailable={updateAvailable}
             onEnterScreensaver={() => setScreensaverOpen(true)}
             onEnterSleepMode={handleEnterSleepMode}
+            screensaverPause={
+              kioskIdleMinutes > 0
+                ? { pausedUntilMs: screensaverPausedUntilMs, onToggle: handleToggleScreensaverPause }
+                : undefined
+            }
             sleepPause={
               wallDisplayAllowed && sleepSchedule.enabled
                 ? { pausedUntilMs: sleepPausedUntilMs, onToggle: () => void handleToggleSleepPause() }
