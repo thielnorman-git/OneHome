@@ -13,6 +13,8 @@ COPY tsconfig*.json vite.config.ts index.html ./
 COPY shared ./shared
 COPY server ./server
 COPY src ./src
+# Vite copies public/ (favicons, app icons, manifest) into dist/; without it they fall through to the SPA fallback
+COPY public ./public
 
 RUN npm run build
 

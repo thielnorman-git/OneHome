@@ -271,7 +271,12 @@ const lanProxy = createLanProxyRouter(ctx, { canUseLanProxy, getLanProxyAccess }
 app.use(lanProxy.router);
 
 if (fs.existsSync(path.join(distDir, 'index.html'))) {
-  app.get('*', (_req, res) => {
+  app.get('*', (req, res) => {
+    // A missing file (icon, asset, map) must be a 404, not index.html with 200
+    if (path.extname(req.path)) {
+      res.status(404).type('text/plain').send('Not found');
+      return;
+    }
     res.sendFile(path.join(distDir, 'index.html'));
   });
 }
