@@ -66,22 +66,19 @@ test('desktop browser, mode "only wall display": no control for the admin', asyn
   await expect(toggle(page)).toHaveCount(0);
 });
 
-test('desktop browser, mode "remote on all devices": control is labelled wall display and switches the display', async ({ page }) => {
+test('desktop browser, mode "remote on all devices": no switch in the header, the display is still controllable via the API', async ({ page }) => {
   await prepare(page);
   await signInAsAdmin(page);
   await configure(page, { visibility: 'remote_all' });
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await expect(toggle(page)).toBeVisible({ timeout: 10_000 });
-  await expect(toggle(page)).toHaveAttribute('aria-label', /Wanddisplay/);
-  const box = await toggle(page).boundingBox();
-  expect(box!.width).toBeGreaterThanOrEqual(44);
-  expect(box!.height).toBeGreaterThanOrEqual(44);
-
-  await toggle(page).click();
-  await expect(toggle(page)).toHaveAttribute('aria-label', /einschalten/);
+  await page.waitForTimeout(1_500);
+  // The header holds no wall display switch any more
+  await expect(toggle(page)).toHaveCount(0);
+  const off = await page.request.post(`${srv.baseUrl}/api/display/screen`, { data: { on: false } });
+  expect(off.status()).toBe(200);
   expect(mock.calls.at(-1)).toMatchObject({ cmd: 'screenOff' });
-  await toggle(page).click();
-  await expect(toggle(page)).toHaveAttribute('aria-label', /ausschalten/);
+  const on = await page.request.post(`${srv.baseUrl}/api/display/screen`, { data: { on: true } });
+  expect(on.status()).toBe(200);
   expect(mock.calls.at(-1)).toMatchObject({ cmd: 'screenOn' });
 });
 

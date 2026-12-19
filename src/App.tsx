@@ -167,7 +167,6 @@ import { ChildProfilesView } from './components/ChildProfilesView';
 import { Dialog } from './components/ui/Dialog';
 import { OneHomeMark, OneHomeWordmark } from './components/ui/OneHomeLogo';
 import { DeviceAppearanceMenu } from './components/DeviceAppearanceMenu';
-import { WallDisplayControl } from './components/WallDisplayControl';
 import { canControlWallDisplay, isFullyKioskUserAgent } from '../shared/wallDisplay';
 import { fetchSleepPausedUntil, reportSleepInhibit, setSleepSchedulePaused, setWallDisplaySleep } from './wallDisplayApi';
 import { useKitchenTimers } from './context/KitchenTimerContext';
@@ -2476,9 +2475,6 @@ export default function App() {
             onChangeColorMode={(next) => handleUpdateDeviceAppearance({ colorMode: next })}
             onResetDeviceAppearance={handleResetDeviceAppearance}
             onOpenProfile={openProfileMenu}
-            headerExtra={
-              <WallDisplayControl allowed={wallDisplayAllowed} kioskMode={kioskMode} sessionKey={`${isAdmin}:${activeProfile?.id ?? ''}`} />
-            }
             onOpenSettings={() => (isAdmin ? openAdminArea('settings') : void openAdminAuthModal('settings'))}
             onOpenUpdateModal={() => setUpdateModalOpen(true)}
             updateAvailable={updateAvailable}
@@ -2579,7 +2575,6 @@ export default function App() {
                   onReset={handleResetDeviceAppearance}
                   onOpenRestart={() => handleOpenRestartDialog('choose')}
                 />
-                <WallDisplayControl allowed={wallDisplayAllowed} kioskMode={kioskMode} sessionKey={`${isAdmin}:${activeProfile?.id ?? ''}`} />
                 {/* Sun / Moon / Auto Color Mode Toggle */}
                 <button
                   type="button"
@@ -2787,7 +2782,6 @@ export default function App() {
                 onReset={handleResetDeviceAppearance}
                 onOpenRestart={() => handleOpenRestartDialog('choose')}
               />
-              <WallDisplayControl allowed={wallDisplayAllowed} kioskMode={kioskMode} sessionKey={`${isAdmin}:${activeProfile?.id ?? ''}`} />
               {/* Quick Color Mode Toggle (Sun / Moon / Auto) */}
               <button
                 type="button"
