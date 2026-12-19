@@ -9,13 +9,13 @@ import {
   cleanCatalogEntry,
   cleanPantryItem,
   deductRecipeIngredientsFromPantry,
-  evaluateRecipeAgainstPantry,
   importKitchenBasicsIntoPantry,
   learnProductsIntoCatalog,
   saveInventoryStore,
   saveProductCatalogStore,
 } from '../inventoryStore.js';
 import type { createBringSync } from '../lib/bringSync.js';
+import { normalizeSelectedShoppingItems, planRecipeShoppingItems } from '../lib/recipeShopping.js';
 import { logEvent } from '../logger.js';
 import type { createSessionGuards } from '../middleware/sessionGuards.js';
 import { extractRequestSession } from '../profileStore.js';
@@ -497,12 +497,23 @@ export function createShoppingRouter(ctx: AppContext, deps: Deps) {
     };
     const ingredients = Array.isArray(body.ingredients) ? body.ingredients : [];
     const portionFactor = Number(body.portionFactor ?? 1);
-    const targetList = Array.isArray(body.selectedItems)
-      ? body.selectedItems.map((s) => ({
-          name: String(s.name ?? '').trim(),
-          quantity: s.quantity ? String(s.quantity).trim() : undefined,
-        }))
-      : evaluateRecipeAgainstPantry(ingredients, state.inventory, portionFactor).missingIngredients;
+    const openNames = (state.hub.shoppingList ?? []).filter((i) => !i.checked).map((i) => i.name);
+    // Nur normalisierte Produktnamen (ohne Mengen/Füllwörter, ohne Wasser u. ä., ohne Duplikate);
+    // ohne Auswahl zusätzlich nur, was der Warenbestand nicht abdeckt.
+    const targetList: Array<{ name: string; quantity?: string }> = Array.isArray(body.selectedItems)
+      ? normalizeSelectedShoppingItems(
+          body.selectedItems.map((s) => ({
+            name: String(s.name ?? '').trim(),
+            quantity: s.quantity ? String(s.quantity).trim() : undefined,
+          })),
+          openNames
+        )
+      : planRecipeShoppingItems({
+          ingredients: ingredients.map((i) => String(i ?? '')),
+          pantry: state.inventory,
+          portionFactor,
+          openNames,
+        });
 
     if (targetList.length === 0) {
       res.json({
