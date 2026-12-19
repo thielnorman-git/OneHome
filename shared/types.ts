@@ -711,6 +711,7 @@ export type ProfileModuleKey =
   | 'meals'
   | 'media'
   | 'smarthome'
+  | 'security'
   | 'cameras'
   | 'transit'
   | 'services';
@@ -756,6 +757,8 @@ export interface FamilyPermissions {
   /** Edit household pantry (`inventory.json`) & product catalog. Defaults to `canEditShopping` when missing. */
   canEditInventory?: boolean;
   /** Fine-grained module visibility flags (strictly hidden when false) */
+  /** Category Sicherheit: parent right of canViewCameras. Missing = follows canViewCameras (legacy). */
+  canViewSecurity?: boolean;
   canViewCameras?: boolean;
   canManageSettings?: boolean;
   allowedCameraIds?: string[];

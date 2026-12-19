@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
-import type { FamilyProfile, FamilyProfilePayload } from '../../shared/types.js';
+import type { FamilyPermissions, FamilyProfile, FamilyProfilePayload } from '../../shared/types.js';
 import {
   canManageTargetProfile,
   canProfileViewCamera,
@@ -11,6 +11,7 @@ import {
   normalizeProfileCalendarView,
   normalizeProfileTodoView,
   normalizeProfileWebUntisView,
+  preserveHiddenRights,
 } from '../../shared/profilePermissions.js';
 import { saveSettings } from '../configStore.js';
 import type { AppContext } from '../context.js';
@@ -284,16 +285,29 @@ export function createProfilesRouter(
 
     // Admin (God Mode) has full control; Parent editing a member can NEVER modify Admin-exclusive permissions or adminOverrides.
     // Cameras are delegated only within the parent's own camera right (checked above).
+    // Rights the parent does not hold stay untouched (no silent overwrite of what it cannot see).
+    const preserved =
+      !actorIsGodAdmin && session.profile
+        ? preserveHiddenRights(session.profile, target, {
+            permissions: payload.permissions as FamilyPermissions | undefined,
+            parentOverrides: payload.parentOverrides,
+          })
+        : null;
     const mergedPermissions = actorIsGodAdmin
       ? (payload.permissions ?? target.permissions)
       : {
-          ...(payload.permissions ?? target.permissions),
+          ...(preserved?.permissions ?? payload.permissions ?? target.permissions),
           canAccessAdmin: target.permissions.canAccessAdmin,
           canManageProfiles: target.permissions.canManageProfiles,
           canManageSettings: target.permissions.canManageSettings,
           canViewServices: target.permissions.canViewServices,
           canManageMembers: target.permissions.canManageMembers,
         };
+
+    // Cameras hang under Sicherheit: newly released cameras open the category (never the other way round)
+    if (mergedPermissions.canViewCameras === true && target.permissions.canViewCameras !== true) {
+      mergedPermissions.canViewSecurity = true;
+    }
 
     const enforcedAdminCals = target.adminOverrides?.enforcedCalendarIds ?? [];
     const enforcedAdminTodos = target.adminOverrides?.enforcedTodoListIds ?? [];
@@ -327,8 +341,11 @@ export function createProfilesRouter(
       adminOverrides: actorIsGodAdmin
         ? (payload.adminOverrides !== undefined ? payload.adminOverrides : target.adminOverrides)
         : target.adminOverrides,
-      parentOverrides:
-        payload.parentOverrides !== undefined ? payload.parentOverrides : target.parentOverrides,
+      parentOverrides: preserved
+        ? preserved.parentOverrides
+        : payload.parentOverrides !== undefined
+          ? payload.parentOverrides
+          : target.parentOverrides,
       userPreferences:
         payload.userPreferences !== undefined
           ? sanitizeAdminUserPreferences(payload.userPreferences)

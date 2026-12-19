@@ -37,6 +37,7 @@ export function defaultPermissionsForRole(role: FamilyRole): FamilyPermissions {
       canEditShopping: true,
       canEditTodos: true,
       canEditInventory: true,
+      canViewSecurity: true,
       canViewCameras: true,
       canManageSettings: true,
       canUseMedia: true,
@@ -61,6 +62,7 @@ export function defaultPermissionsForRole(role: FamilyRole): FamilyPermissions {
       canEditShopping: true,
       canEditTodos: true,
       canEditInventory: true,
+      canViewSecurity: false,
       canViewCameras: false,
       canManageSettings: false,
       canUseMedia: true,
@@ -83,6 +85,7 @@ export function defaultPermissionsForRole(role: FamilyRole): FamilyPermissions {
     canEditMeals: false,
     canEditShopping: true,
     canEditTodos: true,
+    canViewSecurity: false,
     canViewCameras: false,
     canManageSettings: false,
     canUseMedia: true,
@@ -180,6 +183,13 @@ export function normalizeProfile(raw: Partial<FamilyProfile> & { role?: unknown 
             : defaults.canEditShopping,
       canViewCameras:
         typeof p.canViewCameras === 'boolean' ? p.canViewCameras : Boolean(p.canAccessAdmin ?? defaults.canAccessAdmin),
+      // Migration without privilege escalation: missing -> same as the (normalized) camera right
+      canViewSecurity:
+        typeof p.canViewSecurity === 'boolean'
+          ? p.canViewSecurity
+          : typeof p.canViewCameras === 'boolean'
+            ? p.canViewCameras
+            : Boolean(p.canAccessAdmin ?? defaults.canAccessAdmin),
       canManageSettings:
         typeof p.canManageSettings === 'boolean'
           ? p.canManageSettings

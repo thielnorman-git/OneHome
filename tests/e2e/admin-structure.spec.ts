@@ -66,6 +66,10 @@ test.describe.serial('Admincenter: fünf Bereiche und persönliche Karten (E2E)'
     await editor.getByRole('button', { name: /Berechtigungsmatrix/ }).click();
     await expect(editor.getByText('Kameras anzeigen')).toBeVisible();
     await expect(editor.getByText('Smart Home steuern')).toBeVisible();
+    // Cameras hang under the category Sicherheit, configurable like Smart Home
+    await expect(editor.getByTestId('module-row-security')).toContainText('Sicherheit');
+    await expect(editor.getByTestId('module-row-cameras')).toContainText('Kameras');
+    await expect(editor.getByTestId('module-row-smarthome')).toContainText('Smart Home');
     await page.context().close();
   });
 

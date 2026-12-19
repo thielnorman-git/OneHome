@@ -464,7 +464,7 @@ export function MyProfileView({
   };
 
   const effectiveModules = resolveEffectiveProfileModules(activeProfile, false);
-  const adminAllowedModules = ALL_PROFILE_MODULES.filter((m) => effectiveModules.allowed[m]);
+  const adminAllowedModules = ALL_PROFILE_MODULES.filter((m) => m !== 'security' && effectiveModules.allowed[m]);
 
   const togglePersonalModuleVisibility = (mod: ProfileModuleKey) => {
     // Admin- or Parent-enforced / locked modules cannot be toggled by the profile owner
@@ -726,6 +726,7 @@ export function MyProfileView({
                 meals: { de: 'Essensplan', en: 'Meal Plan' },
                 media: { de: 'Mediaplayer', en: 'Media Player' },
                 smarthome: { de: 'Smart Home', en: 'Smart Home' },
+                security: { de: 'Sicherheit', en: 'Security' },
                 cameras: { de: 'Kameras', en: 'Cameras' },
                 transit: { de: 'ÖPNV & Feeds', en: 'Transit & Feeds' },
                 services: { de: 'Dienste & LAN', en: 'Services & LAN' },
