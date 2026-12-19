@@ -2,12 +2,12 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import { startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
 
-// Needs a current `dist/` (npm run build): it is served from there, copied from public/ by Vite.
+// Serves the built dist/ (copied from public/ by Vite); without a build (npm test, CI) public/ stands in.
 describe('Static icons and SPA fallback', () => {
   let srv: IsolatedServer;
 
   beforeAll(async () => {
-    srv = await startIsolatedServer({ serveDist: true });
+    srv = await startIsolatedServer({ serveDist: true, distFallbackFromPublic: true });
   });
 
   afterAll(async () => {

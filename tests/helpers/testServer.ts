@@ -13,6 +13,13 @@ export const REPO_ROOT = path.resolve(__dirname, '..', '..');
 export interface IsolatedServerOptions {
   port?: number;
   serveDist?: boolean;
+  /**
+   * With serveDist but without a built dist/: serve public/ plus a stub index.html instead.
+   * For tests of static files that must also pass before 
+pm run build (
+pm test, CI).
+   */
+  distFallbackFromPublic?: boolean;
   /** Extra environment variables for the server subprocess (e.g. `ONEHOME_BRING_API_BASE` for a local mock). */
   env?: Record<string, string>;
   fixtures?: {
@@ -122,6 +129,9 @@ export async function startIsolatedServer(options: IsolatedServerOptions = {}): 
       } catch {
         await fs.cp(repoDist, targetDist, { recursive: true });
       }
+    } else if (options.distFallbackFromPublic) {
+      await fs.cp(path.join(REPO_ROOT, 'public'), targetDist, { recursive: true });
+      await fs.writeFile(path.join(targetDist, 'index.html'), '<!doctype html><title>OneHome</title>', 'utf8');
     }
   }
 
