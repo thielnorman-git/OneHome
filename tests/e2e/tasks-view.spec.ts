@@ -255,16 +255,24 @@ test.describe.serial('Task editing and calendar (E2E)', () => {
     await context.close();
   });
 
-  test('the calendar shows tasks on request, ticks them off and opens the editor', async ({ browser }) => {
+  test('the calendar shows tasks by default, can hide them, ticks them off and opens the editor', async ({ browser }) => {
     const { context, page, errors } = await openAsAdmin(browser, /^Kalender/);
     const entry = page.getByRole('button', { name: /Aufgabe tick/ }).first();
-    await expect(entry).toHaveCount(0);
+    // On without any stored choice: an open task with a due date is there right away
+    await expect(entry).toBeVisible();
     const toggle = page.getByTestId('calendar-tasks-toggle');
     const drawer = page.getByTestId('shell-toolbar-drawer');
-    if ((await drawer.count()) && (await drawer.getAttribute('data-open')) !== 'true') {
-      await page.getByTestId('shell-toolbar-trigger').click();
-    }
+    const openToolbar = async () => {
+      if ((await drawer.count()) && (await drawer.getAttribute('data-open')) !== 'true') {
+        await page.getByTestId('shell-toolbar-trigger').click();
+      }
+    };
+    await openToolbar();
     await expectTapTarget(toggle);
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await expect(entry).toHaveCount(0);
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-pressed', 'true');
     if (await drawer.count()) await page.keyboard.press('Escape');

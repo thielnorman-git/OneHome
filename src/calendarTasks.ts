@@ -59,12 +59,12 @@ export function buildTaskEvents(
 
 const prefKey = (profileId: string) => `onehome_calendar_tasks:${profileId || 'device'}`;
 
-/** "Show tasks" in the calendar, remembered per device and profile. Off until switched on. */
+/** "Show tasks" in the calendar, remembered per device and profile. On until switched off. */
 export function loadShowCalendarTasks(profileId: string): boolean {
   try {
-    return localStorage.getItem(prefKey(profileId)) === '1';
+    return localStorage.getItem(prefKey(profileId)) !== '0';
   } catch {
-    return false;
+    return true;
   }
 }
 
