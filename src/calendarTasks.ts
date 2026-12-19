@@ -1,5 +1,6 @@
 /** To-do tasks as calendar entries, built in the browser from the already rights-filtered lists. */
 import type { CalendarEvent, TodoItem, TodoList } from '@shared/types';
+import { isRecurringRecurrence, needsApproval } from '@shared/taskRules';
 import { scheduleTaskOccurrences } from './todoSchedule';
 import { toLocalDateKey } from './components/calendar/calendarUtils';
 
@@ -26,9 +27,13 @@ export function buildTaskEvents(
   return todoLists.flatMap((list) =>
     list.items.flatMap((item) => {
       const done = item.done || item.status === 'done';
+      // Repeating without points and approval: every day is ticked off on its own (occurrenceDone)
+      const perDay = isRecurringRecurrence(item.recurrence) && (item.points ?? 0) <= 0 && !needsApproval(item);
       return scheduleTaskOccurrences(item, startIso, endIso, todayIso).map((occurrence): CalendarEvent => {
         const projected = occurrence.isProjected;
-        const finished = !projected && (done || Boolean(occurrence.isPastCompletion));
+        const finished =
+          Boolean(item.occurrenceDone?.[occurrence.date]) ||
+          (!projected && (done || Boolean(occurrence.isPastCompletion)));
         return {
           id: `task:${list.id}:${item.id}:${occurrence.date}`,
           sourceId: TASK_SOURCE_ID,
@@ -49,6 +54,9 @@ export function buildTaskEvents(
               pending: item.status === 'pending_approval' && !projected,
               projected,
               assigneeIds: taskAssigneeIds(item),
+              date: occurrence.date,
+              perDay,
+              recurring: isRecurringRecurrence(item.recurrence),
             },
           },
         };

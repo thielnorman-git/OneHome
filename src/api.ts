@@ -2230,6 +2230,21 @@ export async function deleteTodoItemApi(
   return (await res.json()) as { ok: boolean; todoLists?: import('@shared/types').TodoList[]; error?: string };
 }
 
+/** Ticks one day of a repeating task (no points, no approval) off or back on. */
+export async function setTaskOccurrenceApi(
+  listId: string,
+  itemId: string,
+  date: string,
+  done: boolean
+): Promise<{ ok: boolean; todoLists?: import('@shared/types').TodoList[]; error?: string }> {
+  const res = await fetch(`/api/todos/${encodeURIComponent(listId)}/items/${encodeURIComponent(itemId)}/occurrence`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getActiveProfileHeaders() },
+    body: JSON.stringify({ date, done }),
+  });
+  return (await res.json()) as { ok: boolean; todoLists?: import('@shared/types').TodoList[]; error?: string };
+}
+
 export async function reopenTodoItemApi(
   listId: string,
   itemId: string,

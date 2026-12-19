@@ -161,6 +161,7 @@ export function validateTodoListsWrite(
         reviews: storedItems.get(it.id)?.reviews,
         temporaryAssignee: storedItems.get(it.id)?.temporaryAssignee,
         awards: storedItems.get(it.id)?.awards,
+        occurrenceDone: storedItems.get(it.id)?.occurrenceDone,
         origin: storedItems.get(it.id)?.origin,
       })),
     });
