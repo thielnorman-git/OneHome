@@ -1897,8 +1897,8 @@ export default function App() {
     showMiniPlayer && !screensaverOpen && !(kioskMode && kioskMediaWidgetVisible);
 
   const effectiveModules = useMemo(
-    () => resolveEffectiveProfileModules(activeProfile, isAdmin, { cameraSelected }),
-    [activeProfile, isAdmin, cameraSelected]
+    () => resolveEffectiveProfileModules(activeProfile, isAdmin, { cameraSelected, familyDisplay: displayPaired }),
+    [activeProfile, isAdmin, cameraSelected, displayPaired]
   );
 
   // Parents and admins see on every page that children wait for an approval
@@ -2161,6 +2161,7 @@ export default function App() {
                   <OverviewView
                     timeZone={householdTimeZone}
                     cameraSelected={cameraSelected}
+                    familyDisplay={displayPaired}
                     key={activeProfile?.id || 'family'}
                     snapshot={effectiveSnapshot ?? snapshot}
                     weather={weather}

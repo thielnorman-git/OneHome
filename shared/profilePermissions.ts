@@ -172,6 +172,9 @@ export function canSuggestShopping(profile: FamilyProfile | null | undefined): b
   return profile?.role === 'member' && resolveEffectiveProfileModules(profile, false).allowed.shopping;
 }
 
+/** Modules a paired wall display shows read-only without a profile (see `resolveEffectiveProfileModules`). */
+export const FAMILY_DISPLAY_MODULES: readonly ProfileModuleKey[] = ['calendars', 'timetables', 'todos', 'meals'];
+
 export interface EffectiveProfileModules {
   isGuest: boolean;
   /** Whether Admin/Parent permits this profile to access the module at all */
@@ -198,7 +201,7 @@ export function resolveEffectiveProfileModules(
   profile: FamilyProfile | null,
   isAdmin: boolean,
   /** `cameraSelected`: at least one camera names this profile (see `hasSelectedCamera`). */
-  options: { cameraSelected?: boolean } = {}
+  options: { cameraSelected?: boolean; familyDisplay?: boolean } = {}
 ): EffectiveProfileModules {
   const allowed = {} as Record<ProfileModuleKey, boolean>;
   const visible = {} as Record<ProfileModuleKey, boolean>;
@@ -229,8 +232,11 @@ export function resolveEffectiveProfileModules(
 
   // Guest / Family Mode: public basic modules (Transit; Weather & Clock always on Overview) + Radio-only MediaPlayer
   if (!profile) {
+    // A paired wall display ("Familie") also reads the household data the server sends it: calendars,
+    // timetables, tasks and the meal plan. Nothing else; every write stays locked on the server.
+    const familyReadable = options.familyDisplay ? FAMILY_DISPLAY_MODULES : [];
     for (const m of ALL_PROFILE_MODULES) {
-      const isPublic = m === 'transit' || m === 'media';
+      const isPublic = m === 'transit' || m === 'media' || familyReadable.includes(m);
       allowed[m] = isPublic;
       visible[m] = isPublic;
       lockedByAdmin[m] = !isPublic;

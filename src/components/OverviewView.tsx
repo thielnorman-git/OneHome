@@ -334,6 +334,8 @@ interface OverviewViewProps {
   timeZone?: string;
   /** A camera names this profile, so it may see the cameras widget without the camera permission. */
   cameraSelected?: boolean;
+  /** Paired wall display without a profile (Familie): reads calendars, tasks, timetables and meals. */
+  familyDisplay?: boolean;
   hiddenServiceIds: string[];
   visibleCalendarIds: string[];
   hiddenDashboardRooms?: string[];
@@ -360,6 +362,7 @@ export function OverviewView({
   familyAllView = false,
   timeZone: timeZoneProp,
   cameraSelected = false,
+  familyDisplay = false,
   hiddenServiceIds,
   visibleCalendarIds,
   hiddenDashboardRooms = [],
@@ -423,8 +426,8 @@ export function OverviewView({
   }, [overviewLayout?.sizes]);
 
   const effectiveModules = useMemo(
-    () => resolveEffectiveProfileModules(activeProfile ?? null, Boolean(isAdmin), { cameraSelected }),
-    [activeProfile, isAdmin, cameraSelected]
+    () => resolveEffectiveProfileModules(activeProfile ?? null, Boolean(isAdmin), { cameraSelected, familyDisplay }),
+    [activeProfile, isAdmin, cameraSelected, familyDisplay]
   );
 
   const canViewCameras = effectiveModules.visible.cameras;
