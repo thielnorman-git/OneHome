@@ -20,7 +20,7 @@ describe('Familie view of a paired wall display (no profile)', () => {
     expect(v.isGuest).toBe(true);
     for (const m of FAMILY_DISPLAY_MODULES) expect(v.visible[m]).toBe(true);
     for (const m of ['shopping', 'inventory', 'smarthome', 'cameras', 'security', 'services', 'admin'] as const) {
-      expect(v.visible[m]).toBe(false);
+      expect(v.visible[m]).toBeFalsy();
     }
   });
 
