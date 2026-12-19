@@ -88,7 +88,8 @@ describe('Step-up confirmation, admin PIN and profile overrides', () => {
     expect(fresh.body.stepUpSeconds).toBeGreaterThan(0);
 
     await sleepPastWindow();
-    const lock = { parentOverrides: { lockedModules: ['cameras'] } };
+    // The parent holds meals but not cameras: only the first lock counts (rights it does not hold stay untouched)
+    const lock = { parentOverrides: { lockedModules: ['meals', 'cameras'] } };
     const stale = await putKid(parent, lock);
     expect(stale.status).toBe(403);
     expect(stale.body.code).toBe('step_up_required');
@@ -99,12 +100,13 @@ describe('Step-up confirmation, admin PIN and profile overrides', () => {
     expect(ok.status).toBe(200);
     expect((await putKid(parent, lock)).status).toBe(200);
 
-    // The camera example: the member now has the camera module locked, the admin profile does not
+    // The member now has the meal module locked; the camera lock was ignored (the parent has no camera right)
     const kidCookie = await loginAsProfile(srv, 'profile-kid', '1234');
     const kidProfile = (await request(srv.baseUrl).get('/api/profiles').set('Cookie', kidCookie)).body.profiles.find(
       (p: { id: string }) => p.id === 'profile-kid'
     );
-    expect(kidProfile.parentOverrides.lockedModules).toContain('cameras');
+    expect(kidProfile.parentOverrides.lockedModules).toContain('meals');
+    expect(kidProfile.parentOverrides.lockedModules).not.toContain('cameras');
 
     // A child never changes rights, confirmed or not
     const denied = await putKid(kidCookie, { adminOverrides: { lockCameraAccess: false } });
