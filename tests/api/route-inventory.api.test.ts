@@ -205,8 +205,8 @@ describe('Route inventory of server/index.ts for guests', () => {
     return { status: res.status, detail };
   }
 
-  it('covers all 117 routes of server/index.ts', () => {
-    expect(ROUTES).toHaveLength(117);
+  it('covers all 118 routes of server/index.ts', () => {
+    expect(ROUTES).toHaveLength(118);
   });
 
   describe.each(GUESTS)('%s', (_label, headers) => {
