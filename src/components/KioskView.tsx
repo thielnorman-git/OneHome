@@ -63,6 +63,8 @@ import { EmbeddedWebViewer } from './EmbeddedWebViewer';
 import { ProfileSwitcher } from './ProfileSwitcher';
 import { toLocalDateKey } from './calendar/calendarUtils';
 import { buildTaskEvents, filterTaskEventsForProfile, loadShowCalendarTasks } from '../calendarTasks';
+import { capKeepingAppointments, hideFinishedAndExpired, sortCalendarEntries } from '../calendarOrder';
+import { dayKeyInZone, resolveTimeZone } from '@shared/timeZone';
 import { findCatalogMatch } from '../data/foodCatalog';
 import { useI18n } from '../i18n';
 import { WallDisplayControl } from './WallDisplayControl';
@@ -209,6 +211,8 @@ export function getKioskModuleLabel(id: KioskModuleId, lang: 'de' | 'en'): strin
 }
 
 interface KioskViewProps {
+  /** IANA zone of the household (days, expiry); the device zone if missing. */
+  timeZone?: string;
   snapshot: NetworkSnapshot;
   weather: WeatherForecastData | null;
   transitFeed?: TransitFeedSnapshot | null;
@@ -248,6 +252,7 @@ export function KioskView({
   hub,
   profiles,
   activeProfile,
+  timeZone: timeZoneProp,
   showNetworkStats,
   hiddenServiceIds,
   visibleCalendarIds,
@@ -464,31 +469,29 @@ export function KioskView({
     [snapshot.calendarSources]
   );
   const activeCalFilter = visibleCalendarIds.length > 0 ? new Set(visibleCalendarIds) : null;
-  const calendarList = useMemo(
-    () =>
-      snapshot.calendarEvents
-        .filter((ev) => {
-          if (ev.sourceType === 'webuntis') return false;
-          if (!enabledNonUntisIds.has(ev.sourceId)) return false;
-          if (activeCalFilter && !activeCalFilter.has(ev.sourceId)) return false;
-          return new Date(ev.end).getTime() >= Date.now();
-        })
-        // No cap here: the tile caps by its size (3 / 6 / 10), a cap of 6 hid entries of the large tile
-        .slice(0, 10),
-    [snapshot.calendarEvents, enabledNonUntisIds, activeCalFilter]
-  );
-
-  // Open tasks with a day, after the appointments so they never push one out. The server already sends
-  // only the lists this profile may see (none for guests); a signed-in kiosk profile sees only its own.
-  const calendarTaskList = useMemo(() => {
-    if (!loadShowCalendarTasks(activeProfile?.id ?? '')) return [];
-    const from = toLocalDateKey(new Date());
-    const to = toLocalDateKey(new Date(Date.now() + 30 * 86_400_000));
-    return filterTaskEventsForProfile(buildTaskEvents(hub.todoLists ?? [], from, to), activeProfile?.id).filter(
-      (ev) => !ev.meta?.task?.done && !ev.meta?.task?.projected
+  const zone = resolveTimeZone(timeZoneProp);
+  const nowMinute = Math.floor(now.getTime() / 30_000); // re-evaluate expiry twice a minute, not every second
+  // Appointments and open tasks together: day block (all-day, tasks) first, timed entries ascending,
+  // over (and finished) entries gone. The server already sends only the lists this profile may see
+  // (none for guests); a signed-in kiosk profile sees only its own tasks. A tile cap never drops an appointment for a task.
+  const calendarEntries = useMemo(() => {
+    const appointments = snapshot.calendarEvents.filter((ev) => {
+      if (ev.sourceType === 'webuntis') return false;
+      if (!enabledNonUntisIds.has(ev.sourceId)) return false;
+      return !(activeCalFilter && !activeCalFilter.has(ev.sourceId));
+    });
+    const today = dayKeyInZone(Date.now(), zone);
+    const tasks = loadShowCalendarTasks(activeProfile?.id ?? '')
+      ? filterTaskEventsForProfile(
+          buildTaskEvents(hub.todoLists ?? [], today, dayKeyInZone(Date.now() + 30 * 86_400_000, zone), today),
+          activeProfile?.id
+        ).filter((ev) => !ev.meta?.task?.projected)
+      : [];
+    return sortCalendarEntries(
+      hideFinishedAndExpired(appointments.concat(tasks), nowMinute * 30_000, zone, { upcomingOnly: true }),
+      zone
     );
-  }, [hub.todoLists, activeProfile?.id]);
-
+  }, [snapshot.calendarEvents, enabledNonUntisIds, activeCalFilter, hub.todoLists, activeProfile?.id, zone, nowMinute]);
   // ── 4. Today's WebUntis Timetable (profile-aware) ───────────────────────────
   const todayLessons = useMemo(() => {
     const assignedUntis =
@@ -1098,7 +1101,7 @@ export function KioskView({
 
             // ── Today's Calendar (sm / md / lg) ─────────────────────────────
             if (mod.id === 'calendars') {
-              const items = [...calendarList, ...calendarTaskList].slice(0, modSize === 'sm' ? 3 : modSize === 'md' ? 6 : 10);
+              const items = capKeepingAppointments(calendarEntries, modSize === 'sm' ? 3 : modSize === 'md' ? 6 : 10);
               return wrapTile(
                 mod,
                 vIdx,

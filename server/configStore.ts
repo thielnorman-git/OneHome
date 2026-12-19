@@ -1,3 +1,4 @@
+import { isValidTimeZone } from '../shared/timeZone.js';
 import type { AutomationRule, ConfiguredSecretFlags, IntegrationSettings } from '../shared/types.js';
 import { sanitizeRoomlessAssignments } from '../shared/roomName.js';
 import { DEFAULT_WALL_DISPLAY, normalizeWallDisplay } from '../shared/wallDisplay.js';
@@ -354,6 +355,7 @@ export async function loadSettings(): Promise<IntegrationSettings> {
         ? parsed.deviceOverrides
         : {},
     roomlessDeviceRooms: sanitizeRoomlessAssignments(parsed.roomlessDeviceRooms),
+    ...(isValidTimeZone(parsed.timeZone) ? { timeZone: parsed.timeZone.trim() } : {}),
     customServices: parsed.customServices ?? [],
     calendars: parsed.calendars ?? [],
     automations: parsed.automations?.length ? parsed.automations : DEFAULT_AUTOMATIONS,

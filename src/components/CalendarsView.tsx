@@ -67,6 +67,8 @@ import {
   loadShowCalendarTasks,
   saveShowCalendarTasks,
 } from '../calendarTasks';
+import { hideFinishedAndExpired, sortCalendarEntries } from '../calendarOrder';
+import { resolveTimeZone } from '@shared/timeZone';
 import { CalendarTaskDialog } from './calendar/CalendarTaskDialog';
 import { CalendarTaskActionsContext, type CalendarTaskActions } from './calendar/CalendarTaskActions';
 import { TaskMarker, taskEntryClass } from './calendar/TaskMarker';
@@ -84,6 +86,8 @@ interface CalendarsViewProps {
   todoLists?: TodoList[];
   /** The view "All": every allowed task; otherwise only the tasks of the active profile. */
   familyAllView?: boolean;
+  /** IANA zone of the household (days, expiry); the device zone if missing. */
+  timeZone?: string;
   isAdmin?: boolean;
   onTodoListsChanged?: (next: TodoList[]) => void;
   onOpenTask?: (listId: string, itemId: string) => void;
@@ -112,6 +116,7 @@ export function CalendarsView({
   onProfilesChanged,
   todoLists = [],
   familyAllView = false,
+  timeZone: timeZoneProp,
   isAdmin = false,
   onTodoListsChanged,
   onOpenTask,
@@ -455,6 +460,8 @@ export function CalendarsView({
     return { canTick, tick, busyId: tickBusyId };
   }, [todoLists, activeProfile, isAdmin, isTaskManager, profiles.length, tickBusyId, onTodoListsChanged]);
 
+  const zone = resolveTimeZone(timeZoneProp);
+
   // Filtered by enabled status, selected instance tab, multi-calendar visibility toggles, and search query
   const visibleEvents = useMemo(() => {
     // Tasks belong to no feed: they go with "all calendars" and follow the search, not the feed toggles
@@ -471,7 +478,7 @@ export function CalendarsView({
             )
           )
         : [];
-    return tasks.concat(events.filter((ev) => {
+    const all = tasks.concat(events.filter((ev) => {
       if (!enabledSourceIdSet.has(ev.sourceId)) return false;
       if (selectedInstanceId !== 'ALL') {
         if (ev.sourceId !== selectedInstanceId) return false;
@@ -480,7 +487,11 @@ export function CalendarsView({
       }
       return matchesCalendarSearch(ev, searchQuery, sourceProfileNamesMap.get(ev.sourceId) ?? []);
     }));
-  }, [events, taskEvents, profiles, enabledSourceIdSet, selectedInstanceId, hiddenSourceIds, visibleCalendarIds, searchQuery, sourceProfileNamesMap]);
+    // Day block first, timed entries ascending. Today: over and finished entries are gone; past days
+    // (navigated to) and a search stay complete, and nothing is deleted (the task list still has it).
+    const ordered = sortCalendarEntries(all, zone);
+    return searchQuery.trim() ? ordered : hideFinishedAndExpired(ordered, nowMs, zone);
+  }, [events, taskEvents, profiles, enabledSourceIdSet, selectedInstanceId, hiddenSourceIds, visibleCalendarIds, searchQuery, sourceProfileNamesMap, nowMs, zone]);
 
   // Kompakte Trefferliste für das Such-Popover (kommende Treffer zuerst)
   const searchMatches = useMemo(() => {

@@ -39,9 +39,7 @@ export function MonthGridView({
       list.push(ev);
       map.set(key, list);
     }
-    for (const list of map.values()) {
-      list.sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime());
-    }
+    // events arrive sorted (day block first, then by start): the per-day order is kept
     return map;
   }, [events]);
 

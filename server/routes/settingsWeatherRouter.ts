@@ -1,3 +1,4 @@
+import { isValidTimeZone } from '../../shared/timeZone.js';
 import express from 'express';
 import type { IntegrationSettings, ProfileOverviewLayout, WidgetSize } from '../../shared/types.js';
 import { normalizeKioskDisplayMode, normalizeKioskRotationInterval } from '../../shared/kioskMedia.js';
@@ -179,6 +180,14 @@ export function createSettingsWeatherRouter(ctx: AppContext, deps: SettingsWeath
         body.roomlessDeviceRooms !== undefined
           ? sanitizeRoomlessAssignments(body.roomlessDeviceRooms)
           : (state.settings.roomlessDeviceRooms ?? {}),
+      // Only a valid IANA zone is stored; an empty value goes back to the system/device zone
+      timeZone:
+        body.timeZone !== undefined
+          ? isValidTimeZone(body.timeZone)
+            ? body.timeZone.trim()
+            : undefined
+          : state.settings.timeZone,
+      systemTimeZone: undefined,
     };
     state.settings = await saveSettings(
       preserveExistingSecrets(state.settings, merged, clearSecrets)

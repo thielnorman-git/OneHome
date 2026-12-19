@@ -1649,6 +1649,10 @@ export interface IntegrationSettings {
   deviceOverrides?: Record<string, DeviceOverride>;
   /** Smart Home devices that report no room: entity id -> room chosen by an admin (aliases live in dashboardPrefs.roomNameAliases) */
   roomlessDeviceRooms?: Record<string, string>;
+  /** IANA zone of the household (e.g. "America/New_York"); empty = system zone of the server, else the device zone. */
+  timeZone?: string;
+  /** Read-only, never stored: valid TZ of the server, sent to clients as the fallback for 	imeZone. */
+  systemTimeZone?: string;
   weather: WeatherSettings;
   dashboardPrefs: DashboardPrefs;
   spotify: SpotifySettings;

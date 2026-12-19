@@ -1,3 +1,4 @@
+import { isValidTimeZone } from '../../shared/timeZone.js';
 /** Redaction of secrets before settings leave the server. */
 import { type IntegrationSettings } from '../../shared/types.js';
 import { getConfiguredSecretFlags } from '../configStore.js';
@@ -21,9 +22,12 @@ export function sanitizeSettingsForClient(
   isAdmin: boolean
 ): IntegrationSettings {
   const configuredSecrets = getConfiguredSecretFlags(settings);
+  // Not a secret: every client needs the household zone for days and expiry
+  const systemTimeZone = isValidTimeZone(process.env.TZ) ? process.env.TZ!.trim() : undefined;
   if (isAdmin) {
     return {
       ...settings,
+      systemTimeZone,
       dashboardPrefs: {
         ...settings.dashboardPrefs,
         adminPasswordHash: '',
@@ -36,6 +40,7 @@ export function sanitizeSettingsForClient(
   }
   return {
     ...settings,
+    systemTimeZone,
     dashboardPrefs: {
       ...settings.dashboardPrefs,
       adminPasswordHash: '',

@@ -158,6 +158,7 @@ import type { ShellNavItem, ShellProfile } from './components/shells/shellTypes'
 import { useLayoutConfig } from './context/LayoutConfigContext';
 import { countProfileTasks } from './profileTasks';
 import { KioskView } from './components/KioskView';
+import { resolveTimeZone } from '@shared/timeZone';
 import { ScreensaverKioskView } from './components/ScreensaverKioskView';
 import { SleepModeOverlay } from './components/SleepModeOverlay';
 import { SystemRestartDialog } from './components/SystemRestartDialog';
@@ -1742,6 +1743,8 @@ export default function App() {
     setProfileMenuAnchor(anchor);
   };
   const effectiveSnapshot = isFamilyAllActive ? familyAllSnapshot : snapshot;
+  /** Zone of the household: configured -> server system zone -> this device. */
+  const householdTimeZone = resolveTimeZone(settings?.timeZone, settings?.systemTimeZone);
 
   const hiddenServiceIds = settings?.dashboardPrefs?.hiddenServiceIds ?? [];
   const isCalendarSourceShown = (s: { enabled: boolean; visible?: boolean; hidden?: boolean }) =>
@@ -2129,6 +2132,7 @@ export default function App() {
                 )}
                 {tab === 'overview' && (
                   <OverviewView
+                    timeZone={householdTimeZone}
                     cameraSelected={cameraSelected}
                     key={activeProfile?.id || 'family'}
                     snapshot={effectiveSnapshot ?? snapshot}
@@ -2192,6 +2196,7 @@ export default function App() {
                 )}
                 {tab === 'calendars' && (
                   <CalendarsView
+                    timeZone={householdTimeZone}
                     events={(effectiveSnapshot ?? snapshot).calendarEvents.filter(
                       (e) => e.sourceType !== 'webuntis' && enabledCalendarIdSet.has(e.sourceId)
                     )}
@@ -2401,6 +2406,7 @@ export default function App() {
     <I18nContext.Provider value={i18nValue}>
       {kioskMode && snapshot && (
         <KioskView
+          timeZone={householdTimeZone}
           key={activeProfile?.id || 'family'}
           snapshot={snapshot}
           weather={weather}

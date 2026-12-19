@@ -238,26 +238,32 @@ test.describe.serial('Task editing and calendar (E2E)', () => {
     await expect(box(1)).toBeVisible();
     await expectTapTarget(box(0));
     await expect(box(0)).toHaveAttribute('data-done', 'false');
+    const before = await entries.count();
 
     await box(0).click();
-    // The tap ticks the day and does not open the dialog
+    // The tap ticks the day and does not open the dialog; the finished entry leaves the active calendar at once
     await expect(page.getByRole('dialog')).toHaveCount(0);
-    await expect(box(0)).toHaveAttribute('data-done', 'true');
-    await expect(entries.nth(0)).toHaveClass(/line-through/);
-    await expect(box(1)).toHaveAttribute('data-done', 'false');
-    await expect(entries.nth(1)).not.toHaveClass(/line-through/);
+    await expect(entries).toHaveCount(before - 1);
+    await expect(box(0)).toHaveAttribute('data-done', 'false');
 
-    // Reload keeps exactly this one day
+    // Reload keeps exactly this one day (nothing deleted: the series and the other days stay)
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.getByRole('tab', { name: /^Kalender/ }).first().click();
-    await expect(box(0)).toHaveAttribute('data-done', 'true');
-    await expect(box(1)).toHaveAttribute('data-done', 'false');
-    expect((await stored(page))[0].items.find((i) => i.id === 'month')).toMatchObject({ done: false });
+    await expect(entries).toHaveCount(before - 1);
+    const month = (await stored(page))[0].items.find((i) => i.id === 'month') as { done: boolean; occurrenceDone?: Record<string, unknown> };
+    expect(month.done).toBe(false);
+    const days = Object.keys(month.occurrenceDone ?? {});
+    expect(days).toHaveLength(1);
 
-    // Tapping again undoes it for this day
-    await box(0).click();
-    await expect(box(0)).toHaveAttribute('data-done', 'false');
-    await expect(entries.nth(0)).not.toHaveClass(/line-through/);
+    // Restorable: undoing the day (as the task list does) brings the entry back
+    const undone = await page.evaluate(
+      async (date) => (await fetch('/api/todos/list/items/month/occurrence', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ date, done: false }) })).status,
+      days[0]
+    );
+    expect(undone).toBe(200);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.getByRole('tab', { name: /^Kalender/ }).first().click();
+    await expect(entries).toHaveCount(before);
     expect(errors).toEqual([]);
     await context.close();
   });
@@ -286,9 +292,11 @@ test.describe.serial('Task editing and calendar (E2E)', () => {
 
     // Ticking one day works here
     const mine = entry('Aufgabe mine');
+    const mineBefore = await mine.count();
     await mine.nth(0).getByTestId('calendar-task-checkbox').click();
-    await expect(mine.nth(0).getByTestId('calendar-task-checkbox')).toHaveAttribute('data-done', 'true');
-    await expect(mine.nth(1).getByTestId('calendar-task-checkbox')).toHaveAttribute('data-done', 'false');
+    // The ticked day disappears at once, the other days stay
+    await expect(mine).toHaveCount(mineBefore - 1);
+    await expect(mine.nth(0).getByTestId('calendar-task-checkbox')).toHaveAttribute('data-done', 'false');
 
     // Overview widget: same filter
     await switchView(false, /^(Übersicht|Overview|Dashboard)/);
@@ -300,10 +308,10 @@ test.describe.serial('Task editing and calendar (E2E)', () => {
     await expect(entry('Aufgabe month').first()).toBeVisible();
     await expect(entry('Aufgabe tick').first()).toBeVisible();
     await expect(entry('Aufgabe mine').first()).toBeVisible();
-    await expect(mine.nth(0).getByTestId('calendar-task-checkbox')).toHaveAttribute('data-done', 'true');
-    // ... and can be undone there, the other days stay untouched
+    await expect(mine).toHaveCount(mineBefore - 1);
+    // ... a second day can be ticked there as well, the series and the other tasks stay untouched
     await mine.nth(0).getByTestId('calendar-task-checkbox').click();
-    await expect(mine.nth(0).getByTestId('calendar-task-checkbox')).toHaveAttribute('data-done', 'false');
+    await expect(mine).toHaveCount(mineBefore - 2);
     await expect(entry('Aufgabe month').first().getByTestId('calendar-task-checkbox')).toHaveAttribute('data-done', 'false');
 
     await page.evaluate(() => fetch('/api/todos/list/items/mine', { method: 'DELETE' }));

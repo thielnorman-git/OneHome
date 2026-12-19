@@ -50,6 +50,8 @@ import { MealThumbnail } from './ui/MealThumbnail';
 import type { SmartHomeDrillView } from './SmartHomeView';
 import { toLocalDateKey } from './calendar/calendarUtils';
 import { buildTaskEvents, filterTaskEventsForProfile, loadShowCalendarTasks } from '../calendarTasks';
+import { capKeepingAppointments, hideFinishedAndExpired, sortCalendarEntries } from '../calendarOrder';
+import { dayKeyInZone, resolveTimeZone } from '@shared/timeZone';
 import { SHOPPING_CATEGORIES, findCatalogMatch } from '../data/foodCatalog';
 import { useI18n } from '../i18n';
 import { usePointerReorder } from '../hooks/usePointerReorder';
@@ -328,6 +330,8 @@ interface OverviewViewProps {
   activeProfile?: FamilyProfile | null;
   /** True when the user switched to the household-wide "Alle" family view. */
   familyAllView?: boolean;
+  /** IANA zone of the household (days, expiry); the device zone if missing. */
+  timeZone?: string;
   /** A camera names this profile, so it may see the cameras widget without the camera permission. */
   cameraSelected?: boolean;
   hiddenServiceIds: string[];
@@ -354,6 +358,7 @@ export function OverviewView({
   todoLists,
   activeProfile,
   familyAllView = false,
+  timeZone: timeZoneProp,
   cameraSelected = false,
   hiddenServiceIds,
   visibleCalendarIds,
@@ -518,25 +523,32 @@ export function OverviewView({
   const enabledNonUntisIds = new Set(nonUntisSources.map((s) => s.id));
   const activeCalSet = visibleCalendarIds.length > 0 ? new Set(visibleCalendarIds) : null;
   // Open tasks with a day (the lists are already filtered by the server for module and profile), same switch as the calendar
+  const zone = resolveTimeZone(timeZoneProp);
   const widgetTaskEvents = useMemo(() => {
     if (!loadShowCalendarTasks(activeProfile?.id ?? '')) return [];
-    const from = toLocalDateKey(new Date());
-    const to = toLocalDateKey(new Date(Date.now() + 30 * 86_400_000));
+    const today = dayKeyInZone(Date.now(), zone);
+    const to = dayKeyInZone(Date.now() + 30 * 86_400_000, zone);
     return filterTaskEventsForProfile(
-      buildTaskEvents(todoLists ?? [], from, to),
+      buildTaskEvents(todoLists ?? [], today, to, today),
       familyAllView ? null : activeProfile?.id
-    ).filter((ev) => !ev.meta?.task?.done && !ev.meta?.task?.projected);
-  }, [todoLists, activeProfile?.id, familyAllView]);
-  const upcomingEventsAll = calendarEvents
-    .filter((ev) => {
-      if (ev.sourceType === 'webuntis') return false;
-      if (!enabledNonUntisIds.has(ev.sourceId)) return false;
-      if (activeCalSet && !activeCalSet.has(ev.sourceId)) return false;
-      return new Date(ev.end).getTime() >= Date.now();
-    })
-    // Real appointments keep their place: tasks only fill what is left of the widget
-    .concat(widgetTaskEvents);
-
+    ).filter((ev) => !ev.meta?.task?.projected);
+  }, [todoLists, activeProfile?.id, familyAllView, zone]);
+  // Day block (all-day, tasks) on top, then the timed entries; over and finished entries are gone
+  const upcomingEventsAll = sortCalendarEntries(
+    hideFinishedAndExpired(
+      calendarEvents
+        .filter((ev) => {
+          if (ev.sourceType === 'webuntis') return false;
+          if (!enabledNonUntisIds.has(ev.sourceId)) return false;
+          return !(activeCalSet && !activeCalSet.has(ev.sourceId));
+        })
+        .concat(widgetTaskEvents),
+      Date.now(),
+      zone,
+      { upcomingOnly: true }
+    ),
+    zone
+  );
   const enabledUntisIds = useMemo(
     () => new Set(calendarSources.filter((s) => s.type === 'webuntis' && s.enabled).map((s) => s.id)),
     [calendarSources]
@@ -1249,7 +1261,7 @@ export function OverviewView({
     // 5. CALENDARS
     if (id === 'calendars') {
       const limit = size === 'sm' ? 3 : size === 'md' ? 6 : 10;
-      const events = upcomingEventsAll.slice(0, limit);
+      const events = capKeepingAppointments(upcomingEventsAll, limit);
       content = renderCard(
         lang === 'de' ? 'Kalender & Termine' : 'Calendars & Schedule',
         <Calendar className="h-4 w-4" />,
