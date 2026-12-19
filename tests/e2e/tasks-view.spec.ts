@@ -171,6 +171,8 @@ test.describe.serial('Task editing and calendar (E2E)', () => {
       });
       const stored = JSON.parse(sessionStorage.getItem('oh-session-v2') ?? '{}');
       sessionStorage.setItem('oh-session-v2', JSON.stringify({ ...stored, isAdmin: true }));
+      // The fixtures assign every task to the child: these tests look at the view "All"
+      sessionStorage.setItem('oh-family-all-view', '1');
     }, PASSWORD);
     await page.reload({ waitUntil: 'domcontentloaded' });
     page.on('pageerror', (err) => errors.push(err.message));
@@ -256,6 +258,55 @@ test.describe.serial('Task editing and calendar (E2E)', () => {
     await box(0).click();
     await expect(box(0)).toHaveAttribute('data-done', 'false');
     await expect(entries.nth(0)).not.toHaveClass(/line-through/);
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
+  test('calendar and overview: a single profile sees only its own tasks, "All" sees every allowed task, ticking per day works in both', async ({ browser }) => {
+    const { context, page, errors } = await openAsAdmin(browser, /^Kalender/);
+    // An own task of the signed-in profile (copy of the repeating one, assigned to the admin profile)
+    await page.evaluate(async () => {
+      const hub = await (await fetch('/api/hub')).json();
+      const month = hub.todoLists[0].items.find((i: { id: string }) => i.id === 'month');
+      hub.todoLists[0].items.push({ ...month, id: 'mine', title: 'Aufgabe mine', assignedUserIds: ['profile-admin'], assignedToProfileId: 'profile-admin', occurrenceDone: undefined });
+      await fetch('/api/hub', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ todoLists: hub.todoLists }) });
+    });
+    const switchView = async (all: boolean, tab: RegExp) => {
+      await page.evaluate((on) => (on ? sessionStorage.setItem('oh-family-all-view', '1') : sessionStorage.removeItem('oh-family-all-view')), all);
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.getByRole('tab', { name: tab }).first().click();
+    };
+    const entry = (name: string) => page.getByRole('button', { name: new RegExp(name) });
+
+    // Single profile: only the own task, the child's and general ones are hidden
+    await switchView(false, /^Kalender/);
+    await expect(entry('Aufgabe mine').first()).toBeVisible();
+    await expect(entry('Aufgabe month')).toHaveCount(0);
+    await expect(entry('Aufgabe tick')).toHaveCount(0);
+
+    // Ticking one day works here
+    const mine = entry('Aufgabe mine');
+    await mine.nth(0).getByTestId('calendar-task-checkbox').click();
+    await expect(mine.nth(0).getByTestId('calendar-task-checkbox')).toHaveAttribute('data-done', 'true');
+    await expect(mine.nth(1).getByTestId('calendar-task-checkbox')).toHaveAttribute('data-done', 'false');
+
+    // Overview widget: same filter
+    await switchView(false, /^(Übersicht|Overview|Dashboard)/);
+    const widgetTasks = page.getByTestId('overview-task-entry');
+    await expect(widgetTasks.filter({ hasText: 'Aufgabe month' })).toHaveCount(0);
+
+    // "All": everything the profile may see is back, the tick stays
+    await switchView(true, /^Kalender/);
+    await expect(entry('Aufgabe month').first()).toBeVisible();
+    await expect(entry('Aufgabe tick').first()).toBeVisible();
+    await expect(entry('Aufgabe mine').first()).toBeVisible();
+    await expect(mine.nth(0).getByTestId('calendar-task-checkbox')).toHaveAttribute('data-done', 'true');
+    // ... and can be undone there, the other days stay untouched
+    await mine.nth(0).getByTestId('calendar-task-checkbox').click();
+    await expect(mine.nth(0).getByTestId('calendar-task-checkbox')).toHaveAttribute('data-done', 'false');
+    await expect(entry('Aufgabe month').first().getByTestId('calendar-task-checkbox')).toHaveAttribute('data-done', 'false');
+
+    await page.evaluate(() => fetch('/api/todos/list/items/mine', { method: 'DELETE' }));
     expect(errors).toEqual([]);
     await context.close();
   });

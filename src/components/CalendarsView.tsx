@@ -61,7 +61,12 @@ import { useI18n } from '../i18n';
 import { ToolbarDrawerPortal, useContextualFab, useToolbarDrawer } from '../context/ToolbarDrawerContext';
 import { useLayoutConfig } from '../context/LayoutConfigContext';
 import { placePopover } from '../popoverPlacement';
-import { buildTaskEvents, loadShowCalendarTasks, saveShowCalendarTasks } from '../calendarTasks';
+import {
+  buildTaskEvents,
+  filterTaskEventsForProfile,
+  loadShowCalendarTasks,
+  saveShowCalendarTasks,
+} from '../calendarTasks';
 import { CalendarTaskDialog } from './calendar/CalendarTaskDialog';
 import { CalendarTaskActionsContext, type CalendarTaskActions } from './calendar/CalendarTaskActions';
 import { TaskMarker, taskEntryClass } from './calendar/TaskMarker';
@@ -77,6 +82,8 @@ interface CalendarsViewProps {
   onSyncCalendars: () => Promise<void>;
   onProfilesChanged?: (profiles: FamilyProfile[]) => void;
   todoLists?: TodoList[];
+  /** The view "All": every allowed task; otherwise only the tasks of the active profile. */
+  familyAllView?: boolean;
   isAdmin?: boolean;
   onTodoListsChanged?: (next: TodoList[]) => void;
   onOpenTask?: (listId: string, itemId: string) => void;
@@ -104,6 +111,7 @@ export function CalendarsView({
   onSyncCalendars,
   onProfilesChanged,
   todoLists = [],
+  familyAllView = false,
   isAdmin = false,
   onTodoListsChanged,
   onOpenTask,
@@ -389,12 +397,15 @@ export function CalendarsView({
   const taskEvents = useMemo(() => {
     if (!showTasks) return [];
     const grid = getMonthGridDays(anchorDate);
-    return buildTaskEvents(
-      todoLists,
-      toLocalDateKey(grid[0]),
-      toLocalDateKey(addDays(grid[grid.length - 1], layout === 'agenda' ? 60 : 14))
+    return filterTaskEventsForProfile(
+      buildTaskEvents(
+        todoLists,
+        toLocalDateKey(grid[0]),
+        toLocalDateKey(addDays(grid[grid.length - 1], layout === 'agenda' ? 60 : 14))
+      ),
+      familyAllView ? null : activeProfile?.id
     );
-  }, [showTasks, todoLists, anchorDate, layout]);
+  }, [showTasks, todoLists, anchorDate, layout, familyAllView, activeProfile?.id]);
 
   // Checkbox on task entries: one tap ticks exactly this day (repeating tasks without points) or the task
   const [tickBusyId, setTickBusyId] = useState<string | null>(null);

@@ -65,6 +65,15 @@ export function buildTaskEvents(
   );
 }
 
+/**
+ * A single selected profile sees only the tasks assigned to it (ssignedUserIds / ssignedToProfileId);
+ * tasks without any assignee (general family tasks) only show in the view "All" (profileId empty).
+ */
+export function filterTaskEventsForProfile(events: CalendarEvent[], profileId: string | null | undefined): CalendarEvent[] {
+  if (!profileId) return events;
+  return events.filter((ev) => (ev.meta?.task?.assigneeIds ?? []).includes(profileId));
+}
+
 const prefKey = (profileId: string) => `onehome_calendar_tasks:${profileId || 'device'}`;
 
 /** "Show tasks" in the calendar, remembered per device and profile. On until switched off. */

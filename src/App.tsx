@@ -2199,6 +2199,7 @@ export default function App() {
                     profiles={familyProfiles}
                     activeProfile={activeProfile}
                     todoLists={hub.todoLists}
+                    familyAllView={isFamilyAllActive}
                     isAdmin={isAdmin}
                     onTodoListsChanged={(next) => setHub((prev) => ({ ...prev, todoLists: next }))}
                     onOpenTask={(listId, itemId) => {

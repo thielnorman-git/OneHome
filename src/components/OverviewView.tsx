@@ -49,7 +49,7 @@ import { SwissBadge, SwissMetricCell, SwissSection } from './ui/SwissLayout';
 import { MealThumbnail } from './ui/MealThumbnail';
 import type { SmartHomeDrillView } from './SmartHomeView';
 import { toLocalDateKey } from './calendar/calendarUtils';
-import { buildTaskEvents, loadShowCalendarTasks } from '../calendarTasks';
+import { buildTaskEvents, filterTaskEventsForProfile, loadShowCalendarTasks } from '../calendarTasks';
 import { SHOPPING_CATEGORIES, findCatalogMatch } from '../data/foodCatalog';
 import { useI18n } from '../i18n';
 import { usePointerReorder } from '../hooks/usePointerReorder';
@@ -522,10 +522,11 @@ export function OverviewView({
     if (!loadShowCalendarTasks(activeProfile?.id ?? '')) return [];
     const from = toLocalDateKey(new Date());
     const to = toLocalDateKey(new Date(Date.now() + 30 * 86_400_000));
-    return buildTaskEvents(todoLists ?? [], from, to).filter(
-      (ev) => !ev.meta?.task?.done && !ev.meta?.task?.projected
-    );
-  }, [todoLists, activeProfile?.id]);
+    return filterTaskEventsForProfile(
+      buildTaskEvents(todoLists ?? [], from, to),
+      familyAllView ? null : activeProfile?.id
+    ).filter((ev) => !ev.meta?.task?.done && !ev.meta?.task?.projected);
+  }, [todoLists, activeProfile?.id, familyAllView]);
   const upcomingEventsAll = calendarEvents
     .filter((ev) => {
       if (ev.sourceType === 'webuntis') return false;
