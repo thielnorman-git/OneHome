@@ -136,6 +136,17 @@ export function canManageTasks(profile: FamilyProfile | null | undefined, isAdmi
 }
 
 /**
+ * The wall display (kiosk) shows the whole family (all calendars, tasks and timetables) for an admin
+ * session or an `admin`/`parent` profile. Pass the effective profile (after `restrictPinlessProfile`),
+ * so a profile without PIN counts as `member`. Guests and members keep their own view. Display only:
+ * the server filters what each session receives.
+ */
+export function canViewFamilyInKiosk(profile: FamilyProfile | null | undefined, isAdmin: boolean): boolean {
+  if (isAdmin) return true;
+  return Boolean(profile && (profile.role === 'admin' || profile.role === 'parent'));
+}
+
+/**
  * Who may switch the own shopping view to another Bring! list (server guard AND UI): a verified admin
  * session, or a signed-in profile with role `admin`. Pass the effective profile (after
  * `restrictPinlessProfile`), so an admin profile without PIN does not count. Grants no account

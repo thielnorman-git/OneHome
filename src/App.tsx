@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   canReviewShoppingSuggestions,
+  canViewFamilyInKiosk,
   resolveEffectiveProfileModules,
   canProfileViewCamera,
   hasSelectedCamera,
@@ -1767,6 +1768,12 @@ export default function App() {
         ? activeProfile.assignedCalendarIds
         : [];
   const filteredVisibleCalIds = rawVisibleCalendarIds.filter((id) => enabledRegularCalIds.has(id));
+  // Wall display: the whole family for admin/parent (own profile filter ignored, only the calendar
+  // filter chosen on the display itself counts); members and guests keep their own view.
+  const kioskFamilyView = canViewFamilyInKiosk(activeProfile, isAdmin);
+  const kioskVisibleCalendarIds = kioskFamilyView
+    ? manualVisibleCalendarIds.filter((id) => enabledRegularCalIds.has(id))
+    : null;
   // If a profile or manual filter was set, but all assigned calendars are hidden/disabled in settings,
   // pass sentinel ['__none__'] so views show 0 events instead of falling back to all calendars.
   const visibleCalendarIds =
@@ -2408,7 +2415,8 @@ export default function App() {
         <KioskView
           timeZone={householdTimeZone}
           key={activeProfile?.id || 'family'}
-          snapshot={snapshot}
+          snapshot={kioskFamilyView ? (familyAllSnapshot ?? snapshot) : snapshot}
+          familyView={kioskFamilyView}
           weather={weather}
           transitFeed={transitFeed}
           hub={hub}
@@ -2416,7 +2424,7 @@ export default function App() {
           activeProfile={activeProfile}
           showNetworkStats={!effectiveModules.isGuest}
           hiddenServiceIds={hiddenServiceIds}
-          visibleCalendarIds={visibleCalendarIds}
+          visibleCalendarIds={kioskVisibleCalendarIds ?? visibleCalendarIds}
           kioskLayout={settings?.dashboardPrefs?.kioskLayout}
           kioskHiddenRooms={settings?.dashboardPrefs?.kioskHiddenRooms}
           mediaPlayback={mediaPlayback}

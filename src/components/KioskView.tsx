@@ -214,6 +214,8 @@ interface KioskViewProps {
   /** IANA zone of the household (days, expiry); the device zone if missing. */
   timeZone?: string;
   snapshot: NetworkSnapshot;
+  /** Admin session or admin/parent profile: all appointments, tasks and timetables of the family. */
+  familyView?: boolean;
   weather: WeatherForecastData | null;
   transitFeed?: TransitFeedSnapshot | null;
   hub: HubData;
@@ -247,6 +249,7 @@ interface KioskViewProps {
 
 export function KioskView({
   snapshot,
+  familyView = false,
   weather,
   transitFeed,
   hub,
@@ -290,7 +293,9 @@ export function KioskView({
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const layout = useMemo(() => normalizeKioskLayout(kioskLayout), [kioskLayout]);
-  const todayKey = toLocalDateKey(now);
+  // Days in the zone of the household (not the device): calendar, meal plan and timetable agree
+  const zone = resolveTimeZone(timeZoneProp);
+  const todayKey = dayKeyInZone(now.getTime(), zone);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 1000);
@@ -469,7 +474,6 @@ export function KioskView({
     [snapshot.calendarSources]
   );
   const activeCalFilter = visibleCalendarIds.length > 0 ? new Set(visibleCalendarIds) : null;
-  const zone = resolveTimeZone(timeZoneProp);
   const nowMinute = Math.floor(now.getTime() / 30_000); // re-evaluate expiry twice a minute, not every second
   // Appointments and open tasks together: day block (all-day, tasks) first, timed entries ascending,
   // over (and finished) entries gone. The server already sends only the lists this profile may see
@@ -484,18 +488,18 @@ export function KioskView({
     const tasks = loadShowCalendarTasks(activeProfile?.id ?? '')
       ? filterTaskEventsForProfile(
           buildTaskEvents(hub.todoLists ?? [], today, dayKeyInZone(Date.now() + 30 * 86_400_000, zone), today),
-          activeProfile?.id
+          familyView ? null : activeProfile?.id
         ).filter((ev) => !ev.meta?.task?.projected)
       : [];
     return sortCalendarEntries(
       hideFinishedAndExpired(appointments.concat(tasks), nowMinute * 30_000, zone, { upcomingOnly: true }),
       zone
     );
-  }, [snapshot.calendarEvents, enabledNonUntisIds, activeCalFilter, hub.todoLists, activeProfile?.id, zone, nowMinute]);
+  }, [snapshot.calendarEvents, enabledNonUntisIds, activeCalFilter, hub.todoLists, activeProfile?.id, familyView, zone, nowMinute]);
   // ── 4. Today's WebUntis Timetable (profile-aware) ───────────────────────────
   const todayLessons = useMemo(() => {
     const assignedUntis =
-      activeProfile && activeProfile.assignedTimetableIds.length > 0
+      !familyView && activeProfile && activeProfile.assignedTimetableIds.length > 0
         ? new Set(activeProfile.assignedTimetableIds)
         : null;
     const allUntis = snapshot.calendarEvents.filter((ev) => {
@@ -504,13 +508,13 @@ export function KioskView({
       if (assignedUntis && !assignedUntis.has(ev.sourceId)) return false;
       return true;
     });
-    const forToday = allUntis.filter((ev) => toLocalDateKey(new Date(ev.start)) === todayKey);
+    const forToday = allUntis.filter((ev) => dayKeyInZone(ev.start, zone) === todayKey);
     if (forToday.length > 0) return { isToday: true, items: forToday.slice(0, 8) };
     return {
       isToday: false,
       items: allUntis.filter((ev) => new Date(ev.end).getTime() >= Date.now()).slice(0, 6),
     };
-  }, [snapshot.calendarEvents, enabledUntisIds, activeProfile, todayKey]);
+  }, [snapshot.calendarEvents, enabledUntisIds, activeProfile, familyView, zone, todayKey]);
 
   // ── 5. Today's Meal Plan ────────────────────────────────────────────────────
   const todayMeal = useMemo(() => {
@@ -522,14 +526,14 @@ export function KioskView({
   // ── 6. To-Dos & Dashboards ──────────────────────────────────────────────────
   const openTodos = useMemo(() => {
     const assigned =
-      activeProfile && activeProfile.assignedTodoListIds.length > 0
+      !familyView && activeProfile && activeProfile.assignedTodoListIds.length > 0
         ? new Set(activeProfile.assignedTodoListIds)
         : null;
     const lists = assigned ? hub.todoLists.filter((l) => assigned.has(l.id)) : hub.todoLists;
     return (lists.length > 0 ? lists : hub.todoLists)
       .flatMap((l) => l.items.filter((i) => !i.done).map((it) => ({ ...it, listName: l.name, color: l.color })))
       .slice(0, 8);
-  }, [hub.todoLists, activeProfile]);
+  }, [hub.todoLists, activeProfile, familyView]);
 
   const hiddenSvcSet = new Set(hiddenServiceIds);
   const dashboards = snapshot.services.filter((s) => !hiddenSvcSet.has(s.id)).slice(0, 8);
@@ -1127,7 +1131,7 @@ export function KioskView({
                   ) : (
                     <div className={modSize === 'lg' ? 'grid grid-cols-1 gap-2 md:grid-cols-2' : 'space-y-2'}>
                       {items.map((ev) => {
-                        const isToday = toLocalDateKey(new Date(ev.start)) === todayKey;
+                        const isToday = dayKeyInZone(ev.start, zone) === todayKey;
                         return (
                           <button
                             key={ev.id}
