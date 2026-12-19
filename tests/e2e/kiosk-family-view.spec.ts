@@ -43,7 +43,7 @@ test.describe.serial('Kiosk family view (E2E)', () => {
     await srv?.stop();
   });
 
-  async function kioskAs(page: Page, name: string, pin: string, profileId: string) {
+  async function kioskAs(page: Page, name: string, pin: string, profileId: string, kiosk = true) {
     await page.route('**/api/weather**', (route) => route.fulfill({ json: { ok: true, weather: null } }));
     await page.goto(srv.baseUrl, { waitUntil: 'domcontentloaded' });
     const gate = page.getByRole('dialog', { name: /Profil auswählen|Select profile/i });
@@ -54,7 +54,7 @@ test.describe.serial('Kiosk family view (E2E)', () => {
     for (const digit of pin) await pad.getByRole('button', { name: digit, exact: true }).click();
     await saved;
     await expect(gate).toBeHidden({ timeout: 10_000 });
-    await page.evaluate(() => sessionStorage.setItem('oh-kiosk-mode', '1'));
+    if (kiosk) await page.evaluate(() => sessionStorage.setItem('oh-kiosk-mode', '1'));
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect
       .poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem('oh-session-v2') ?? '{}').profileId))
@@ -69,6 +69,32 @@ test.describe.serial('Kiosk family view (E2E)', () => {
     await expect(tasks.filter({ hasText: 'Aufgabe lina' })).toHaveCount(1);
     await expect(tasks.filter({ hasText: 'Aufgabe ben' })).toHaveCount(1);
     await expect(tasks.filter({ hasText: 'Aufgabe alle' })).toHaveCount(1);
+  });
+
+  async function openScreensaver(page: Page) {
+    await expect(async () => {
+      if (!(await page.getByTestId('palette-kiosk-action').isVisible())) await page.keyboard.press('Control+k');
+      await page.getByTestId('palette-kiosk-action').click({ timeout: 2_000 });
+    }).toPass({ timeout: 10_000 });
+    await expect(page.getByTestId('screensaver-kiosk')).toBeVisible();
+  }
+
+  test('parent: the screensaver lists the open tasks of all profiles', async ({ page }) => {
+    await kioskAs(page, 'Paula Eltern', '4321', 'profile-parent', false);
+    await openScreensaver(page);
+    const tasks = page.getByTestId('screensaver-task-item');
+    await expect(tasks.filter({ hasText: 'Aufgabe lina' })).toHaveCount(1);
+    await expect(tasks.filter({ hasText: 'Aufgabe ben' })).toHaveCount(1);
+    await expect(tasks.filter({ hasText: 'Aufgabe alle' })).toHaveCount(1);
+  });
+
+  test('child: the screensaver shows only the own tasks', async ({ page }) => {
+    await kioskAs(page, 'Lina Kind', '1234', 'profile-kid', false);
+    await openScreensaver(page);
+    const tasks = page.getByTestId('screensaver-task-item');
+    await expect(tasks.filter({ hasText: 'Aufgabe lina' })).toHaveCount(1);
+    await expect(tasks.filter({ hasText: 'Aufgabe ben' })).toHaveCount(0);
+    await expect(tasks.filter({ hasText: 'Aufgabe alle' })).toHaveCount(0);
   });
 
   /** Kiosk as guest (no profile, no admin), after the admin may have paired this browser. */

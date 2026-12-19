@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Cake, CalendarDays, Mail, Megaphone, Sparkles, Users } from 'lucide-react';
+import { Cake, CalendarDays, ListChecks, Mail, Megaphone, Sparkles, Users } from 'lucide-react';
+import { dayKeyInZone, resolveTimeZone } from '@shared/timeZone';
+import { buildTaskEvents, filterTaskEventsForProfile } from '../calendarTasks';
+import { hideFinishedAndExpired, sortCalendarEntries } from '../calendarOrder';
 import type {
   CalendarEvent,
   FamilyProfile,
   KioskMediaDisplayMode,
   KioskMediaItem,
   NetworkSnapshot,
+  TodoList,
   WeatherForecastData,
 } from '@shared/types';
 import {
@@ -36,6 +40,12 @@ export interface ScreensaverKioskViewProps {
   media?: MediaPlaybackSnapshot;
   onToggleMedia?: () => void;
   lang: 'de' | 'en';
+  /** Task lists as the server sent them for this session (already rights-filtered). */
+  todoLists?: TodoList[];
+  /** Household time zone (days and expiry of tasks). */
+  timeZone?: string;
+  /** Family view (admin/parent or paired display): tasks of all profiles, not only the active one. */
+  familyView?: boolean;
   /** Beendet den Bildschirmschoner ohne Passwort und öffnet den Profilwechsel. */
   onExit: () => void;
 }
@@ -112,6 +122,9 @@ export function ScreensaverKioskView({
   media,
   onToggleMedia,
   lang,
+  todoLists = [],
+  timeZone,
+  familyView = false,
   onExit,
 }: ScreensaverKioskViewProps) {
   const [now, setNow] = useState(() => new Date());
@@ -121,6 +134,18 @@ export function ScreensaverKioskView({
   const prevFadeTimerRef = useRef<number | null>(null);
 
   const kioskDay = useKioskDay(snapshot, profiles, now);
+  const zone = resolveTimeZone(timeZone);
+  const nowHalfMinute = Math.floor(now.getTime() / 30_000);
+  // Open tasks of today, same rules as the kiosk tile: finished and expired ones are gone,
+  // in the family view all profiles' tasks, otherwise only the signed-in profile's own
+  const openTasks = useMemo(() => {
+    const today = dayKeyInZone(nowHalfMinute * 30_000, zone);
+    const entries = filterTaskEventsForProfile(
+      buildTaskEvents(todoLists, today, today, today),
+      familyView ? null : activeProfile?.id
+    ).filter((ev) => !ev.meta?.task?.projected && ev.meta?.task?.date === today);
+    return sortCalendarEntries(hideFinishedAndExpired(entries, nowHalfMinute * 30_000, zone, { upcomingOnly: true }), zone).slice(0, 8);
+  }, [todoLists, familyView, activeProfile?.id, zone, nowHalfMinute]);
   const effectiveBg = (backgroundUrl?.trim() || activeProfile?.backgroundImageUrl?.trim() || '').trim();
   const normalizedMode = normalizeKioskDisplayMode(displayMode);
   const intervalMs = normalizeKioskRotationInterval(rotationIntervalSec) * 1000;
@@ -386,6 +411,33 @@ export function ScreensaverKioskView({
                     {lesson.subject}
                   </span>
                   <span className="oh-screensaver-event-time">{detailParts.join(' · ')}</span>
+                </div>
+              </div>
+            );
+          })}
+
+          {/* 2. Offene Aufgaben von heute (alle Profile in der Familiensicht) */}
+          {openTasks.map((ev) => {
+            const assignees = (ev.meta?.task?.assigneeIds ?? [])
+              .map((id) => profileById.get(id))
+              .filter((p): p is FamilyProfile => Boolean(p));
+            const owner = assignees.length === 1 ? assignees[0] : null;
+            return (
+              <div key={ev.id} data-testid="screensaver-task-item" className="oh-screensaver-event">
+                {owner ? (
+                  <ProfileAvatar profile={owner} size="md" />
+                ) : (
+                  <span className="oh-screensaver-fallback-avatar" aria-hidden="true">
+                    <ListChecks className="h-5 w-5" />
+                  </span>
+                )}
+                <span className="oh-screensaver-bar" style={{ backgroundColor: owner?.color || ev.color || '#8b5cf6' }} aria-hidden="true" />
+                <div className="oh-screensaver-event-body">
+                  <span className="oh-screensaver-event-date">
+                    <span className="oh-screensaver-day-tag">{lang === 'de' ? 'Aufgabe' : 'Task'}</span>
+                    <span>{assignees.length > 0 ? assignees.map((p) => p.displayName || p.name).join(', ') : lang === 'de' ? 'Alle' : 'Everyone'}</span>
+                  </span>
+                  <span className="oh-screensaver-event-title">{ev.title}</span>
                 </div>
               </div>
             );

@@ -3595,6 +3595,9 @@ export default function App() {
         media={mediaPlayback}
         onToggleMedia={mediaTogglePlay}
         lang={lang === 'de' ? 'de' : 'en'}
+        todoLists={hub.todoLists}
+        timeZone={householdTimeZone}
+        familyView={kioskFamilyView}
         onExit={handleExitScreensaver}
       />
 
