@@ -9,7 +9,7 @@ import {
 import { createTestCameraSettings } from '../helpers/mediaFixtures.js';
 
 /** Words of modules a profile does not hold must not show up anywhere it can look. */
-const LEAK = /kamera|smart[\s-]?home|web-dienste/i;
+const LEAK = /kamera|smart[\s-]?home|web-dienste|sicherheit(?!srelevant)/i;
 
 /** Visible text plus every accessible/tooltip attribute of the page. */
 async function pageText(page: Page): Promise<string> {

@@ -44,6 +44,7 @@ import {
   PROFILE_OVERRIDE_KEYS,
   actorHoldsModule,
   actorHoldsPermission,
+  holdsSecurityRight,
   applyProfileOverride,
   getProfileOverride,
   isProfileFunctionAllowed,
@@ -120,6 +121,7 @@ function rolePresetPermissions(role: FamilyRole): FamilyPermissions {
       canEditShopping: true,
       canEditTodos: true,
       canEditInventory: true,
+      canViewSecurity: true,
       canViewCameras: true,
       canUseMedia: true,
       canViewServices: true,
@@ -142,6 +144,7 @@ function rolePresetPermissions(role: FamilyRole): FamilyPermissions {
       canEditShopping: true,
       canEditTodos: true,
       canEditInventory: true,
+      canViewSecurity: false,
       canViewCameras: false,
       canUseMedia: true,
       canViewServices: false,
@@ -163,6 +166,7 @@ function rolePresetPermissions(role: FamilyRole): FamilyPermissions {
     canEditShopping: true,
     canEditTodos: true,
     canEditInventory: true,
+    canViewSecurity: false,
     canViewCameras: false,
     canUseMedia: true,
     canViewServices: false,
@@ -450,9 +454,15 @@ export function FamilyProfilesView({
       desc: lang === 'de' ? 'Lichter, Szenen & Thermostate schalten' : 'Control lights, scenes & thermostats',
     },
     {
+      key: 'canViewSecurity',
+      label: lang === 'de' ? 'Sicherheit' : 'Security',
+      desc: lang === 'de' ? 'Übergeordnetes Recht: öffnet die Kategorie Sicherheit (Kameras)' : 'Parent right: opens the Security category (cameras)',
+      sensitive: true,
+    },
+    {
       key: 'canViewCameras',
       label: lang === 'de' ? 'Kameras anzeigen' : 'View Cameras',
-      desc: lang === 'de' ? 'Live-Kameras & Aufnahmen im Smart Home' : 'Live cameras & recordings in Smart Home',
+      desc: lang === 'de' ? 'Sicherheit › Live-Kameras & Aufnahmen' : 'Security › Live cameras & recordings',
       sensitive: true,
     },
     {
@@ -1056,6 +1066,7 @@ export function FamilyProfilesView({
                         ['canExitKiosk', lang === 'de' ? 'Kiosk verlassen' : 'Exit Kiosk'],
                         ['canManageProfiles', lang === 'de' ? 'Profile' : 'Profiles'],
                         ['canManageSmartHome', 'Smart Home'],
+                        ['canViewSecurity', lang === 'de' ? 'Sicherheit' : 'Security'],
                         ['canViewCameras', lang === 'de' ? 'Kameras' : 'Cameras'],
                         ['canUseMedia', lang === 'de' ? 'Medien' : 'Media'],
                         ['canEditMeals', lang === 'de' ? 'Essen' : 'Meals'],
@@ -1735,6 +1746,7 @@ export function FamilyProfilesView({
                           meals: { de: 'Essensplan', en: 'Meal Plan' },
                           media: { de: 'Mediaplayer', en: 'Media Player' },
                           smarthome: { de: 'Smart Home', en: 'Smart Home' },
+                          security: { de: 'Sicherheit', en: 'Security' },
                           cameras: { de: 'Kameras', en: 'Cameras' },
                           transit: { de: 'ÖPNV & Feeds', en: 'Transit & Feeds' },
                           services: { de: 'Dienste & LAN', en: 'Services & LAN' },
@@ -1751,8 +1763,13 @@ export function FamilyProfilesView({
                         const permAllowed =
                           mod === 'cameras'
                             ? Boolean(form.permissions.canAccessAdmin || form.permissions.canViewCameras === true) &&
-                              !form.adminOverrides?.lockCameraAccess
-                            : mod === 'smarthome'
+                              !form.adminOverrides?.lockCameraAccess &&
+                              holdsSecurityRight(form.permissions) &&
+                              !adminLocked.has('security') &&
+                              !parentLocked.has('security')
+                            : mod === 'security'
+                              ? holdsSecurityRight(form.permissions)
+                              : mod === 'smarthome'
                               ? Boolean(form.permissions.canManageSmartHome)
                               : mod === 'media'
                                 ? form.permissions.canUseMedia !== false
@@ -1805,7 +1822,15 @@ export function FamilyProfilesView({
                             if (mod === 'meals') nextPerms.canViewMeals = isOn;
                             if (mod === 'media') nextPerms.canUseMedia = isOn;
                             if (mod === 'smarthome') nextPerms.canManageSmartHome = isOn;
-                            if (mod === 'cameras') nextPerms.canViewCameras = isOn;
+                            if (mod === 'security') nextPerms.canViewSecurity = isOn;
+                            if (mod === 'cameras') {
+                              nextPerms.canViewCameras = isOn;
+                              // Cameras hang under Sicherheit: allowing them opens the category too
+                              if (isOn) {
+                                nextPerms.canViewSecurity = true;
+                                nextLocked.delete('security');
+                              }
+                            }
                             if (mod === 'transit') nextPerms.canViewTransit = isOn;
                             if (mod === 'services') nextPerms.canViewServices = isOn;
 
@@ -1847,11 +1872,13 @@ export function FamilyProfilesView({
                         return (
                           <div
                             key={mod}
+                            data-testid={`module-row-${mod}`}
                             className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 ${
                               disabledForParent ? 'opacity-60' : ''
                             }`}
                           >
                             <span className="flex items-center gap-2 text-xs font-medium text-slate-200">
+                              {mod === 'cameras' && <span className="pl-4 text-slate-500">↳</span>}
                               <span>{labels[mod][lang]}</span>
                               {disabledForParent && (
                                 <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-bold uppercase text-slate-400">
@@ -1922,7 +1949,12 @@ export function FamilyProfilesView({
                         onClick={() =>
                           setForm({
                             ...form,
-                            permissions: { ...form.permissions, [perm.key]: !enabled },
+                            permissions: {
+                              ...form.permissions,
+                              [perm.key]: !enabled,
+                              // Cameras hang under Sicherheit: releasing them opens the category
+                              ...(perm.key === 'canViewCameras' && !enabled ? { canViewSecurity: true } : {}),
+                            },
                           })
                         }
                         className={`flex w-full items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-left transition ${

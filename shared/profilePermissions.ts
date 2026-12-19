@@ -80,10 +80,22 @@ export const ALL_PROFILE_MODULES: ProfileModuleKey[] = [
   'meals',
   'media',
   'smarthome',
+  'security',
   'cameras',
   'transit',
   'services',
 ];
+
+/** Modules that hang under a parent module: without the parent they are neither allowed nor visible. */
+export const MODULE_PARENT: Partial<Record<ProfileModuleKey, ProfileModuleKey>> = { cameras: 'security' };
+
+/**
+ * Parent right `Sicherheit` of the permissions object. Missing (profiles from before the category)
+ * follows `canViewCameras`, so nobody gains it silently and nobody loses cameras.
+ */
+export function holdsSecurityRight(p: Partial<FamilyPermissions>): boolean {
+  return Boolean(p.canAccessAdmin) || (p.canViewSecurity ?? p.canViewCameras) === true;
+}
 
 /** Modules that ONLY Admin (God Mode) may enable/disable or reveal in profile configuration */
 export const ADMIN_EXCLUSIVE_MODULES: ProfileModuleKey[] = ['cameras', 'services'];
@@ -247,6 +259,7 @@ export function resolveEffectiveProfileModules(
     meals: p.canViewMeals !== false,
     media: p.canUseMedia !== false,
     smarthome: Boolean(p.canManageSmartHome),
+    security: holdsSecurityRight(p) || Boolean(options.cameraSelected),
     cameras:
       Boolean(p.canAccessAdmin || p.canViewCameras === true || options.cameraSelected) && !adminOv.lockCameraAccess,
     transit: p.canViewTransit !== false,
@@ -255,8 +268,13 @@ export function resolveEffectiveProfileModules(
   };
 
   for (const m of ALL_PROFILE_MODULES) {
+    const parentModule = MODULE_PARENT[m];
     const isAdminLocked =
-      adminLockedSet.has(m) || (m === 'cameras' && Boolean(adminOv.lockCameraAccess)) || !basePerm[m];
+      adminLockedSet.has(m) ||
+      (m === 'cameras' && Boolean(adminOv.lockCameraAccess)) ||
+      !basePerm[m] ||
+      // A child module needs its parent (parents come first in ALL_PROFILE_MODULES)
+      Boolean(parentModule && !allowed[parentModule]);
     const isAdminEnforced = !isAdminLocked && adminEnforcedSet.has(m);
 
     // Parent overrides apply only to member profiles and NEVER override Admin locks or Admin enforcements
@@ -318,6 +336,7 @@ export function restrictPinlessProfile<T extends FamilyProfile>(profile: T, hasP
       canManageMembers: false,
       canManageSmartHome: false,
       canEditMeals: false,
+      canViewSecurity: false,
       canViewCameras: false,
       canManageSettings: false,
       canViewServices: false,
@@ -411,9 +430,16 @@ export function getEffectiveTodoListIds(profile: FamilyProfile): string[] {
 /** Admin or parent lock on the cameras module. It beats a camera's profile selection. */
 export function isCameraAccessLocked(profile: FamilyProfile): boolean {
   const adminOv: ProfileAdminOverrides = profile.adminOverrides ?? {};
-  if (adminOv.lockCameraAccess || adminOv.lockedModules?.includes('cameras')) return true;
+  if (
+    adminOv.lockCameraAccess ||
+    adminOv.lockedModules?.includes('cameras') ||
+    adminOv.lockedModules?.includes('security')
+  ) {
+    return true;
+  }
   if (adminOv.enforcedModules?.includes('cameras')) return false;
-  return profile.role === 'member' && Boolean(profile.parentOverrides?.lockedModules?.includes('cameras'));
+  const parentLocked = profile.parentOverrides?.lockedModules;
+  return profile.role === 'member' && Boolean(parentLocked?.includes('cameras') || parentLocked?.includes('security'));
 }
 
 /**
@@ -428,7 +454,7 @@ export function canProfileViewCamera(camera: CameraConfig, profile: FamilyProfil
     return false;
   }
   if (camera.accessMode === 'selected_profiles') return camera.allowedProfileIds.includes(profile.id);
-  if (!p.canAccessAdmin && p.canViewCameras !== true) return false;
+  if (!p.canAccessAdmin && (p.canViewCameras !== true || !holdsSecurityRight(p))) return false;
   if (camera.accessMode === 'admin_only') return Boolean(p.canAccessAdmin);
   return camera.accessMode === 'all_family';
 }
@@ -459,7 +485,12 @@ function roleBaseline(role: FamilyProfile['role'], key: ProfileOverrideKey): boo
 export function isProfileFunctionAllowed(profile: FamilyProfile, key: ProfileOverrideKey): boolean {
   const p = profile.permissions;
   const locked = new Set(profile.adminOverrides?.lockedModules ?? []);
-  if (key === 'cameras') return !isCameraAccessLocked(profile) && Boolean(p.canAccessAdmin || p.canViewCameras === true);
+  if (key === 'cameras') {
+    return (
+      !isCameraAccessLocked(profile) &&
+      Boolean(p.canAccessAdmin || (p.canViewCameras === true && holdsSecurityRight(p)))
+    );
+  }
   if (key === 'smartHome') return Boolean(p.canManageSmartHome) && !locked.has('smarthome');
   return Boolean(p.canManageSettings);
 }
@@ -487,8 +518,10 @@ export function applyProfileOverride(
   const without = (mod: ProfileModuleKey) => (adminOverrides.lockedModules ?? []).filter((m) => m !== mod);
   if (key === 'cameras') {
     permissions.canViewCameras = on;
+    // Cameras hang under `Sicherheit`: allowing them also opens the category
+    if (on) permissions.canViewSecurity = true;
     adminOverrides.lockCameraAccess = !on;
-    adminOverrides.lockedModules = without('cameras');
+    adminOverrides.lockedModules = without('cameras').filter((m) => !on || m !== 'security');
   } else if (key === 'smartHome') {
     permissions.canManageSmartHome = on;
     adminOverrides.lockedModules = on ? without('smarthome') : adminOverrides.lockedModules ?? [];
@@ -513,6 +546,7 @@ export const ADMIN_ONLY_PERMISSION_KEYS: ReadonlyArray<keyof FamilyPermissions> 
 /** Rechte, die einem Modul entsprechen (Ansehen bzw. Nutzen). */
 const PERMISSION_MODULE: Partial<Record<keyof FamilyPermissions, ProfileModuleKey>> = {
   canManageSmartHome: 'smarthome',
+  canViewSecurity: 'security',
   canUseMedia: 'media',
   canViewCalendars: 'calendars',
   canViewTimetables: 'timetables',
@@ -619,6 +653,45 @@ export function delegationViolations(
     if (!prevEnforced.includes(m) && !actorHoldsModule(actor, m)) out.push(`enforcedModules:${m}`);
   }
   return out;
+}
+
+/**
+ * Rights a non-admin actor does not hold are invisible to it, so a save must never touch them: the
+ * values of the target stay as they are (no silent overwrite with `false`, no lock removed).
+ * Covers the module rights, the camera and room lists, and the parent locks/enforcements of modules
+ * the actor does not hold. Additions are refused earlier by `delegationViolations`.
+ */
+export function preserveHiddenRights(
+  actor: FamilyProfile,
+  target: Pick<FamilyProfile, 'permissions' | 'parentOverrides'>,
+  next: { permissions?: FamilyPermissions; parentOverrides?: ProfileAdminOverrides }
+): { permissions: FamilyPermissions; parentOverrides: ProfileAdminOverrides | undefined } {
+  const permissions: FamilyPermissions = { ...(next.permissions ?? target.permissions) };
+  const hidden: Array<keyof FamilyPermissions> = (
+    Object.keys(PERMISSION_MODULE) as Array<keyof FamilyPermissions>
+  ).filter((key) => !actorHoldsPermission(actor, key));
+  if (!actorHoldsPermission(actor, 'canViewCameras')) hidden.push('canViewCameras', 'allowedCameraIds');
+  if (!isProfileFunctionAllowed(actor, 'smartHome')) hidden.push('allowedSmartHomeRooms');
+  for (const key of hidden) {
+    if (target.permissions[key] === undefined) delete (permissions as unknown as Record<string, unknown>)[key];
+    else (permissions as unknown as Record<string, unknown>)[key] = target.permissions[key];
+  }
+
+  const hiddenModules = ALL_PROFILE_MODULES.filter((m) => !actorHoldsModule(actor, m));
+  const source = next.parentOverrides ?? target.parentOverrides;
+  if (!source) return { permissions, parentOverrides: undefined };
+  const merge = (field: 'lockedModules' | 'enforcedModules'): ProfileModuleKey[] => [
+    ...(source[field] ?? []).filter((m) => !hiddenModules.includes(m)),
+    ...(target.parentOverrides?.[field] ?? []).filter((m) => hiddenModules.includes(m)),
+  ];
+  return {
+    permissions,
+    parentOverrides: {
+      ...source,
+      lockedModules: Array.from(new Set(merge('lockedModules'))),
+      enforcedModules: Array.from(new Set(merge('enforcedModules'))),
+    },
+  };
 }
 
 function sameSet(a: readonly string[], b: readonly string[]): boolean {
