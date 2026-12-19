@@ -62,6 +62,7 @@ import { CalendarFilterDropdown } from './CalendarFilterDropdown';
 import { EmbeddedWebViewer } from './EmbeddedWebViewer';
 import { ProfileSwitcher } from './ProfileSwitcher';
 import { toLocalDateKey } from './calendar/calendarUtils';
+import { buildTaskEvents, filterTaskEventsForProfile, loadShowCalendarTasks } from '../calendarTasks';
 import { findCatalogMatch } from '../data/foodCatalog';
 import { useI18n } from '../i18n';
 import { WallDisplayControl } from './WallDisplayControl';
@@ -472,9 +473,21 @@ export function KioskView({
           if (activeCalFilter && !activeCalFilter.has(ev.sourceId)) return false;
           return new Date(ev.end).getTime() >= Date.now();
         })
-        .slice(0, 6),
+        // No cap here: the tile caps by its size (3 / 6 / 10), a cap of 6 hid entries of the large tile
+        .slice(0, 10),
     [snapshot.calendarEvents, enabledNonUntisIds, activeCalFilter]
   );
+
+  // Open tasks with a day, after the appointments so they never push one out. The server already sends
+  // only the lists this profile may see (none for guests); a signed-in kiosk profile sees only its own.
+  const calendarTaskList = useMemo(() => {
+    if (!loadShowCalendarTasks(activeProfile?.id ?? '')) return [];
+    const from = toLocalDateKey(new Date());
+    const to = toLocalDateKey(new Date(Date.now() + 30 * 86_400_000));
+    return filterTaskEventsForProfile(buildTaskEvents(hub.todoLists ?? [], from, to), activeProfile?.id).filter(
+      (ev) => !ev.meta?.task?.done && !ev.meta?.task?.projected
+    );
+  }, [hub.todoLists, activeProfile?.id]);
 
   // ── 4. Today's WebUntis Timetable (profile-aware) ───────────────────────────
   const todayLessons = useMemo(() => {
@@ -1085,7 +1098,7 @@ export function KioskView({
 
             // ── Today's Calendar (sm / md / lg) ─────────────────────────────
             if (mod.id === 'calendars') {
-              const items = calendarList.slice(0, modSize === 'sm' ? 3 : modSize === 'md' ? 6 : 10);
+              const items = [...calendarList, ...calendarTaskList].slice(0, modSize === 'sm' ? 3 : modSize === 'md' ? 6 : 10);
               return wrapTile(
                 mod,
                 vIdx,
@@ -1116,7 +1129,11 @@ export function KioskView({
                           <button
                             key={ev.id}
                             type="button"
-                            onClick={() => setSelectedEvent(ev)}
+                            onClick={() => {
+                              // Tasks are shown read-only on the wall display
+                              if (ev.meta?.entryType !== 'task') setSelectedEvent(ev);
+                            }}
+                            data-testid={ev.meta?.entryType === 'task' ? 'kiosk-task-entry' : undefined}
                             className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5 text-left transition hover:border-cyan-500/40"
                           >
                             <div className="flex min-w-0 items-center gap-2.5">
@@ -1132,7 +1149,7 @@ export function KioskView({
                               </div>
                             </div>
                             <span className="shrink-0 font-mono text-xs text-cyan-300 tabular-nums">
-                              {isToday
+                              {isToday && !ev.allDay
                                 ? new Date(ev.start).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
                                 : new Date(ev.start).toLocaleDateString(locale, { weekday: 'short', day: '2-digit', month: '2-digit' })}
                             </span>
