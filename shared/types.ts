@@ -255,6 +255,12 @@ export interface CalendarEvent {
       /** Preview of a later repetition: it cannot be ticked off yet. */
       projected: boolean;
       assigneeIds: string[];
+      /** The day of this entry (YYYY-MM-DD). */
+      date: string;
+      /** Ticked off per day (repeating task without points or approval), any day, also later ones. */
+      perDay: boolean;
+      /** A repeating task: its entries are never reopened as a whole. */
+      recurring: boolean;
     };
     subject?: string;
     teacher?: string;
@@ -1148,6 +1154,11 @@ export interface TodoItem {
    * Keeps a reopened and re-completed task from paying twice (see `rewardCycleKey`).
    */
   awards?: Record<string, string>;
+  /**
+   * Server-written: occurrences of a repeating task ticked off one by one in the calendar (key = day,
+   * YYYY-MM-DD). Independent of done, the due date and the points; PUT /api/hub never takes it.
+   */
+  occurrenceDone?: Record<string, { at: string; byProfileId?: string; byName?: string }>;
   /**
    * 'individual' (default for multiple assignees): each assigned member completes independently via completionsByUser.
    * 'first_wins': first assigned member to complete finishes the task for everyone and receives the coins.

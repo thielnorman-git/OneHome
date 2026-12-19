@@ -49,6 +49,7 @@ import { SwissBadge, SwissMetricCell, SwissSection } from './ui/SwissLayout';
 import { MealThumbnail } from './ui/MealThumbnail';
 import type { SmartHomeDrillView } from './SmartHomeView';
 import { toLocalDateKey } from './calendar/calendarUtils';
+import { buildTaskEvents, loadShowCalendarTasks } from '../calendarTasks';
 import { SHOPPING_CATEGORIES, findCatalogMatch } from '../data/foodCatalog';
 import { useI18n } from '../i18n';
 import { usePointerReorder } from '../hooks/usePointerReorder';
@@ -516,12 +517,24 @@ export function OverviewView({
   );
   const enabledNonUntisIds = new Set(nonUntisSources.map((s) => s.id));
   const activeCalSet = visibleCalendarIds.length > 0 ? new Set(visibleCalendarIds) : null;
-  const upcomingEventsAll = calendarEvents.filter((ev) => {
-    if (ev.sourceType === 'webuntis') return false;
-    if (!enabledNonUntisIds.has(ev.sourceId)) return false;
-    if (activeCalSet && !activeCalSet.has(ev.sourceId)) return false;
-    return new Date(ev.end).getTime() >= Date.now();
-  });
+  // Open tasks with a day (the lists are already filtered by the server for module and profile), same switch as the calendar
+  const widgetTaskEvents = useMemo(() => {
+    if (!loadShowCalendarTasks(activeProfile?.id ?? '')) return [];
+    const from = toLocalDateKey(new Date());
+    const to = toLocalDateKey(new Date(Date.now() + 30 * 86_400_000));
+    return buildTaskEvents(todoLists ?? [], from, to).filter(
+      (ev) => !ev.meta?.task?.done && !ev.meta?.task?.projected
+    );
+  }, [todoLists, activeProfile?.id]);
+  const upcomingEventsAll = calendarEvents
+    .filter((ev) => {
+      if (ev.sourceType === 'webuntis') return false;
+      if (!enabledNonUntisIds.has(ev.sourceId)) return false;
+      if (activeCalSet && !activeCalSet.has(ev.sourceId)) return false;
+      return new Date(ev.end).getTime() >= Date.now();
+    })
+    // Real appointments keep their place: tasks only fill what is left of the widget
+    .concat(widgetTaskEvents);
 
   const enabledUntisIds = useMemo(
     () => new Set(calendarSources.filter((s) => s.type === 'webuntis' && s.enabled).map((s) => s.id)),
@@ -1256,7 +1269,8 @@ export function OverviewView({
                 <button
                   key={ev.id}
                   type="button"
-                  onClick={() => setSelectedEvent(ev)}
+                  onClick={() => (ev.meta?.entryType === 'task' ? onNavigate('todos') : setSelectedEvent(ev))}
+                  data-testid={ev.meta?.entryType === 'task' ? 'overview-task-entry' : undefined}
                   className="flex w-full items-center justify-between gap-3 bg-slate-900 px-5 py-3 text-left transition-colors focus-visible:-outline-offset-2 hover:bg-slate-950"
                 >
                   <div className="flex min-w-0 items-center gap-3">

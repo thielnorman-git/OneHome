@@ -229,6 +229,37 @@ test.describe.serial('Task editing and calendar (E2E)', () => {
     await context.close();
   });
 
+  test('a repeating task is ticked off per day: struck through, kept after reload, undone again, other days untouched', async ({ browser }) => {
+    const { context, page, errors } = await openAsAdmin(browser, /^Kalender/);
+    const entries = page.getByRole('button', { name: /Aufgabe month/ });
+    const box = (index: number) => entries.nth(index).getByTestId('calendar-task-checkbox');
+    await expect(box(1)).toBeVisible();
+    await expectTapTarget(box(0));
+    await expect(box(0)).toHaveAttribute('data-done', 'false');
+
+    await box(0).click();
+    // The tap ticks the day and does not open the dialog
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(box(0)).toHaveAttribute('data-done', 'true');
+    await expect(entries.nth(0)).toHaveClass(/line-through/);
+    await expect(box(1)).toHaveAttribute('data-done', 'false');
+    await expect(entries.nth(1)).not.toHaveClass(/line-through/);
+
+    // Reload keeps exactly this one day
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.getByRole('tab', { name: /^Kalender/ }).first().click();
+    await expect(box(0)).toHaveAttribute('data-done', 'true');
+    await expect(box(1)).toHaveAttribute('data-done', 'false');
+    expect((await stored(page))[0].items.find((i) => i.id === 'month')).toMatchObject({ done: false });
+
+    // Tapping again undoes it for this day
+    await box(0).click();
+    await expect(box(0)).toHaveAttribute('data-done', 'false');
+    await expect(entries.nth(0)).not.toHaveClass(/line-through/);
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
   test('a task can be opened and deleted from board, week and month', async ({ browser }) => {
     const { context, page, errors } = await openAsAdmin(browser, /^Aufgaben/);
     await page.getByTestId('todo-view-board').click();
@@ -255,16 +286,24 @@ test.describe.serial('Task editing and calendar (E2E)', () => {
     await context.close();
   });
 
-  test('the calendar shows tasks on request, ticks them off and opens the editor', async ({ browser }) => {
+  test('the calendar shows tasks by default, can hide them, ticks them off and opens the editor', async ({ browser }) => {
     const { context, page, errors } = await openAsAdmin(browser, /^Kalender/);
     const entry = page.getByRole('button', { name: /Aufgabe tick/ }).first();
-    await expect(entry).toHaveCount(0);
+    // On without any stored choice: an open task with a due date is there right away
+    await expect(entry).toBeVisible();
     const toggle = page.getByTestId('calendar-tasks-toggle');
     const drawer = page.getByTestId('shell-toolbar-drawer');
-    if ((await drawer.count()) && (await drawer.getAttribute('data-open')) !== 'true') {
-      await page.getByTestId('shell-toolbar-trigger').click();
-    }
+    const openToolbar = async () => {
+      if ((await drawer.count()) && (await drawer.getAttribute('data-open')) !== 'true') {
+        await page.getByTestId('shell-toolbar-trigger').click();
+      }
+    };
+    await openToolbar();
     await expectTapTarget(toggle);
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await expect(entry).toHaveCount(0);
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-pressed', 'true');
     if (await drawer.count()) await page.keyboard.press('Escape');

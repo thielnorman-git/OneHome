@@ -1,5 +1,5 @@
 import express from 'express';
-import { calculateNextDueDate, isRecurringRecurrence, needsApproval } from '../../shared/taskRules.js';
+import { calculateNextDueDate, isRecurringRecurrence, needsApproval, parseIsoDateOnly } from '../../shared/taskRules.js';
 import type { AppContext } from '../context.js';
 import { sanitizeHubForClient, saveHubData } from '../hubStore.js';
 import type { createRewardsAward } from '../lib/rewardsAward.js';
@@ -238,6 +238,63 @@ export function createTodosRouter(ctx: AppContext, { broadcastHubChanged, awardC
       rewards: rewardsForSession(state.rewards, session),
       ...award,
     });
+  });
+
+  /**
+   * Ticks one day of a repeating task off (or back on). Only for tasks without points and approval:
+   * it never touches done, the due date, rewards or any other day. Others use complete.
+   */
+  router.post('/api/todos/:listId/items/:itemId/occurrence', async (req, res) => {
+    const session = extractRequestSession(req, state.hub.familyProfiles ?? [], sessionAuth);
+    if (!session.profile && !session.isAdmin) {
+      res.status(403).json({ ok: false, error: 'Gastmodus ist schreibgeschützt.' });
+      return;
+    }
+    const { listId, itemId } = req.params;
+    const body = (req.body ?? {}) as { date?: unknown; done?: unknown };
+    const list = state.hub.todoLists.find((l) => l.id === listId);
+    const item = list?.items.find((it) => it.id === itemId);
+    if (!list || !item) {
+      res.status(404).json({ ok: false, error: 'Aufgabe nicht gefunden.' });
+      return;
+    }
+    // Same visibility as the lists the caller gets: a task they cannot see does not exist for them
+    const visible = listsFor(session).find((l) => l.id === listId)?.items.some((it) => it.id === itemId);
+    if (!visible) {
+      res.status(404).json({ ok: false, error: 'Aufgabe nicht gefunden.' });
+      return;
+    }
+    const date = typeof body.date === 'string' ? body.date.trim() : '';
+    if (!parseIsoDateOnly(date) || typeof body.done !== 'boolean') {
+      res.status(400).json({ ok: false, error: 'date (YYYY-MM-DD) und done (boolean) sind erforderlich.' });
+      return;
+    }
+    if (!isRecurringRecurrence(item.recurrence) || (item.points ?? 0) > 0 || needsApproval(item)) {
+      res.status(409).json({
+        ok: false,
+        code: 'occurrence_not_supported',
+        error: 'Nur wiederkehrende Aufgaben ohne Punkte und Freigabe lassen sich pro Tag abhaken.',
+      });
+      return;
+    }
+    const assignedIds = getTaskAssignedUserIds(item);
+    if (!isRewardsManager(session) && assignedIds.length > 0 && !assignedIds.includes(session.profile?.id ?? '')) {
+      res.status(403).json({ ok: false, error: 'Diese Aufgabe ist anderen Familienmitgliedern zugewiesen.' });
+      return;
+    }
+    const next = { ...(item.occurrenceDone ?? {}) };
+    if (body.done) {
+      next[date] = {
+        at: new Date().toISOString(),
+        ...(session.profile ? { byProfileId: session.profile.id, byName: session.profile.displayName || session.profile.name } : {}),
+      };
+    } else {
+      delete next[date];
+    }
+    item.occurrenceDone = Object.keys(next).length > 0 ? next : undefined;
+    state.hub = await saveHubData({ ...state.hub, todoLists: state.hub.todoLists });
+    broadcastHubChanged();
+    res.json({ ok: true, todoLists: listsFor(session) });
   });
 
   router.post('/api/todos/:listId/items/:itemId/approve', async (req, res) => {

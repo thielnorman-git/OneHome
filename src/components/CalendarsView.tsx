@@ -27,6 +27,8 @@ import {
 import type { CalendarEvent, CalendarSource, FamilyProfile, TodoList } from '@shared/types';
 import { resolveProfileCalendarView } from '@shared/profilePermissions';
 import {
+  completeTodoItemApi,
+  setTaskOccurrenceApi,
   createCalendarEventApi,
   createGoogleCalendarSourceApi,
   fetchWritableCalendarsApi,
@@ -61,6 +63,7 @@ import { useLayoutConfig } from '../context/LayoutConfigContext';
 import { placePopover } from '../popoverPlacement';
 import { buildTaskEvents, loadShowCalendarTasks, saveShowCalendarTasks } from '../calendarTasks';
 import { CalendarTaskDialog } from './calendar/CalendarTaskDialog';
+import { CalendarTaskActionsContext, type CalendarTaskActions } from './calendar/CalendarTaskActions';
 import { TaskMarker, taskEntryClass } from './calendar/TaskMarker';
 
 interface CalendarsViewProps {
@@ -392,6 +395,54 @@ export function CalendarsView({
       toLocalDateKey(addDays(grid[grid.length - 1], layout === 'agenda' ? 60 : 14))
     );
   }, [showTasks, todoLists, anchorDate, layout]);
+
+  // Checkbox on task entries: one tap ticks exactly this day (repeating tasks without points) or the task
+  const [tickBusyId, setTickBusyId] = useState<string | null>(null);
+  const isTaskManager = Boolean(
+    isAdmin || activeProfile?.role === 'admin' || activeProfile?.role === 'parent' || profiles.length === 0
+  );
+  const taskActions = useMemo<CalendarTaskActions>(() => {
+    const itemOf = (ev: CalendarEvent) => {
+      const task = ev.meta?.task;
+      return task ? todoLists.find((l) => l.id === task.listId)?.items.find((it) => it.id === task.itemId) : undefined;
+    };
+    const canTick = (ev: CalendarEvent) => {
+      const task = ev.meta?.task;
+      const item = itemOf(ev);
+      if (!task || !item) return false;
+      if (!activeProfile && !isAdmin) return false; // guests only read
+      const mine = !activeProfile || task.assigneeIds.length === 0 || task.assigneeIds.includes(activeProfile.id);
+      if (!isTaskManager && !mine) return false;
+      if (task.perDay) return true;
+      const individual = task.assigneeIds.length > 1 && item.assignmentMode !== 'first_wins';
+      const ownShareOpen = !individual || (activeProfile != null && mine && !item.completionsByUser?.[activeProfile.id]);
+      return !task.projected && !task.done && !task.pending && ownShareOpen;
+    };
+    const tick = (ev: CalendarEvent) => {
+      const task = ev.meta?.task;
+      const item = itemOf(ev);
+      if (!task || !item) return;
+      if (!task.perDay) {
+        // Points need the question who did it (parents) or approval: the dialog handles that
+        if (isTaskManager && profiles.length > 0 && (item.points ?? 0) > 0) {
+          setInspectedEvent(ev);
+          return;
+        }
+      }
+      setTickBusyId(ev.id);
+      const request = task.perDay
+        ? setTaskOccurrenceApi(task.listId, task.itemId, task.date, !task.done)
+        : completeTodoItemApi(task.listId, task.itemId, activeProfile?.id);
+      void request
+        .then((res) => {
+          if (res.ok && res.todoLists) onTodoListsChanged?.(res.todoLists);
+          else if (!res.ok) setInspectedEvent(ev);
+        })
+        .catch(() => setInspectedEvent(ev))
+        .finally(() => setTickBusyId(null));
+    };
+    return { canTick, tick, busyId: tickBusyId };
+  }, [todoLists, activeProfile, isAdmin, isTaskManager, profiles.length, tickBusyId, onTodoListsChanged]);
 
   // Filtered by enabled status, selected instance tab, multi-calendar visibility toggles, and search query
   const visibleEvents = useMemo(() => {
@@ -906,6 +957,7 @@ export function CalendarsView({
     );
 
   return (
+    <CalendarTaskActionsContext.Provider value={taskActions}>
     <div className={isCardBoardFullHeight ? 'oh-fill-view' : 'space-y-4'}>
       {searchPopoverPortal}
       {/* In card-tabs: sekundäre Filter-, Such-, Sync- & Verwaltungsaktionen im Rechts-Drawer */}
@@ -2078,5 +2130,6 @@ export function CalendarsView({
         />
       )}
     </div>
+    </CalendarTaskActionsContext.Provider>
   );
 }
