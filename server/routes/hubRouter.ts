@@ -28,7 +28,9 @@ export function createHubRouter(ctx: AppContext, { broadcastHubChanged, syncHome
       state.hub = await saveHubData({ ...state.hub, todoLists: reset.lists });
     }
     syncHomeworkTasks();
-    res.json(sanitizeHubForClient(filterHubForProfile(state.hub, session.profile, session.isAdmin)));
+    res.json(
+      sanitizeHubForClient(filterHubForProfile(state.hub, session.profile, session.isAdmin, session.familyDisplay))
+    );
   });
 
   router.put('/api/hub', async (req, res) => {

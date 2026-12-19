@@ -15,6 +15,7 @@ import {
   extractRequestSession,
   filterSnapshotForProfile,
   getAdminCookieToken,
+  getDisplayDeviceToken,
   getProfileSessionToken,
   saveProfilesStore,
 } from '../profileStore.js';
@@ -307,15 +308,19 @@ export function createSystemRouter(ctx: AppContext, deps: Deps) {
       res,
       profileToken: session.profile ? getProfileSessionToken(req) : '',
       adminToken: session.isAdmin ? getAdminCookieToken(req) : '',
+      displayToken: session.familyDisplay ? getDisplayDeviceToken(req) : '',
     };
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
     res.flushHeaders();
-    const initialFiltered = filterSnapshotForProfile(state.snapshot, session.profile, session.isAdmin, {
-      aliases: state.settings.dashboardPrefs?.roomNameAliases,
-      roomless: state.settings.roomlessDeviceRooms,
-    });
+    const initialFiltered = filterSnapshotForProfile(
+      state.snapshot,
+      session.profile,
+      session.isAdmin,
+      { aliases: state.settings.dashboardPrefs?.roomNameAliases, roomless: state.settings.roomlessDeviceRooms },
+      session.familyDisplay
+    );
     res.write(`event: snapshot\ndata: ${JSON.stringify(initialFiltered)}\n\n`);
     sseClients.add(clientEntry);
     void refreshHueLightsLive();
@@ -337,10 +342,15 @@ export function createSystemRouter(ctx: AppContext, deps: Deps) {
 
   router.get('/api/snapshot', (req, res) => {
     const session = extractRequestSession(req, state.hub.familyProfiles ?? [], sessionAuth);
-    res.json(filterSnapshotForProfile(state.snapshot, session.profile, session.isAdmin, {
-      aliases: state.settings.dashboardPrefs?.roomNameAliases,
-      roomless: state.settings.roomlessDeviceRooms,
-    }));
+    res.json(
+      filterSnapshotForProfile(
+        state.snapshot,
+        session.profile,
+        session.isAdmin,
+        { aliases: state.settings.dashboardPrefs?.roomNameAliases, roomless: state.settings.roomlessDeviceRooms },
+        session.familyDisplay
+      )
+    );
   });
 
   router.post('/api/scan', (req, res) => {

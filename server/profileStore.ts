@@ -28,6 +28,8 @@ export const PROFILE_SESSION_COOKIE_NAME = 'oh_profile_session';
 /** Former plain-text profile id cookie. Never read any more, only cleared. */
 const LEGACY_PROFILE_COOKIE_NAME = 'oh_active_profile';
 export const ADMIN_COOKIE_NAME = 'oh_admin_session';
+/** Token of a paired wall display (see `lib/displayDevice.ts`). Independent of every profile or admin session. */
+export const DISPLAY_DEVICE_COOKIE_NAME = 'oh_display_device';
 
 export function cleanProfileRecord(raw: Partial<FamilyProfile>): FamilyProfile {
   const norm = normalizeProfile(raw);
@@ -186,11 +188,14 @@ export function extractRequestSession(
   profileId?: string;
   profile: FamilyProfile | null;
   isAdmin: boolean;
+  /** No profile, no admin, but a paired wall display: the read-only "Familie" view. Grants no write right. */
+  familyDisplay: boolean;
 } {
+  const pairedDisplay = Boolean(auth.isValidDisplayToken?.(getDisplayDeviceToken(req)));
   const explicitGuest =
     req.query?.guest === '1' || req.headers['x-onehome-guest'] === '1';
   if (explicitGuest) {
-    return { profileId: undefined, profile: null, isAdmin: false };
+    return { profileId: undefined, profile: null, isAdmin: false, familyDisplay: pairedDisplay };
   }
 
   // The profile comes from the server-verified session only. A profile id named by the client never
@@ -211,13 +216,15 @@ export function extractRequestSession(
 
   const profile = stored && !isAdmin ? restrictPinlessProfile(stored, Boolean(stored.pinHash)) : stored;
 
-  return { profileId: profile?.id, profile, isAdmin };
+  return { profileId: profile?.id, profile, isAdmin, familyDisplay: pairedDisplay && !profile && !isAdmin };
 }
 
 export type AdminTokenCheck = (token: string) => boolean;
 
 export interface SessionAuth {
   isValidAdminToken: AdminTokenCheck;
+  /** True for the token of a paired wall display. Optional: without it no request counts as a display. */
+  isValidDisplayToken?: (token: string) => boolean;
   /** Profile id behind a profile session token, undefined if the token is unknown or expired. */
   getProfileIdForToken: (token: string) => string | undefined;
 }
@@ -225,6 +232,17 @@ export interface SessionAuth {
 /** Profile session token sent by this request, or '' if it carries none. */
 export function getProfileSessionToken(req: express.Request): string {
   return parseCookies(req.headers.cookie)[PROFILE_SESSION_COOKIE_NAME] ?? '';
+}
+
+/** Wall display token sent by this request, or '' if it carries none. */
+export function getDisplayDeviceToken(req: express.Request): string {
+  return parseCookies(req.headers.cookie)[DISPLAY_DEVICE_COOKIE_NAME] ?? '';
+}
+
+/** Sets (or, with an empty token, clears) the pairing cookie of this device. Lasts a year. */
+export function setDisplayDeviceCookie(res: express.Response, token: string, isHttps: boolean): void {
+  const maxAge = token ? 365 * 24 * 3600 : 0;
+  res.append('Set-Cookie', `${DISPLAY_DEVICE_COOKIE_NAME}=${encodeURIComponent(token)}; ${cookieFlags(isHttps)}; Max-Age=${maxAge}`);
 }
 
 /** Admin session token sent by this request, or '' if it carries none. */
@@ -302,7 +320,8 @@ export function filterSnapshotForProfile(
   snap: NetworkSnapshot,
   profile: FamilyProfile | null,
   isAdmin: boolean,
-  roomConfig: RoomConfig
+  roomConfig: RoomConfig,
+  familyDisplay = false
 ): NetworkSnapshot {
   if (isAdmin) {
     return {
@@ -317,8 +336,11 @@ export function filterSnapshotForProfile(
   if (!profile) {
     const { localIp: _localIp, subnet: _subnet, gatewayIp: _gatewayIp, ...scan } = snap.scan;
     const { familyCalendarData: _omitFamily, ...restSnap } = snap;
+    // Paired wall display ("Familie"): read-only calendars and timetables of the household, nothing else
+    const family = familyDisplay ? buildFamilyCalendarBundle(snap) : null;
     return {
       ...restSnap,
+      ...(family ? { familyCalendarData: family } : {}),
       // Warnings can name integration addresses, automations and their log name rooms and devices
       scan: { ...scan, warnings: [] },
       automations: [],
@@ -330,9 +352,9 @@ export function filterSnapshotForProfile(
       services: [],
       smartHome: [],
       hueScenes: [],
-      calendarSources: [],
-      calendarEvents: [],
-      webUntisData: [],
+      calendarSources: family?.calendarSources ?? [],
+      calendarEvents: family?.calendarEvents ?? [],
+      webUntisData: family?.webUntisData ?? [],
     };
   }
 
@@ -410,7 +432,8 @@ export function filterMediaPresetsForProfile(
 export function filterHubForProfile(
   hub: HubData,
   profile: FamilyProfile | null,
-  isAdmin: boolean
+  isAdmin: boolean,
+  familyDisplay = false
 ): HubData {
   const isolatedPresets = filterMediaPresetsForProfile(hub.mediaPresets, profile);
   if (isAdmin) {
@@ -426,8 +449,9 @@ export function filterHubForProfile(
   if (!profile) {
     return {
       ...hub,
-      todoLists: [],
-      mealPlan: [],
+      // Paired wall display ("Familie"): tasks of everybody, read-only; the shopping list stays closed
+      todoLists: familyDisplay ? hub.todoLists ?? [] : [],
+      mealPlan: familyDisplay ? hub.mealPlan : [],
       shoppingList: [],
       mediaPresets: isolatedPresets,
     };

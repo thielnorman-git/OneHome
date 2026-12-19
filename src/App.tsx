@@ -170,7 +170,13 @@ import { Dialog } from './components/ui/Dialog';
 import { OneHomeMark, OneHomeWordmark } from './components/ui/OneHomeLogo';
 import { DeviceAppearanceMenu } from './components/DeviceAppearanceMenu';
 import { canControlWallDisplay, isFullyKioskUserAgent } from '../shared/wallDisplay';
-import { fetchSleepPausedUntil, reportSleepInhibit, setSleepSchedulePaused, setWallDisplaySleep } from './wallDisplayApi';
+import {
+  fetchDisplayPairing,
+  fetchSleepPausedUntil,
+  reportSleepInhibit,
+  setSleepSchedulePaused,
+  setWallDisplaySleep,
+} from './wallDisplayApi';
 import { useKitchenTimers } from './context/KitchenTimerContext';
 import { isMediaPlaying, kioskTimers } from './kioskActivity';
 import { SLEEP_PAUSE_MS, normalizeKioskSleepSchedule, shouldActivateSleepMode } from '@shared/kioskSleep';
@@ -649,6 +655,18 @@ export default function App() {
     window.addEventListener(SESSION_CHANGED_EVENT, bump);
     return () => window.removeEventListener(SESSION_CHANGED_EVENT, bump);
   }, []);
+
+  // This device is a paired wall display: without a profile it shows the read-only "Familie" view
+  const [displayPaired, setDisplayPaired] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    void fetchDisplayPairing().then((r) => {
+      if (!cancelled) setDisplayPaired(r.paired);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionEpoch]);
 
   useEffect(() => {
     if (sleepActive) return;
@@ -1770,7 +1788,9 @@ export default function App() {
   const filteredVisibleCalIds = rawVisibleCalendarIds.filter((id) => enabledRegularCalIds.has(id));
   // Wall display: the whole family for admin/parent (own profile filter ignored, only the calendar
   // filter chosen on the display itself counts); members and guests keep their own view.
-  const kioskFamilyView = canViewFamilyInKiosk(activeProfile, isAdmin);
+  // A paired wall display without a chosen profile ("Familie") sees the family too; the server only
+  // sends it the household data it may read (no write, no admin).
+  const kioskFamilyView = canViewFamilyInKiosk(activeProfile, isAdmin) || (displayPaired && !activeProfile && !isAdmin);
   const kioskVisibleCalendarIds = kioskFamilyView
     ? manualVisibleCalendarIds.filter((id) => enabledRegularCalIds.has(id))
     : null;
@@ -3152,8 +3172,8 @@ export default function App() {
                         ? 'Verwaltung'
                         : 'Administration'
                       : lang === 'de'
-                        ? 'Gast / Familie'
-                        : 'Guest / Family'}
+                        ? 'Familie'
+                        : 'Family'}
                 </div>
               </div>
             </button>

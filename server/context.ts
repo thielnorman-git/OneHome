@@ -12,6 +12,7 @@ import type {
   TelemetryPoint,
 } from '../shared/types.js';
 import type { AdminSessionStore } from './adminSessions.js';
+import type { DisplayDeviceStore } from './lib/displayDevice.js';
 import type { PinGuard } from './pinGuard.js';
 import type { ProfileSessionStore } from './profileSessions.js';
 import type { SessionAuth } from './profileStore.js';
@@ -41,5 +42,7 @@ export interface AppContext {
   profileSessions: ProfileSessionStore;
   pinGuard: PinGuard;
   stepUp: StepUpStore;
+  /** Paired wall displays: the read-only "Familie" view without sign-in. */
+  displayDevices: DisplayDeviceStore;
   sessionAuth: SessionAuth;
 }

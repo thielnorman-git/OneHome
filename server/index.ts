@@ -27,6 +27,7 @@ import { createRewardsAward } from './lib/rewardsAward.js';
 import { sanitizeSettingsForClient } from './lib/settingsSanitize.js';
 import { createSseHub } from './lib/sse.js';
 import { createProfileSessionRenewal } from './middleware/profileSessionRenewal.js';
+import { createDisplayDeviceStore } from './lib/displayDevice.js';
 import { createSessionGuards } from './middleware/sessionGuards.js';
 import { createAuthRouter } from './routes/authRouter.js';
 import { createCalendarRouter } from './routes/calendarRouter.js';
@@ -71,11 +72,14 @@ function isValidAdminToken(token: string): boolean {
 const profileSessions = createProfileSessionStore(path.join(getDataDir(), 'profile-sessions.json'));
 const pinGuard = createPinGuard();
 const stepUp = createStepUpStore();
+const displayDevices = createDisplayDeviceStore();
 const sessionAuth: SessionAuth = {
   isValidAdminToken,
+  isValidDisplayToken: (token) => displayDevices.isValid(token),
   getProfileIdForToken: (token) => profileSessions.resolve(token),
 };
 const ctx: AppContext = {
+  displayDevices,
   state,
   httpsEnabled: HTTPS_ENABLED,
   adminSessions,

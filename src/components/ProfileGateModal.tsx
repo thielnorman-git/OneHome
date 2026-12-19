@@ -233,7 +233,7 @@ export function ProfileGateModal({
                     </span>
                     <div className="min-w-0">
                       <div className="truncate text-sm font-semibold text-slate-100">
-                        {lang === 'de' ? 'Als Gast / Familie fortfahren' : 'Continue as Guest / Family'}
+                        {lang === 'de' ? 'Als Familie fortfahren' : 'Continue as Family'}
                       </div>
                       <div className="text-[11px] text-slate-400">
                         {lang === 'de'

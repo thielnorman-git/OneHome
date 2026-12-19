@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+﻿import { test, expect, type Page } from '@playwright/test';
 import { startIsolatedServer, type IsolatedServer } from '../helpers/testServer.js';
 import { createTestSettingsFixture } from '../helpers/fixtures.js';
 import { createFeedbackProfiles, feedbackTask } from '../helpers/feedbackFixtures.js';
@@ -71,6 +71,48 @@ test.describe.serial('Kiosk family view (E2E)', () => {
     await expect(tasks.filter({ hasText: 'Aufgabe alle' })).toHaveCount(1);
   });
 
+  /** Kiosk as guest (no profile, no admin), after the admin may have paired this browser. */
+  async function guestKiosk(page: Page) {
+    await page.route('**/api/weather**', (route) => route.fulfill({ json: { ok: true, weather: null } }));
+    await page.goto(srv.baseUrl, { waitUntil: 'domcontentloaded' });
+    await page.evaluate(() => {
+      sessionStorage.setItem('oh-session-v2', JSON.stringify({ profileId: '', isAdmin: false, chosen: true }));
+      sessionStorage.setItem('oh-kiosk-mode', '1');
+    });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+  }
+
+  test('guest without pairing: the kiosk shows no tasks at all', async ({ page }) => {
+    await guestKiosk(page);
+    await expect(page.getByTestId('kiosk-network-stat')).toHaveCount(0);
+    await page.waitForTimeout(1_500);
+    await expect(page.getByTestId('kiosk-task-entry')).toHaveCount(0);
+  });
+
+  test('paired wall display ("Familie"): all tasks read-only, nothing sensitive', async ({ page }) => {
+    await page.goto(srv.baseUrl, { waitUntil: 'domcontentloaded' });
+    // The admin pairs this browser once, then signs out again: only the display token stays
+    // (page.request shares the cookies of the browser but skips the app's guest header)
+    const unlock = await page.request.post(`${srv.baseUrl}/api/admin/auth/unlock`, { data: { password: PASSWORD } });
+    const pair = await page.request.post(`${srv.baseUrl}/api/display/pairing`);
+    await page.request.post(`${srv.baseUrl}/api/admin/auth/logout`);
+    const paired = [unlock.status(), pair.status()];
+    expect(paired).toEqual([200, 200]);
+
+    await guestKiosk(page);
+    const tasks = page.getByTestId('kiosk-task-entry');
+    await expect(tasks.filter({ hasText: 'Aufgabe lina' })).toHaveCount(1);
+    await expect(tasks.filter({ hasText: 'Aufgabe ben' })).toHaveCount(1);
+    await expect(tasks.filter({ hasText: 'Aufgabe alle' })).toHaveCount(1);
+    // Still no network or energy readings, and tasks are not editable here
+    await expect(page.getByTestId('kiosk-network-stat')).toHaveCount(0);
+    const write = await page.evaluate(async () => {
+      const res = await fetch('/api/todos/list/items/lina/complete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      return res.status;
+    });
+    expect(write).toBe(403);
+  });
+
   test('child: the kiosk tile keeps the own view (no tasks of the sibling)', async ({ page }) => {
     await kioskAs(page, 'Lina Kind', '1234', 'profile-kid');
     const tasks = page.getByTestId('kiosk-task-entry');
@@ -78,3 +120,5 @@ test.describe.serial('Kiosk family view (E2E)', () => {
     await expect(tasks.filter({ hasText: 'Aufgabe ben' })).toHaveCount(0);
   });
 });
+
+

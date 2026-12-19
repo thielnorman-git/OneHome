@@ -19,7 +19,7 @@ import {
 } from '../lib/fullyKiosk.js';
 import { createWallDisplaySleep } from '../lib/wallDisplaySleep.js';
 import { logEvent } from '../logger.js';
-import { extractRequestSession } from '../profileStore.js';
+import { extractRequestSession, getDisplayDeviceToken, setDisplayDeviceCookie } from '../profileStore.js';
 
 interface Deps {
   requireAdminProfile: (req: express.Request, res: express.Response) => boolean;
@@ -44,6 +44,36 @@ export function createWallDisplayRouter(ctx: AppContext, { requireAdminProfile, 
   });
   const tickMs = Number(process.env.ONEHOME_WALL_SLEEP_TICK_MS) > 0 ? Number(process.env.ONEHOME_WALL_SLEEP_TICK_MS) : 20_000;
   setInterval(() => void sleep.tick(), tickMs).unref();
+
+  // ── Pairing: this device becomes the wall display with the read-only "Familie" view ──────────────
+  // Only the admin session (plus step-up) pairs or unpairs. The token is a cookie of this one device; it
+  // never grants a write right, an admin right or a security module (see `filterSnapshotForProfile`).
+  const isHttps = (req: express.Request) => ctx.httpsEnabled || req.secure;
+
+  router.get('/api/display/pairing', (req, res) => {
+    const session = extractRequestSession(req, state.hub.familyProfiles ?? [], sessionAuth);
+    res.setHeader('Cache-Control', 'no-store');
+    // Whether *this* device is paired is no secret; the number of devices is for the admin only
+    res.json({
+      paired: Boolean(sessionAuth.isValidDisplayToken?.(getDisplayDeviceToken(req))),
+      ...(session.isAdmin ? { devices: ctx.displayDevices.count() } : {}),
+    });
+  });
+
+  router.post('/api/display/pairing', (req, res) => {
+    if (!requireAdminProfile(req, res) || !requireStepUp(req, res)) return;
+    setDisplayDeviceCookie(res, ctx.displayDevices.pair(), isHttps(req));
+    logEvent('info', 'admin', 'Wall display paired (read-only family view)');
+    res.json({ ok: true, paired: true, devices: ctx.displayDevices.count() });
+  });
+
+  router.delete('/api/display/pairing', (req, res) => {
+    if (!requireAdminProfile(req, res) || !requireStepUp(req, res)) return;
+    ctx.displayDevices.revokeAll();
+    setDisplayDeviceCookie(res, '', isHttps(req));
+    logEvent('info', 'admin', 'All paired wall displays revoked');
+    res.json({ ok: true, paired: false, devices: 0 });
+  });
 
   function allowed(req: express.Request): boolean {
     const session = extractRequestSession(req, state.hub.familyProfiles ?? [], sessionAuth);

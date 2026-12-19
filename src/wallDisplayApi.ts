@@ -94,6 +94,25 @@ export async function testWallDisplay(input: {
   return { ok: res.ok && body.ok === true, status: res.status, code: body.code, error: body.error, device: body.status };
 }
 
+/**
+ * Pairing of this device as wall display: it then shows the read-only "Familie" view without sign-in.
+ * `paired` is whether *this* device is paired; `devices` (all paired devices) is for the admin only.
+ */
+export async function fetchDisplayPairing(): Promise<{ paired: boolean; devices?: number }> {
+  const res = await fetch('/api/display/pairing', { cache: 'no-store' }).catch(() => null);
+  if (!res?.ok) return { paired: false };
+  const body = await readJson<{ paired?: boolean; devices?: number }>(res);
+  return { paired: body.paired === true, devices: typeof body.devices === 'number' ? body.devices : undefined };
+}
+
+/** Admin session + step-up. Pairs this device (`pair`) or removes the pairing of every device. */
+export async function setDisplayPairing(pair: boolean): Promise<WallDisplayCallResult & { paired?: boolean; devices?: number }> {
+  const res = await fetch('/api/display/pairing', { method: pair ? 'POST' : 'DELETE' }).catch(() => null);
+  if (!res) return { ok: false, status: 0, code: 'unreachable' };
+  const body = await readJson<{ paired?: boolean; devices?: number }>(res);
+  return { ok: res.ok && body.ok === true, status: res.status, code: body.code, error: body.error, paired: body.paired, devices: body.devices };
+}
+
 /** Plain-language message per error code. */
 export function wallDisplayErrorText(code: WallDisplayErrorCode | undefined, lang: 'de' | 'en'): string {
   const de = lang === 'de';

@@ -1996,8 +1996,8 @@ export function OverviewView({
                     ? 'Dashboard · Verwaltung'
                     : 'Dashboard · Administration'
                   : lang === 'de'
-                    ? 'Gast / Familie · Basis-Ansicht'
-                    : 'Guest / Family · Public View'}
+                    ? 'Familie · Lesende Ansicht'
+                    : 'Family · Read-only view'}
           </span>
           <span className="font-mono text-[10px] text-slate-600 tabular-nums">
             · {visibleOrderedIds.length}/{allowedWidgetIds.length} {lang === 'de' ? 'Widgets' : 'widgets'}

@@ -10,6 +10,8 @@ export interface SseClientEntry {
   profileToken: string;
   /** Admin session token of this stream, '' for non-admin clients; re-checked on every broadcast. */
   adminToken: string;
+  /** Wall display token of this stream, '' if it is not a paired display; re-checked on every broadcast. */
+  displayToken: string;
 }
 
 export function createSseHub(ctx: AppContext) {
@@ -27,10 +29,15 @@ export function createSseHub(ctx: AppContext) {
         const stored = profileId ? profiles.find((p) => p.id === profileId) ?? null : null;
         const isAdmin = Boolean(client.adminToken) && isValidAdminToken(client.adminToken);
         const profile = stored && !isAdmin ? restrictPinlessProfile(stored, Boolean(stored.pinHash)) : stored;
-        const filtered = filterSnapshotForProfile(state.snapshot, profile, isAdmin, {
-      aliases: state.settings.dashboardPrefs?.roomNameAliases,
-      roomless: state.settings.roomlessDeviceRooms,
-    });
+        const familyDisplay =
+          !profile && !isAdmin && Boolean(client.displayToken) && Boolean(ctx.sessionAuth.isValidDisplayToken?.(client.displayToken));
+        const filtered = filterSnapshotForProfile(
+          state.snapshot,
+          profile,
+          isAdmin,
+          { aliases: state.settings.dashboardPrefs?.roomNameAliases, roomless: state.settings.roomlessDeviceRooms },
+          familyDisplay
+        );
         client.res.write(`event: snapshot\ndata: ${JSON.stringify(filtered)}\n\n`);
       } catch {
         sseClients.delete(client);

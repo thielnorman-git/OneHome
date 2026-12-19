@@ -10,6 +10,7 @@ import {
   testWallDisplay,
   wallDisplayErrorText,
 } from '../wallDisplayApi';
+import { FamilyDisplayPairing } from './FamilyDisplayPairing';
 import { SurfaceCard, UiButton, UiInput } from './ui/Primitives';
 
 interface Props {
@@ -397,6 +398,9 @@ export function WallDisplaySleepCard({ settings, sleep, onPatchSleep, onEnterSle
           </div>
         )}
       </div>
+
+      {/* Bereich C: Familien-Ansicht (dieses Gerät koppeln) */}
+      <FamilyDisplayPairing />
     </SurfaceCard>
   );
 }

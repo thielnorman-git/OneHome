@@ -2804,7 +2804,7 @@ export function MediaPlayerView({
 
             {guestRadioOnly && (
               <span className="rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-semibold text-cyan-200">
-                {lang === 'de' ? 'Gast-Radio' : 'Guest Radio'}
+                {lang === 'de' ? 'Familien-Radio' : 'Family Radio'}
               </span>
             )}
 
@@ -3010,8 +3010,8 @@ export function MediaPlayerView({
                           ? `${activeProfileName} hat noch kein eigenes Spotify-Konto verknüpft.`
                           : `${activeProfileName} has not linked a personal Spotify account yet.`
                         : lang === 'de'
-                          ? 'Im Gastmodus ist kein Spotify-Konto verknüpft.'
-                          : 'No Spotify account is linked in Guest mode.'}
+                          ? 'In der Familienansicht ist kein Spotify-Konto verknüpft.'
+                          : 'No Spotify account is linked in the Family view.'}
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-400">
