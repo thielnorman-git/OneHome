@@ -533,8 +533,8 @@ export function OverviewView({
       if (activeCalSet && !activeCalSet.has(ev.sourceId)) return false;
       return new Date(ev.end).getTime() >= Date.now();
     })
-    .concat(widgetTaskEvents)
-    .sort((a, b) => a.start.localeCompare(b.start));
+    // Real appointments keep their place: tasks only fill what is left of the widget
+    .concat(widgetTaskEvents);
 
   const enabledUntisIds = useMemo(
     () => new Set(calendarSources.filter((s) => s.type === 'webuntis' && s.enabled).map((s) => s.id)),
