@@ -34,6 +34,7 @@ const ROUTES: Row[] = [
   ['PATCH', '/api/kiosk/media/nope', 403, {}],
   ['DELETE', '/api/kiosk/media/nope', 403],
   ['POST', '/api/calendars/events', 403, {}],
+  ['DELETE', '/api/calendars/events/cal-x/cal-x-evt', 403],
   ['POST', '/api/calendars/sources', 403, {}],
   ['DELETE', '/api/calendars/sources/nope', 403],
   ['POST', '/api/calendars/sync', 200, {}],

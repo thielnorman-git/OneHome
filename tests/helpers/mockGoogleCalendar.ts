@@ -6,14 +6,31 @@ export interface MockGoogleCalendar {
   baseUrl: string;
   /** Calendar IDs that received an event, newest last. */
   created: string[];
+  /** Events the list call returns per calendar ID (Google's own event objects). */
+  items: Record<string, Array<Record<string, unknown>>>;
+  /** `calendarId/eventId` of every DELETE that reached the mock, newest last (removed from `items`). */
+  deleted: string[];
   stop: () => Promise<void>;
 }
 
 export async function startMockGoogleCalendar(): Promise<MockGoogleCalendar> {
-  const mock: MockGoogleCalendar = { baseUrl: '', created: [], stop: async () => {} };
+  const mock: MockGoogleCalendar = { baseUrl: '', created: [], items: {}, deleted: [], stop: async () => {} };
   const sockets = new Set<import('node:net').Socket>();
   const server = http.createServer((req, res) => {
-    const match = /^\/calendars\/([^/]+)\/events/.exec(req.url ?? '');
+    const match = /^\/calendars\/([^/?]+)\/events/.exec(req.url ?? '');
+    const del = /^\/calendars\/([^/?]+)\/events\/([^/?]+)/.exec(req.url ?? '');
+    if (req.method === 'DELETE' && del) {
+      const calId = decodeURIComponent(del[1]);
+      const eventId = decodeURIComponent(del[2]);
+      mock.deleted.push(`${calId}/${eventId}`);
+      const list = mock.items[calId] ?? [];
+      const known = list.some((i) => i.id === eventId || i.recurringEventId === eventId);
+      // Deleting a series ID removes its occurrences too, like Google does
+      mock.items[calId] = list.filter((i) => i.id !== eventId && i.recurringEventId !== eventId);
+      res.writeHead(known || eventId !== 'already-gone' ? 204 : 410);
+      res.end();
+      return;
+    }
     res.setHeader('Content-Type', 'application/json');
     if (!match) {
       res.writeHead(404);
@@ -32,7 +49,7 @@ export async function startMockGoogleCalendar(): Promise<MockGoogleCalendar> {
       return;
     }
     res.writeHead(200);
-    res.end(JSON.stringify({ items: [] }));
+    res.end(JSON.stringify({ items: mock.items[decodeURIComponent(match[1])] ?? [] }));
   });
   server.on('connection', (s) => {
     sockets.add(s);

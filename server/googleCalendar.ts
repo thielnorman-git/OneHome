@@ -182,6 +182,7 @@ interface GoogleEventItem {
   description?: string;
   location?: string;
   status?: string;
+  recurringEventId?: string;
   start?: { dateTime?: string; date?: string };
   end?: { dateTime?: string; date?: string };
 }
@@ -344,7 +345,13 @@ export async function fetchGoogleOAuthEvents(source: CalendarSource): Promise<{
         location: item.location,
         description: item.description,
         color: isCancelled ? '#f43f5e' : source.color,
-        meta: isCancelled ? { code: 'cancelled' } : undefined,
+        meta:
+          isCancelled || item.recurringEventId
+            ? {
+                ...(isCancelled ? { code: 'cancelled' as const } : {}),
+                ...(item.recurringEventId ? { recurringEventId: item.recurringEventId } : {}),
+              }
+            : undefined,
       });
     }
 
@@ -355,6 +362,97 @@ export async function fetchGoogleOAuthEvents(source: CalendarSource): Promise<{
       updatedSourcePatch: updatedPatch,
       error: err instanceof Error ? err.message : 'Google Calendar fetch error',
     };
+  }
+}
+
+/**
+ * Deletes one event (or, with the series' own ID, the whole series) from a Google calendar.
+ * `googleEventId` is Google's ID without OneHome's `<sourceId>-` prefix. Already gone (404/410) counts as done.
+ */
+export async function deleteGoogleCalendarEvent(
+  source: CalendarSource,
+  googleEventId: string
+): Promise<{
+  ok: boolean;
+  updatedSourcePatch?: Partial<CalendarSource>;
+  insufficientScope?: boolean;
+  needsReconnect?: boolean;
+  error?: string;
+}> {
+  if (source.type !== 'google_oauth' || !source.googleCalendarId?.trim()) {
+    return { ok: false, error: 'Kalender ist keine verbundene Google-OAuth-Quelle.' };
+  }
+  const calId = source.googleCalendarId.trim();
+  let token = source.accessToken?.trim() ?? '';
+  let patch: Partial<CalendarSource> | undefined;
+  let refreshedOnce = false;
+
+  const refresh = async (): Promise<{ ok: boolean; error?: string }> => {
+    if (!source.refreshToken?.trim() || !source.clientId?.trim()) return { ok: false, error: 'Kein Refresh-Token vorhanden.' };
+    refreshedOnce = true;
+    const r = await refreshGoogleAccessToken({
+      refreshToken: source.refreshToken.trim(),
+      clientId: source.clientId.trim(),
+      clientSecret: source.clientSecret?.trim(),
+    });
+    if (!r.accessToken) return { ok: false, error: r.error };
+    token = r.accessToken;
+    patch = { accessToken: r.accessToken, tokenExpiry: r.tokenExpiry };
+    return { ok: true };
+  };
+  const reconnect = (error?: string) => ({
+    ok: false,
+    needsReconnect: true,
+    error: error || 'Google-Konto-Verbindung abgelaufen — bitte unter Einstellungen → Kalender neu verbinden.',
+  });
+
+  if (!token || (source.tokenExpiry && source.tokenExpiry < Date.now() + 90_000)) {
+    const r = await refresh();
+    if (!r.ok && !token) return reconnect(r.error);
+  }
+  if (!token) return reconnect();
+
+  const send = async (bearer: string) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const res = await fetch(
+        `${GOOGLE_CAL_API}/calendars/${encodeURIComponent(calId)}/events/${encodeURIComponent(googleEventId)}`,
+        { method: 'DELETE', headers: { Authorization: `Bearer ${bearer}` }, signal: controller.signal }
+      );
+      const text = await res.text();
+      let message = '';
+      try {
+        message = (JSON.parse(text) as { error?: { message?: string } }).error?.message ?? '';
+      } catch {
+        /* 204 has no body */
+      }
+      return { res, message };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  try {
+    let { res, message } = await send(token);
+    if (res.status === 401 && !refreshedOnce) {
+      const r = await refresh();
+      if (!r.ok) return reconnect(r.error);
+      ({ res, message } = await send(token));
+    }
+    if (res.ok || res.status === 404 || res.status === 410) return { ok: true, updatedSourcePatch: patch };
+    const insufficientScope = res.status === 403;
+    return {
+      ok: false,
+      updatedSourcePatch: patch,
+      insufficientScope,
+      needsReconnect: res.status === 401 || insufficientScope,
+      error: insufficientScope
+        ? 'Dieser Google-Kalender hat keine Schreibberechtigung. Bitte unter Einstellungen → Kalender einmalig neu verbinden.'
+        : message || `Google Calendar API HTTP ${res.status}`,
+    };
+  } catch (err) {
+    return { ok: false, updatedSourcePatch: patch, error: err instanceof Error ? err.message : 'Google Calendar Fehler' };
   }
 }
 

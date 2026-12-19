@@ -30,6 +30,7 @@ import {
   completeTodoItemApi,
   setTaskOccurrenceApi,
   createCalendarEventApi,
+  deleteCalendarEventApi,
   createGoogleCalendarSourceApi,
   fetchWritableCalendarsApi,
   type WritableCalendar,
@@ -2149,6 +2150,18 @@ export function CalendarsView({
           event={inspectedEvent}
           source={inspectedSource}
           onClose={() => setInspectedEvent(null)}
+          onDelete={
+            // Only Google events in a calendar this session may write to (the server decides and re-checks)
+            inspectedEvent.sourceType === 'google_oauth' &&
+            writableGoogleSources.some((c) => c.id === inspectedEvent.sourceId)
+              ? async (scope) => {
+                  const res = await deleteCalendarEventApi(inspectedEvent.sourceId, inspectedEvent.id, scope);
+                  if (!res.ok) return res.error || (lang === 'de' ? 'Termin konnte nicht gelöscht werden.' : 'Could not delete event.');
+                  setInspectedEvent(null);
+                  return null;
+                }
+              : undefined
+          }
         />
       )}
     </div>

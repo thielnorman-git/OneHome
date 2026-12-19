@@ -7,6 +7,7 @@ import type { AppContext } from '../context.js';
 import {
   buildGoogleOAuthUrl,
   createGoogleCalendarEvent,
+  deleteGoogleCalendarEvent,
   exchangeGoogleAuthCode,
   listGoogleAccountCalendars,
 } from '../googleCalendar.js';
@@ -40,6 +41,109 @@ export function createCalendarRouter(ctx: AppContext, deps: Deps) {
       .map(({ source, kind }) => ({ id: source.id, name: source.name, kind }));
     res.setHeader('Cache-Control', 'no-store');
     res.json({ ok: true, calendars });
+  });
+
+  /**
+   * Deletes a Google event. `:eventId` is OneHome's event ID from the snapshot; the Google ID and the series
+   * ID are taken from the stored event, never from the request. `?scope=single` (default) removes this
+   * occurrence only, `?scope=series` the whole series. Same write rule as creating (`canWriteCalendar`);
+   * guests, kiosk and a bare display token have no profile and no admin session, so they get 403.
+   */
+  router.delete('/api/calendars/events/:sourceId/:eventId', async (req, res) => {
+    const profiles = state.hub.familyProfiles ?? [];
+    const session = extractRequestSession(req, profiles, sessionAuth);
+    if (!session.isAdmin && !session.profile) {
+      res.status(403).json({ ok: false, code: 'calendar_login_required', error: 'Forbidden: Zum Löschen ist eine Anmeldung nötig.' });
+      return;
+    }
+    const scope = String(req.query.scope ?? 'single');
+    if (scope !== 'single' && scope !== 'series') {
+      res.status(400).json({ ok: false, error: 'scope muss single oder series sein.' });
+      return;
+    }
+    const sourceId = req.params.sourceId;
+    const eventId = req.params.eventId;
+    const source = state.settings.calendars.find(
+      (c) => c.id === sourceId && c.enabled && c.type === 'google_oauth' && Boolean(c.googleCalendarId?.trim())
+    );
+    const event = (state.snapshot.calendarEvents ?? []).find((e) => e.id === eventId && e.sourceId === sourceId);
+    if (!source || !event) {
+      res.status(404).json({ ok: false, error: 'Termin oder Kalender wurde nicht gefunden.' });
+      return;
+    }
+
+    const write = canWriteCalendar(source, session.profile, session.isAdmin, profiles);
+    if (!write.allowed) {
+      res.status(403).json({
+        ok: false,
+        code: write.kind === 'readonly' ? 'calendar_read_only' : write.kind === 'foreign' ? 'calendar_foreign' : 'family_calendar_read_only',
+        error:
+          write.kind === 'readonly'
+            ? 'Forbidden: Dieser Kalender ist schreibgeschützt.'
+            : write.kind === 'foreign'
+              ? 'Forbidden: Das ist der Kalender einer anderen Person.'
+              : 'Forbidden: Im Familienkalender dürfen nur Admin oder Eltern Termine löschen.',
+      });
+      return;
+    }
+
+    const seriesId = event.meta?.recurringEventId;
+    if (scope === 'series' && !seriesId) {
+      res.status(400).json({ ok: false, code: 'not_a_series', error: 'Dieser Termin gehört zu keiner Serie.' });
+      return;
+    }
+    const googleId = scope === 'series' ? (seriesId as string) : eventId.slice(sourceId.length + 1);
+    if (!googleId) {
+      res.status(400).json({ ok: false, error: 'Ungültige Termin-ID.' });
+      return;
+    }
+
+    const deleted = await deleteGoogleCalendarEvent(source, googleId);
+    if (deleted.updatedSourcePatch) {
+      await persistRefreshedCalendarTokens([{ ...source, ...deleted.updatedSourcePatch }]);
+    }
+    if (!deleted.ok) {
+      res.status(deleted.insufficientScope ? 403 : 502).json({
+        ok: false,
+        insufficientScope: deleted.insufficientScope,
+        needsReconnect: deleted.needsReconnect,
+        error: deleted.error || 'Termin konnte nicht gelöscht werden.',
+      });
+      return;
+    }
+
+    // Gone right away for everyone; the sync below only confirms it
+    const removedIds = (state.snapshot.calendarEvents ?? [])
+      .filter((e) =>
+        scope === 'series' ? e.sourceId === sourceId && e.meta?.recurringEventId === seriesId : e.id === eventId
+      )
+      .map((e) => e.id);
+    const removed = new Set(removedIds);
+    const nextBase = {
+      ...state.snapshot,
+      calendarEvents: (state.snapshot.calendarEvents ?? []).filter((e) => !removed.has(e.id)),
+    };
+    state.snapshot = { ...nextBase, stats: computeStats(nextBase) };
+    broadcastSnapshot();
+    logEvent('info', 'calendars', `Deleted Google Calendar ${scope === 'series' ? 'series' : 'event'} in "${source.name}"`);
+    res.json({ ok: true, scope, removedIds });
+
+    void (async () => {
+      try {
+        const cal = await syncAllCalendars(state.settings.calendars);
+        await persistRefreshedCalendarTokens(cal.updatedSources);
+        const base = {
+          ...state.snapshot,
+          calendarEvents: cal.events,
+          calendarSources: cal.updatedSources,
+          webUntisData: cal.webUntisData,
+        };
+        state.snapshot = { ...base, stats: computeStats(base) };
+        broadcastSnapshot();
+      } catch {
+        /* the next regular sync catches up */
+      }
+    })();
   });
 
   router.post('/api/calendars/events', async (req, res) => {

@@ -3,6 +3,7 @@
 exports[`Route inventory of server/index.ts for guests > claiming the admin profile by header > answers every route with its pinned status and error > details 1`] = `
 {
   "DELETE /api/bring/lists/nope/items": "admin_required | Forbidden: admin authentication required.",
+  "DELETE /api/calendars/events/cal-x/cal-x-evt": "calendar_login_required | Forbidden: Zum Löschen ist eine Anmeldung nötig.",
   "DELETE /api/calendars/sources/nope": "Forbidden.",
   "DELETE /api/cameras/nope/motion/snapshots": "Nur im Admin-Modus erlaubt.",
   "DELETE /api/cameras/nope/motion/snapshots/a.jpg": "Nur im Admin-Modus erlaubt.",
@@ -134,6 +135,7 @@ exports[`Route inventory of server/index.ts for guests > claiming the admin prof
 exports[`Route inventory of server/index.ts for guests > without any session > answers every route with its pinned status and error > details 1`] = `
 {
   "DELETE /api/bring/lists/nope/items": "admin_required | Forbidden: admin authentication required.",
+  "DELETE /api/calendars/events/cal-x/cal-x-evt": "calendar_login_required | Forbidden: Zum Löschen ist eine Anmeldung nötig.",
   "DELETE /api/calendars/sources/nope": "Forbidden.",
   "DELETE /api/cameras/nope/motion/snapshots": "Nur im Admin-Modus erlaubt.",
   "DELETE /api/cameras/nope/motion/snapshots/a.jpg": "Nur im Admin-Modus erlaubt.",

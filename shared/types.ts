@@ -275,6 +275,8 @@ export interface CalendarEvent {
     grade?: string;
     originalTeacher?: string;
     originalRoom?: string;
+    /** Google: the series this single occurrence belongs to (Google's own ID, not prefixed). */
+    recurringEventId?: string;
   };
 }
 

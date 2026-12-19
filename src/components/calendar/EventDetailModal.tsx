@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Award,
@@ -9,6 +9,7 @@ import {
   Info,
   MapPin,
   Radio,
+  Trash2,
   Users,
   X,
 } from 'lucide-react';
@@ -17,22 +18,120 @@ import { formatDuration, formatRelativeCountdown, formatTimeShort } from './cale
 import { useI18n } from '../../i18n';
 import { Dialog } from '../ui/Dialog';
 
+export type EventDeleteScope = 'single' | 'series';
+
 interface EventDetailModalProps {
   event: CalendarEvent;
   source?: CalendarSource;
   onClose: () => void;
+  /** Set only when the server lets this session write to the event's calendar; shows the delete button. */
+  onDelete?: (scope: EventDeleteScope) => Promise<string | null>;
 }
 
-function EventDetailModalSwiss({ event, source, onClose }: EventDetailModalProps) {
+/** Confirmation before a Google event is deleted; a series offers "this event only" (default) or "whole series". */
+function EventDeleteDialog({
+  event,
+  onCancel,
+  onConfirm,
+}: {
+  event: CalendarEvent;
+  onCancel: () => void;
+  onConfirm: (scope: EventDeleteScope) => Promise<string | null>;
+}) {
+  const { lang } = useI18n();
+  const de = lang === 'de';
+  const isSeries = Boolean(event.meta?.recurringEventId);
+  const [scope, setScope] = useState<EventDeleteScope>('single');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const confirm = async () => {
+    setBusy(true);
+    setError('');
+    const err = await onConfirm(isSeries ? scope : 'single');
+    if (err) {
+      setError(err);
+      setBusy(false);
+    }
+  };
+
+  const option = (value: EventDeleteScope, label: string, hint: string) => (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={scope === value}
+      data-testid={`delete-scope-${value}`}
+      onClick={() => setScope(value)}
+      className={`flex min-h-[44px] w-full flex-col items-start rounded-lg border px-3 py-2 text-left ${
+        scope === value
+          ? 'border-rose-400 bg-rose-500/15 text-slate-100'
+          : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500'
+      }`}
+    >
+      <span className="text-sm font-semibold">{label}</span>
+      <span className="text-xs text-slate-400">{hint}</span>
+    </button>
+  );
+
+  return (
+    <Dialog
+      onClose={busy ? () => {} : onCancel}
+      ariaLabel={de ? 'Termin löschen' : 'Delete event'}
+      panelClassName="w-full max-w-sm rounded-2xl border border-slate-700 bg-slate-900 p-5 shadow-none"
+    >
+      <h3 className="text-base font-semibold text-slate-100">
+        {isSeries ? (de ? 'Serientermin löschen' : 'Delete recurring event') : de ? 'Termin wirklich löschen?' : 'Really delete this event?'}
+      </h3>
+      <p className="mt-1 text-sm text-slate-300">
+        „{event.title}“ · {event.sourceName}
+      </p>
+      {isSeries && (
+        <div role="radiogroup" className="mt-3 space-y-2">
+          {option('single', de ? 'Nur diesen Termin' : 'This event only', de ? 'Die Serie bleibt bestehen.' : 'The series stays.')}
+          {option('series', de ? 'Gesamte Serie' : 'Entire series', de ? 'Alle Wiederholungen werden gelöscht.' : 'All repetitions are deleted.')}
+        </div>
+      )}
+      {error && (
+        <p role="alert" className="mt-3 text-sm text-rose-300">
+          {error}
+        </p>
+      )}
+      <div className="mt-4 flex justify-end gap-2">
+        <button
+          type="button"
+          autoFocus
+          disabled={busy}
+          onClick={onCancel}
+          data-testid="delete-cancel"
+          className="min-h-[44px] min-w-[44px] rounded-lg border border-slate-600 px-4 text-sm font-medium text-slate-200 hover:border-slate-400 disabled:opacity-50"
+        >
+          {de ? 'Abbrechen' : 'Cancel'}
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void confirm()}
+          data-testid="delete-confirm"
+          className="min-h-[44px] min-w-[44px] rounded-lg border border-rose-500 bg-rose-600 px-4 text-sm font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
+        >
+          {busy ? (de ? 'Löscht …' : 'Deleting …') : de ? 'Löschen' : 'Delete'}
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
+function EventDetailModalSwiss({ event, source, onClose, onDelete }: EventDetailModalProps) {
   const { lang, locale } = useI18n();
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !confirmingDelete) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [onClose, confirmingDelete]);
 
   const start = new Date(event.start);
   const end = new Date(event.end);
@@ -259,6 +358,27 @@ function EventDetailModalSwiss({ event, source, onClose }: EventDetailModalProps
             <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950 p-3.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-slate-300">
               {event.description}
             </div>
+          )}
+
+          {onDelete && (
+            <div className="mt-5 flex justify-end">
+              <button
+                type="button"
+                data-testid="event-delete"
+                onClick={() => setConfirmingDelete(true)}
+                className="inline-flex min-h-[44px] min-w-[44px] items-center gap-2 rounded-lg border border-rose-500/60 px-4 text-sm font-semibold text-rose-300 hover:bg-rose-500/10"
+              >
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+                {lang === 'de' ? 'Löschen' : 'Delete'}
+              </button>
+            </div>
+          )}
+          {confirmingDelete && onDelete && (
+            <EventDeleteDialog
+              event={event}
+              onCancel={() => setConfirmingDelete(false)}
+              onConfirm={onDelete}
+            />
           )}
 
           {/* Source footer */}

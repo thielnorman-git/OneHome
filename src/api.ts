@@ -1625,6 +1625,30 @@ export async function fetchWritableCalendarsApi(): Promise<WritableCalendar[]> {
   }
 }
 
+/** Deletes a Google event: `single` = this occurrence only, `series` = the whole series. Rights are checked on the server. */
+export async function deleteCalendarEventApi(
+  sourceId: string,
+  eventId: string,
+  scope: 'single' | 'series'
+): Promise<{ ok: boolean; removedIds?: string[]; error?: string }> {
+  try {
+    const res = await fetch(
+      `/api/calendars/events/${encodeURIComponent(sourceId)}/${encodeURIComponent(eventId)}?scope=${scope}`,
+      { method: 'DELETE' }
+    );
+    const json = (await res.json().catch(() => ({}))) as { ok?: boolean; removedIds?: string[]; error?: string };
+    if (!res.ok || !json.ok) {
+      return {
+        ok: false,
+        error: json.error || (res.status === 403 ? 'Keine Berechtigung für diesen Kalender.' : `HTTP ${res.status}`),
+      };
+    }
+    return { ok: true, removedIds: json.removedIds };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Netzwerkfehler beim Löschen des Termins.' };
+  }
+}
+
 export async function createCalendarEventApi(payload: CreateCalendarEventPayload): Promise<{
   ok: boolean;
   event?: import('@shared/types').CalendarEvent;
