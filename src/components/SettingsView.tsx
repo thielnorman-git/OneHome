@@ -1,3 +1,4 @@
+import { deviceTimeZone, isValidTimeZone, listTimeZones, resolveTimeZone } from '@shared/timeZone';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AlertTriangle, ArrowDown, ArrowUp, CheckCircle2, Download,
@@ -2831,10 +2832,34 @@ export function SettingsView({
           </div>
         )}
 
+        <div className="max-w-md">
+          <label className="mb-1 block text-[11px] text-slate-400" htmlFor="household-time-zone">
+            Time zone (IANA, empty = system default)
+          </label>
+          <input
+            id="household-time-zone"
+            data-testid="household-time-zone"
+            type="text"
+            list="household-time-zone-list"
+            value={form.timeZone ?? ''}
+            placeholder={form.systemTimeZone || deviceTimeZone()}
+            onChange={(e) => setForm({ ...form, timeZone: e.target.value })}
+            className="min-h-[44px] w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-white"
+          />
+          <datalist id="household-time-zone-list">
+            {listTimeZones().map((zone) => (
+              <option key={zone} value={zone} />
+            ))}
+          </datalist>
+          <p className="mt-1 text-[11px] text-slate-400" data-testid="household-time-zone-active">
+            Aktiv: {resolveTimeZone(form.timeZone, form.systemTimeZone)}
+            {form.timeZone?.trim() && !isValidTimeZone(form.timeZone) ? ' · unbekannte Zone, wird nicht gespeichert' : ''}
+          </p>
+        </div>
+
         <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
           <div className="md:col-span-2">
-            <label className="mb-1 block text-[11px] text-slate-400">Location Name</label>
-            <input
+            <label className="mb-1 block text-[11px] text-slate-400">Location Name</label>            <input
               type="text"
               value={form.weather.locationName}
               onChange={(e) => setForm({ ...form, weather: { ...form.weather, locationName: e.target.value } })}
