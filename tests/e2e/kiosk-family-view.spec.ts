@@ -82,7 +82,16 @@ test.describe.serial('Kiosk family view (E2E)', () => {
     await page.reload({ waitUntil: 'domcontentloaded' });
   }
 
-  test('guest without pairing: the kiosk shows no tasks at all', async ({ page }) => {
+  test('guest without pairing: no task or calendar tab, the kiosk shows no tasks at all', async ({ page }) => {
+    await page.route('**/api/weather**', (route) => route.fulfill({ json: { ok: true, weather: null } }));
+    await page.goto(srv.baseUrl, { waitUntil: 'domcontentloaded' });
+    await page.evaluate(() =>
+      sessionStorage.setItem('oh-session-v2', JSON.stringify({ profileId: '', isAdmin: false, chosen: true }))
+    );
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(page.getByRole('tab', { name: /^Übersicht/ }).first()).toBeVisible();
+    await expect(page.getByRole('tab', { name: /^Aufgaben/ })).toHaveCount(0);
+    await expect(page.getByRole('tab', { name: /^Kalender/ })).toHaveCount(0);
     await guestKiosk(page);
     await expect(page.getByTestId('kiosk-network-stat')).toHaveCount(0);
     await page.waitForTimeout(1_500);
@@ -98,6 +107,17 @@ test.describe.serial('Kiosk family view (E2E)', () => {
     await page.request.post(`${srv.baseUrl}/api/admin/auth/logout`);
     const paired = [unlock.status(), pair.status()];
     expect(paired).toEqual([200, 200]);
+
+    // The normal views of the Familie also show the household data (read-only), not only the kiosk
+    await page.route('**/api/weather**', (route) => route.fulfill({ json: { ok: true, weather: null } }));
+    await page.evaluate(() => {
+      sessionStorage.setItem('oh-session-v2', JSON.stringify({ profileId: '', isAdmin: false, chosen: true }));
+      sessionStorage.removeItem('oh-kiosk-mode');
+    });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(page.getByRole('tab', { name: /^Aufgaben/ }).first()).toBeVisible();
+    await expect(page.getByRole('tab', { name: /^Kalender/ }).first()).toBeVisible();
+    await expect(page.getByText('Aufgabe lina').first()).toBeVisible();
 
     await guestKiosk(page);
     const tasks = page.getByTestId('kiosk-task-entry');
