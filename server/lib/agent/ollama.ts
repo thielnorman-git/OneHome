@@ -1,5 +1,5 @@
 /** Stage 2: the local model (Ollama, OpenAI-compatible). Strict JSON for intents, never a blind write. */
-import type { AgentIntent, AgentSettings } from '../../../shared/agent.js';
+import type { AgentHistoryTurn, AgentIntent, AgentSettings } from '../../../shared/agent.js';
 import { chatCompletion, LlmError } from './llmClient.js';
 import { buildBriefingMessages, buildIntentMessages, cleanBriefingText, parseIntentAnswer, type PromptContext } from './prompts.js';
 
@@ -12,13 +12,14 @@ export async function ollamaClassify(
   s: AgentSettings,
   text: string,
   ctx: PromptContext,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  history?: AgentHistoryTurn[]
 ): Promise<AgentIntent | null> {
   const answer = await chatCompletion({
     baseUrl: s.ollamaBaseUrl,
     model: s.ollamaModel,
     timeoutMs: s.ollamaTimeoutMs,
-    messages: buildIntentMessages(text, ctx),
+    messages: buildIntentMessages(text, ctx, history),
     json: true,
     maxTokens: 250,
     signal,

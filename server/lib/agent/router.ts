@@ -10,13 +10,14 @@
 import {
   type AgentChatResponse,
   type AgentClientAction,
+  type AgentHistoryTurn,
   type AgentIntent,
   type AgentPendingActionView,
   type AgentSettings,
   type AgentStage,
 } from '../../../shared/agent.js';
 import { geminiBriefing, geminiClassify, isGeminiConfigured } from './gemini.js';
-import { parseLocalIntent, type LocalParse, type SceneRef } from './intents.js';
+import { parseLocalIntent, resolveDayFollowUp, type LocalParse, type SceneRef } from './intents.js';
 import { LlmError } from './llmClient.js';
 import { isOllamaConfigured, ollamaBriefing, ollamaClassify } from './ollama.js';
 import type { PromptContext } from './prompts.js';
@@ -148,7 +149,8 @@ export function localFailure(failure: Extract<LocalParse, { ok: false }>): Pick<
   }
 }
 export interface AgentOrchestrator {
-  handle(text: string, toolbox: AgentToolbox, sessionKey: string): Promise<AgentChatResponse>;
+  /** `history`: the last turns of a running conversation (context for a follow-up question), memory only. */
+  handle(text: string, toolbox: AgentToolbox, sessionKey: string, history?: AgentHistoryTurn[]): Promise<AgentChatResponse>;
   /** Cancels every running model call (the agent was switched off). */
   abortAll(): number;
   stats(): { running: number };
@@ -284,14 +286,24 @@ export function createAgentOrchestrator(deps: { getSettings: () => AgentSettings
     }
   }
 
-  async function handle(text: string, toolbox: AgentToolbox, sessionKey: string): Promise<AgentChatResponse> {
-    // Stage 1
-    const local = parseLocalIntent(text, {
+  async function handle(
+    text: string,
+    toolbox: AgentToolbox,
+    sessionKey: string,
+    history: AgentHistoryTurn[] = []
+  ): Promise<AgentChatResponse> {
+    const intentCtx = {
       rooms: toolbox.scope.rooms,
       stations: toolbox.scope.stations,
       stops: toolbox.scope.stops,
       scenes: toolbox.scope.scenes,
-    });
+    };
+    // A bare day after a weather/appointment/to-do question ("Und übermorgen?") repeats that question without a model
+    const dayFollowUp = history.length > 0 ? resolveDayFollowUp(text, history, intentCtx) : null;
+    if (dayFollowUp) return execute(dayFollowUp, toolbox, 'local');
+
+    // Stage 1
+    const local = parseLocalIntent(text, intentCtx);
     if (local) {
       if (!local.ok) return { ok: true, stage: 'local', ...localFailure(local) };
       if (local.intent.type === 'daily_briefing') return briefing(toolbox, sessionKey);
@@ -303,7 +315,7 @@ export function createAgentOrchestrator(deps: { getSettings: () => AgentSettings
     return withSlot(sessionKey, async (signal): Promise<AgentChatResponse> => {
         if (isOllamaConfigured(settings)) {
           try {
-            const intent = await ollamaClassify(settings, text, promptContext(toolbox), signal);
+            const intent = await ollamaClassify(settings, text, promptContext(toolbox), signal, history);
             if (intent) return await runModelIntent(intent, toolbox, 'ollama');
           } catch (e) {
             // Timeout, network error, HTTP 429 or a broken answer: the next stage takes over
@@ -317,7 +329,14 @@ export function createAgentOrchestrator(deps: { getSettings: () => AgentSettings
             settings.cloudSanitize !== false
           );
           try {
-            const raw = await geminiClassify(settings, sanitizer.clean(text), promptContext(toolbox, sanitizer), signal);
+            const raw = await geminiClassify(
+              settings,
+              sanitizer.clean(text),
+              promptContext(toolbox, sanitizer),
+              signal,
+              // The earlier turns leave the house like the question itself: pseudonymised the same way
+              history.map((t) => ({ role: t.role, text: sanitizer.clean(t.text) }))
+            );
             if (raw) return await runModelIntent(restoreIntent(raw, sanitizer.restore), toolbox, 'gemini');
           } catch (e) {
             if (e instanceof LlmError && e.kind === 'aborted') throw e;

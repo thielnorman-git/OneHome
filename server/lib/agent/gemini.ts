@@ -1,5 +1,5 @@
 /** Stage 3: Gemini through its OpenAI-compatible endpoint. Only used when a key is set; input is sanitized by the caller. */
-import type { AgentIntent, AgentSettings } from '../../../shared/agent.js';
+import type { AgentHistoryTurn, AgentIntent, AgentSettings } from '../../../shared/agent.js';
 import { chatCompletion, LlmError } from './llmClient.js';
 import { buildBriefingMessages, buildIntentMessages, cleanBriefingText, parseIntentAnswer, type PromptContext } from './prompts.js';
 
@@ -11,14 +11,15 @@ export async function geminiClassify(
   s: AgentSettings,
   text: string,
   ctx: PromptContext,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  history?: AgentHistoryTurn[]
 ): Promise<AgentIntent | null> {
   const answer = await chatCompletion({
     baseUrl: s.geminiBaseUrl,
     model: s.geminiModel,
     apiKey: s.geminiApiKey,
     timeoutMs: s.geminiTimeoutMs,
-    messages: buildIntentMessages(text, ctx),
+    messages: buildIntentMessages(text, ctx, history),
     json: true,
     maxTokens: 250,
     signal,
