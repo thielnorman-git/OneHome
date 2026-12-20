@@ -1,3 +1,5 @@
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -792,6 +794,136 @@ describe('KI agent API', () => {
       const before = gemini.requests.length;
       await chat('Mach es gemütlich', admin);
       expect(gemini.requests[before].authorization).toBe('Bearer NEW_KEY_654321');
+    });
+  });
+
+  // Last block of this server: it switches search on once and leaves it on (every settings save starts a full scan)
+  describe('free answer and web search', () => {
+    let searx: http.Server;
+    let searchQueries: string[] = [];
+    let searxFails = false;
+    const hits = [
+      { title: 'Everest: Höhe des Berges', content: 'Der Mount Everest ist <b>8849</b> Meter hoch.', url: 'https://www.beispiel.de/everest' },
+      { title: 'Zweiter Treffer', content: 'Mehr Text.', url: 'https://zwei.example.org/x' },
+    ];
+    const lastUser = (m: MockLlm) => m.requests[m.requests.length - 1].body.messages!.find((x) => x.role === 'user')!.content;
+
+    beforeAll(async () => {
+      searx = http.createServer((req, res) => {
+        searchQueries.push(new URL(req.url ?? '', 'http://x').searchParams.get('q') ?? '');
+        if (searxFails) {
+          res.writeHead(500).end();
+          return;
+        }
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ results: hits }));
+      });
+      await new Promise<void>((r) => searx.listen(0, '127.0.0.1', r));
+    });
+    afterAll(async () => {
+      await new Promise<void>((r) => searx.close(() => r()));
+    });
+    beforeEach(() => {
+      searchQueries = [];
+    });
+    const searxUrl = () => `http://127.0.0.1:${(searx.address() as AddressInfo).port}`;
+
+    test('chat: a model answer is made speakable (no markdown, three sentences) and is not a tool call', async () => {
+      ollamaReply = () => ({
+        content: JSON.stringify({ type: 'chat', text: '**Der Everest** ist rund 8849 Meter hoch. Zwei. Drei. Vier. Fünf.' }),
+      });
+      const res = await chat('Wie hoch ist der Mount Everest wirklich', admin);
+      expect(res.body).toMatchObject({ stage: 'ollama', intent: 'chat', reply: 'Der Everest ist rund 8849 Meter hoch. Zwei. Drei.' });
+      expect(res.body.reply).not.toContain('*');
+    });
+
+    test('chat is open to the wall display and closed to guests like every agent route', async () => {
+      ollamaReply = () => ({ content: '{"type":"chat","text":"Die Hauptstadt von Frankreich ist Paris."}' });
+      expect((await chat('Hauptstadt von Frankreich bitte', display)).body.intent).toBe('chat');
+      expect((await chat('Hauptstadt von Frankreich bitte')).status).toBe(403);
+    });
+
+    test('search off (default): the prompt does not offer it, a search request gets a short refusal and nothing is searched', async () => {
+      ollamaReply = () => ({ content: '{"type":"web_search","query":"Champions League Ergebnis gestern"}' });
+      const before = ollama.requests.length;
+      const res = await chat('Wer hat gestern das Spiel gewonnen', admin);
+      expect(res.body).toMatchObject({ intent: 'web_search' });
+      expect(res.body.reply).toContain('ausgeschaltet');
+      expect(ollama.requests[before].body.messages![0].content).not.toContain('web_search');
+      expect(searchQueries).toEqual([]);
+    });
+
+    describe('search on (SearXNG)', () => {
+      beforeAll(async () => {
+        await setAgent({ webSearchEnabled: true, searxngUrl: searxUrl() });
+      });
+
+      test('two model calls: the model asks, the server searches, the model words the answer from the hits', async () => {
+        let call = 0;
+        ollamaReply = () => {
+          call += 1;
+          return call === 1
+            ? { content: '{"type":"web_search","query":"Höhe Mount Everest"}' }
+            : { content: 'Der Mount Everest ist **8849** Meter hoch. Siehe https://x.de' };
+        };
+        const before = ollama.requests.length;
+        const res = await chat('Wie hoch ist der Everest aktuell gemessen', admin);
+        expect(res.body).toMatchObject({ stage: 'ollama', intent: 'web_search', reply: 'Der Mount Everest ist 8849 Meter hoch. Siehe' });
+        expect(ollama.requests.length - before).toBe(2);
+        expect(ollama.requests[before].body.messages![0].content).toContain('web_search');
+        expect(searchQueries).toEqual(['Höhe Mount Everest']);
+        const answerCall = lastUser(ollama);
+        expect(answerCall).toContain('Everest: Höhe des Berges (beispiel.de)');
+        expect(answerCall).toContain('8849 Meter');
+        expect(answerCall).not.toContain('<b>');
+      });
+
+      test('a query with a room, scene or placeholder is refused and never leaves the house', async () => {
+        for (const query of ['Licht im Wohnzimmer reparieren', 'Szene Nachtlicht Anleitung', 'Wetter in RAUM_1']) {
+          ollamaReply = () => ({ content: JSON.stringify({ type: 'web_search', query }) });
+          const res = await chat('Recherchiere das bitte im Internet für mich', admin);
+          expect(res.body.reply, query).toContain('nicht im Internet');
+        }
+        expect(searchQueries).toEqual([]);
+      });
+
+      test('the second model call fails (429): the best hit stands in, the answer is never empty', async () => {
+        let call = 0;
+        ollamaReply = () => {
+          call += 1;
+          return call === 1 ? { content: '{"type":"web_search","query":"Höhe Mount Everest"}' } : { status: 429 };
+        };
+        const res = await chat('Wie hoch ist der Everest schon wieder', admin);
+        expect(res.body).toMatchObject({ intent: 'web_search', reply: 'Laut beispiel.de: Everest: Höhe des Berges.' });
+      });
+
+      test('the search backend is down: a short answer, no crash', async () => {
+        searxFails = true;
+        try {
+          ollamaReply = () => ({ content: '{"type":"web_search","query":"Höhe Mount Everest"}' });
+          const res = await chat('Wie hoch ist der Everest wirklich', admin);
+          expect(res.body.reply).toContain('Suche hat gerade nicht geklappt');
+        } finally {
+          searxFails = false;
+        }
+      });
+
+      test('Gemini: the question goes out clean, the hits answer through Gemini, no household word anywhere', async () => {
+        ollamaReply = () => ({ status: 500 });
+        let call = 0;
+        geminiReply = () => {
+          call += 1;
+          return call === 1
+            ? { content: '{"type":"web_search","query":"Höhe Mount Everest"}' }
+            : { content: 'Der Everest ist 8849 Meter hoch.' };
+        };
+        const before = gemini.requests.length;
+        const res = await chat('Wie hoch ist der Everest im Wohnzimmer Gespräch', admin);
+        expect(res.body).toMatchObject({ stage: 'gemini', intent: 'web_search', reply: 'Der Everest ist 8849 Meter hoch.' });
+        expect(gemini.requests.length - before).toBe(2);
+        const everything = JSON.stringify(gemini.requests.slice(before).map((r) => r.body));
+        for (const real of ['Wohnzimmer', 'Kinderzimmer']) expect(everything, real).not.toContain(real);
+      });
     });
   });
 });

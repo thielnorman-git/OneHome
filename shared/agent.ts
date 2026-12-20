@@ -13,6 +13,12 @@ export interface AgentSettings {
   geminiApiKey: string;
   /** Replace names, rooms, e-mails, IPs and appointment details before anything goes to Gemini. */
   cloudSanitize: boolean;
+  /** Web search for general-knowledge / current questions (off by default). `ONEHOME_AGENT_WEBSEARCH=0` always wins. */
+  webSearchEnabled: boolean;
+  /** SearXNG instance (`https://…` or LAN), the provider-independent backend; empty = none. */
+  searxngUrl: string;
+  /** Gemini's own Google-Search grounding as the backend when no SearXNG is set (needs the key; question sanitized). */
+  geminiGrounding: boolean;
 }
 
 export const DEFAULT_AGENT_SETTINGS: AgentSettings = {
@@ -25,6 +31,9 @@ export const DEFAULT_AGENT_SETTINGS: AgentSettings = {
   geminiTimeoutMs: 6000,
   geminiApiKey: '',
   cloudSanitize: true,
+  webSearchEnabled: false,
+  searxngUrl: '',
+  geminiGrounding: false,
 };
 
 export const AGENT_MIN_TIMEOUT_MS = 500;
@@ -54,6 +63,9 @@ export function normalizeAgentSettings(input: unknown): AgentSettings {
     geminiTimeoutMs: timeout(o.geminiTimeoutMs, d.geminiTimeoutMs),
     geminiApiKey: typeof o.geminiApiKey === 'string' ? o.geminiApiKey.trim() : '',
     cloudSanitize: o.cloudSanitize !== false,
+    webSearchEnabled: o.webSearchEnabled === true,
+    searxngUrl: typeof o.searxngUrl === 'string' ? o.searxngUrl.trim().slice(0, 300) : '',
+    geminiGrounding: o.geminiGrounding === true,
   };
 }
 
@@ -92,6 +104,10 @@ export type AgentIntent =
   | { type: 'timer_status' }
   /** "Was kannst du?": a few example commands. */
   | { type: 'help' }
+  /** A short free answer from the model's own knowledge when no OneHome tool fits (1 to 3 spoken sentences). */
+  | { type: 'chat'; text: string }
+  /** The model asks for a web search for a general or current question; the server decides whether it may run. */
+  | { type: 'web_search'; query: string }
   | { type: 'daily_briefing' }
   | {
       type: 'create_calendar_event';
@@ -123,6 +139,8 @@ export const AGENT_INTENT_TYPES: readonly AgentIntentType[] = [
   'stop_timer',
   'timer_status',
   'help',
+  'chat',
+  'web_search',
   'daily_briefing',
   'create_calendar_event',
 ];
@@ -154,6 +172,37 @@ export function sanitizeAgentHistory(raw: unknown): AgentHistoryTurn[] {
     if (text) turns.push({ role: e.role, text });
   }
   return turns.slice(-AGENT_HISTORY_MAX_MESSAGES);
+}
+
+export const SPOKEN_ANSWER_MAX_SENTENCES = 3;
+export const SPOKEN_ANSWER_MAX_CHARS = 350;
+
+/**
+ * A free answer made speakable: no markdown, links, lists or emojis, at most three sentences and 350 characters
+ * (cut at a sentence end where possible). Empty when nothing usable is left.
+ */
+export function cleanSpokenAnswer(text: string): string {
+  const plain = text
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/\[([^\]]+)\]\((?:[^)]+)\)/g, '$1')
+    .replace(/\bhttps?:\/\/\S+/gi, '')
+    .replace(/\bwww\.\S+/gi, '')
+    .replace(/[*_`#>~|]/g, '')
+    .replace(/^\s*(?:[-•]|\d+[.)])\s+/gm, '')
+    .replace(/\p{Extended_Pictographic}/gu, '')
+    .replace(/\s*\n+\s*/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  if (!plain) return '';
+  // Split after sentence punctuation only where a space follows ("beispiel.de" and "8.849" stay in one piece)
+  const sentences = plain.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
+  let out = '';
+  for (const s of sentences.slice(0, SPOKEN_ANSWER_MAX_SENTENCES)) {
+    if (out && (out + ' ' + s).length > SPOKEN_ANSWER_MAX_CHARS) break;
+    out = out ? `${out} ${s}` : s;
+  }
+  if (out.length > SPOKEN_ANSWER_MAX_CHARS) out = `${out.slice(0, SPOKEN_ANSWER_MAX_CHARS - 1).trimEnd()}…`;
+  return out;
 }
 
 /** Timer range the agent sets: 10 seconds to 3 hours. */
@@ -297,6 +346,14 @@ export function parseAgentIntent(value: unknown): AgentIntent | null {
       return { type: 'timer_status' };
     case 'help':
       return { type: 'help' };
+    case 'chat': {
+      const text = typeof o.text === 'string' ? o.text.trim().slice(0, 1200) : '';
+      return text ? { type: 'chat', text } : null;
+    }
+    case 'web_search': {
+      const query = typeof o.query === 'string' ? o.query.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
+      return query.length >= 3 ? { type: 'web_search', query } : null;
+    }
     case 'daily_briefing':
       return { type: 'daily_briefing' };
     case 'create_calendar_event': {

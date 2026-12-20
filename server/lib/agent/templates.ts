@@ -192,6 +192,11 @@ export const reply = {
   /** "Was kannst du?": three or four examples, short enough to be read aloud. */
   help:
     'Du kannst zum Beispiel fragen: „Welche Termine stehen morgen an?“, „Wie wird das Wetter morgen?“ oder „Was steht auf der Einkaufsliste?“. Steuern kannst du mit „Licht im Wohnzimmer aus“ oder „Aktiviere Szene Abend im Raum Wohnzimmer“. Auch „Timer 5 Minuten“ stelle ich.',
+  searchOff: 'Die Websuche ist ausgeschaltet, dazu kann ich gerade nichts nachschlagen.',
+  searchPersonal: 'Dazu suche ich nicht im Internet, weil persönliche Angaben darin vorkommen.',
+  searchFailed: 'Die Suche hat gerade nicht geklappt. Bitte versuch es später noch einmal.',
+  /** The model could not word the answer (timeout, 429): the best hit stands in. */
+  searchBestHit: (title: string, host: string) => (host ? `Laut ${host}: ${title}.` : `${title}.`),
   busy: 'Ich bin gerade beschäftigt, bitte gleich nochmal.',
   /** Nothing understood and no model helped. */
   fallback:

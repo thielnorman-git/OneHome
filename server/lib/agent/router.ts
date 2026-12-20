@@ -8,6 +8,7 @@
  * Everything that touches data goes through the `AgentToolbox`, which enforces the session's rights.
  */
 import {
+  cleanSpokenAnswer,
   type AgentChatResponse,
   type AgentClientAction,
   type AgentHistoryTurn,
@@ -16,11 +17,12 @@ import {
   type AgentSettings,
   type AgentStage,
 } from '../../../shared/agent.js';
-import { geminiBriefing, geminiClassify, isGeminiConfigured } from './gemini.js';
+import { geminiBriefing, geminiClassify, geminiSearchAnswer, isGeminiConfigured } from './gemini.js';
 import { parseLocalIntent, resolveDayFollowUp, type LocalParse, type SceneRef } from './intents.js';
 import { LlmError } from './llmClient.js';
-import { isOllamaConfigured, ollamaBriefing, ollamaClassify } from './ollama.js';
+import { isOllamaConfigured, ollamaBriefing, ollamaClassify, ollamaSearchAnswer } from './ollama.js';
 import type { PromptContext } from './prompts.js';
+import { checkSearchQuery, geminiGroundedAnswer, searxngSearch, webSearchBackend } from './webSearch.js';
 import { createCloudSanitizer, type CloudSanitizer } from './sanitize.js';
 import { briefingTemplate, reply, type BriefingFacts } from './templates.js';
 
@@ -120,6 +122,9 @@ export function restoreIntent(intent: AgentIntent, restore: (s: string) => strin
       return { ...intent, room: intent.room ? restore(intent.room) : null, scene: restore(intent.scene) };
     case 'set_scene_brightness':
       return { ...intent, room: intent.room ? restore(intent.room) : null, scene: restore(intent.scene) };
+    case 'chat':
+      return { ...intent, text: restore(intent.text) };
+    // A search query stays as the model wrote it: a placeholder in it is a reason to refuse, never to restore
     case 'add_shopping_item':
       return { ...intent, items: intent.items.map((i) => ({ name: restore(i.name), quantity: i.quantity })) };
     case 'transit_delay':
@@ -226,6 +231,13 @@ export function createAgentOrchestrator(deps: { getSettings: () => AgentSettings
         return respond(stage, intent.type, { reply: reply.timerStatus, clientAction: { type: 'timer_status' } });
       case 'help':
         return respond(stage, intent.type, { reply: reply.help });
+      case 'chat': {
+        // Free answer of a model: made speakable (no markdown, at most three sentences); an empty one is "not understood"
+        const text = cleanSpokenAnswer(intent.text);
+        return text ? respond(stage, intent.type, { reply: text }) : { ok: true, stage: 'fallback', intent: 'unknown', reply: reply.fallback };
+      }
+      case 'web_search':
+        throw new Error('web search is handled by the model stage');
       case 'create_calendar_event':
         return respond(stage, intent.type, await toolbox.proposeCalendarEvent(intent));
       case 'daily_briefing':
@@ -242,6 +254,7 @@ export function createAgentOrchestrator(deps: { getSettings: () => AgentSettings
       stations: s.stations,
       calendars: s.calendars.map(c),
       scenes: s.scenes.map((x) => ({ name: c(x.name), room: c(x.room) })),
+      webSearch: webSearchBackend(deps.getSettings()) !== null,
     };
   }
 
@@ -316,7 +329,7 @@ export function createAgentOrchestrator(deps: { getSettings: () => AgentSettings
         if (isOllamaConfigured(settings)) {
           try {
             const intent = await ollamaClassify(settings, text, promptContext(toolbox), signal, history);
-            if (intent) return await runModelIntent(intent, toolbox, 'ollama');
+            if (intent) return await runModelIntent(intent, toolbox, 'ollama', signal);
           } catch (e) {
             // Timeout, network error, HTTP 429 or a broken answer: the next stage takes over
             if (e instanceof LlmError && e.kind === 'aborted') throw e;
@@ -337,7 +350,7 @@ export function createAgentOrchestrator(deps: { getSettings: () => AgentSettings
               // The earlier turns leave the house like the question itself: pseudonymised the same way
               history.map((t) => ({ role: t.role, text: sanitizer.clean(t.text) }))
             );
-            if (raw) return await runModelIntent(restoreIntent(raw, sanitizer.restore), toolbox, 'gemini');
+            if (raw) return await runModelIntent(restoreIntent(raw, sanitizer.restore), toolbox, 'gemini', signal);
           } catch (e) {
             if (e instanceof LlmError && e.kind === 'aborted') throw e;
             if (!(e instanceof LlmError)) throw e;
@@ -347,12 +360,68 @@ export function createAgentOrchestrator(deps: { getSettings: () => AgentSettings
     });
   }
 
+  /**
+   * A search turn: the model asked for it, the server decides. Off or nothing configured: a short refusal. A query
+   * naming a person, room, scene, calendar or carrying an address/number/link: refused, nothing leaves the house.
+   * Otherwise the hits (SearXNG) or Gemini's grounded answer become one speakable answer. The classify call plus this
+   * answer are the two model calls a search turn may use; a timeout or 429 here falls back to the best hit's title.
+   */
+  async function answerWithSearch(
+    query: string,
+    toolbox: AgentToolbox,
+    stage: AgentStage,
+    signal: AbortSignal | undefined
+  ): Promise<AgentChatResponse> {
+    const settings = deps.getSettings();
+    const done = (text: string, as: AgentStage = stage): AgentChatResponse => ({
+      ok: true,
+      stage: as,
+      intent: 'web_search',
+      reply: cleanSpokenAnswer(text) || reply.searchFailed,
+    });
+    const backend = webSearchBackend(settings);
+    if (!backend) return done(reply.searchOff);
+    const s = toolbox.scope;
+    const check = checkSearchQuery(query, {
+      names: s.names,
+      rooms: s.rooms,
+      scenes: s.scenes.map((x) => x.name),
+      calendars: s.calendars,
+    });
+    if (!check.ok) return done(reply.searchPersonal);
+
+    const rethrowAbort = (e: unknown) => {
+      if (e instanceof LlmError && e.kind === 'aborted') throw e;
+      if (!(e instanceof LlmError)) throw e;
+    };
+    try {
+      if (backend === 'gemini_grounding') return done(await geminiGroundedAnswer(settings, check.query, signal), 'gemini');
+      const results = await searxngSearch(settings.searxngUrl, check.query, signal);
+      if (results.length === 0) return done(reply.searchFailed);
+      try {
+        const text =
+          stage === 'ollama'
+            ? await ollamaSearchAnswer(settings, check.query, results, signal)
+            : await geminiSearchAnswer(settings, check.query, results, signal);
+        return done(text);
+      } catch (e) {
+        rethrowAbort(e);
+        return done(reply.searchBestHit(results[0].title, results[0].host));
+      }
+    } catch (e) {
+      rethrowAbort(e);
+      return done(reply.searchFailed);
+    }
+  }
+
   /** A model's intent goes through the same tools as a typed command; a briefing is built here. */
   async function runModelIntent(
     intent: AgentIntent,
     toolbox: AgentToolbox,
-    stage: AgentStage
+    stage: AgentStage,
+    signal?: AbortSignal
   ): Promise<AgentChatResponse> {
+    if (intent.type === 'web_search') return answerWithSearch(intent.query, toolbox, stage, signal);
     if (intent.type === 'daily_briefing') {
       // Already inside a slot: no second model call, the facts become the template briefing
       const facts = await toolbox.collectBriefing();

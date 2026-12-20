@@ -24,6 +24,10 @@ describe('agent settings', () => {
       geminiTimeoutMs: 6000,
       geminiApiKey: '',
       cloudSanitize: true,
+      // Web search is off until an admin turns it on and names a backend
+      webSearchEnabled: false,
+      searxngUrl: '',
+      geminiGrounding: false,
     });
   });
 
