@@ -138,7 +138,7 @@ export async function attemptHuePairing(bridgeIp: string): Promise<HuePairAttemp
     const res = await fetch(`http://${cleanIp}/api`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ devicetype: 'network_pulse#hub' }),
+      body: JSON.stringify({ devicetype: 'onehome#hub' }),
       signal: controller.signal,
     });
     clearTimeout(timer);

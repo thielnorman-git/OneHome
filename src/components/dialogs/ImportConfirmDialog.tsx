@@ -50,7 +50,7 @@ export function validateImport(
   // Schema version check
   const schemaVersion = typeof data['schemaVersion'] === 'number' ? data['schemaVersion'] : undefined;
   if (schemaVersion === undefined) {
-    warnings.push('No schemaVersion field — this may be a file from an older version of NetworkPulse. Import will proceed with best-effort field mapping.');
+    warnings.push('No schemaVersion field — this may be a file from an older version of OneHome. Import will proceed with best-effort field mapping.');
   } else if (schemaVersion !== 1) {
     warnings.push(`Schema version ${schemaVersion} does not match current version 1. Some fields may be ignored.`);
   }

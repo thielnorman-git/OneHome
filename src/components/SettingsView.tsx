@@ -390,7 +390,7 @@ export function SettingsView({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `network-pulse-settings-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `onehome-settings-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };

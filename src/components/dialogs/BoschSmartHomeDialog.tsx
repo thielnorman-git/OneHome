@@ -293,7 +293,7 @@ export function BoschSmartHomeDialog({
           <div className="mb-3">
             <label className="mb-1 flex items-center text-xs font-semibold uppercase tracking-wide text-slate-400">
               2. Bosch System Password
-              <HelpTip text="The system password you created when setting up the Bosch Smart Home app (required only during pairing to register NetworkPulse's client certificate)." />
+              <HelpTip text="The system password you created when setting up the Bosch Smart Home app (required only during pairing to register OneHome's client certificate)." />
             </label>
             <input
               type="password"
@@ -325,7 +325,7 @@ export function BoschSmartHomeDialog({
                 type="text"
                 value={local.clientName}
                 onChange={(e) => setLocal({ ...local, clientName: e.target.value })}
-                placeholder="NetworkPulse"
+                placeholder="OneHome"
                 className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-100"
               />
             </div>

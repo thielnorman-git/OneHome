@@ -87,7 +87,7 @@ export function NetworkDiscoveryDialog({ settings, onSave, onClose }: NetworkDis
       panelClassName="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl"
     >
         <h2 id="net-discovery-title" className="mb-1 text-lg font-bold text-white">Network Discovery Settings</h2>
-        <p className="mb-5 text-xs text-slate-400">Configure how NetworkPulse scans your local network.</p>
+        <p className="mb-5 text-xs text-slate-400">Configure how OneHome scans your local network.</p>
 
         {/* Subnet */}
         <div className="mb-4">
@@ -103,14 +103,14 @@ export function NetworkDiscoveryDialog({ settings, onSave, onClose }: NetworkDis
             placeholder="Auto-detect (leave blank)"
             className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 font-mono text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500"
           />
-          <p className="mt-1 text-xs text-slate-400">Leave blank to let NetworkPulse detect your subnet automatically.</p>
+          <p className="mt-1 text-xs text-slate-400">Leave blank to let OneHome detect your subnet automatically.</p>
         </div>
 
         {/* Auto-scan interval */}
         <div className="mb-4">
           <label htmlFor="net-scan-interval" className="mb-1 flex items-center text-xs font-semibold uppercase tracking-wide text-slate-400">
             Auto-Scan Interval
-            <HelpTip text="How often NetworkPulse automatically re-scans the network in the background." />
+            <HelpTip text="How often OneHome automatically re-scans the network in the background." />
           </label>
           <select
             id="net-scan-interval"
