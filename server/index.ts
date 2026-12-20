@@ -15,6 +15,7 @@ import type { AppContext } from './context.js';
 import { loadAppState } from './lib/appState.js';
 import { getAdminAutoLogoutMinutes, hasAdminPassword, hasAdminPin, hashAdminPassword, isLegacyAdminPasswordHash, verifyAdminPassword, verifyAdminPin } from './lib/adminPassword.js';
 import { createAutomationRunner } from './lib/automationRunner.js';
+import { createCalendarEventService } from './lib/calendarEvents.js';
 import { createBringSync } from './lib/bringSync.js';
 import { createDeviceTracking } from './lib/deviceTracking.js';
 import { createEntityActions } from './lib/entityActions.js';
@@ -29,6 +30,7 @@ import { createSseHub } from './lib/sse.js';
 import { createProfileSessionRenewal } from './middleware/profileSessionRenewal.js';
 import { createDisplayDeviceStore } from './lib/displayDevice.js';
 import { createSessionGuards } from './middleware/sessionGuards.js';
+import { createAgentRouter } from './routes/agentRouter.js';
 import { createAuthRouter } from './routes/authRouter.js';
 import { createCalendarRouter } from './routes/calendarRouter.js';
 import { createCamerasRouter } from './routes/camerasRouter.js';
@@ -133,6 +135,16 @@ const {
 
 app.use(createProfileSessionRenewal(ctx));
 
+// Creating calendar events: one check chain for the calendar route and the agent's confirm step
+const calendarEvents = createCalendarEventService(ctx, { broadcastSnapshot, syncHomeworkTasks, persistRefreshedCalendarTokens });
+// KI agent (off by default; ONEHOME_AGENT_ENABLED=0 forces it off)
+const agent = createAgentRouter(ctx, {
+  performEntityActionOnSnapshot,
+  scheduleHueLiveRefresh,
+  createCalendarEvent: calendarEvents.createEvent,
+  requireAdminProfile,
+});
+
 // Resolve once at startup, before a later `git pull` can move HEAD under the running process
 void getRunningCommit();
 
@@ -161,6 +173,7 @@ app.use(createCalendarRouter(ctx, {
     runAutomationPass,
     persistRefreshedCalendarTokens,
     syncHomeworkTasks,
+    createCalendarEvent: calendarEvents.createEvent,
   }));
 
 // Smart Home, Hue, Bosch & Automations routes mounted via server/routes/smartHomeRouter.ts
@@ -196,6 +209,7 @@ app.use(
     rescheduleAutoScan,
     syncHueLiveMonitor,
     performFullRefresh,
+    onSettingsSaved: agent.onSettingsSaved,
   })
 );
 
@@ -268,6 +282,8 @@ app.use(
     requireAdminProfile,
   })
 );
+
+app.use(agent.router);
 
 app.use(createCamerasRouter(ctx, { requireAdminProfile, extractCameraAuthCtx }));
 

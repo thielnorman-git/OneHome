@@ -54,6 +54,7 @@ function redactSecrets(settings: IntegrationSettings, isAdmin: boolean): Integra
     spotify: { ...settings.spotify, clientSecret: '', accessToken: '', refreshToken: '' },
     youtube: { ...settings.youtube, clientSecret: '', accessToken: '', refreshToken: '' },
     bring: redactBringSettings(settings.bring),
+    agent: settings.agent ? { ...settings.agent, geminiApiKey: '' } : settings.agent,
     transitSocial: settings.transitSocial
       ? { ...settings.transitSocial, xBearerToken: '', instagramAccessToken: '' }
       : settings.transitSocial,
@@ -96,6 +97,7 @@ export function sanitizeSettingsForClient(
     },
     // Zero-leakage: other profiles learn nothing about the wall display integration
     wallDisplay: undefined,
+    agent: undefined,
     cameras: settings.cameras
       ? {
           ...settings.cameras,
@@ -107,6 +109,6 @@ export function sanitizeSettingsForClient(
           })),
         }
       : settings.cameras,
-    configuredSecrets: { ...configuredSecrets, wallDisplayPassword: false, calendars: {} },
+    configuredSecrets: { ...configuredSecrets, wallDisplayPassword: false, geminiKey: false, calendars: {} },
   } as IntegrationSettings;
 }

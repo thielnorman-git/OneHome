@@ -1,0 +1,76 @@
+/** Prompts and answer parsing shared by the Ollama and Gemini stages. Model output is untrusted. */
+import { type AgentIntent, parseAgentIntent } from '../../../shared/agent.js';
+import type { LlmMessage } from './llmClient.js';
+
+export interface PromptContext {
+  /** "2026-12-20 (Sonntag), 14:05, Europe/Berlin" */
+  nowLabel: string;
+  rooms: string[];
+  stations: string[];
+  calendars: string[];
+}
+
+export function buildIntentMessages(userText: string, ctx: PromptContext): LlmMessage[] {
+  const system = [
+    'Du bist der Befehlsparser eines Familien-Dashboards. Antworte NUR mit einem JSON-Objekt, ohne Text drumherum.',
+    'Wähle genau eine Aktion oder {"type":"none"}, wenn nichts passt. Erfinde nichts.',
+    'Aktionen:',
+    '{"type":"set_light","room":<Raum|"ALL"|null>,"on":true|false} oder mit "brightness":0-100',
+    '{"type":"set_heating","room":<Raum|"ALL"|null>,"temperature":<5 bis 30, in 0.5er-Schritten>}',
+    '{"type":"play_radio","station":<Sender|null>}',
+    '{"type":"transit_delay","line":<Linie wie "S41"|null>,"stop":<Haltestelle|null>}',
+    '{"type":"daily_briefing"}',
+    '{"type":"create_calendar_event","title":<kurzer Titel>,"start":"YYYY-MM-DDTHH:MM","end":"YYYY-MM-DDTHH:MM","allDay":false,"calendar":<Kalendername|null>}',
+    'Bei ganztägigen Terminen sind start und end nur Datum (YYYY-MM-DD). Ohne Dauer gilt eine Stunde.',
+    `Jetzt: ${ctx.nowLabel}. Relative Angaben ("morgen", "Freitag") rechnest du daraus aus.`,
+    `Bekannte Räume: ${ctx.rooms.length ? ctx.rooms.join(', ') : '(keine)'}.`,
+    `Bekannte Radiosender: ${ctx.stations.length ? ctx.stations.join(', ') : '(keine)'}.`,
+    `Kalender: ${ctx.calendars.length ? ctx.calendars.join(', ') : '(keine)'}.`,
+    'Nenne Räume und Kalender genau so, wie sie in den Listen stehen.',
+  ].join('\n');
+  return [
+    { role: 'system', content: system },
+    { role: 'user', content: userText },
+  ];
+}
+
+export function buildBriefingMessages(facts: string): LlmMessage[] {
+  return [
+    {
+      role: 'system',
+      content:
+        'Du bist die Stimme eines Familien-Dashboards. Fasse die Fakten in 3 bis 4 kurzen, freundlichen deutschen Sätzen zusammen. ' +
+        'Kein Markdown, keine Aufzählung, keine Links oder URLs, keine Emojis. Erfinde nichts und lass nichts Wichtiges weg (Verspätungen, Termine).',
+    },
+    { role: 'user', content: facts },
+  ];
+}
+
+/** Extracts and validates an intent from a model answer. `null` = no usable intent (also for `{"type":"none"}`). */
+export function parseIntentAnswer(text: string): AgentIntent | null {
+  const cleaned = text.replace(/```(?:json)?/gi, '').trim();
+  const from = cleaned.indexOf('{');
+  const to = cleaned.lastIndexOf('}');
+  if (from < 0 || to <= from) return null;
+  try {
+    const parsed = JSON.parse(cleaned.slice(from, to + 1)) as unknown;
+    const candidate =
+      parsed && typeof parsed === 'object' && 'intent' in parsed ? (parsed as { intent: unknown }).intent : parsed;
+    return parseAgentIntent(candidate);
+  } catch {
+    return null;
+  }
+}
+
+/** A spoken briefing: no markdown, no links, no lists, bounded. Empty when nothing usable is left. */
+export function cleanBriefingText(text: string): string {
+  return text
+    .replace(/\bhttps?:\/\/\S+/gi, '')
+    .replace(/\bwww\.\S+/gi, '')
+    .replace(/[*_`#>~|]/g, '')
+    .replace(/^\s*[-•]\s+/gm, '')
+    .replace(/\s*\n+\s*/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+    .slice(0, 700);
+}

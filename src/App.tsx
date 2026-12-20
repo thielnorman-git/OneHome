@@ -137,6 +137,7 @@ import {
 import { MediaMiniPlayer } from './components/MediaMiniPlayer';
 import { KitchenTimerDialog, KitchenTimerFloating } from './components/KitchenTimerFloating';
 import { useMediaPlayback } from './context/MediaPlaybackContext';
+import { AgentPanel } from './components/AgentPanel';
 import { MealsRecipesView } from './components/MealsRecipesView';
 import { MyProfileView } from './components/MyProfileView';
 import { StepUpDialog } from './components/StepUpDialog';
@@ -3109,6 +3110,7 @@ export default function App() {
 
       {/* Persistent Floating Kitchen Timer Pill (visible while >= 1 timer exists, hidden during screensaver) */}
       <KitchenTimerFloating hidden={screensaverOpen} />
+      <AgentPanel hidden={screensaverOpen || sleepActive} kiosk={kioskMode} />
       <KitchenTimerDialog />
 
       {!isCardBoard && headerWeatherOpen && weather && (

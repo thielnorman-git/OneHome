@@ -24,6 +24,7 @@ import type {
   TransitSeverity,
   WeatherForecastData,
 } from '@shared/types';
+import type { AgentChatResponse, AgentStatusResponse } from '@shared/agent';
 import type { UpdateProgress } from './updateProgress';
 
 // ── Unified Session Binding (Single Source of Truth: Cookie + X-Active-Profile-Id) ──
@@ -2368,4 +2369,65 @@ export async function heartbeatAdminSessionApi(): Promise<{
   const res = await fetch('/api/admin/auth/heartbeat', { method: 'POST' }).catch(() => null);
   if (!res || !res.ok) return { ok: true, expired: false, timeoutMinutes: 60 };
   return (await res.json()) as { ok: boolean; expired: boolean; timeoutMinutes: number };
+}
+
+// ── KI agent ────────────────────────────────────────────────────────────────
+
+/** `null`: no session (guest, 403) or the server is not reachable. */
+export async function fetchAgentStatusApi(): Promise<AgentStatusResponse | null> {
+  const res = await fetch('/api/agent/status', { cache: 'no-store' }).catch(() => null);
+  if (!res || !res.ok) return null;
+  return (await res.json()) as AgentStatusResponse;
+}
+
+export type AgentApiFailure = { ok: false; status: number; code?: string; error?: string };
+
+async function agentFailure(res: Response | null): Promise<AgentApiFailure> {
+  if (!res) return { ok: false, status: 0, code: 'network', error: 'Keine Verbindung zum Server.' };
+  const body = (await res.json().catch(() => null)) as { code?: string; error?: string } | null;
+  return { ok: false, status: res.status, code: body?.code, error: body?.error };
+}
+
+export async function sendAgentChatApi(text: string): Promise<{ ok: true; data: AgentChatResponse } | AgentApiFailure> {
+  const res = await fetch('/api/agent/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text }),
+  }).catch(() => null);
+  if (!res || !res.ok) return agentFailure(res);
+  return { ok: true, data: (await res.json()) as AgentChatResponse };
+}
+
+/** `confirm` writes the proposed action, `discard` drops it. 409: already decided, 410: expired or gone. */
+export async function decideAgentActionApi(
+  id: string,
+  decision: 'confirm' | 'discard'
+): Promise<{ ok: true } | AgentApiFailure> {
+  const res = await fetch('/api/agent/confirm', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id, decision }),
+  }).catch(() => null);
+  if (!res || !res.ok) return agentFailure(res);
+  return { ok: true };
+}
+
+/** Is a proposal still open? `gone` = 410 (expired, restart, off), `decided` = 409. */
+export async function checkAgentPendingApi(id: string): Promise<'open' | 'gone' | 'decided' | 'unknown'> {
+  const res = await fetch(`/api/agent/pending/${encodeURIComponent(id)}`, { cache: 'no-store' }).catch(() => null);
+  if (!res) return 'unknown';
+  if (res.ok) return 'open';
+  if (res.status === 410 || res.status === 503 || res.status === 403) return 'gone';
+  if (res.status === 409) return 'decided';
+  return 'unknown';
+}
+
+export async function toggleAgentApi(enabled: boolean): Promise<AgentStatusResponse | AgentApiFailure> {
+  const res = await fetch('/api/agent/toggle', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled }),
+  }).catch(() => null);
+  if (!res || !res.ok) return agentFailure(res);
+  return (await res.json()) as AgentStatusResponse;
 }

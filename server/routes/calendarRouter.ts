@@ -6,12 +6,12 @@ import { saveSettings } from '../configStore.js';
 import type { AppContext } from '../context.js';
 import {
   buildGoogleOAuthUrl,
-  createGoogleCalendarEvent,
   deleteGoogleCalendarEvent,
   exchangeGoogleAuthCode,
   listGoogleAccountCalendars,
 } from '../googleCalendar.js';
 import { sanitizeProfileForClient, saveHubData } from '../hubStore.js';
+import { calendarWriteDenied, type CalendarCreateResult, type CalendarEventInput, type RequestSession } from '../lib/calendarEvents.js';
 import { escapeHtml, safeJsonForScript } from '../lib/html.js';
 import { redactCalendarSources } from '../lib/settingsSanitize.js';
 import { computeStats } from '../lib/snapshotStats.js';
@@ -24,6 +24,8 @@ interface Deps {
   runAutomationPass: () => Promise<void>;
   syncHomeworkTasks: () => void;
   persistRefreshedCalendarTokens: (updatedSources: IntegrationSettings['calendars']) => Promise<void>;
+  /** Shared check chain for creating events (also used by the agent's confirm step). */
+  createCalendarEvent: (session: RequestSession, input: CalendarEventInput) => Promise<CalendarCreateResult>;
 }
 
 /** Calendar events and sources, sync, WebUntis export and the Google Calendar OAuth flow. */
@@ -75,16 +77,8 @@ export function createCalendarRouter(ctx: AppContext, deps: Deps) {
 
     const write = canWriteCalendar(source, session.profile, session.isAdmin, profiles);
     if (!write.allowed) {
-      res.status(403).json({
-        ok: false,
-        code: write.kind === 'readonly' ? 'calendar_read_only' : write.kind === 'foreign' ? 'calendar_foreign' : 'family_calendar_read_only',
-        error:
-          write.kind === 'readonly'
-            ? 'Forbidden: Dieser Kalender ist schreibgeschützt.'
-            : write.kind === 'foreign'
-              ? 'Forbidden: Das ist der Kalender einer anderen Person.'
-              : 'Forbidden: Im Familienkalender dürfen nur Admin oder Eltern Termine löschen.',
-      });
+      const denied = calendarWriteDenied(write.kind, 'löschen');
+      res.status(denied.status).json(denied.body);
       return;
     }
 
@@ -148,113 +142,9 @@ export function createCalendarRouter(ctx: AppContext, deps: Deps) {
   });
 
   router.post('/api/calendars/events', async (req, res) => {
-    const profiles = state.hub.familyProfiles ?? [];
-    const session = extractRequestSession(req, profiles, sessionAuth);
-    if (!session.isAdmin && !session.profile) {
-      res.status(403).json({
-        ok: false,
-        error: 'Forbidden: Nur Admin oder Eltern dürfen Termine in Google Calendar erstellen.',
-      });
-      return;
-    }
-
-    const body = (req.body ?? {}) as {
-      sourceId?: string;
-      title?: string;
-      start?: string;
-      end?: string;
-      allDay?: boolean;
-      description?: string;
-      location?: string;
-    };
-
-    const sourceId = String(body.sourceId ?? '').trim();
-    const title = String(body.title ?? '').trim();
-    const start = String(body.start ?? '').trim();
-    const end = String(body.end ?? '').trim();
-
-    if (!sourceId) {
-      res.status(400).json({ ok: false, error: 'Bitte einen Ziel-Kalender auswählen.' });
-      return;
-    }
-    if (!title) {
-      res.status(400).json({ ok: false, error: 'Bitte einen Termin-Titel eingeben.' });
-      return;
-    }
-    if (!start || !end) {
-      res.status(400).json({ ok: false, error: 'Start- und Endzeitpunkt sind erforderlich.' });
-      return;
-    }
-
-    const targetSource = state.settings.calendars.find(
-      (c) => c.id === sourceId && c.enabled && c.type === 'google_oauth' && Boolean(c.googleCalendarId?.trim())
-    );
-    if (!targetSource) {
-      res.status(404).json({
-        ok: false,
-        error: 'Aktive Google-OAuth-Kalenderquelle wurde nicht gefunden.',
-      });
-      return;
-    }
-
-    // Family calendar: admin/parent only; own calendar: its owner; foreign or read-only calendars stay locked
-    const write = canWriteCalendar(targetSource, session.profile, session.isAdmin, profiles);
-    if (!write.allowed) {
-      res.status(403).json({
-        ok: false,
-        code: write.kind === 'readonly' ? 'calendar_read_only' : write.kind === 'foreign' ? 'calendar_foreign' : 'family_calendar_read_only',
-        error:
-          write.kind === 'readonly'
-            ? 'Forbidden: Dieser Kalender ist schreibgeschützt.'
-            : write.kind === 'foreign'
-              ? 'Forbidden: Das ist der Kalender einer anderen Person.'
-              : 'Forbidden: Im Familienkalender dürfen nur Admin oder Eltern Termine anlegen.',
-      });
-      return;
-    }
-
-    const created = await createGoogleCalendarEvent(targetSource, {
-      title,
-      start,
-      end,
-      allDay: Boolean(body.allDay),
-      description: body.description,
-      location: body.location,
-    });
-
-    if (created.updatedSourcePatch) {
-      await persistRefreshedCalendarTokens([{ ...targetSource, ...created.updatedSourcePatch }]);
-    }
-
-    if (!created.ok) {
-      res.status(created.insufficientScope ? 403 : 400).json({
-        ok: false,
-        insufficientScope: created.insufficientScope,
-        needsReconnect: created.needsReconnect,
-        error: created.error || 'Termin konnte nicht erstellt werden.',
-      });
-      return;
-    }
-
-    const cal = await syncAllCalendars(state.settings.calendars);
-    await persistRefreshedCalendarTokens(cal.updatedSources);
-    const nextBase = {
-      ...state.snapshot,
-      calendarEvents: cal.events,
-      calendarSources: cal.updatedSources,
-      webUntisData: cal.webUntisData,
-    };
-    state.snapshot = { ...nextBase, stats: computeStats(nextBase) };
-    broadcastSnapshot();
-    syncHomeworkTasks();
-
-    logEvent('info', 'calendars', `Created Google Calendar event "${title}" in "${targetSource.name}"`);
-    res.status(201).json({
-      ok: true,
-      event: created.event,
-      calendarEvents: cal.events,
-      calendarSources: redactCalendarSources(cal.updatedSources, false),
-    });
+    const session = extractRequestSession(req, state.hub.familyProfiles ?? [], sessionAuth);
+    const result = await deps.createCalendarEvent(session, (req.body ?? {}) as CalendarEventInput);
+    res.status(result.status).json(result.body);
   });
 
   // Direct Google / iCal Calendar Source CRUD (Admin & Parent) with profile assignment + creator stamping

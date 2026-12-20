@@ -114,6 +114,11 @@ const ROUTES: Row[] = [
   ['GET', '/api/media/search', 200],
   ['POST', '/api/media/resolve', 200, {}],
   ['PUT', '/api/settings', 403, {}],
+  ['GET', '/api/agent/status', 403],
+  ['POST', '/api/agent/toggle', 403, {}],
+  ['POST', '/api/agent/chat', 403, {}],
+  ['POST', '/api/agent/confirm', 403, {}],
+  ['GET', '/api/agent/pending/nope', 403],
   ['GET', '/api/cameras', 403],
   ['GET', '/api/cameras/nope/live.mp4', 403],
   ['GET', '/api/cameras/nope/stream', 403],
@@ -205,8 +210,8 @@ describe('Route inventory of server/index.ts for guests', () => {
     return { status: res.status, detail };
   }
 
-  it('covers all 118 routes of server/index.ts', () => {
-    expect(ROUTES).toHaveLength(118);
+  it('covers all 123 routes of server/index.ts', () => {
+    expect(ROUTES).toHaveLength(123);
   });
 
   describe.each(GUESTS)('%s', (_label, headers) => {

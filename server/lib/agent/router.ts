@@ -1,0 +1,286 @@
+/**
+ * Orchestrates the three stages:
+ *   1. `intents.ts`  deterministic regex router (0 ms, no model)
+ *   2. `ollama.ts`   local model, strict JSON, timeout
+ *   3. `gemini.ts`   cloud model (only with a key), input sanitized
+ * and falls back to `templates.ts` when every model fails (timeout, network, HTTP 429, nothing usable).
+ * At most 2 LLM requests run at once globally and 1 per session; stage 1 never waits for a slot.
+ * Everything that touches data goes through the `AgentToolbox`, which enforces the session's rights.
+ */
+import {
+  type AgentChatResponse,
+  type AgentClientAction,
+  type AgentIntent,
+  type AgentPendingActionView,
+  type AgentSettings,
+  type AgentStage,
+} from '../../../shared/agent.js';
+import { geminiBriefing, geminiClassify, isGeminiConfigured } from './gemini.js';
+import { parseLocalIntent } from './intents.js';
+import { LlmError } from './llmClient.js';
+import { isOllamaConfigured, ollamaBriefing, ollamaClassify } from './ollama.js';
+import type { PromptContext } from './prompts.js';
+import { createCloudSanitizer, type CloudSanitizer } from './sanitize.js';
+import { briefingTemplate, reply, type BriefingFacts } from './templates.js';
+
+export interface ToolOutcome {
+  reply: string;
+  clientAction?: AgentClientAction;
+  pendingAction?: AgentPendingActionView;
+}
+
+/** What the session may address and do. Implemented in `tools.ts` with the same guards as the HTTP routes. */
+export interface AgentToolbox {
+  scope: {
+    rooms: string[];
+    stations: string[];
+    stops: string[];
+    /** Calendars the session may write to. */
+    calendars: string[];
+    /** Profile and calendar names (what the cloud sanitizer hides). */
+    names: string[];
+    nowLabel: string;
+  };
+  setLight(intent: Extract<AgentIntent, { type: 'set_light' }>): Promise<ToolOutcome>;
+  setHeating(intent: Extract<AgentIntent, { type: 'set_heating' }>): Promise<ToolOutcome>;
+  playRadio(intent: Extract<AgentIntent, { type: 'play_radio' }>): Promise<ToolOutcome>;
+  transitDelay(intent: Extract<AgentIntent, { type: 'transit_delay' }>): Promise<ToolOutcome>;
+  collectBriefing(): Promise<BriefingFacts>;
+  proposeCalendarEvent(intent: Extract<AgentIntent, { type: 'create_calendar_event' }>): Promise<ToolOutcome>;
+}
+
+/** No free LLM slot (global limit 2, one per session). */
+export class AgentBusyError extends Error {
+  constructor(readonly code: 'busy' | 'session_busy') {
+    super(code);
+    this.name = 'AgentBusyError';
+  }
+}
+
+/** The agent was switched off while this request ran. */
+export class AgentAbortedError extends Error {
+  constructor() {
+    super('agent aborted');
+    this.name = 'AgentAbortedError';
+  }
+}
+
+export const MAX_GLOBAL_LLM = 2;
+export const MAX_SESSION_LLM = 1;
+
+/** The facts of a briefing as plain lines for a model. */
+export function factsToText(f: BriefingFacts, sanitizer?: CloudSanitizer): string {
+  const clean = (s: string) => (sanitizer ? sanitizer.clean(s) : s);
+  const lines = [`Heute: ${f.dayLabel}.`];
+  if (f.weather) {
+    const w = f.weather;
+    lines.push(
+      `Wetter: ${w.condition}, jetzt ${Math.round(w.tempNow)} Grad, heute ${Math.round(w.min)} bis ${Math.round(w.max)} Grad, Regenwahrscheinlichkeit ${Math.round(w.precipProb)} Prozent.`
+    );
+  }
+  lines.push(
+    f.events.length === 0
+      ? 'Termine: keine.'
+      : `Termine: ${f.events.map((e) => (sanitizer ? sanitizer.event({ title: e.title, time: e.time }) : `${e.time} ${e.title}`.trim())).join('; ')}.`
+  );
+  if (f.tasks.length > 0) lines.push(`Aufgaben heute: ${f.tasks.map((t) => clean(t.title)).join('; ')}.`);
+  if (f.transit) {
+    const bad = f.transit.delays.map((d) =>
+      d.cancelled ? `${d.line} nach ${d.direction} fällt aus` : `${d.line} nach ${d.direction} +${d.delayMinutes} Minuten`
+    );
+    if (bad.length > 0) lines.push(`Nahverkehr: ${bad.join('; ')}.`);
+  }
+  if (f.shopping && f.shopping.openCount > 0) {
+    lines.push(`Einkaufsliste (${f.shopping.openCount}): ${f.shopping.sample.map(clean).join(', ')}.`);
+  }
+  return lines.join('\n');
+}
+
+/** Gives back what the sanitizer hid, in every text field of an intent the cloud returned. */
+export function restoreIntent(intent: AgentIntent, restore: (s: string) => string): AgentIntent {
+  switch (intent.type) {
+    case 'set_light':
+    case 'set_heating':
+      return { ...intent, room: intent.room ? restore(intent.room) : null };
+    case 'play_radio':
+      return { ...intent, station: intent.station ? restore(intent.station) : null };
+    case 'transit_delay':
+      return { ...intent, line: intent.line, stop: intent.stop ? restore(intent.stop) : null };
+    case 'create_calendar_event':
+      return { ...intent, title: restore(intent.title), calendar: intent.calendar ? restore(intent.calendar) : null };
+    default:
+      return intent;
+  }
+}
+
+export interface AgentOrchestrator {
+  handle(text: string, toolbox: AgentToolbox, sessionKey: string): Promise<AgentChatResponse>;
+  /** Cancels every running model call (the agent was switched off). */
+  abortAll(): number;
+  stats(): { running: number };
+}
+
+export function createAgentOrchestrator(deps: { getSettings: () => AgentSettings }): AgentOrchestrator {
+  const inflight = new Set<AbortController>();
+  const busySessions = new Set<string>();
+
+  async function withSlot<T>(sessionKey: string, fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    if (busySessions.has(sessionKey)) throw new AgentBusyError('session_busy');
+    if (inflight.size >= MAX_GLOBAL_LLM) throw new AgentBusyError('busy');
+    const controller = new AbortController();
+    inflight.add(controller);
+    busySessions.add(sessionKey);
+    try {
+      return await fn(controller.signal);
+    } catch (e) {
+      if (e instanceof LlmError && e.kind === 'aborted') throw new AgentAbortedError();
+      throw e;
+    } finally {
+      inflight.delete(controller);
+      busySessions.delete(sessionKey);
+    }
+  }
+
+  const respond = (stage: AgentStage, intent: AgentChatResponse['intent'], outcome: ToolOutcome): AgentChatResponse => ({
+    ok: true,
+    stage,
+    intent,
+    reply: outcome.reply,
+    ...(outcome.clientAction ? { clientAction: outcome.clientAction } : {}),
+    ...(outcome.pendingAction ? { pendingAction: outcome.pendingAction } : {}),
+  });
+
+  async function execute(intent: AgentIntent, toolbox: AgentToolbox, stage: AgentStage): Promise<AgentChatResponse> {
+    switch (intent.type) {
+      case 'set_light':
+        return respond(stage, intent.type, await toolbox.setLight(intent));
+      case 'set_heating':
+        return respond(stage, intent.type, await toolbox.setHeating(intent));
+      case 'play_radio':
+        return respond(stage, intent.type, await toolbox.playRadio(intent));
+      case 'transit_delay':
+        return respond(stage, intent.type, await toolbox.transitDelay(intent));
+      case 'create_calendar_event':
+        return respond(stage, intent.type, await toolbox.proposeCalendarEvent(intent));
+      case 'daily_briefing':
+        throw new Error('briefing is handled by the caller');
+    }
+  }
+
+  function promptContext(toolbox: AgentToolbox, sanitizer?: CloudSanitizer): PromptContext {
+    const s = toolbox.scope;
+    const c = (v: string) => (sanitizer ? sanitizer.clean(v) : v);
+    return { nowLabel: s.nowLabel, rooms: s.rooms.map(c), stations: s.stations, calendars: s.calendars.map(c) };
+  }
+
+  async function briefing(toolbox: AgentToolbox, sessionKey: string): Promise<AgentChatResponse> {
+    const facts = await toolbox.collectBriefing();
+    const template = briefingTemplate(facts);
+    const settings = deps.getSettings();
+    const done = (stage: AgentStage, text: string): AgentChatResponse => ({
+      ok: true,
+      stage,
+      intent: 'daily_briefing',
+      reply: text,
+      speech: text,
+    });
+    try {
+      return await withSlot(sessionKey, async (signal) => {
+        if (isOllamaConfigured(settings)) {
+          try {
+            return done('ollama', await ollamaBriefing(settings, factsToText(facts), signal));
+          } catch (e) {
+            if (e instanceof LlmError && e.kind === 'aborted') throw e;
+          }
+        }
+        if (isGeminiConfigured(settings)) {
+          const sanitizer = createCloudSanitizer(
+            { names: toolbox.scope.names, rooms: toolbox.scope.rooms },
+            settings.cloudSanitize !== false
+          );
+          try {
+            const text = await geminiBriefing(settings, factsToText(facts, sanitizer), signal);
+            return done('gemini', sanitizer.restore(text));
+          } catch (e) {
+            if (e instanceof LlmError && e.kind === 'aborted') throw e;
+          }
+        }
+        return done('fallback', template);
+      });
+    } catch (e) {
+      // No free slot: the template answers right away
+      if (e instanceof AgentBusyError) return done('fallback', template);
+      throw e;
+    }
+  }
+
+  async function handle(text: string, toolbox: AgentToolbox, sessionKey: string): Promise<AgentChatResponse> {
+    // Stage 1
+    const local = parseLocalIntent(text, {
+      rooms: toolbox.scope.rooms,
+      stations: toolbox.scope.stations,
+      stops: toolbox.scope.stops,
+    });
+    if (local) {
+      if (!local.ok) {
+        return { ok: true, stage: 'local', intent: 'set_heating', reply: reply.heatingOutOfRange(local.temperature) };
+      }
+      if (local.intent.type === 'daily_briefing') return briefing(toolbox, sessionKey);
+      return execute(local.intent, toolbox, 'local');
+    }
+
+    // Stages 2 and 3
+    const settings = deps.getSettings();
+    return withSlot(sessionKey, async (signal): Promise<AgentChatResponse> => {
+        if (isOllamaConfigured(settings)) {
+          try {
+            const intent = await ollamaClassify(settings, text, promptContext(toolbox), signal);
+            if (intent) return await runModelIntent(intent, toolbox, 'ollama');
+          } catch (e) {
+            // Timeout, network error, HTTP 429 or a broken answer: the next stage takes over
+            if (e instanceof LlmError && e.kind === 'aborted') throw e;
+            if (!(e instanceof LlmError)) throw e;
+          }
+        }
+        if (isGeminiConfigured(settings)) {
+          const sanitizer = createCloudSanitizer(
+            { names: toolbox.scope.names, rooms: toolbox.scope.rooms },
+            settings.cloudSanitize !== false
+          );
+          try {
+            const raw = await geminiClassify(settings, sanitizer.clean(text), promptContext(toolbox, sanitizer), signal);
+            if (raw) return await runModelIntent(restoreIntent(raw, sanitizer.restore), toolbox, 'gemini');
+          } catch (e) {
+            if (e instanceof LlmError && e.kind === 'aborted') throw e;
+            if (!(e instanceof LlmError)) throw e;
+          }
+        }
+        return { ok: true, stage: 'fallback', intent: 'unknown', reply: reply.fallback };
+    });
+  }
+
+  /** A model's intent goes through the same tools as a typed command; a briefing is built here. */
+  async function runModelIntent(
+    intent: AgentIntent,
+    toolbox: AgentToolbox,
+    stage: AgentStage
+  ): Promise<AgentChatResponse> {
+    if (intent.type === 'daily_briefing') {
+      // Already inside a slot: no second model call, the facts become the template briefing
+      const facts = await toolbox.collectBriefing();
+      const text = briefingTemplate(facts);
+      return { ok: true, stage, intent: 'daily_briefing', reply: text, speech: text };
+    }
+    return execute(intent, toolbox, stage);
+  }
+
+  return {
+    handle,
+    abortAll() {
+      const n = inflight.size;
+      for (const controller of inflight) controller.abort();
+      return n;
+    },
+    stats: () => ({ running: inflight.size }),
+  };
+}
