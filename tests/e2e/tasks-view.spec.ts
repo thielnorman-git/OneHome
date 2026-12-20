@@ -120,6 +120,11 @@ test.describe.serial('Task editing and calendar (E2E)', () => {
   const PASSWORD = 'TaskEditE2E!2026';
   let srv: IsolatedServer;
   const today = new Date().toLocaleDateString('sv-SE');
+  /** On a Sunday the current week (Mo–So) has only today left: then the next week, where every day is open. */
+  async function showWeekWithOpenDays(page: Page) {
+    if (new Date().getDay() !== 0) return;
+    await page.getByRole('button', { name: 'Nächster Zeitraum' }).filter({ visible: true }).first().click();
+  }
 
   test.beforeAll(async () => {
     const profiles = createFeedbackProfiles();
@@ -233,6 +238,8 @@ test.describe.serial('Task editing and calendar (E2E)', () => {
 
   test('a repeating task is ticked off per day: struck through, kept after reload, undone again, other days untouched', async ({ browser }) => {
     const { context, page, errors } = await openAsAdmin(browser, /^Kalender/);
+    const showOpenWeek = () => showWeekWithOpenDays(page);
+    await showOpenWeek();
     const entries = page.getByRole('button', { name: /Aufgabe month/ });
     const box = (index: number) => entries.nth(index).getByTestId('calendar-task-checkbox');
     await expect(box(1)).toBeVisible();
@@ -249,6 +256,7 @@ test.describe.serial('Task editing and calendar (E2E)', () => {
     // Reload keeps exactly this one day (nothing deleted: the series and the other days stay)
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.getByRole('tab', { name: /^Kalender/ }).first().click();
+    await showOpenWeek();
     await expect(entries).toHaveCount(before - 1);
     const month = (await stored(page))[0].items.find((i) => i.id === 'month') as { done: boolean; occurrenceDone?: Record<string, unknown> };
     expect(month.done).toBe(false);
@@ -263,6 +271,7 @@ test.describe.serial('Task editing and calendar (E2E)', () => {
     expect(undone).toBe(200);
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.getByRole('tab', { name: /^Kalender/ }).first().click();
+    await showOpenWeek();
     await expect(entries).toHaveCount(before);
     expect(errors).toEqual([]);
     await context.close();
@@ -286,6 +295,7 @@ test.describe.serial('Task editing and calendar (E2E)', () => {
 
     // Single profile: only the own task, the child's and general ones are hidden
     await switchView(false, /^Kalender/);
+    await showWeekWithOpenDays(page);
     await expect(entry('Aufgabe mine').first()).toBeVisible();
     await expect(entry('Aufgabe month')).toHaveCount(0);
     await expect(entry('Aufgabe tick')).toHaveCount(0);
@@ -305,8 +315,10 @@ test.describe.serial('Task editing and calendar (E2E)', () => {
 
     // "All": everything the profile may see is back, the tick stays
     await switchView(true, /^Kalender/);
-    await expect(entry('Aufgabe month').first()).toBeVisible();
+    // The one-off task is due today, so it is checked in the current week before moving on
     await expect(entry('Aufgabe tick').first()).toBeVisible();
+    await showWeekWithOpenDays(page);
+    await expect(entry('Aufgabe month').first()).toBeVisible();
     await expect(entry('Aufgabe mine').first()).toBeVisible();
     await expect(mine).toHaveCount(mineBefore - 1);
     // ... a second day can be ticked there as well, the series and the other tasks stay untouched

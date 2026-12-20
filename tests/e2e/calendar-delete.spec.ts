@@ -72,6 +72,12 @@ test.describe.serial('Calendar delete (E2E)', () => {
     for (const digit of pin) await pad.getByRole('button', { name: digit, exact: true }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await page.getByTestId('shell-nav-calendars').click();
+    // 23:00Z is already the next local day east of UTC; on a Sunday that day belongs to next week (Mo–So)
+    const eventDay = new Date(`${today}T23:00:00Z`);
+    const nextWeek = new Date().getDay() === 0 && eventDay.getDay() === 1;
+    if (nextWeek) {
+      await page.getByRole('button', { name: 'Nächster Zeitraum' }).filter({ visible: true }).first().click();
+    }
   }
 
   test.use({ viewport: { width: 1920, height: 1080 } });
