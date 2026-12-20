@@ -6,6 +6,8 @@ export interface MockGoogleCalendar {
   baseUrl: string;
   /** Calendar IDs that received an event, newest last. */
   created: string[];
+  /** The JSON body of each created event, in the same order as created. */
+  createdBodies: Array<Record<string, any>>;
   /** Events the list call returns per calendar ID (Google's own event objects). */
   items: Record<string, Array<Record<string, unknown>>>;
   /** `calendarId/eventId` of every DELETE that reached the mock, newest last (removed from `items`). */
@@ -14,7 +16,7 @@ export interface MockGoogleCalendar {
 }
 
 export async function startMockGoogleCalendar(): Promise<MockGoogleCalendar> {
-  const mock: MockGoogleCalendar = { baseUrl: '', created: [], items: {}, deleted: [], stop: async () => {} };
+  const mock: MockGoogleCalendar = { baseUrl: '', created: [], createdBodies: [], items: {}, deleted: [], stop: async () => {} };
   const sockets = new Set<import('node:net').Socket>();
   const server = http.createServer((req, res) => {
     const match = /^\/calendars\/([^/?]+)\/events/.exec(req.url ?? '');
@@ -43,6 +45,7 @@ export async function startMockGoogleCalendar(): Promise<MockGoogleCalendar> {
       req.on('end', () => {
         mock.created.push(decodeURIComponent(match[1]));
         const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as Record<string, unknown>;
+        mock.createdBodies.push(body);
         res.writeHead(200);
         res.end(JSON.stringify({ id: `evt-${mock.created.length}`, status: 'confirmed', summary: body.summary, start: body.start, end: body.end }));
       });

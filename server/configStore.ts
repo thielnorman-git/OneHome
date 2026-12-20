@@ -2,6 +2,7 @@ import { isValidTimeZone } from '../shared/timeZone.js';
 import type { AutomationRule, ConfiguredSecretFlags, IntegrationSettings } from '../shared/types.js';
 import { sanitizeRoomlessAssignments } from '../shared/roomName.js';
 import { DEFAULT_WALL_DISPLAY, normalizeWallDisplay } from '../shared/wallDisplay.js';
+import { DEFAULT_AGENT_SETTINGS, normalizeAgentSettings } from '../shared/agent.js';
 import { openDatabase } from './db/connection.js';
 import { readSettings, writeSettings } from './db/repo.js';
 
@@ -259,6 +260,7 @@ export const DEFAULT_SETTINGS: IntegrationSettings = {
     url: 'http://localhost:8080',
   },
   wallDisplay: { ...DEFAULT_WALL_DISPLAY },
+  agent: { ...DEFAULT_AGENT_SETTINGS },
   customServices: [],
   calendars: [],
   automations: DEFAULT_AUTOMATIONS,
@@ -277,6 +279,7 @@ export async function loadSettings(): Promise<IntegrationSettings> {
     fritzBox: { ...DEFAULT_SETTINGS.fritzBox, ...parsed.fritzBox },
     zigbee2mqtt: { ...DEFAULT_SETTINGS.zigbee2mqtt, ...parsed.zigbee2mqtt },
     wallDisplay: normalizeWallDisplay(parsed.wallDisplay),
+    agent: normalizeAgentSettings(parsed.agent),
     weather: { ...DEFAULT_SETTINGS.weather, ...parsed.weather },
     dashboardPrefs: {
       ...DEFAULT_SETTINGS.dashboardPrefs,
@@ -457,6 +460,7 @@ export function getConfiguredSecretFlags(settings: IntegrationSettings): Configu
     transitXBearerToken: Boolean(settings.transitSocial?.xBearerToken?.trim()),
     transitInstagramToken: Boolean(settings.transitSocial?.instagramAccessToken?.trim()),
     wallDisplayPassword: Boolean(settings.wallDisplay?.password),
+    geminiKey: Boolean(settings.agent?.geminiApiKey?.trim()),
     calendars: Object.fromEntries(
       (settings.calendars ?? []).map((cal) => [
         cal.id,
@@ -491,6 +495,13 @@ export function preserveExistingSecrets(
     ...incoming,
     // The wall display config (incl. password) belongs to the server: only `PUT /api/display/config` writes it
     wallDisplay: normalizeWallDisplay(existing.wallDisplay),
+    // The Gemini key never travels to clients: an empty or redacted field keeps the stored one (clear via `clearSecrets`)
+    agent: incoming.agent
+      ? normalizeAgentSettings({
+          ...incoming.agent,
+          geminiApiKey: keepSecret(existing.agent?.geminiApiKey, incoming.agent.geminiApiKey, canClear('agent.geminiApiKey')),
+        })
+      : existing.agent,
     dashboardPrefs: {
       ...incoming.dashboardPrefs,
       adminPasswordHash: existing.dashboardPrefs?.adminPasswordHash ?? '',

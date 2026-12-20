@@ -41,6 +41,8 @@ export interface SettingsWeatherRouterDeps {
   rescheduleAutoScan: () => void;
   syncHueLiveMonitor: () => void;
   performFullRefresh: (force?: boolean) => Promise<void>;
+  /** Called after settings were saved (the agent drops running requests and pending actions when it is switched off). */
+  onSettingsSaved?: () => void;
 }
 
 export function createSettingsWeatherRouter(ctx: AppContext, deps: SettingsWeatherRouterDeps): express.Router {
@@ -211,6 +213,7 @@ export function createSettingsWeatherRouter(ctx: AppContext, deps: SettingsWeath
 
     rescheduleAutoScan();
     syncHueLiveMonitor();
+    deps.onSettingsSaved?.();
     syncMotionDetectors(state.settings.cameras);
     void performFullRefresh(true);
     res.json({ ok: true, settings: sanitizeSettingsForClient(state.settings, true) });

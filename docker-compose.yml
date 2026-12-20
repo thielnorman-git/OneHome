@@ -17,6 +17,9 @@ services:
       - TZ=Europe/Berlin
       # Set HTTPS=true to enable built-in HTTPS (auto-generates persistent cert in /app/data/certs)
       - HTTPS=${HTTPS:-false}
+      # Emergency stop for the KI agent: ONEHOME_AGENT_ENABLED=0 in .env switches it off whatever the settings say.
+      # Empty (default) does not block; the agent stays off until an admin enables it in the settings.
+      - ONEHOME_AGENT_ENABLED=${ONEHOME_AGENT_ENABLED:-}
       # Optional custom TLS certificate paths inside the container:
       # - HTTPS_CERT_PATH=/app/data/certs/cert.pem
       # - HTTPS_KEY_PATH=/app/data/certs/key.pem

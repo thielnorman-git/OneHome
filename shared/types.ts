@@ -1,4 +1,5 @@
 import type { WallDisplaySettings } from './wallDisplay.js';
+import type { AgentSettings } from './agent.js';
 export type DeviceCategory =
   | 'router'
   | 'switch_ap'
@@ -1692,6 +1693,8 @@ export interface IntegrationSettings {
   };
   /** Fully Kiosk wall display control. Server-owned: only `PUT /api/display/config` writes it; clients never get the password. */
   wallDisplay?: WallDisplaySettings;
+  /** KI-Agent (off by default). geminiApiKey is a secret; non-admins get no agent block. */
+  agent?: AgentSettings;
   customServices: Array<{
     id: string;
     name: string;
@@ -1723,6 +1726,8 @@ export interface ConfiguredSecretFlags {
   transitInstagramToken: boolean;
   /** Fully Kiosk remote admin password is set. */
   wallDisplayPassword: boolean;
+  /** Gemini API key of the agent is set. */
+  geminiKey?: boolean;
   /** Stored credentials per calendar source ID (admin sessions only; empty for everyone else). */
   calendars?: Record<string, CalendarSecretFlags>;
 }
