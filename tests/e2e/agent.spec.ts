@@ -271,6 +271,56 @@ test.describe('KI agent, voice first (E2E)', () => {
     }
   });
 
+  test('screensaver: a quiet trigger (>= 48 px) under the profile pill; a tap there does not end the screensaver', async ({ page }) => {
+    const srv = await start({});
+    try {
+      await page.setViewportSize({ width: 1920, height: 1080 });
+      await installSpeechStubs(page);
+      await signIn(page, srv, 'Paula Eltern', '4321');
+      await expect(page.getByTestId('agent-trigger')).toHaveCount(1);
+      await expect(async () => {
+        if (!(await page.getByTestId('palette-kiosk-action').isVisible())) await page.keyboard.press('Control+k');
+        await page.getByTestId('palette-kiosk-action').click({ timeout: 2_000 });
+      }).toPass({ timeout: 10_000 });
+      const saver = page.getByTestId('screensaver-kiosk');
+      await expect(saver).toBeVisible();
+
+      // Still exactly one trigger, and it is the screensaver's own
+      const trigger = saver.getByTestId('agent-trigger');
+      await expect(trigger).toBeVisible();
+      await expect(page.getByTestId('agent-trigger')).toHaveCount(1);
+      const box = (await trigger.boundingBox())!;
+      expect(box.width).toBeGreaterThanOrEqual(48);
+      expect(box.height).toBeGreaterThanOrEqual(48);
+      const pill = (await saver.getByTestId('screensaver-active-profile').boundingBox())!;
+      expect(box.y, 'under the profile pill').toBeGreaterThanOrEqual(pill.y + pill.height - 1);
+
+      await trigger.click();
+      await expect(saver, 'the screensaver stays open').toBeVisible();
+      await expect(trigger).toHaveAttribute('data-phase', /listening|idle/);
+      expect(await page.evaluate(() => (window as any).__srStarts)).toBe(1);
+    } finally {
+      await srv.stop();
+    }
+  });
+
+  test('screensaver without the agent: no trigger', async ({ page }) => {
+    const srv = await start(undefined);
+    try {
+      await page.setViewportSize({ width: 1920, height: 1080 });
+      await installSpeechStubs(page);
+      await signIn(page, srv, 'Paula Eltern', '4321');
+      await expect(async () => {
+        if (!(await page.getByTestId('palette-kiosk-action').isVisible())) await page.keyboard.press('Control+k');
+        await page.getByTestId('palette-kiosk-action').click({ timeout: 2_000 });
+      }).toPass({ timeout: 10_000 });
+      await expect(page.getByTestId('screensaver-kiosk')).toBeVisible();
+      await expect(page.getByTestId('agent-trigger')).toHaveCount(0);
+    } finally {
+      await srv.stop();
+    }
+  });
+
   for (const [name, viewport] of [
     ['wall display 1920x1080', { width: 1920, height: 1080 }],
     ['desktop 1440x900', { width: 1440, height: 900 }],
@@ -292,8 +342,23 @@ test.describe('KI agent, voice first (E2E)', () => {
         expect(t.height).toBeGreaterThanOrEqual(44);
 
         // Everything it must keep clear of: the rail with its round "+", the shell's floating "+", the navigation
+        // Exactly one trigger is on screen: in the header from 768 px up (Card Board), otherwise the floating one
+        await expect(page.getByTestId('agent-trigger')).toHaveCount(1);
+        const inHeader = await trigger.evaluate((n) => Boolean(n.closest('[data-testid="shell-header"]')));
+        if (inHeader) {
+          expect(viewport.width, 'header trigger only on wide viewports').toBeGreaterThanOrEqual(768);
+          // Left of "Alle" / the avatars, in the right header group, nothing squeezed or clipped
+          const first = page.locator('[data-testid="shell-profile-all"], [data-testid^="shell-profile-profile"]').first();
+          if (await first.isVisible()) {
+            const f = (await first.boundingBox())!;
+            expect(t.x + t.width, 'trigger left of the first profile button').toBeLessThanOrEqual(f.x);
+          }
+          const gear = (await page.getByTestId('shell-toolbar-trigger').boundingBox())!;
+          expect(gear.width, 'gear keeps its size').toBeGreaterThanOrEqual(44);
+          expect(t.y).toBeGreaterThanOrEqual(0);
+        }
         const others = page.locator(
-          '.oh-daylight-fab, [data-testid="shell-fab"], [data-testid="classic-rail"], .oh-daylight-rail, [data-testid="shell-rail"], .card-rail, [data-testid="shell-header"], [data-testid="shell-topbar"]'
+          `.oh-daylight-fab, [data-testid="shell-fab"], [data-testid="classic-rail"], .oh-daylight-rail, [data-testid="shell-rail"], .card-rail${inHeader ? '' : ', [data-testid="shell-header"], [data-testid="shell-topbar"]'}`
         );
         const count = await others.count();
         for (let i = 0; i < count; i += 1) {
@@ -305,7 +370,7 @@ test.describe('KI agent, voice first (E2E)', () => {
         }
         // Stacked above the shell's floating "+" with air in between (when that button is on this view)
         const fab = page.locator('[data-testid="shell-fab"]').first();
-        if (await fab.isVisible()) {
+        if (!inHeader && (await fab.isVisible())) {
           const f = (await fab.boundingBox())!;
           expect(t.y + t.height, 'trigger sits above the "+" button').toBeLessThanOrEqual(f.y - 8);
         }

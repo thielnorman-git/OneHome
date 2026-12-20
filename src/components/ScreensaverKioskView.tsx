@@ -20,6 +20,7 @@ import {
 } from '@shared/kioskMedia';
 import { useKioskDay } from '../hooks/useKioskDay';
 import type { KioskLesson } from '../kioskDay';
+import { AgentScreensaverTrigger } from './AgentTrigger';
 import { ProfileAvatar } from './ProfileSwitcher';
 import { WeatherGlyph } from './weatherUtils';
 import { KioskActivityDock } from './KioskActivityDock';
@@ -560,6 +561,8 @@ export function ScreensaverKioskView({
           <span className="oh-screensaver-hint">
             {lang === 'de' ? 'Tippen zum Profilwechsel' : 'Tap to switch profile'}
           </span>
+          {/* Nur mit aktivem Assistenten; ein Tipp hier beendet den Schoner nicht */}
+          <AgentScreensaverTrigger />
         </div>
       </div>
     </div>

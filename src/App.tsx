@@ -3110,7 +3110,7 @@ export default function App() {
 
       {/* Persistent Floating Kitchen Timer Pill (visible while >= 1 timer exists, hidden during screensaver) */}
       <KitchenTimerFloating hidden={screensaverOpen} />
-      <AgentPanel hidden={screensaverOpen || sleepActive} kiosk={kioskMode} liftForMiniPlayer={effectiveShowMiniPlayer} />
+      <AgentPanel hidden={sleepActive} overScreensaver={screensaverOpen} kiosk={kioskMode} liftForMiniPlayer={effectiveShowMiniPlayer} />
       <KitchenTimerDialog />
 
       {!isCardBoard && headerWeatherOpen && weather && (

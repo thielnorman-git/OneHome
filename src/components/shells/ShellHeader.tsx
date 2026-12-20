@@ -2,6 +2,7 @@ import type { CSSProperties } from 'react';
 import { CloudSun, Menu, Settings, Users } from 'lucide-react';
 import type { WeatherForecastData } from '@shared/types';
 import { WeatherGlyph, getConditionLabel } from '../weatherUtils';
+import { AgentHeaderTrigger } from '../AgentTrigger';
 import type { ShellProps } from './shellTypes';
 
 export interface HeaderWeatherPillProps {
@@ -194,6 +195,8 @@ export function CardTabsHeader({
       </div>
 
       <div className="card-header-right">
+        {/* Assistent: links neben „Alle“, ab 768 px; darunter bleibt der eine schwebende Trigger */}
+        <AgentHeaderTrigger />
         {profiles && profiles.length > 0 ? (
           <div
             role="group"
@@ -211,7 +214,7 @@ export function CardTabsHeader({
                 title={lang === 'de' ? 'Alle · Familien-Ansicht' : 'All · Family view'}
                 style={{ '--profile-accent': '#0ea5e9' } as CSSProperties}
                 onClick={onToggleFamilyAllView}
-                className="oh-shell-touch card-profile-btn card-profile-btn--all"
+                className="oh-shell-touch card-profile-btn card-profile-btn--all shrink-0"
               >
                 <span className="card-profile-all-pill">
                   <Users className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -238,7 +241,7 @@ export function CardTabsHeader({
                 }
                 style={{ '--profile-accent': p.color || '#64748b' } as CSSProperties}
                 onClick={(e) => (p.active ? onOpenProfile(e.currentTarget) : onSelectProfile?.(p.id))}
-                className="oh-shell-touch card-profile-btn"
+                className="oh-shell-touch card-profile-btn shrink-0"
               >
                 <span className="card-profile-ring">{p.avatar}</span>
                 {p.openTasks > 0 ? (
@@ -278,7 +281,7 @@ export function CardTabsHeader({
           aria-expanded={toolbarOpen}
           data-testid="shell-toolbar-trigger"
           data-has-controls={toolbarHasContent ? 'true' : 'false'}
-          className="oh-shell-touch card-icon-btn card-toolbar-btn"
+          className="oh-shell-touch card-icon-btn card-toolbar-btn shrink-0"
         >
           <Settings className="h-5 w-5" />
           {toolbarBadgeCount > 0 ? (

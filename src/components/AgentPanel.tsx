@@ -1,8 +1,10 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { Bot, Loader2, Mic, Send, Volume2, X } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Send, X } from 'lucide-react';
 import type { AgentStage } from '@shared/agent';
 import { AGENT_MAX_INPUT_CHARS } from '@shared/agent';
+import { publishAgent, useAgentUi } from '../agent/agentUiStore';
 import { useAgent, type AgentPhase } from '../agent/useAgent';
+import { AgentTriggerButton } from './AgentTrigger';
 import { UiButton, UiInput } from './ui/Primitives';
 
 const STAGE_LABEL: Record<AgentStage, string> = {
@@ -31,16 +33,22 @@ function formatWhen(iso: string, allDay: boolean): string {
  * write something (calendar event) shows a compact confirmation card. Renders nothing while the agent is off or this
  * device has no session.
  *
- * Position: bottom right, stacked directly above the contextual "+" button of the shells (`card-fab--floating`), so it
- * covers neither that button nor the navigation rail on the left; lifted above the mini player while one is open.
- * Status label, banner and confirmation card grow upwards and to the left of the trigger.
+ * Where the trigger is: in the shell header (left of "Alle") from 768 px up, otherwise floating at the bottom right,
+ * stacked directly above the contextual "+" button of the shells (`card-fab--floating`) and lifted above the mini
+ * player while one is open; on the screensaver it is the quiet one under the profile pill. Exactly one is on screen:
+ * the floating one steps aside while the header or the screensaver has its own. Status label, banner and
+ * confirmation card never sit in the header; they stay bottom right (top centre over the screensaver).
  */
 export function AgentPanel({
   hidden = false,
+  overScreensaver = false,
   kiosk = false,
   liftForMiniPlayer = false,
 }: {
+  /** The screen is dark (sleep mode): nothing shows. */
   hidden?: boolean;
+  /** The screensaver is open: banner and card show above it, the trigger is the screensaver's own. */
+  overScreensaver?: boolean;
   kiosk?: boolean;
   /** The floating mini player spans the bottom edge on narrow screens: sit above it. */
   liftForMiniPlayer?: boolean;
@@ -48,9 +56,10 @@ export function AgentPanel({
   const agent = useAgent();
   const [typing, setTyping] = useState(false);
   const [text, setText] = useState('');
-  const size = kiosk ? 'h-[48px] w-[48px]' : 'h-[44px] w-[44px]';
+  const ui = useAgentUi();
+  const onTriggerRef = useRef<() => void>(() => {});
 
-// The text field only exists while it is needed: no recognition here or the microphone was refused
+  // The text field only exists while it is needed: no recognition here or the microphone was refused
   const showInput = agent.textFallback && typing;
   useEffect(() => {
     if (!agent.textFallback) setTyping(false);
@@ -59,8 +68,6 @@ export function AgentPanel({
   useEffect(() => {
     if (agent.voice === 'denied' || agent.voice === 'unavailable') setTyping(true);
   }, [agent.voice]);
-
-  if (hidden || !agent.available) return null;
 
   const onTrigger = () => {
     if (agent.phase === 'speaking') {
@@ -74,6 +81,16 @@ export function AgentPanel({
     agent.tap();
   };
 
+  onTriggerRef.current = onTrigger;
+  const available = agent.available && !hidden;
+  // Header and screensaver triggers read this and call back into the one instance owned here
+  useEffect(() => {
+    publishAgent({ available, phase: agent.phase, screensaver: overScreensaver }, () => onTriggerRef.current());
+  }, [available, agent.phase, overScreensaver]);
+  useEffect(() => () => publishAgent({ available: false, phase: 'idle', screensaver: false }, null), []);
+
+  if (!available) return null;
+
   const submit = (ev: FormEvent) => {
     ev.preventDefault();
     const value = text.trim();
@@ -82,19 +99,22 @@ export function AgentPanel({
     void agent.send(value);
   };
 
-  const active = agent.phase !== 'idle';
+  const floatingTrigger = !overScreensaver && !ui.headerSlot;
   const label = agent.phase === 'idle' ? null : PHASE_LABEL[agent.phase];
   // Stacked right above the floating "+" button of the shells (52 px, 16 px from the edge, 12 px air in between);
   // with the mini player open (bottom right as well, up to about 110 px tall) above that
   const bottom = liftForMiniPlayer
     ? 'bottom-[calc(11.5rem+env(safe-area-inset-bottom))]'
     : 'bottom-[calc(80px+env(safe-area-inset-bottom))]';
-  const Icon = agent.phase === 'listening' ? Mic : agent.phase === 'thinking' ? Loader2 : agent.phase === 'speaking' ? Volume2 : Bot;
+  // Over the screensaver (z 65) at the top centre: its bottom right belongs to the clock and the profile pill
+  const position = overScreensaver
+    ? 'top-[max(16px,env(safe-area-inset-top))] left-1/2 z-[66] -translate-x-1/2'
+    : `${bottom} right-3 z-40 sm:right-4`;
 
   return (
     <div
       data-testid="agent-root"
-      className={`pointer-events-none fixed ${bottom} right-3 z-40 flex max-w-[calc(100vw-1.5rem)] flex-col items-end gap-2 sm:right-4`}
+      className={`pointer-events-none fixed ${position} flex max-w-[calc(100vw-1.5rem)] flex-col gap-2 ${overScreensaver ? 'items-center' : 'items-end'}`}
     >
       {agent.pending && (
         <div
@@ -201,28 +221,8 @@ export function AgentPanel({
         </form>
       )}
 
-      <div className="flex flex-row-reverse items-center gap-2">
-        <button
-          type="button"
-          data-testid="agent-trigger"
-          data-phase={agent.phase}
-          onClick={onTrigger}
-          aria-pressed={active}
-          aria-label={
-            agent.phase === 'speaking'
-              ? 'Sprachausgabe stoppen'
-              : agent.phase === 'listening'
-                ? 'Aufnahme beenden'
-                : 'Assistent: sprechen'
-          }
-          className={`pointer-events-auto inline-flex ${size} items-center justify-center rounded-full border shadow-lg transition ${
-            active
-              ? 'border-amber-400 bg-amber-400 text-slate-950'
-              : 'border-slate-700 bg-slate-900 text-slate-100 hover:border-slate-500'
-          }`}
-        >
-          <Icon className={`h-5 w-5 ${agent.phase === 'thinking' ? 'animate-spin' : ''}`} />
-        </button>
+      <div className={`flex flex-row-reverse items-center gap-2 ${floatingTrigger || label ? '' : 'hidden'}`}>
+        {floatingTrigger && <AgentTriggerButton phase={agent.phase} onClick={onTrigger} size={kiosk ? 'lg' : 'md'} />}
         {label && (
           <span
             data-testid="agent-status"
