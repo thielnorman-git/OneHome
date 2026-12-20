@@ -3,6 +3,7 @@ import type { RoomConfig } from '../shared/roomName.js';
 import { filterSmartHomeForProfile, isSmartHomeRoomRestricted, sanitizeRoomList } from '../shared/smartHomeRooms.js';
 import type express from 'express';
 import type {
+  CalendarSource,
   FamilyCalendarBundle,
   FamilyProfile,
   HubData,
@@ -22,6 +23,7 @@ import { getTaskAssignedUserIds } from './rewardsStore.js';
 import { openDatabase } from './db/connection.js';
 import { readProfiles, writeProfiles } from './db/repo.js';
 import { PROFILE_SESSION_IDLE_MS } from './profileSessions.js';
+import { redactCalendarSources } from './lib/settingsSanitize.js';
 
 /** Holds the token of a server-verified profile session (see `profileSessions.ts`). */
 export const PROFILE_SESSION_COOKIE_NAME = 'oh_profile_session';
@@ -306,6 +308,11 @@ export function buildFamilyCalendarBundle(snap: NetworkSnapshot): FamilyCalendar
   const calendarSources = (snap.calendarSources ?? []).filter(
     (s) => s.enabled && s.visible !== false && !s.hidden
   );
+  // The bundle only ever reaches clients: never credentials or the feed address
+  return buildBundle(snap, redactCalendarSources(calendarSources, false));
+}
+
+function buildBundle(snap: NetworkSnapshot, calendarSources: CalendarSource[]): FamilyCalendarBundle {
   const allowedSourceIds = new Set(calendarSources.map((s) => s.id));
   const calendarEvents = (snap.calendarEvents ?? []).filter((ev) => allowedSourceIds.has(ev.sourceId));
   const webUntisData = (snap.webUntisData ?? []).filter((d) => allowedSourceIds.has(d.sourceId));
@@ -326,6 +333,8 @@ export function filterSnapshotForProfile(
   if (isAdmin) {
     return {
       ...snap,
+      // Credentials stay on the server, even for admins (they are edited via the settings)
+      calendarSources: redactCalendarSources(snap.calendarSources, false),
       familyCalendarData: buildFamilyCalendarBundle(snap),
     };
   }
@@ -400,7 +409,7 @@ export function filterSnapshotForProfile(
     hueScenes: rooms.scenes,
     // Automations and their log name devices of all rooms
     ...(restricted ? { automations: [], automationLogs: [] } : {}),
-    calendarSources,
+    calendarSources: redactCalendarSources(calendarSources, false),
     calendarEvents,
     webUntisData,
     familyCalendarData: buildFamilyCalendarBundle(snap),

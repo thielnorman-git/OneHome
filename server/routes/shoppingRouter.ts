@@ -16,6 +16,7 @@ import {
 } from '../inventoryStore.js';
 import type { createBringSync } from '../lib/bringSync.js';
 import { normalizeSelectedShoppingItems, planRecipeShoppingItems } from '../lib/recipeShopping.js';
+import { redactBringSettings } from '../lib/settingsSanitize.js';
 import { logEvent } from '../logger.js';
 import type { createSessionGuards } from '../middleware/sessionGuards.js';
 import { extractRequestSession } from '../profileStore.js';
@@ -155,7 +156,7 @@ export function createShoppingRouter(ctx: AppContext, deps: Deps) {
     res.json({
       ok: true,
       lists: result.lists,
-      bring: state.settings.bring,
+      bring: redactBringSettings(state.settings.bring),
       connected: isBringConnected(state.settings.bring),
     });
   });
@@ -177,7 +178,7 @@ export function createShoppingRouter(ctx: AppContext, deps: Deps) {
       },
     });
     logEvent('info', 'bring', 'Disconnected Bring! account');
-    res.json({ ok: true, bring: state.settings.bring, connected: false });
+    res.json({ ok: true, bring: redactBringSettings(state.settings.bring), connected: false });
   });
 
   router.post('/api/bring/reconcile', async (req, res) => {

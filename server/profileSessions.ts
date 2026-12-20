@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import path from 'node:path';
 import { openDatabase } from './db/connection.js';
 
 /**
@@ -33,9 +32,9 @@ interface SessionRecord {
 
 const hashToken = (token: string): string => crypto.createHash('sha256').update(token).digest('hex');
 
-/** `filePath` names the former `profile-sessions.json`; its directory is the data dir. */
-export function createProfileSessionStore(filePath: string): ProfileSessionStore {
-  const db = () => openDatabase(path.dirname(filePath));
+/** Sessions live in `onehome.db` (table `profile_sessions`) of `dataDir`. */
+export function createProfileSessionStore(dataDir: string): ProfileSessionStore {
+  const db = () => openDatabase(dataDir);
 
   const find = (token: string): SessionRecord | undefined => {
     if (!token) return undefined;

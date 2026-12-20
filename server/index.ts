@@ -69,7 +69,7 @@ function isValidAdminToken(token: string): boolean {
   return adminSessions.isValid(token);
 }
 
-const profileSessions = createProfileSessionStore(path.join(getDataDir(), 'profile-sessions.json'));
+const profileSessions = createProfileSessionStore(getDataDir());
 const pinGuard = createPinGuard();
 const stepUp = createStepUpStore();
 const displayDevices = createDisplayDeviceStore();
@@ -260,7 +260,14 @@ app.use(
 app.use(createMediaRouter(ctx, { port: PORT, requireAdminProfile }));
 
 // Public Transit routes mounted via server/routes/transitRouter.ts
-app.use(createTransitRouter({ getSettings: () => state.settings }));
+app.use(
+  createTransitRouter({
+    getSettings: () => state.settings,
+    getProfiles: () => state.hub.familyProfiles ?? [],
+    sessionAuth,
+    requireAdminProfile,
+  })
+);
 
 app.use(createCamerasRouter(ctx, { requireAdminProfile, extractCameraAuthCtx }));
 

@@ -187,6 +187,14 @@ export function SettingsView({
   const [bringMsg, setBringMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [loadingBring, setLoadingBring] = useState(false);
   const bringConnected = Boolean(savedBaseline?.configuredSecrets?.bringConnected);
+  /** Stored credentials of a calendar source; the form itself only holds redacted values. */
+  const calendarSecrets = (id: string) =>
+    savedBaseline?.configuredSecrets?.calendars?.[id] ?? {
+      password: false,
+      clientSecret: false,
+      accessToken: false,
+      refreshToken: false,
+    };
 
   /** Lists of the connected account, using the tokens stored on the server. */
   const loadStoredBringLists = async () => {
@@ -506,6 +514,7 @@ export function SettingsView({
       {showBoschDialog && (
         <BoschSmartHomeDialog
           config={form.boschSmartHome}
+          systemPasswordConfigured={Boolean(form.configuredSecrets?.boschSystemPassword || savedBaseline?.configuredSecrets?.boschSystemPassword)}
           onSave={(next, fullSettings) => {
             setForm((prev) =>
               fullSettings ? fullSettings : prev ? { ...prev, boschSmartHome: next } : prev
@@ -529,6 +538,7 @@ export function SettingsView({
       {editingWebUntisSource && (
         <WebUntisDialog
           source={editingWebUntisSource}
+          passwordConfigured={calendarSecrets(editingWebUntisSource.id).password}
           onSave={(next) => updateCalendar(next.id, next)}
           onClose={() => setEditingWebUntisId(null)}
         />
@@ -750,6 +760,7 @@ export function SettingsView({
         <HuePairingWidget
           bridgeIp={form.hue.bridgeIp}
           apiKey={form.hue.apiKey}
+          apiKeyConfigured={Boolean(form.configuredSecrets?.hueApiKey || savedBaseline?.configuredSecrets?.hueApiKey)}
           enabled={form.hue.enabled}
           onPaired={(hueNext, fullSettings) => {
             setForm((prev) => (fullSettings ? fullSettings : prev ? { ...prev, hue: hueNext } : prev));
@@ -1101,12 +1112,16 @@ export function SettingsView({
                     <div><span className="text-slate-500">Server:</span> <span className="font-mono text-slate-300">{cal.url || '—'}</span></div>
                     <div><span className="text-slate-500">School ID:</span> <span className="font-mono text-slate-300">{cal.school || 'auto'}</span></div>
                     <div><span className="text-slate-500">User:</span> <span className="text-slate-300">{cal.username || '—'}</span></div>
-                    <div><span className="text-slate-500">Password:</span> <span className="text-slate-300">{cal.password ? '••••••' : '—'}</span></div>
+                    <div><span className="text-slate-500">Password:</span> <span className="text-slate-300">{cal.password || calendarSecrets(cal.id).password ? '••••••' : '—'}</span></div>
                   </div>
                 ) : cal.type === 'google_oauth' ? (
                   <div className="flex flex-wrap items-center gap-4 text-xs text-slate-400">
                     <div><span className="text-slate-500">Google Calendar ID:</span> <span className="font-mono text-slate-300">{cal.googleCalendarId || 'primary'}</span></div>
-                    <div><span className="text-slate-500">Auth:</span> <span className="text-emerald-300">{cal.refreshToken ? 'OAuth Refresh Token' : cal.accessToken ? 'OAuth Access Token' : 'Missing token'}</span></div>
+                    <div><span className="text-slate-500">Auth:</span> <span className="text-emerald-300">{cal.refreshToken || calendarSecrets(cal.id).refreshToken
+                      ? 'OAuth Refresh Token'
+                      : cal.accessToken || calendarSecrets(cal.id).accessToken
+                        ? 'OAuth Access Token'
+                        : 'Missing token'}</span></div>
                   </div>
                 ) : (
                   <input

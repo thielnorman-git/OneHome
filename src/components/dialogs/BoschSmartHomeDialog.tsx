@@ -28,6 +28,8 @@ type BoschConfig = IntegrationSettings['boschSmartHome'];
 
 interface BoschSmartHomeDialogProps {
   config: BoschConfig;
+  /** The server holds a system password (`configuredSecrets.boschSystemPassword`); the form never sees it. */
+  systemPasswordConfigured?: boolean;
   onSave: (next: BoschConfig, fullSettings?: IntegrationSettings) => void;
   onClose: () => void;
 }
@@ -45,6 +47,7 @@ function HelpTip({ text }: { text: string }) {
 
 export function BoschSmartHomeDialog({
   config,
+  systemPasswordConfigured = false,
   onSave,
   onClose,
 }: BoschSmartHomeDialogProps) {
@@ -110,15 +113,17 @@ export function BoschSmartHomeDialog({
       forceNewCert,
     });
 
-    if (res.status === 'paired' && res.clientCertPem && res.clientKeyPem) {
+    if (res.status === 'paired') {
       pendingCertRef.current = {};
       stopPairingLoop();
+      // The private key stays on the server; an empty field keeps it when the settings are saved
       const updated: BoschConfig = {
         ...local,
         enabled: true,
         controllerIp: res.controllerIp ?? local.controllerIp,
-        clientCertPem: res.clientCertPem,
-        clientKeyPem: res.clientKeyPem,
+        clientCertPem: res.clientCertPem ?? local.clientCertPem,
+        clientKeyPem: '',
+        systemPassword: '',
         paired: true,
       };
       setLocal(updated);
@@ -146,7 +151,7 @@ export function BoschSmartHomeDialog({
       setStatusBanner({ kind: 'error', text: 'Enter or discover a Controller IP first.' });
       return;
     }
-    if (!local.systemPassword.trim()) {
+    if (!local.systemPassword.trim() && !systemPasswordConfigured) {
       setStatusBanner({ kind: 'error', text: 'Enter the Bosch System Password first.' });
       return;
     }
@@ -373,7 +378,7 @@ export function BoschSmartHomeDialog({
                 <textarea
                   rows={3}
                   value={local.clientCertPem ?? ''}
-                  onChange={(e) => setLocal({ ...local, clientCertPem: e.target.value, paired: Boolean(e.target.value && local.clientKeyPem) })}
+                  onChange={(e) => setLocal({ ...local, clientCertPem: e.target.value, paired: Boolean(e.target.value && (local.clientKeyPem || config.paired)) })}
                   placeholder="-----BEGIN CERTIFICATE-----"
                   className="w-full rounded-lg border border-slate-700 bg-slate-900 p-2 font-mono text-[11px] text-slate-200"
                 />

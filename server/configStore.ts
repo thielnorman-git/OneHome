@@ -457,6 +457,17 @@ export function getConfiguredSecretFlags(settings: IntegrationSettings): Configu
     transitXBearerToken: Boolean(settings.transitSocial?.xBearerToken?.trim()),
     transitInstagramToken: Boolean(settings.transitSocial?.instagramAccessToken?.trim()),
     wallDisplayPassword: Boolean(settings.wallDisplay?.password),
+    calendars: Object.fromEntries(
+      (settings.calendars ?? []).map((cal) => [
+        cal.id,
+        {
+          password: Boolean(cal.password?.trim()),
+          clientSecret: Boolean(cal.clientSecret?.trim()),
+          accessToken: Boolean(cal.accessToken?.trim()),
+          refreshToken: Boolean(cal.refreshToken?.trim()),
+        },
+      ])
+    ),
   };
 }
 
@@ -586,7 +597,15 @@ export function preserveExistingSecrets(
       : incoming.transitSocial,
     calendars: (incoming.calendars ?? []).map((cal) => {
       const prev = existingCalendarsById.get(cal.id);
-      if (!prev) return cal;
+      if (!prev) {
+        // Clients never see a client secret: a newly imported calendar of a known OAuth client inherits it
+        const clientId = cal.clientId?.trim();
+        if (!clientId || !isRedactedOrEmptySecret(cal.clientSecret)) return cal;
+        const sibling = (existing.calendars ?? []).find(
+          (c) => c.clientId?.trim() === clientId && !isRedactedOrEmptySecret(c.clientSecret)
+        );
+        return sibling ? { ...cal, clientSecret: sibling.clientSecret } : cal;
+      }
       return {
         ...cal,
         password: keepSecretOpt(prev.password, cal.password, canClear(`calendars.${cal.id}.password`)),

@@ -230,13 +230,16 @@ export function resolveEffectiveProfileModules(
     };
   }
 
-  // Guest / Family Mode: public basic modules (Transit; Weather & Clock always on Overview) + Radio-only MediaPlayer
+  // Guest / Family Mode: public basic modules (Weather & Clock always on Overview) + Radio-only MediaPlayer
   if (!profile) {
     // A paired wall display ("Familie") also reads the household data the server sends it: calendars,
-    // timetables, tasks and the meal plan. Nothing else; every write stays locked on the server.
-    const familyReadable = options.familyDisplay ? FAMILY_DISPLAY_MODULES : [];
+    // timetables, tasks and the meal plan, plus the transit feed (read only). Nothing else; every
+    // write stays locked on the server. A device without pairing gets no transit data (401).
+    const familyReadable: readonly ProfileModuleKey[] = options.familyDisplay
+      ? [...FAMILY_DISPLAY_MODULES, 'transit']
+      : [];
     for (const m of ALL_PROFILE_MODULES) {
-      const isPublic = m === 'transit' || m === 'media' || familyReadable.includes(m);
+      const isPublic = m === 'media' || familyReadable.includes(m);
       allowed[m] = isPublic;
       visible[m] = isPublic;
       lockedByAdmin[m] = !isPublic;

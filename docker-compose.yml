@@ -20,6 +20,12 @@ services:
       # Optional custom TLS certificate paths inside the container:
       # - HTTPS_CERT_PATH=/app/data/certs/cert.pem
       # - HTTPS_KEY_PATH=/app/data/certs/key.pem
+      # Optional (see .env.example). OneHome has no dotenv: a variable reaches the container only
+      # if it is listed here. Uncomment to pass it through from the shell or the .env file:
+      # - ONEHOME_RECORDING_MAX_AGE_DAYS=${ONEHOME_RECORDING_MAX_AGE_DAYS:-7}
+      # - ONEHOME_RECORDING_MAX_FILES=${ONEHOME_RECORDING_MAX_FILES:-100}
+      # - ONEHOME_RECORDING_MAX_TOTAL_MB=${ONEHOME_RECORDING_MAX_TOTAL_MB:-2048}
+      # ONEHOME_DATA_DIR stays /app/data (the volume below); BUILD_COMMIT comes from the build argument above.
     volumes:
       - onehome_data:/app/data
     healthcheck:

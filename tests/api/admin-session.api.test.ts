@@ -132,7 +132,10 @@ describe('Admin rights require this device\'s own admin session cookie', () => {
     expect((await as('put', `/api/profiles/${KID}`).send({ name: 'Lina Kind' })).status).toBe(200);
     expect((await as('patch', `/api/profiles/${KID}/personal`).send({ mealWishes: ['Pizza'] })).status).toBe(200);
     expect((await as('put', '/api/hub').send({ knownDevices: [{ mac: '11:22:33:44:55:66', name: 'Kiosk' }] })).status).toBe(200);
-    expect((await as('get', '/api/settings')).body.hue.apiKey).toBe('TEST_HUE_SECRET_KEY_999');
+    // Secrets stay on the server even for admins: only the flag says one is stored
+    const settings = (await as('get', '/api/settings')).body;
+    expect(settings.hue.apiKey).toBe('');
+    expect(settings.configuredSecrets.hueApiKey).toBe(true);
   });
 
   it('parents still manage member profiles, but not admins', async () => {

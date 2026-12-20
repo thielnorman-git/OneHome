@@ -15,10 +15,10 @@ const PROFILES = [
   { id: 'p2', name: 'Zwei', role: 'member' },
 ] as any[];
 
-const tempFile = async () => {
+const tempDir = async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'onehome-test-sessions-'));
   writeProfiles(openDatabase(dir), PROFILES);
-  return path.join(dir, 'profile-sessions.json');
+  return dir;
 };
 
 afterEach(() => {
@@ -28,27 +28,27 @@ afterEach(() => {
 
 describe('profile session store', () => {
   it('keeps sessions across a restart', async () => {
-    const file = await tempFile();
-    const token = await createProfileSessionStore(file).issue('p1');
-    expect(createProfileSessionStore(file).resolve(token)).toBe('p1');
+    const dir = await tempDir();
+    const token = await createProfileSessionStore(dir).issue('p1');
+    expect(createProfileSessionStore(dir).resolve(token)).toBe('p1');
   });
 
   it('ends the sessions of a deleted profile', async () => {
-    const file = await tempFile();
-    const store = createProfileSessionStore(file);
+    const dir = await tempDir();
+    const store = createProfileSessionStore(dir);
     const gone = await store.issue('p1');
     const stays = await store.issue('p2');
 
-    writeProfiles(openDatabase(path.dirname(file)), [PROFILES[1]]);
+    writeProfiles(openDatabase(dir), [PROFILES[1]]);
 
     expect(store.resolve(gone)).toBeUndefined();
     expect(store.resolve(stays)).toBe('p2');
   });
 
   it('ends an unused session after the idle time and extends a used one', async () => {
-    const file = await tempFile();
+    const dir = await tempDir();
     vi.useFakeTimers({ toFake: ['Date'] });
-    const store = createProfileSessionStore(file);
+    const store = createProfileSessionStore(dir);
     const used = await store.issue('p1');
     const unused = await store.issue('p2');
 
@@ -63,7 +63,7 @@ describe('profile session store', () => {
   });
 
   it('revokes all sessions of a profile except the one to keep', async () => {
-    const store = createProfileSessionStore(await tempFile());
+    const store = createProfileSessionStore(await tempDir());
     const keep = await store.issue('p1');
     const other = await store.issue('p1');
     const bystander = await store.issue('p2');

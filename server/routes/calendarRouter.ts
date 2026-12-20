@@ -13,6 +13,7 @@ import {
 } from '../googleCalendar.js';
 import { sanitizeProfileForClient, saveHubData } from '../hubStore.js';
 import { escapeHtml, safeJsonForScript } from '../lib/html.js';
+import { redactCalendarSources } from '../lib/settingsSanitize.js';
 import { computeStats } from '../lib/snapshotStats.js';
 import { logEvent } from '../logger.js';
 import { extractRequestSession, saveProfilesStore } from '../profileStore.js';
@@ -252,7 +253,7 @@ export function createCalendarRouter(ctx: AppContext, deps: Deps) {
       ok: true,
       event: created.event,
       calendarEvents: cal.events,
-      calendarSources: cal.updatedSources,
+      calendarSources: redactCalendarSources(cal.updatedSources, false),
     });
   });
 
@@ -338,7 +339,7 @@ export function createCalendarRouter(ctx: AppContext, deps: Deps) {
     res.status(201).json({
       ok: true,
       source: newSource,
-      sources: state.settings.calendars,
+      sources: redactCalendarSources(state.settings.calendars, session.isAdmin),
       profiles: (state.hub.familyProfiles ?? []).map(sanitizeProfileForClient),
     });
   });
@@ -381,7 +382,7 @@ export function createCalendarRouter(ctx: AppContext, deps: Deps) {
 
     res.json({
       ok: true,
-      sources: state.settings.calendars,
+      sources: redactCalendarSources(state.settings.calendars, session.isAdmin),
       profiles: (state.hub.familyProfiles ?? []).map(sanitizeProfileForClient),
     });
   });
@@ -402,7 +403,7 @@ export function createCalendarRouter(ctx: AppContext, deps: Deps) {
     res.json({
       ok: true,
       calendarEvents: cal.events,
-      calendarSources: cal.updatedSources,
+      calendarSources: redactCalendarSources(cal.updatedSources, false),
       webUntisData: cal.webUntisData,
     });
   });
@@ -474,9 +475,19 @@ export function createCalendarRouter(ctx: AppContext, deps: Deps) {
       return;
     }
     const oauthState = `np_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    // Clients only see redacted secrets: on reconnect, an admin session reuses the stored one of this client ID
+    let secret = clientSecret?.trim();
+    if (!secret) {
+      const session = extractRequestSession(req, state.hub.familyProfiles ?? [], sessionAuth);
+      if (session.isAdmin) {
+        secret =
+          state.settings.calendars.find((c) => c.clientId?.trim() === clientId.trim() && c.clientSecret?.trim())
+            ?.clientSecret?.trim() || undefined;
+      }
+    }
     pendingGoogleOAuth.set(oauthState, {
       clientId: clientId.trim(),
-      clientSecret: clientSecret?.trim(),
+      clientSecret: secret,
       redirectUri: redirectUri.trim(),
       createdAt: Date.now(),
     });

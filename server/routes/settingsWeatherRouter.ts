@@ -315,7 +315,22 @@ export function createSettingsWeatherRouter(ctx: AppContext, deps: SettingsWeath
       }
 
       if (target === 'calendar') {
-        const source = payload as unknown as IntegrationSettings['calendars'][number];
+        const { secretSourceId, ...incoming } = payload as unknown as IntegrationSettings['calendars'][number] & {
+          secretSourceId?: string;
+        };
+        // The form only holds redacted credentials: empty fields fall back to the stored source
+        const stored = state.settings.calendars.find((c) => c.id === (secretSourceId || incoming.id));
+        const pick = (typed: string | undefined, kept: string | undefined) =>
+          isRedactedOrEmptySecret(typed) ? kept : typed;
+        const source = stored
+          ? {
+              ...incoming,
+              password: pick(incoming.password, stored.password),
+              clientSecret: pick(incoming.clientSecret, stored.clientSecret),
+              accessToken: pick(incoming.accessToken, stored.accessToken),
+              refreshToken: pick(incoming.refreshToken, stored.refreshToken),
+            }
+          : incoming;
         const result = await syncAllCalendars([{ ...source, enabled: true }]);
         const first = result.updatedSources[0];
         const extras = result.webUntisData[0];

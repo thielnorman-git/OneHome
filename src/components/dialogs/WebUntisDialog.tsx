@@ -14,6 +14,8 @@ import { Dialog } from '../ui/Dialog';
 
 interface WebUntisDialogProps {
   source: CalendarSource;
+  /** The server holds a password for this source; the form never sees it (empty keeps it). */
+  passwordConfigured?: boolean;
   onSave: (next: CalendarSource) => void;
   onClose: () => void;
 }
@@ -41,7 +43,7 @@ function deriveSchoolId(normalizedUrl: string, school: string): string {
   } catch { return ''; }
 }
 
-export function WebUntisDialog({ source, onSave, onClose }: WebUntisDialogProps) {
+export function WebUntisDialog({ source, passwordConfigured = false, onSave, onClose }: WebUntisDialogProps) {
   const [local, setLocal] = useState<CalendarSource>({ ...source });
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [testing, setTesting] = useState(false);
@@ -52,7 +54,7 @@ export function WebUntisDialog({ source, onSave, onClose }: WebUntisDialogProps)
     const e: Record<string, string> = {};
     if (!local.url?.trim()) e.url = 'Server URL is required';
     if (!local.username?.trim()) e.username = 'Username is required';
-    if (!local.password?.trim()) e.password = 'Password is required';
+    if (!local.password?.trim() && !passwordConfigured) e.password = 'Password is required';
     const normalizedUrl = normalizeUrl(local.url ?? '');
     const schoolId = deriveSchoolId(normalizedUrl, local.school ?? '');
     if (!schoolId) e.school = 'School identifier could not be derived — please enter it manually';
@@ -67,6 +69,8 @@ export function WebUntisDialog({ source, onSave, onClose }: WebUntisDialogProps)
     const normalizedUrl = normalizeUrl(local.url ?? '');
     const schoolId = deriveSchoolId(normalizedUrl, local.school ?? '');
     const res = await testIntegrationConnection('calendar', {
+      // An empty password field means "the stored one" of this source
+      secretSourceId: local.id,
       type: 'webuntis',
       url: normalizedUrl,
       school: schoolId,

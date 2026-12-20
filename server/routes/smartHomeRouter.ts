@@ -14,6 +14,8 @@ import { filterSmartHomeForProfile, isSmartHomeRoomRestricted } from '../../shar
 import { isSeedScene } from '../lib/seedSmartHome.js';
 import { attemptHuePairing, discoverHueBridges } from '../hueDiscovery.js';
 import { attemptBoschPairing, discoverBoschControllers } from '../boschSmartHome.js';
+import { isRedactedOrEmptySecret } from '../configStore.js';
+import { sanitizeSettingsForClient } from '../lib/settingsSanitize.js';
 
 export interface SmartHomeRouterDeps {
   getSettings: () => IntegrationSettings;
@@ -204,16 +206,17 @@ export function createSmartHomeRouter(deps: SmartHomeRouterDeps): express.Router
       });
       deps.syncHueLiveMonitor();
       void deps.performFullRefresh(true);
+      // The key is stored on the server; the client only learns that pairing worked
       res.json({
         status: 'paired',
         bridgeIp: targetIp,
-        apiKey: result.apiKey,
         message: result.message,
-        settings: next,
+        settings: sanitizeSettingsForClient(next, true),
       });
       return;
     }
-    res.json(result);
+    const { apiKey: _apiKey, ...rest } = result;
+    res.json(rest);
   });
 
   router.post('/api/hue/scenes/:id/activate', async (req, res) => {
@@ -295,13 +298,18 @@ export function createSmartHomeRouter(deps: SmartHomeRouterDeps): express.Router
       forceNewCert?: boolean;
     };
 
+    // The form only holds redacted secrets: empty fields fall back to the stored ones
+    const stored = currentSettings.boschSmartHome;
+    const systemPassword = isRedactedOrEmptySecret(body.systemPassword) ? stored.systemPassword : body.systemPassword!;
+    const clientCertPem = isRedactedOrEmptySecret(body.clientCertPem) ? stored.clientCertPem : body.clientCertPem;
+    const clientKeyPem = isRedactedOrEmptySecret(body.clientKeyPem) ? stored.clientKeyPem : body.clientKeyPem;
     const result = await attemptBoschPairing({
-      controllerIp: body.controllerIp ?? currentSettings.boschSmartHome.controllerIp,
-      systemPassword: body.systemPassword ?? currentSettings.boschSmartHome.systemPassword,
-      clientId: body.clientId ?? currentSettings.boschSmartHome.clientId,
-      clientName: body.clientName ?? currentSettings.boschSmartHome.clientName,
-      clientCertPem: body.clientCertPem ?? currentSettings.boschSmartHome.clientCertPem,
-      clientKeyPem: body.clientKeyPem ?? currentSettings.boschSmartHome.clientKeyPem,
+      controllerIp: body.controllerIp ?? stored.controllerIp,
+      systemPassword,
+      clientId: body.clientId ?? stored.clientId,
+      clientName: body.clientName ?? stored.clientName,
+      clientCertPem,
+      clientKeyPem,
       forceNewCert: body.forceNewCert,
     });
 
@@ -312,7 +320,7 @@ export function createSmartHomeRouter(deps: SmartHomeRouterDeps): express.Router
           ...currentSettings.boschSmartHome,
           enabled: true,
           controllerIp: (body.controllerIp ?? currentSettings.boschSmartHome.controllerIp).trim(),
-          systemPassword: body.systemPassword ?? currentSettings.boschSmartHome.systemPassword,
+          systemPassword,
           clientId: body.clientId ?? currentSettings.boschSmartHome.clientId,
           clientName: body.clientName ?? currentSettings.boschSmartHome.clientName,
           clientCertPem: result.clientCertPem,
@@ -321,11 +329,16 @@ export function createSmartHomeRouter(deps: SmartHomeRouterDeps): express.Router
         },
       });
       void deps.performFullRefresh(true);
-      res.json({ ...result, settings: next });
+      // The private key of a paired client stays on the server
+      res.json({ ...result, clientKeyPem: undefined, settings: sanitizeSettingsForClient(next, true) });
       return;
     }
 
-    res.json(result);
+    // While waiting for the button, a freshly generated key goes back so the polls reuse it;
+    // the stored key is never echoed (the next poll falls back to it on its own)
+    res.json(
+      result.clientKeyPem && result.clientKeyPem === stored.clientKeyPem ? { ...result, clientKeyPem: undefined } : result
+    );
   });
 
   return router;

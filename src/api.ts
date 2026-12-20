@@ -342,7 +342,6 @@ export async function pairHueBridgeApi(
 ): Promise<{
   status: 'paired' | 'link_button_not_pressed' | 'error';
   bridgeIp?: string;
-  apiKey?: string;
   message: string;
   settings?: IntegrationSettings;
 }> {

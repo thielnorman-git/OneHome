@@ -1723,6 +1723,15 @@ export interface ConfiguredSecretFlags {
   transitInstagramToken: boolean;
   /** Fully Kiosk remote admin password is set. */
   wallDisplayPassword: boolean;
+  /** Stored credentials per calendar source ID (admin sessions only; empty for everyone else). */
+  calendars?: Record<string, CalendarSecretFlags>;
+}
+
+export interface CalendarSecretFlags {
+  password: boolean;
+  clientSecret: boolean;
+  accessToken: boolean;
+  refreshToken: boolean;
 }
 
 export interface ScanProgress {

@@ -9,16 +9,18 @@ import type { FamilyProfile } from '../../shared/types.js';
 const profile = (role: FamilyProfile['role']) => ({ id: 'p', role }) as FamilyProfile;
 
 describe('Familie view of a paired wall display (no profile)', () => {
-  it('a plain guest sees only transit and media', () => {
+  it('a plain guest sees only media (the server gives it no transit data)', () => {
     const v = resolveEffectiveProfileModules(null, false).visible;
-    expect(v.transit && v.media).toBe(true);
+    expect(v.media).toBe(true);
+    expect(v.transit).toBe(false);
     expect(v.calendars || v.todos || v.timetables || v.meals).toBe(false);
   });
 
-  it('a paired display also reads calendars, tasks, timetables and meals, nothing else', () => {
+  it('a paired display also reads calendars, tasks, timetables, meals and transit, nothing else', () => {
     const v = resolveEffectiveProfileModules(null, false, { familyDisplay: true });
     expect(v.isGuest).toBe(true);
     for (const m of FAMILY_DISPLAY_MODULES) expect(v.visible[m]).toBe(true);
+    expect(v.visible.transit).toBe(true);
     for (const m of ['shopping', 'inventory', 'smarthome', 'cameras', 'security', 'services', 'admin'] as const) {
       expect(v.visible[m]).toBeFalsy();
     }

@@ -29,10 +29,11 @@ describe('shared/profilePermissions', () => {
     }
   });
 
-  it('restricts guest mode (no profile, not admin) to transit and media only', () => {
+  it('restricts guest mode (no profile, not admin) to media only', () => {
     const eff = resolveEffectiveProfileModules(null, false);
     expect(eff.isGuest).toBe(true);
-    expect(eff.visible.transit).toBe(true);
+    // Transit data needs a session or a paired wall display (the server answers 401)
+    expect(eff.visible.transit).toBe(false);
     expect(eff.visible.media).toBe(true);
     expect(eff.visible.calendars).toBe(false);
     expect(eff.visible.timetables).toBe(false);

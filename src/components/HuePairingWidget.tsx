@@ -6,6 +6,8 @@ import { discoverHueBridgesApi, pairHueBridgeApi } from '../api';
 interface HuePairingWidgetProps {
   bridgeIp: string;
   apiKey: string;
+  /** The server holds a key (`configuredSecrets.hueApiKey`); the form never sees it. */
+  apiKeyConfigured?: boolean;
   enabled: boolean;
   onPaired: (next: { bridgeIp: string; apiKey: string; enabled: boolean }, fullSettings?: IntegrationSettings) => void;
   onToggleEnabled?: (enabled: boolean) => void;
@@ -16,6 +18,7 @@ interface HuePairingWidgetProps {
 export function HuePairingWidget({
   bridgeIp,
   apiKey,
+  apiKeyConfigured = false,
   enabled,
   onPaired,
   onToggleEnabled,
@@ -71,20 +74,21 @@ export function HuePairingWidget({
 
   // Auto-discover on first mount if not yet paired
   useEffect(() => {
-    if (!apiKey) {
+    if (!apiKey && !apiKeyConfigured) {
       void handleDiscover();
     }
-  }, [apiKey, handleDiscover]);
+  }, [apiKey, apiKeyConfigured, handleDiscover]);
 
   const attemptPairOnce = useCallback(
     async (ip: string) => {
       const res = await pairHueBridgeApi(ip);
-      if (res.status === 'paired' && res.apiKey) {
+      if (res.status === 'paired') {
         stopPairing();
         setSelectedIp(ip);
         setErrorMsg(null);
         setStatusMsg(res.message);
-        onPaired({ bridgeIp: ip, apiKey: res.apiKey, enabled: true }, res.settings);
+        // The key stays on the server; an empty field keeps it when the settings are saved
+        onPaired({ bridgeIp: ip, apiKey: '', enabled: true }, res.settings);
         return true;
       }
       if (res.status === 'error') {
@@ -124,7 +128,7 @@ export function HuePairingWidget({
     }, 1500);
   };
 
-  const isPaired = Boolean(bridgeIp && apiKey);
+  const isPaired = Boolean(bridgeIp && (apiKey || apiKeyConfigured));
 
   return (
     <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">

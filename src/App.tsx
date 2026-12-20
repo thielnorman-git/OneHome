@@ -452,6 +452,8 @@ export default function App() {
     try {
       const fresh = await refreshTransitAlertsApi();
       setTransitFeed(fresh);
+    } catch {
+      // Without the rights (401/403) or offline the last feed stays
     } finally {
       setTransitRefreshing(false);
     }
@@ -655,6 +657,22 @@ export default function App() {
     window.addEventListener(SESSION_CHANGED_EVENT, bump);
     return () => window.removeEventListener(SESSION_CHANGED_EVENT, bump);
   }, []);
+
+  // Transit data needs a session (401/403 otherwise): load it again with the new rights
+  useEffect(() => {
+    if (sessionEpoch === 0) return;
+    let cancelled = false;
+    fetchTransitAlertsApi(false)
+      .then((tr) => {
+        if (!cancelled) setTransitFeed(tr);
+      })
+      .catch(() => {
+        if (!cancelled) setTransitFeed(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionEpoch]);
 
   // This device is a paired wall display: without a profile it shows the read-only "Familie" view
   const [displayPaired, setDisplayPaired] = useState(false);

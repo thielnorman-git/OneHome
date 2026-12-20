@@ -231,7 +231,7 @@ describe('SQLite persistence (isolated ONEHOME_DATA_DIR)', () => {
     await importAll();
     const { createProfileSessionStore } = await import('../../server/profileSessions.js');
     const { loadProfilesStore, saveProfilesStore } = await import('../../server/profileStore.js');
-    const sessions = createProfileSessionStore(path.join(dir, 'profile-sessions.json'));
+    const sessions = createProfileSessionStore(dir);
     expect(sessions.resolve('kid-token')).toBe('p-kid');
 
     const [admin, kid] = await loadProfilesStore();

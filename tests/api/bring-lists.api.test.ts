@@ -81,6 +81,13 @@ describe('Bring! list selection for admins (isolated server + local Bring! mock)
     const disk = await readDiskBring();
     expect(disk.listUuid).toBe(MOCK_BRING_SECOND_LIST_UUID);
     expect(disk.listName).toBe(MOCK_BRING_SECOND_LIST_NAME);
+    // The admin's answer carries the account and list, never the session or the password
+    expect(selected.body.bring.listUuid).toBe(MOCK_BRING_SECOND_LIST_UUID);
+    expect(selected.body.bring.accessToken).toBe('');
+    expect(selected.body.bring.refreshToken).toBe('');
+    expect(selected.body.bring.password).toBe('');
+    expect(JSON.stringify(selected.body)).not.toContain(disk.refreshToken);
+    expect(JSON.stringify(selected.body)).not.toContain(disk.accessToken);
   });
 
   it('ignores Bring! tokens sent to PUT /api/settings, e.g. from a form loaded before a rotation', async () => {
