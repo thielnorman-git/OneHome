@@ -68,6 +68,8 @@ export interface MediaControllerHandle {
   toggleMute: () => void;
   setVolume: (v: number) => void;
   stopAll: () => void;
+  /** Starts a preset (the agent plays a radio station). */
+  playPreset: (preset: MediaPreset) => void;
 }
 
 interface MediaPlayerViewProps {
@@ -1452,6 +1454,8 @@ export function MediaPlayerView({
     setEmbedStopped(true);
   }, [stopRadioCompletely, stopSpotifyCompletely, stopYouTubeCompletely]);
 
+  const playPresetRef = useRef<(preset: MediaPreset) => void>(() => {});
+  playPresetRef.current = playPreset;
   const stepPresetRef = useRef<(dir: -1 | 1) => void>(() => {});
   stepPresetRef.current = (dir) => {
     if (activeTab === 'spotify' && spotifySdkReady && spotifySdkPlayerRef.current) {
@@ -1493,6 +1497,7 @@ export function MediaPlayerView({
       toggleMute: toggleMuteActive,
       setVolume: changeVolumeActive,
       stopAll: stopAllPlayback,
+      playPreset: (preset) => playPresetRef.current(preset),
     };
     registerController(ctrl);
     if (controllerRef) {

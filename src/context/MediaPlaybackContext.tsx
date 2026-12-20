@@ -18,6 +18,12 @@ interface MediaPlaybackContextValue {
   registerController: (controller: MediaControllerHandle | null) => void;
   registerOpenMediaView: (fn: (() => void) | null) => void;
   togglePlay: () => void;
+  /** Pauses what is playing. Returns true only if it paused something (so the caller knows to resume later). */
+  pause: () => boolean;
+  /** Resumes a paused session. Returns true only if it resumed something. */
+  resume: () => boolean;
+  /** Starts a preset right away (radio station chosen by the agent). */
+  playPreset: (preset: MediaPreset) => void;
   playPrevious: () => void;
   playNext: () => void;
   toggleMute: () => void;
@@ -46,6 +52,9 @@ const MediaPlaybackContext = createContext<MediaPlaybackContextValue | null>(nul
 export function MediaPlaybackProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<GlobalMediaPlaybackState>(INITIAL_STATE);
   const controllerRef = useRef<MediaControllerHandle | null>(null);
+  // Latest state for pause/resume, which are called from outside the render cycle (audio coordinator)
+  const stateRef = useRef(state);
+  stateRef.current = state;
   const openMediaViewRef = useRef<(() => void) | null>(null);
 
   const setPlayerPageActive = useCallback((active: boolean) => {
@@ -85,6 +94,24 @@ export function MediaPlaybackProvider({ children }: { children: ReactNode }) {
 
   const togglePlay = useCallback(() => {
     controllerRef.current?.togglePlay();
+  }, []);
+
+  const pause = useCallback(() => {
+    const s = stateRef.current;
+    if (!s.sessionActive || !s.isPlaying) return false;
+    controllerRef.current?.togglePlay();
+    return true;
+  }, []);
+
+  const resume = useCallback(() => {
+    const s = stateRef.current;
+    if (!s.sessionActive || s.isPlaying) return false;
+    controllerRef.current?.togglePlay();
+    return true;
+  }, []);
+
+  const playPreset = useCallback((preset: MediaPreset) => {
+    controllerRef.current?.playPreset(preset);
   }, []);
 
   const playPrevious = useCallback(() => {
@@ -131,6 +158,9 @@ export function MediaPlaybackProvider({ children }: { children: ReactNode }) {
       registerController,
       registerOpenMediaView,
       togglePlay,
+      pause,
+      resume,
+      playPreset,
       playPrevious,
       playNext,
       toggleMute,
@@ -145,6 +175,9 @@ export function MediaPlaybackProvider({ children }: { children: ReactNode }) {
       registerController,
       registerOpenMediaView,
       togglePlay,
+      pause,
+      resume,
+      playPreset,
       playPrevious,
       playNext,
       toggleMute,

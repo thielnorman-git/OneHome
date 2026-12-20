@@ -146,7 +146,7 @@ describe('KI agent API', () => {
     const r = request(srv.baseUrl)[method](url);
     return cookie ? r.set('Cookie', cookie) : r;
   };
-  // A real promise: supertest requests only start on 	hen, and the limit tests need them running at once
+  // A real promise: supertest requests only start when awaited, and the limit tests need them running at once
   const chat = (text: string, cookie?: string) => Promise.resolve(api('post', '/api/agent/chat', cookie).send({ text }));
   const snapshotLight = async (id: string) =>
     ((await api('get', '/api/snapshot', admin)).body.smartHome as Array<{ id: string; state: string }>).find((e) => e.id === id)?.state;

@@ -1,0 +1,139 @@
+﻿import { Bot } from 'lucide-react';
+import { DEFAULT_AGENT_SETTINGS, type AgentSettings } from '@shared/agent';
+import type { IntegrationSettings } from '@shared/types';
+import { UiInput } from './ui/Primitives';
+
+interface AgentSettingsCardProps {
+  form: IntegrationSettings;
+  onChange: (next: IntegrationSettings) => void;
+  /** Server flag: a Gemini key is stored (the key itself never reaches the client). */
+  geminiKeyConfigured: boolean;
+  /** `ONEHOME_AGENT_ENABLED=0` on the server beats the switch below. */
+  envDisabled?: boolean;
+}
+
+const LABEL = 'text-[11px] font-semibold uppercase tracking-wide text-slate-400';
+
+/**
+ * Admin card for the KI assistant: on/off, local model (Ollama), cloud model (Gemini) and the
+ * sanitizer. The Gemini key is write-only: an empty field keeps the stored key.
+ */
+export function AgentSettingsCard({ form, onChange, geminiKeyConfigured, envDisabled = false }: AgentSettingsCardProps) {
+  const agent: AgentSettings = { ...DEFAULT_AGENT_SETTINGS, ...form.agent };
+  const patch = (next: Partial<AgentSettings>) => onChange({ ...form, agent: { ...agent, ...next } });
+  const seconds = (ms: number) => String(Math.round(ms / 100) / 10);
+  const timeoutField = (id: string, label: string, value: number, key: 'ollamaTimeoutMs' | 'geminiTimeoutMs') => (
+    <label className="space-y-1" htmlFor={id}>
+      <span className={LABEL}>{label}</span>
+      <UiInput
+        id={id}
+        data-testid={id}
+        type="number"
+        inputMode="decimal"
+        min={0.5}
+        max={60}
+        step={0.5}
+        defaultValue={seconds(value)}
+        key={`${id}-${value}`}
+        onBlur={(ev) => {
+          const sec = Number(ev.target.value.replace(',', '.'));
+          if (Number.isFinite(sec)) patch({ [key]: Math.round(Math.min(60, Math.max(0.5, sec)) * 1000) });
+        }}
+        className="w-full"
+      />
+    </label>
+  );
+
+  return (
+    <section className="np-card space-y-4 rounded-2xl p-4 sm:p-5" data-testid="agent-settings-card">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-cyan-500/15 text-cyan-400">
+            <Bot className="h-4 w-4" />
+          </div>
+          <div>
+            <h2 className="text-base font-semibold text-white">KI-Assistent</h2>
+            <p className="text-xs text-slate-400">
+              Befehle und Fragen per Text oder Sprache. Zuerst Regeln, dann lokales Modell, dann Gemini, zuletzt feste Antworten.
+              Termine werden nie ohne Bestätigung gespeichert.
+            </p>
+          </div>
+        </div>
+        <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 text-sm text-slate-200">
+          <input
+            type="checkbox"
+            data-testid="agent-enabled"
+            className="h-5 w-5 accent-cyan-500"
+            checked={agent.enabled}
+            disabled={envDisabled}
+            onChange={(ev) => patch({ enabled: ev.target.checked })}
+          />
+          Assistent aktiv
+        </label>
+      </div>
+
+      {envDisabled && (
+        <p className="rounded-lg border border-amber-400/40 bg-slate-950 px-3 py-2 text-xs text-amber-300" data-testid="agent-env-disabled">
+          Auf dem Server ist <code>ONEHOME_AGENT_ENABLED=0</code> gesetzt. Das hat Vorrang, der Assistent bleibt aus.
+        </p>
+      )}
+
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950 p-3">
+          <h3 className="text-sm font-semibold text-slate-100">Lokal: Ollama</h3>
+          <label className="block space-y-1" htmlFor="agent-ollama-url">
+            <span className={LABEL}>Basis-URL</span>
+            <UiInput id="agent-ollama-url" data-testid="agent-ollama-url" value={agent.ollamaBaseUrl} onChange={(ev) => patch({ ollamaBaseUrl: ev.target.value })} className="w-full" autoComplete="off" />
+          </label>
+          <label className="block space-y-1" htmlFor="agent-ollama-model">
+            <span className={LABEL}>Modell</span>
+            <UiInput id="agent-ollama-model" value={agent.ollamaModel} onChange={(ev) => patch({ ollamaModel: ev.target.value })} className="w-full" autoComplete="off" />
+          </label>
+          {timeoutField('agent-ollama-timeout', 'Zeitlimit (Sekunden)', agent.ollamaTimeoutMs, 'ollamaTimeoutMs')}
+        </div>
+
+        <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950 p-3">
+          <h3 className="text-sm font-semibold text-slate-100">Cloud: Gemini</h3>
+          <label className="block space-y-1" htmlFor="agent-gemini-url">
+            <span className={LABEL}>Basis-URL</span>
+            <UiInput id="agent-gemini-url" value={agent.geminiBaseUrl} onChange={(ev) => patch({ geminiBaseUrl: ev.target.value })} className="w-full" autoComplete="off" />
+          </label>
+          <label className="block space-y-1" htmlFor="agent-gemini-model">
+            <span className={LABEL}>Modell</span>
+            <UiInput id="agent-gemini-model" value={agent.geminiModel} onChange={(ev) => patch({ geminiModel: ev.target.value })} className="w-full" autoComplete="off" />
+          </label>
+          <label className="block space-y-1" htmlFor="agent-gemini-key">
+            <span className={LABEL}>API-Schlüssel</span>
+            <UiInput
+              id="agent-gemini-key"
+              data-testid="agent-gemini-key"
+              type="password"
+              value={agent.geminiApiKey ?? ''}
+              onChange={(ev) => patch({ geminiApiKey: ev.target.value })}
+              placeholder={geminiKeyConfigured ? 'Gespeichert, leer lassen zum Behalten' : 'Nicht gesetzt'}
+              className="w-full"
+              autoComplete="off"
+            />
+          </label>
+          {timeoutField('agent-gemini-timeout', 'Zeitlimit (Sekunden)', agent.geminiTimeoutMs, 'geminiTimeoutMs')}
+        </div>
+      </div>
+
+      <label className="flex min-h-[44px] cursor-pointer items-start gap-2 text-sm text-slate-200">
+        <input
+          type="checkbox"
+          data-testid="agent-cloud-sanitize"
+          className="mt-0.5 h-5 w-5 shrink-0 accent-cyan-500"
+          checked={agent.cloudSanitize}
+          onChange={(ev) => patch({ cloudSanitize: ev.target.checked })}
+        />
+        <span>
+          Vor Gemini anonymisieren
+          <span className="block text-xs text-slate-400">
+            Namen, Räume, E-Mail-Adressen, IPs, Links und Telefonnummern werden ersetzt, Termine auf Uhrzeit und wenige Wörter gekürzt. Die Antwort wird lokal zurückübersetzt.
+          </span>
+        </span>
+      </label>
+    </section>
+  );
+}

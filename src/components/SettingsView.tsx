@@ -45,6 +45,7 @@ import { DEFAULT_KIOSK_SLEEP_SCHEDULE, normalizeKioskSleepSchedule } from '@shar
 import { getKioskModuleLabel, normalizeKioskLayout } from './KioskView';
 import { KioskMediaManager } from './KioskMediaManager';
 import { WallDisplaySleepCard } from './WallDisplaySleepCard';
+import { AgentSettingsCard } from './AgentSettingsCard';
 import { SystemRestartCard } from './SystemRestartDialog';
 import { HuePairingWidget } from './HuePairingWidget';
 import { CleanupCenterCard } from './CleanupCenterCard';
@@ -96,6 +97,7 @@ const GROUP_TITLES: Record<SystemGroup, { de: string; en: string }> = {
   media: { de: 'Medien & Einkauf', en: 'Media & Shopping' },
   transit: { de: 'ÖPNV & Feeds', en: 'Transit & Feeds' },
   kiosk: { de: 'Display & Kiosk', en: 'Display & Kiosk' },
+  agent: { de: 'KI-Assistent', en: 'AI Assistant' },
   cameras: { de: 'Kameras (RTSP)', en: 'Cameras (RTSP)' },
   weather: { de: 'Wetter-API', en: 'Weather API' },
   discovery: { de: 'LAN-Discovery', en: 'LAN Discovery' },
@@ -2205,6 +2207,15 @@ export function SettingsView({
           />
         );
       })()}
+      {groupHeader('agent')}
+      {isOpen('agent') && groupExtras?.agent}
+      {isOpen('agent') && (
+        <AgentSettingsCard
+          form={form}
+          onChange={setForm}
+          geminiKeyConfigured={Boolean(form.configuredSecrets?.geminiKey || savedBaseline?.configuredSecrets?.geminiKey)}
+        />
+      )}
       {/* ── 3a-kiosk. Kiosk Mode Widgets & Visible Rooms ────────────────────── */}
       {isOpen('kiosk') && (() => {
         const kLayout = normalizeKioskLayout(form.dashboardPrefs?.kioskLayout);

@@ -17,6 +17,7 @@ export type SystemGroup =
   | 'weather'
   | 'cameras'
   | 'kiosk'
+  | 'agent'
   // Netzwerk
   | 'discovery'
   | 'devices'
@@ -42,7 +43,7 @@ export type AdminSection = AdminTab | LegacyAdminSection | SystemGroup;
 
 /** Welche Karten welcher Bereich zeigt (in dieser Reihenfolge). */
 export const ADMIN_TAB_GROUPS: Record<Exclude<AdminTab, 'users'>, readonly SystemGroup[]> = {
-  integrations: ['smarthome', 'calendars', 'media', 'transit', 'kiosk', 'cameras', 'weather'],
+  integrations: ['smarthome', 'calendars', 'media', 'transit', 'kiosk', 'agent', 'cameras', 'weather'],
   network: ['discovery', 'devices', 'services', 'automations'],
   maintenance: ['cleanup', 'data', 'logs'],
   security: ['security'],
