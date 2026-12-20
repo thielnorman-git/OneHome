@@ -148,6 +148,7 @@ export function useAgent(): UseAgent {
       if (!canSpeak()) {
         showToast(line, TOAST_SILENT_MS);
         setPhase('idle');
+        audio.releaseMediaPause({ immediate: true });
         return;
       }
       showToast(line, null);
@@ -157,8 +158,11 @@ export function useAgent(): UseAgent {
       } catch {
         /* speak() never rejects, but a failing voice must not leave the state stuck either */
       }
+      // Cut or replaced meanwhile: whoever did that owns the end of the turn
       if (run !== speechRun.current) return;
       setPhase('idle');
+      // Only now, after the real end of the voice (plus the guard buffer), does the music come back
+      audio.releaseMediaPause();
       showToast(line, TOAST_AFTER_SPEECH_MS);
     },
     [audio, setPhase, showToast]
@@ -170,7 +174,7 @@ export function useAgent(): UseAgent {
     if (!next || !next.enabled) {
       // Off (or no session any more): nothing may keep running or stay open
       speechRun.current += 1;
-      audio.cancel();
+      audio.abortTurn();
       recognitionRef.current?.abort?.();
       recognitionRef.current?.stop();
       setPending(null);
@@ -223,13 +227,22 @@ export function useAgent(): UseAgent {
     };
   }, [refreshStatus]);
 
-  const runClientAction = useCallback((res: AgentChatResponse) => {
-    const action = res.clientAction;
-    if (action?.type === 'play_radio') {
-      const preset: MediaPreset = { id: action.presetId, kind: 'radio', title: action.title, url: action.url };
-      mediaRef.current.playPreset(preset);
-    }
-  }, []);
+  /** Media commands: the agent itself decides the media state now, so the earlier pause must not be undone later. */
+  const runClientAction = useCallback(
+    (res: AgentChatResponse) => {
+      const action = res.clientAction;
+      if (action?.type !== 'play_radio' && action?.type !== 'pause_media' && action?.type !== 'resume_media') return;
+      audio.overrideMedia();
+      if (action.type === 'play_radio') {
+        const preset: MediaPreset = { id: action.presetId, kind: 'radio', title: action.title, url: action.url };
+        mediaRef.current.playPreset(preset);
+      } else if (action.type === 'resume_media') {
+        mediaRef.current.resume();
+      }
+      // pause_media: the turn already paused it and keeps it paused
+    },
+    [audio]
+  );
 
   const send = useCallback(
     async (raw: string) => {
@@ -238,7 +251,9 @@ export function useAgent(): UseAgent {
       busyRef.current = true;
       setBusy(true);
       speechRun.current += 1;
+      // The voice stops, the turn (and with it the media pause) goes on; typed input starts the turn here
       audio.cancel();
+      audio.holdMediaPause();
       setPhase('thinking');
       showToast({ kind: 'reply', text: `„${text}“` }, null);
       try {
@@ -246,6 +261,7 @@ export function useAgent(): UseAgent {
         if (!res.ok) {
           if (res.code === 'agent_disabled') void refreshStatus();
           setPhase('idle');
+          audio.releaseMediaPause();
           showToast(
             { kind: 'error', text: ERROR_TEXT[res.code ?? ''] ?? res.error ?? 'Die Anfrage hat nicht geklappt.' },
             TOAST_SILENT_MS
@@ -254,16 +270,26 @@ export function useAgent(): UseAgent {
         }
         const data = res.data;
         setPending(data.pendingAction ?? null);
-        // A radio station that starts is its own answer: no voice over the music it just started
-        if (data.clientAction?.type === 'play_radio') {
+        // A station that starts (or media that is paused/resumed) is its own answer: no voice over it
+        if (
+          data.clientAction?.type === 'play_radio' ||
+          data.clientAction?.type === 'pause_media' ||
+          data.clientAction?.type === 'resume_media'
+        ) {
           runClientAction(data);
           setPhase('idle');
+          audio.releaseMediaPause({ immediate: true });
           showToast({ kind: 'reply', text: data.reply, stage: data.stage }, TOAST_SILENT_MS);
           return;
         }
         // The question of a pending action is read out as well, the card below it carries the buttons
         void speakLine(data.speech ?? data.reply, { kind: 'reply', text: data.reply, stage: data.stage });
       } finally {
+        // Nothing started speaking (an exception on the way): the turn must not keep the media paused
+        if (phaseRef.current === 'thinking') {
+          setPhase('idle');
+          audio.releaseMediaPause();
+        }
         busyRef.current = false;
         setBusy(false);
       }
@@ -310,9 +336,12 @@ export function useAgent(): UseAgent {
       setVoice('unsupported');
       return;
     }
-    // The recognizer must not hear the assistant itself, and music is paused for the same reason
+    // The recognizer must not hear the assistant itself, and music is paused for the same reason: the pause
+    // is issued first (synchronously, inside the tap, which iOS needs for the microphone) and holds until the
+    // answer was spoken. Nothing resumes between listening, thinking and speaking.
     speechRun.current += 1;
     audio.cancel();
+    audio.holdMediaPause();
     heardRef.current = false;
     const rec = new Ctor();
     rec.lang = 'de-DE';
@@ -325,6 +354,8 @@ export function useAgent(): UseAgent {
       void sendRef.current(transcript);
     };
     rec.onerror = (ev) => {
+      // No microphone, no turn: the music comes back
+      if (ev.error !== 'aborted' && ev.error !== 'no-speech') audio.releaseMediaPause({ immediate: true });
       if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') setVoice('denied');
       else if (ev.error === 'audio-capture') setVoice('unavailable');
       else if (ev.error !== 'no-speech' && ev.error !== 'aborted') setVoice('unavailable');
@@ -334,6 +365,7 @@ export function useAgent(): UseAgent {
       if (phaseRef.current === 'listening') {
         // Ended without a usable result: no chat window to fall back to, one short line instead
         setPhase('idle');
+        audio.releaseMediaPause({ immediate: true });
         if (!heardRef.current) showToast({ kind: 'error', text: 'Ich habe nichts gehört.' }, 3_000);
       }
       setVoice((v) => (v === 'listening' ? 'idle' : v));
@@ -347,6 +379,7 @@ export function useAgent(): UseAgent {
     } catch (err) {
       recognitionRef.current = null;
       setPhase('idle');
+      audio.releaseMediaPause({ immediate: true });
       const name = (err as { name?: string })?.name;
       setVoice(name === 'NotAllowedError' ? 'denied' : 'unavailable');
     }
@@ -355,9 +388,9 @@ export function useAgent(): UseAgent {
   const tap = useCallback(() => {
     switch (phaseRef.current) {
       case 'speaking':
-        // A second tap while speaking cuts the voice at once; the media resumes
+        // A second tap while speaking cuts the voice at once; the turn ends and the media resumes
         speechRun.current += 1;
-        audio.cancel();
+        audio.abortTurn();
         setPhase('idle');
         dismissToast();
         return;
@@ -375,7 +408,7 @@ export function useAgent(): UseAgent {
   useEffect(
     () => () => {
       speechRun.current += 1;
-      audio.cancel();
+      audio.abortTurn();
       recognitionRef.current?.stop();
       clearToastTimer();
     },

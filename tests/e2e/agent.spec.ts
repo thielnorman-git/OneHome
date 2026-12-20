@@ -292,7 +292,9 @@ test.describe('KI agent, voice first (E2E)', () => {
         expect(t.height).toBeGreaterThanOrEqual(44);
 
         // Everything it must keep clear of: the rail with its round "+", the shell's floating "+", the navigation
-        const others = page.locator('.oh-daylight-fab, [data-testid="shell-fab"], [data-testid="classic-rail"], .oh-daylight-rail, [data-testid="shell-rail"], .card-rail');
+        const others = page.locator(
+          '.oh-daylight-fab, [data-testid="shell-fab"], [data-testid="classic-rail"], .oh-daylight-rail, [data-testid="shell-rail"], .card-rail, [data-testid="shell-header"], [data-testid="shell-topbar"]'
+        );
         const count = await others.count();
         for (let i = 0; i < count; i += 1) {
           const el = others.nth(i);
@@ -300,6 +302,12 @@ test.describe('KI agent, voice first (E2E)', () => {
           const b = (await el.boundingBox())!;
           const overlap = t.x < b.x + b.width && t.x + t.width > b.x && t.y < b.y + b.height && t.y + t.height > b.y;
           expect(overlap, `trigger overlaps ${await el.evaluate((n) => n.className || n.tagName)}`).toBe(false);
+        }
+        // Stacked above the shell's floating "+" with air in between (when that button is on this view)
+        const fab = page.locator('[data-testid="shell-fab"]').first();
+        if (await fab.isVisible()) {
+          const f = (await fab.boundingBox())!;
+          expect(t.y + t.height, 'trigger sits above the "+" button').toBeLessThanOrEqual(f.y - 8);
         }
         // The page's own controls under it stay reachable: a click at the centre of the trigger hits the trigger
         const hit = await page.evaluate(

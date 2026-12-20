@@ -31,9 +31,9 @@ function formatWhen(iso: string, allDay: boolean): string {
  * write something (calendar event) shows a compact confirmation card. Renders nothing while the agent is off or this
  * device has no session.
  *
- * Position: bottom left, but clear of the navigation rail on md and up (rail 88/96 px, its "+" quick action sits at the
- * rail's foot) and lifted above the mini player on narrow screens. The contextual "+" button of the shells is bottom
- * right and not touched.
+ * Position: bottom right, stacked directly above the contextual "+" button of the shells (`card-fab--floating`), so it
+ * covers neither that button nor the navigation rail on the left; lifted above the mini player while one is open.
+ * Status label, banner and confirmation card grow upwards and to the left of the trigger.
  */
 export function AgentPanel({
   hidden = false,
@@ -84,15 +84,17 @@ export function AgentPanel({
 
   const active = agent.phase !== 'idle';
   const label = agent.phase === 'idle' ? null : PHASE_LABEL[agent.phase];
+  // Stacked right above the floating "+" button of the shells (52 px, 16 px from the edge, 12 px air in between);
+  // with the mini player open (bottom right as well, up to about 110 px tall) above that
   const bottom = liftForMiniPlayer
-    ? 'bottom-[calc(7.5rem+env(safe-area-inset-bottom))] sm:bottom-4'
-    : 'bottom-[calc(0.75rem+env(safe-area-inset-bottom))] sm:bottom-4';
+    ? 'bottom-[calc(11.5rem+env(safe-area-inset-bottom))]'
+    : 'bottom-[calc(80px+env(safe-area-inset-bottom))]';
   const Icon = agent.phase === 'listening' ? Mic : agent.phase === 'thinking' ? Loader2 : agent.phase === 'speaking' ? Volume2 : Bot;
 
   return (
     <div
       data-testid="agent-root"
-      className={`pointer-events-none fixed ${bottom} left-3 z-40 flex max-w-[calc(100vw-1.5rem)] flex-col items-start gap-2 sm:left-4 md:left-[112px]`}
+      className={`pointer-events-none fixed ${bottom} right-3 z-40 flex max-w-[calc(100vw-1.5rem)] flex-col items-end gap-2 sm:right-4`}
     >
       {agent.pending && (
         <div
@@ -199,7 +201,7 @@ export function AgentPanel({
         </form>
       )}
 
-      <div className="flex items-center gap-2">
+      <div className="flex flex-row-reverse items-center gap-2">
         <button
           type="button"
           data-testid="agent-trigger"
