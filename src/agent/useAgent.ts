@@ -122,6 +122,8 @@ export function useAgent(): UseAgent {
   const memory = useMemo(() => createConversationMemory(), []);
   const followUpRef = useRef(false);
   const voiceTurnRef = useRef(false);
+  const bargeInRef = useRef(false);
+  const lastLineRef = useRef<Omit<AgentToast, 'id'> | null>(null);
   const followUpDelay = useRef<ReturnType<typeof setTimeout> | null>(null);
   const startRecognitionRef = useRef<(followUp: boolean) => void>(() => {});
   const silentCloseRef = useRef<() => void>(() => {});
@@ -196,6 +198,9 @@ export function useAgent(): UseAgent {
       }
       showToast(line, null);
       setPhase('speaking');
+      // Only an answer of the spoken conversation may be barged into (see `tap`)
+      bargeInRef.current = Boolean(opts.followUp);
+      lastLineRef.current = line;
       try {
         await audio.speak(text);
       } catch {
@@ -545,8 +550,23 @@ export function useAgent(): UseAgent {
   const tap = useCallback(() => {
     switch (phaseRef.current) {
       case 'speaking':
-        // A second tap while speaking cuts the voice at once; the turn ends and the media resumes
-        // No follow-up after a cut: the conversation is over and its memory with it
+        // Barge-in: a tap on a spoken answer of the conversation cuts the voice at once and opens the microphone
+        // inside the same media pause. The interrupted question and answer stay in the memory, so a correction
+        // ("Nein, morgen früh um 7 Uhr") is understood against it. Silence, no-speech or another tap end it cleanly
+        // (memory cleared, the radio resumes once), exactly like a follow-up window.
+        if (bargeInRef.current && enabledRef.current && voiceRef.current === 'idle' && getRecognitionCtor()) {
+          speechRun.current += 1;
+          cancelFollowUpStart();
+          audio.cancel();
+          if (lastLineRef.current) {
+            showToast(lastLineRef.current, FOLLOW_UP_WINDOW_MS + TOAST_AFTER_SPEECH_MS);
+          }
+          // Synchronous in the tap (iOS needs the gesture for the microphone)
+          followWindow.open();
+          return;
+        }
+        // Not part of a conversation (timer announcement, confirmation) or no recognition: a plain cut,
+        // the turn ends, the media resumes and the memory goes with it
         speechRun.current += 1;
         audio.abortTurn();
         cancelFollowUpStart();
