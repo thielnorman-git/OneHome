@@ -110,6 +110,69 @@ describe('window plus pause bracket', () => {
   });
 });
 
+describe('barge-in (a tap while the answer is spoken)', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  const setup = () => {
+    const pauseMedia = vi.fn(() => true);
+    const resumeMedia = vi.fn();
+    const audio = createAudioCoordinator({ pauseMedia, resumeMedia });
+    const memory = createConversationMemory();
+    const win = createFollowUpWindow({
+      listen: () => {},
+      stop: () => {},
+      onSilentClose: () => {
+        memory.clear();
+        audio.releaseMediaPause();
+      },
+    });
+    return { audio, memory, win, pauseMedia, resumeMedia };
+  };
+
+  it('cutting the voice keeps the pause and the memory; the window then decides', () => {
+    const { audio, memory, win, resumeMedia } = setup();
+    memory.remember('Wann kommt der Bus?', 'In 5 Minuten.');
+    audio.holdMediaPause();
+    audio.cancel();
+    win.open();
+    expect(resumeMedia).not.toHaveBeenCalled();
+    expect(memory.history()).toHaveLength(2);
+    // The correction arrives inside the window: the same bracket carries the new turn
+    win.speech();
+    audio.holdMediaPause();
+    vi.advanceTimersByTime(30_000);
+    expect(resumeMedia).not.toHaveBeenCalled();
+    expect(memory.history()).toHaveLength(2);
+  });
+
+  it('silence after the cut: memory cleared, the radio resumes exactly once', () => {
+    const { audio, memory, win, resumeMedia, pauseMedia } = setup();
+    memory.remember('Wann kommt der Bus?', 'In 5 Minuten.');
+    audio.holdMediaPause();
+    audio.cancel();
+    win.open();
+    vi.advanceTimersByTime(FOLLOW_UP_WINDOW_MS + RESUME_GUARD_MS + 10);
+    expect(memory.history()).toEqual([]);
+    expect(resumeMedia).toHaveBeenCalledTimes(1);
+    expect(pauseMedia).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(60_000);
+    expect(resumeMedia).toHaveBeenCalledTimes(1);
+  });
+
+  it('another tap while listening (recognizer ends) closes it the same way', () => {
+    const { audio, memory, win, resumeMedia } = setup();
+    memory.remember('a', 'b');
+    audio.holdMediaPause();
+    audio.cancel();
+    win.open();
+    win.ended();
+    vi.advanceTimersByTime(RESUME_GUARD_MS + 10);
+    expect(memory.history()).toEqual([]);
+    expect(resumeMedia).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('conversation memory', () => {
   it('keeps the last three exchanges, oldest first', () => {
     const m = createConversationMemory();

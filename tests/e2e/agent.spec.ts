@@ -221,28 +221,79 @@ test.describe('KI agent, voice first (E2E)', () => {
     }
   });
 
-  test('a second tap while it speaks cuts the voice at once', async ({ page }) => {
+  test('barge-in: a tap while it speaks cuts the voice at once and opens the microphone with the context; a correction runs in the same pause', async ({ page }) => {
     const srv = await start({});
     try {
       await installSpeechStubs(page);
       await signIn(page, srv, 'Paula Eltern', '4321');
-      await page.evaluate(() => ((window as any).__ttsDelayMs = 60_000));
+      const bodies: Array<{ text: string; history?: Array<{ role: string; text: string }> }> = [];
+      await page.route('**/api/agent/chat', (route) => {
+        bodies.push(route.request().postDataJSON());
+        return route.continue();
+      });
+      await page.evaluate(() => {
+        (window as any).__ttsDelayMs = 60_000;
+        (window as any).__srHold = true;
+      });
       await say(page, 'Tagesbriefing');
       const trigger = page.getByTestId('agent-trigger');
       await trigger.click();
       await expect(trigger).toHaveAttribute('data-phase', 'speaking');
       await expect(page.getByTestId('agent-status')).toHaveText('Spricht…');
 
+      // Tap: the voice is gone at once, the microphone opens ("Hört zu…"), nothing resumed
       const cancelled = await page.evaluate(() => (window as any).__ttsCancelled as number);
+      const starts = await page.evaluate(() => (window as any).__srStarts as number);
+      await trigger.click();
+      expect(await page.evaluate(() => (window as any).__ttsCancelled as number)).toBeGreaterThan(cancelled);
+      await expect(trigger).toHaveAttribute('data-phase', 'listening');
+      await expect(page.getByTestId('agent-status')).toHaveText('Hört zu…');
+      expect(await page.evaluate(() => (window as any).__srStarts as number)).toBeGreaterThan(starts);
+
+      // The correction is a new turn in the same conversation: the interrupted question and answer travel along
+      await page.evaluate(() => {
+        (window as any).__ttsDelayMs = 30;
+        const r = (window as any).__srActive;
+        r.onresult({ results: [[{ transcript: 'Nein, was kannst du?' }]] });
+        r.onend();
+      });
+      await expect.poll(() => bodies.length, { timeout: 10_000 }).toBe(2);
+      expect(bodies[0].history).toBeUndefined();
+      expect(bodies[1].text).toBe('Nein, was kannst du?');
+      expect(bodies[1].history?.map((h) => h.role)).toEqual(['user', 'assistant']);
+      expect(bodies[1].history?.[0].text).toBe('Tagesbriefing');
+
+      // After that answer the window opens again; a tap while listening ends it cleanly
+      await expect(trigger).toHaveAttribute('data-phase', 'listening');
       await trigger.click();
       await expect(trigger).toHaveAttribute('data-phase', 'idle');
       await expect(page.getByTestId('agent-status')).toHaveCount(0);
-      expect(await page.evaluate(() => (window as any).__ttsCancelled as number)).toBeGreaterThan(cancelled);
     } finally {
       await srv.stop();
     }
   });
 
+  test('barge-in without a word: silence closes the window after 5 s and ends the turn', async ({ page }) => {
+    const srv = await start({});
+    try {
+      await installSpeechStubs(page);
+      await signIn(page, srv, 'Paula Eltern', '4321');
+      await page.evaluate(() => {
+        (window as any).__ttsDelayMs = 60_000;
+        (window as any).__srHold = true;
+      });
+      await say(page, 'Tagesbriefing');
+      const trigger = page.getByTestId('agent-trigger');
+      await trigger.click();
+      await expect(trigger).toHaveAttribute('data-phase', 'speaking');
+      await trigger.click();
+      await expect(trigger).toHaveAttribute('data-phase', 'listening');
+      // Nobody says anything: the 5 s window runs out and the turn is over
+      await expect(trigger).toHaveAttribute('data-phase', 'idle', { timeout: 9_000 });
+    } finally {
+      await srv.stop();
+    }
+  });
   test('follow-up window: the microphone opens again after the answer, a question continues, silence ends it after 5 s', async ({ page }) => {
     const srv = await start({});
     try {
