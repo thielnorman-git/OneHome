@@ -58,8 +58,10 @@ export function auditSnapshot() {
       sourceName: 'Familienkalender Test',
       sourceType: 'google_ics',
       title: i === 0 ? 'Elternabend der Klasse 5b mit anschließender Besprechung' : `Termin ${i + 1}`,
-      start: `${day}T${pad(14 + i * 2)}:00:00`,
-      end: `${day}T${pad(15 + i * 2)}:00:00`,
+      // The first entry is all-day: a timed one would expire during the day and vanish from the overview
+      ...(i === 0
+        ? { allDay: true, start: `${day}T00:00:00`, end: `${day}T23:59:00` }
+        : { start: `${day}T${pad(14 + i * 2)}:00:00`, end: `${day}T${pad(15 + i * 2)}:00:00` }),
       color: '#2563eb',
       location: 'Gemeindezentrum, Hauptstraße 12',
     }))
