@@ -9,8 +9,12 @@ import {
   SESSION_CHANGED_EVENT,
   sendAgentChatApi,
 } from '../api';
+import { spokenDuration } from '@shared/agent';
+import { isTimerFinished } from '@shared/kitchenTimer';
+import { useKitchenTimers } from '../context/KitchenTimerContext';
 import { useMediaPlayback } from '../context/MediaPlaybackContext';
 import { canSpeak, createAudioCoordinator } from './audioCoordinator';
+import { announceTimerExpiry, timerStatusText, timerStopPlan } from './timerActions';
 
 /** What the assistant is doing right now; shown as a small label at the trigger button. */
 export type AgentPhase = 'idle' | 'listening' | 'thinking' | 'speaking';
@@ -85,6 +89,13 @@ export function useAgent(): UseAgent {
   const media = useMediaPlayback();
   const mediaRef = useRef(media);
   mediaRef.current = media;
+  // The voice timers are kitchen timers of this device: same chips, same persistence, same alarm
+  const kitchen = useKitchenTimers();
+  const kitchenRef = useRef(kitchen);
+  kitchenRef.current = kitchen;
+  /** Timers the assistant started (announced by voice when they run out); in memory, a reload keeps only the alarm. */
+  const agentTimerIds = useRef(new Set<string>());
+  const announcedTimers = useRef(new Set<string>());
 
   const [status, setStatus] = useState<AgentStatusResponse | null>(null);
   const [phase, setPhaseState] = useState<AgentPhase>('idle');
@@ -244,6 +255,26 @@ export function useAgent(): UseAgent {
     [audio]
   );
 
+  /** Timer commands run in the browser; returns the sentence to speak (the real state, not the server's guess), or null. */
+  const runTimerAction = useCallback((res: AgentChatResponse): string | null => {
+    const action = res.clientAction;
+    const k = kitchenRef.current;
+    const now = Date.now();
+    if (action?.type === 'set_timer') {
+      const id = k.addTimer(action.seconds * 1000, spokenDuration(action.seconds));
+      agentTimerIds.current.add(id);
+      return res.reply;
+    }
+    if (action?.type === 'stop_timer') {
+      const plan = timerStopPlan(k.timers, now);
+      if (plan.acknowledgeRinging) k.acknowledgeAll();
+      for (const id of plan.removeIds) k.removeTimer(id);
+      return plan.text;
+    }
+    if (action?.type === 'timer_status') return timerStatusText(k.timers, now);
+    return null;
+  }, []);
+
   const send = useCallback(
     async (raw: string) => {
       const text = raw.trim();
@@ -282,8 +313,14 @@ export function useAgent(): UseAgent {
           showToast({ kind: 'reply', text: data.reply, stage: data.stage }, TOAST_SILENT_MS);
           return;
         }
+        // Timer commands are confirmed by voice with the state the browser knows (stop and status come from its list)
+        const timerText = runTimerAction(data);
         // The question of a pending action is read out as well, the card below it carries the buttons
-        void speakLine(data.speech ?? data.reply, { kind: 'reply', text: data.reply, stage: data.stage });
+        void speakLine(timerText ?? data.speech ?? data.reply, {
+          kind: 'reply',
+          text: timerText ?? data.reply,
+          stage: data.stage,
+        });
       } finally {
         // Nothing started speaking (an exception on the way): the turn must not keep the media paused
         if (phaseRef.current === 'thinking') {
@@ -294,9 +331,38 @@ export function useAgent(): UseAgent {
         setBusy(false);
       }
     },
-    [audio, refreshStatus, runClientAction, setPhase, showToast, speakLine]
+    [audio, refreshStatus, runClientAction, runTimerAction, setPhase, showToast, speakLine]
   );
   sendRef.current = send;
+
+  // A timer of the assistant ran out: pause the media, say so, give the media back (one bracket, like any answer).
+  // Waits while a turn is going on; the next effect run (phase back to idle) announces it.
+  const agentEnabled = Boolean(status?.enabled);
+  useEffect(() => {
+    if (!agentEnabled || phase !== 'idle' || busyRef.current) return;
+    const now = Date.now();
+    const due = kitchen.timers.find(
+      (t) =>
+        agentTimerIds.current.has(t.id) && !announcedTimers.current.has(t.id) && isTimerFinished(t, now) && !t.acknowledged
+    );
+    if (!due) return;
+    announcedTimers.current.add(due.id);
+    void announceTimerExpiry(
+      {
+        holdMediaPause: () => audio.holdMediaPause(),
+        // Only the assistant's own timers are silenced for the voice; another ringing timer keeps its alarm
+        stopAlarm: () => {
+          const others = kitchenRef.current.timers.some(
+            (t) => isTimerFinished(t, Date.now()) && !t.acknowledged && !agentTimerIds.current.has(t.id)
+          );
+          if (!others) kitchenRef.current.stopAlarm();
+        },
+        canSpeak,
+        speak: (text) => speakLine(text, { kind: 'reply', text }),
+      },
+      due
+    );
+  }, [agentEnabled, audio, kitchen.timers, phase, speakLine]);
 
   const decide = useCallback(
     async (decision: 'confirm' | 'discard') => {

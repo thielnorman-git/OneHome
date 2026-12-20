@@ -139,7 +139,8 @@ export interface KitchenTimerContextValue {
   previewTone: (tone?: KitchenTimerToneId) => void;
   stopAlarm: () => void;
   unlockAudio: () => void;
-  addTimer: (durationMs: number, name?: string) => void;
+  /** Starts a timer and returns its id. */
+  addTimer: (durationMs: number, name?: string) => string;
   pauseTimer: (id: string) => void;
   resumeTimer: (id: string) => void;
   toggleTimer: (id: string) => void;
@@ -460,7 +461,9 @@ export function KitchenTimerProvider({ children }: { children: ReactNode }) {
       unlockAudio();
       const now = Date.now();
       setNowMs(now);
-      setTimers((prev) => [...prev, createKitchenTimer(durationMs, name, now)]);
+      const timer = createKitchenTimer(durationMs, name, now);
+      setTimers((prev) => [...prev, timer]);
+      return timer.id;
     },
     [unlockAudio]
   );

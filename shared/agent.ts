@@ -84,6 +84,12 @@ export type AgentIntent =
   /** Pauses / resumes whatever plays on this device. */
   | { type: 'pause_media' }
   | { type: 'resume_media' }
+  /** Kitchen timer on this device (client side); `seconds` within MIN_TIMER_SECONDS..MAX_TIMER_SECONDS. */
+  | { type: 'set_timer'; seconds: number }
+  /** Stops the ringing timer, or else the running ones of this device. */
+  | { type: 'stop_timer' }
+  /** "Wie lange läuft der Timer noch?": answered from the timers of this device. */
+  | { type: 'timer_status' }
   /** "Was kannst du?": a few example commands. */
   | { type: 'help' }
   | { type: 'daily_briefing' }
@@ -113,10 +119,34 @@ export const AGENT_INTENT_TYPES: readonly AgentIntentType[] = [
   'add_shopping_item',
   'pause_media',
   'resume_media',
+  'set_timer',
+  'stop_timer',
+  'timer_status',
   'help',
   'daily_briefing',
   'create_calendar_event',
 ];
+
+/** Timer range the agent sets: 10 seconds to 3 hours. */
+export const MIN_TIMER_SECONDS = 10;
+export const MAX_TIMER_SECONDS = 180 * 60;
+
+export function isValidTimerSeconds(s: unknown): s is number {
+  return typeof s === 'number' && Number.isInteger(s) && s >= MIN_TIMER_SECONDS && s <= MAX_TIMER_SECONDS;
+}
+
+/** A duration as it is said: "5 Minuten", "1 Minute 30 Sekunden", "1 Stunde 30 Minuten", "45 Sekunden". */
+export function spokenDuration(totalSeconds: number): string {
+  const total = Math.max(0, Math.round(totalSeconds));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const parts: string[] = [];
+  if (h > 0) parts.push(`${h} ${h === 1 ? 'Stunde' : 'Stunden'}`);
+  if (m > 0) parts.push(`${m} ${m === 1 ? 'Minute' : 'Minuten'}`);
+  if (s > 0 || parts.length === 0) parts.push(`${s} ${s === 1 ? 'Sekunde' : 'Sekunden'}`);
+  return parts.join(' ');
+}
 
 /** 0 = today, 1 = tomorrow, 2 = the day after tomorrow. */
 export type AgentDayOffset = 0 | 1 | 2;
@@ -225,6 +255,17 @@ export function parseAgentIntent(value: unknown): AgentIntent | null {
       return { type: 'pause_media' };
     case 'resume_media':
       return { type: 'resume_media' };
+    case 'set_timer': {
+      // A model may send seconds or minutes; anything outside the allowed range is rejected, not clamped
+      const secs =
+        typeof o.seconds === 'number' ? o.seconds : typeof o.minutes === 'number' ? o.minutes * 60 : Number.NaN;
+      const rounded = Math.round(secs);
+      return isValidTimerSeconds(rounded) ? { type: 'set_timer', seconds: rounded } : null;
+    }
+    case 'stop_timer':
+      return { type: 'stop_timer' };
+    case 'timer_status':
+      return { type: 'timer_status' };
     case 'help':
       return { type: 'help' };
     case 'daily_briefing':
@@ -260,6 +301,10 @@ export type AgentClientAction =
   | { type: 'play_radio'; presetId: string; title: string; url: string }
   | { type: 'pause_media' }
   | { type: 'resume_media' }
+  /** Kitchen timer of this device (the server only validates, the timers live in the browser). */
+  | { type: 'set_timer'; seconds: number }
+  | { type: 'stop_timer' }
+  | { type: 'timer_status' }
   | { type: 'speak'; text: string };
 
 export interface AgentPendingActionView {

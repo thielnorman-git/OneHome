@@ -46,6 +46,8 @@ export function buildIntentMessages(userText: string, ctx: PromptContext): LlmMe
     '{"type":"list_shopping"} (Einkaufsliste vorlesen)',
     '{"type":"add_shopping_item","items":[{"name":<Artikel>,"quantity":<Menge|null>}]}',
     '{"type":"pause_media"} oder {"type":"resume_media"} (Musik/Radio anhalten bzw. fortsetzen)',
+    '{"type":"set_timer","seconds":<10 bis 10800>} (Küchentimer stellen, "5 Minuten" = 300)',
+    '{"type":"stop_timer"} (Timer stoppen) oder {"type":"timer_status"} (wie lange läuft der Timer noch)',
     '{"type":"help"} (der Nutzer fragt, was du kannst)',
     '{"type":"daily_briefing"}',
     '{"type":"create_calendar_event","title":<kurzer Titel>,"start":"YYYY-MM-DDTHH:MM","end":"YYYY-MM-DDTHH:MM","allDay":false,"calendar":<Kalendername|null>}',
@@ -66,6 +68,7 @@ export function buildIntentMessages(userText: string, ctx: PromptContext): LlmMe
     'Eingabe: Was muss ich noch machen? -> {"type":"list_todos","dayOffset":0,"range":"open"}',
     'Eingabe: Setz Milch und 2 Liter Saft auf die Einkaufsliste -> {"type":"add_shopping_item","items":[{"name":"Milch","quantity":null},{"name":"Saft","quantity":"2 Liter"}]}',
     'Eingabe: Musik aus -> {"type":"pause_media"}',
+    'Eingabe: Stell mir einen Timer auf zehn Minuten -> {"type":"set_timer","seconds":600}',
     `Eingabe: Szene "${example.scene}" im ${example.room} auf 40 Prozent -> {"type":"set_scene_brightness","room":"${example.room}","scene":"${example.scene}","brightness":40}`,
   ].join('\n');
   return [

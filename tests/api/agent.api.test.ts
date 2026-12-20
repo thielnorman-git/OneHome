@@ -456,6 +456,23 @@ describe('KI agent API', () => {
       expect((await local('Musik weiter', display)).clientAction).toEqual({ type: 'resume_media' });
     });
 
+    test('timer: the server validates the range, the browser runs the countdown; guests stay out', async () => {
+      const ok = await local('Stell einen Timer auf 5 Minuten', admin);
+      expect(ok.intent).toBe('set_timer');
+      expect(ok.reply).toBe('Okay, Timer auf 5 Minuten gestellt.');
+      expect(ok.clientAction).toEqual({ type: 'set_timer', seconds: 300 });
+      expect((await local('Timer 10 Sekunden', display)).clientAction).toEqual({ type: 'set_timer', seconds: 10 });
+
+      // Out of range: explained, nothing for the browser to start
+      for (const text of ['Timer 5 Sekunden', 'Timer 181 Minuten']) {
+        const refused = await local(text, admin);
+        expect(refused.clientAction, text).toBeUndefined();
+        expect(refused.reply).toBe('Einen Timer kann ich von 10 Sekunden bis 3 Stunden stellen.');
+      }
+      expect((await local('Timer stoppen', admin)).clientAction).toEqual({ type: 'stop_timer' });
+      expect((await local('Wie lange läuft der Timer noch', admin)).clientAction).toEqual({ type: 'timer_status' });
+    });
+
     test('scene brightness: same rights as the scene, unknown scenes are refused', async () => {
       const ok = await local('Szene Abend im Wohnzimmer auf 40 Prozent', admin);
       expect(ok.intent).toBe('set_scene_brightness');

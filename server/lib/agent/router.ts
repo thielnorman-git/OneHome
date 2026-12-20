@@ -141,6 +141,10 @@ export function localFailure(failure: Extract<LocalParse, { ok: false }>): Pick<
       return { intent: 'activate_scene', reply: reply.sceneUnknown(failure.scene, failure.room, failure.available) };
     case 'scene_ambiguous':
       return { intent: 'activate_scene', reply: reply.sceneAmbiguous(failure.scene, failure.rooms) };
+    case 'timer_out_of_range':
+      return { intent: 'set_timer', reply: reply.timerOutOfRange };
+    case 'timer_duration_missing':
+      return { intent: 'set_timer', reply: reply.timerDurationMissing };
   }
 }
 export interface AgentOrchestrator {
@@ -208,6 +212,16 @@ export function createAgentOrchestrator(deps: { getSettings: () => AgentSettings
         return respond(stage, intent.type, await toolbox.pauseMedia());
       case 'resume_media':
         return respond(stage, intent.type, await toolbox.resumeMedia());
+      case 'set_timer':
+        // The timers live in the browser: the server validated the range, the client starts the countdown
+        return respond(stage, intent.type, {
+          reply: reply.timerSet(intent.seconds),
+          clientAction: { type: 'set_timer', seconds: intent.seconds },
+        });
+      case 'stop_timer':
+        return respond(stage, intent.type, { reply: reply.timerStop, clientAction: { type: 'stop_timer' } });
+      case 'timer_status':
+        return respond(stage, intent.type, { reply: reply.timerStatus, clientAction: { type: 'timer_status' } });
       case 'help':
         return respond(stage, intent.type, { reply: reply.help });
       case 'create_calendar_event':
