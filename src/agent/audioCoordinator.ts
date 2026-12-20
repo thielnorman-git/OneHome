@@ -35,6 +35,14 @@ export function estimateSpeechMs(text: string): number {
   return Math.min(90_000, Math.max(2_000, Math.round(text.trim().length * 75)));
 }
 
+/**
+ * Fully Kiosk takes the Android locale spelling (`de_DE`); with a BCP-47 tag (`de-DE`) it shows
+ * "TTS failed or locale not available" on the wall display and stays silent. The browser voice keeps `de-DE`.
+ */
+export function fullyLocale(tag: string): string {
+  return tag.replace('-', '_');
+}
+
 function getFully(): FullyBridge | null {
   const fully = (globalThis as { fully?: FullyBridge }).fully;
   return fully && typeof fully.textToSpeech === 'function' ? fully : null;
@@ -149,7 +157,7 @@ export function createAudioCoordinator(deps: AudioCoordinatorDeps): AudioCoordin
       const fully = getFully();
       if (fully) {
         try {
-          fully.textToSpeech!(clean, locale, '', false);
+          fully.textToSpeech!(clean, fullyLocale(locale), '', false);
           speechTimer = setTimeout(resolve, estimateSpeechMs(clean));
           return;
         } catch {

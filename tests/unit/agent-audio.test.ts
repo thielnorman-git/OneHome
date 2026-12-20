@@ -166,6 +166,8 @@ describe('audio coordinator: one pause for the whole turn', () => {
     await vi.advanceTimersByTimeAsync(RESUME_GUARD_MS);
     expect(media.resume).toHaveBeenCalledTimes(1);
     expect(textToSpeech).toHaveBeenCalledTimes(1);
+    // Android spelling, not the BCP-47 tag (Fully answers "TTS failed or locale not available" to `de-DE`)
+    expect(textToSpeech.mock.calls[0]?.[1]).toBe('de_DE');
   });
 
   it('estimates at least two seconds, otherwise 75 ms a character', () => {
