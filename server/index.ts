@@ -95,7 +95,7 @@ const ctx: AppContext = {
 
 // Services in dependency order: each one only needs the ones above it
 const { sseClients, broadcastSnapshot, broadcastHubChanged, broadcastKioskMediaChanged } = createSseHub(ctx);
-const { refreshHueLightsLive, scheduleHueLiveRefresh, stopHueLiveMonitor, syncHueLiveMonitor } =
+const { refreshHueLightsLive, resyncHue, scheduleHueLiveRefresh, stopHueLiveMonitor, syncHueLiveMonitor } =
   createHueLiveMonitor(ctx, { sseClients, broadcastSnapshot });
 const { performEntityActionOnSnapshot, dimHueScene, setBatteryReplaced } = createEntityActions(ctx, {
   broadcastSnapshot,
@@ -203,6 +203,7 @@ app.use(
     setBatteryReplaced,
     scheduleHueLiveRefresh,
     refreshHueLightsLive,
+    resyncHue,
     syncHueLiveMonitor,
     performFullRefresh,
     runAutomationPass,

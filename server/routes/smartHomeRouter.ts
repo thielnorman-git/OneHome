@@ -15,6 +15,7 @@ import { isSeedScene } from '../lib/seedSmartHome.js';
 import { attemptHuePairing, discoverHueBridges } from '../hueDiscovery.js';
 import { attemptBoschPairing, discoverBoschControllers } from '../boschSmartHome.js';
 import { isRedactedOrEmptySecret } from '../configStore.js';
+import type { HueResyncResult } from '../lib/hueLiveMonitor.js';
 import { sanitizeSettingsForClient } from '../lib/settingsSanitize.js';
 
 export interface SmartHomeRouterDeps {
@@ -36,6 +37,8 @@ export interface SmartHomeRouterDeps {
   setBatteryReplaced: (entityId: string, replaced: boolean) => { ok: boolean; status?: number; error?: string };
   scheduleHueLiveRefresh: (delayMs?: number) => void;
   refreshHueLightsLive: () => Promise<boolean>;
+  /** Full read of lamps and scenes from the bridge; `busy` while another run is going. */
+  resyncHue: (reason: string) => Promise<HueResyncResult>;
   syncHueLiveMonitor: () => void;
   performFullRefresh: (force?: boolean) => Promise<void>;
   runAutomationPass: (forceRuleId?: string) => Promise<void>;
@@ -217,6 +220,22 @@ export function createSmartHomeRouter(deps: SmartHomeRouterDeps): express.Router
     }
     const { apiKey: _apiKey, ...rest } = result;
     res.json(rest);
+  });
+
+  // Reads lamps, rooms and scenes from the bridge again (what the EventStream does on every reconnect). Admin session
+  // only; a second call while one is running is answered 409 instead of starting another.
+  router.post('/api/integrations/hue/resync', async (req, res) => {
+    if (!deps.requireAdminProfile(req, res)) return;
+    const result = await deps.resyncHue('manual');
+    if (result.ok) {
+      res.json({ ok: true, entities: result.entities, scenes: result.scenes, snapshot: sessionSnapshot(req) });
+      return;
+    }
+    if (result.busy) {
+      res.status(409).json({ ok: false, code: 'resync_running', error: 'Ein Abgleich mit der Hue Bridge läuft bereits.' });
+      return;
+    }
+    res.status(502).json({ ok: false, error: result.error ?? 'Der Abgleich mit der Hue Bridge ist fehlgeschlagen.' });
   });
 
   router.post('/api/hue/scenes/:id/activate', async (req, res) => {

@@ -143,6 +143,8 @@ export interface SmartHomeActionRequest {
 
 export interface HueScene {
   id: string;
+  /** The scene's CLIP v2 id (what the EventStream talks about); `id` stays the v1 id the API uses. */
+  uuid?: string;
   name: string;
   groupId?: string;
   room?: string;
