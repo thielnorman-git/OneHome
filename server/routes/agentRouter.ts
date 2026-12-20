@@ -21,6 +21,7 @@ import { extractRequestSession, getAdminCookieToken, getDisplayDeviceToken, getP
 export interface AgentRouterDeps {
   performEntityActionOnSnapshot: AgentToolDeps['performEntityActionOnSnapshot'];
   scheduleHueLiveRefresh: AgentToolDeps['scheduleHueLiveRefresh'];
+  activateHueScene: AgentToolDeps['activateHueScene'];
   /** The same check chain as `POST /api/calendars/events` (`canWriteCalendar` inside). */
   createCalendarEvent: (
     session: RequestSession,

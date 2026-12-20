@@ -10,6 +10,7 @@ import { isTaskDueToday } from '../../../shared/todoSchedule.js';
 import { dayKeyInZone, isValidTimeZone, resolveTimeZone, zonedLocalToUtcMs } from '../../../shared/timeZone.js';
 import type {
   CalendarEvent,
+  HueScene,
   SmartHomeActionRequest,
   SmartHomeEntity,
 } from '../../../shared/types.js';
@@ -29,6 +30,8 @@ export interface AgentToolDeps {
     req: SmartHomeActionRequest
   ) => Promise<{ ok: boolean; newState?: string; error?: string }>;
   scheduleHueLiveRefresh: (delayMs?: number) => void;
+  /** Same path as `POST /api/hue/scenes/:id/activate` (seed scenes are accepted without a bridge). */
+  activateHueScene: (sceneId: string, groupId: string | undefined) => Promise<{ ok: boolean; error?: string }>;
   pending: PendingActionStore;
   now?: () => Date;
 }
@@ -97,6 +100,23 @@ export function createAgentToolbox(
       return { allowed: true, entities: resolveRooms(basic, [], roomConfig()).entities };
     }
     return { allowed: false, entities: [] };
+  }
+
+  /**
+   * Scenes this session may activate, rooms as displayed. Same sources as the scene route: admin all, a profile the
+   * scenes of its rooms (and only with the Smart Home right), the paired wall display the lighting scenes.
+   */
+  function scenes(): Array<HueScene & { room: string }> {
+    if (!smartHome().allowed) return [];
+    const raw =
+      isAdmin || isDisplay
+        ? (state.snapshot.hueScenes ?? [])
+        : profile
+          ? (filterSnapshotForProfile(state.snapshot, profile, false, roomConfig()).hueScenes ?? [])
+          : [];
+    return resolveRooms(state.snapshot.smartHome, raw, roomConfig()).scenes.filter(
+      (s): s is HueScene & { room: string } => Boolean(s.room && s.name)
+    );
   }
 
   const controllable = (domain: 'light' | 'climate') =>
@@ -171,6 +191,7 @@ export function createAgentToolbox(
       rooms: scopeRooms,
       stations: radioPresets().map((p) => p.title),
       stops: stops().map((s) => s.name),
+      scenes: scenes().map((s) => ({ name: s.name, room: s.room })),
       calendars: writableCalendars().map((c) => c.name),
       names,
       nowLabel: nowLabel(),
@@ -215,6 +236,31 @@ export function createAgentToolbox(
         reply: reply.radioStarted(preset.title),
         clientAction: { type: 'play_radio', presetId: preset.id, title: preset.title, url: preset.url },
       };
+    },
+
+    async activateScene(intent) {
+      if (!smartHome().allowed) return { reply: reply.noSmartHomeRight };
+      const all = scenes();
+      if (all.length === 0) return { reply: reply.noScenes };
+      // Model output is matched against what this session may address, never trusted as an id
+      let pool = all;
+      let room: string | null = null;
+      if (intent.room) {
+        room = matchName(intent.room, [...new Set(all.map((s) => s.room))]);
+        if (!room) return { reply: reply.noRoomMatch(intent.room) };
+        pool = all.filter((s) => roomKey(s.room) === roomKey(room!));
+      }
+      const available = [...new Set(pool.map((s) => s.name))];
+      const name = matchName(intent.scene, available);
+      if (!name) return { reply: reply.sceneUnknown(intent.scene, room, available) };
+      const hits = pool.filter((s) => s.name === name);
+      const hitRooms = [...new Set(hits.map((s) => s.room))];
+      if (hitRooms.length > 1) return { reply: reply.sceneAmbiguous(name, hitRooms) };
+      const scene = hits[0];
+      const result = await deps.activateHueScene(scene.id, scene.groupId);
+      if (!result.ok) return { reply: `Die Szene „${name}“ konnte nicht aktiviert werden.` };
+      deps.scheduleHueLiveRefresh(250);
+      return { reply: reply.sceneDone(name, scene.room) };
     },
 
     async transitDelay(intent) {

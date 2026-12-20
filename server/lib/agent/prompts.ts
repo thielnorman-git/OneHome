@@ -8,9 +8,28 @@ export interface PromptContext {
   rooms: string[];
   stations: string[];
   calendars: string[];
+  /** Scenes the session may activate, already pseudonymised when the target is the cloud. */
+  scenes?: Array<{ name: string; room: string }>;
+}
+
+/** One line per room: "Wohnzimmer: Abend, Film". */
+function sceneLines(scenes: Array<{ name: string; room: string }>): string {
+  const byRoom = new Map<string, string[]>();
+  for (const s of scenes) byRoom.set(s.room, [...(byRoom.get(s.room) ?? []), s.name]);
+  return [...byRoom].map(([room, names]) => `${room}: ${names.join(', ')}`).join('; ');
+}
+
+/**
+ * The few-shot example uses the household's own (for the cloud: already pseudonymised) first room and scene, so no
+ * real name ever appears unhidden in a prompt. Without any data it is the plain sentence "Szene" / "Wohnzimmer".
+ */
+function fewShotExample(ctx: PromptContext): { room: string; scene: string } {
+  const first = ctx.scenes?.[0];
+  return { room: first?.room ?? ctx.rooms[0] ?? 'Wohnzimmer', scene: first?.name ?? 'Szene' };
 }
 
 export function buildIntentMessages(userText: string, ctx: PromptContext): LlmMessage[] {
+  const example = fewShotExample(ctx);
   const system = [
     'Du bist der Befehlsparser eines Familien-Dashboards. Antworte NUR mit einem JSON-Objekt, ohne Text drumherum.',
     'Wähle genau eine Aktion oder {"type":"none"}, wenn nichts passt. Erfinde nichts.',
@@ -18,6 +37,7 @@ export function buildIntentMessages(userText: string, ctx: PromptContext): LlmMe
     '{"type":"set_light","room":<Raum|"ALL"|null>,"on":true|false} oder mit "brightness":0-100',
     '{"type":"set_heating","room":<Raum|"ALL"|null>,"temperature":<5 bis 30, in 0.5er-Schritten>}',
     '{"type":"play_radio","station":<Sender|null>}',
+    '{"type":"activate_scene","room":<Raum|null>,"scene":<Szene>} (Tool activate_scene(room, scene))',
     '{"type":"transit_delay","line":<Linie wie "S41"|null>,"stop":<Haltestelle|null>}',
     '{"type":"daily_briefing"}',
     '{"type":"create_calendar_event","title":<kurzer Titel>,"start":"YYYY-MM-DDTHH:MM","end":"YYYY-MM-DDTHH:MM","allDay":false,"calendar":<Kalendername|null>}',
@@ -26,7 +46,12 @@ export function buildIntentMessages(userText: string, ctx: PromptContext): LlmMe
     `Bekannte Räume: ${ctx.rooms.length ? ctx.rooms.join(', ') : '(keine)'}.`,
     `Bekannte Radiosender: ${ctx.stations.length ? ctx.stations.join(', ') : '(keine)'}.`,
     `Kalender: ${ctx.calendars.length ? ctx.calendars.join(', ') : '(keine)'}.`,
-    'Nenne Räume und Kalender genau so, wie sie in den Listen stehen.',
+    `Bekannte Szenen (Raum: Szenen): ${ctx.scenes && ctx.scenes.length ? sceneLines(ctx.scenes) : '(keine)'}.`,
+    'Nenne Räume, Szenen und Kalender genau so, wie sie in den Listen stehen.',
+    'Beispiele:',
+    `Eingabe: Aktiviere Szene "${example.scene}" im Raum "${example.room}" -> {"type":"activate_scene","room":"${example.room}","scene":"${example.scene}"}`,
+    `Eingabe: Mach es im ${example.room} dunkel -> {"type":"set_light","room":"${example.room}","on":false}`,
+    'Eingabe: Wann kommt die S41? -> {"type":"transit_delay","line":"S41","stop":null}',
   ].join('\n');
   return [
     { role: 'system', content: system },

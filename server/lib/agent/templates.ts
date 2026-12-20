@@ -93,6 +93,14 @@ export const reply = {
   askRoom: (rooms: string[]) =>
     rooms.length > 0 ? `Für welchen Raum? Zur Auswahl: ${list(rooms.slice(0, 6))}. Oder sag „alle“.` : 'Für welchen Raum?',
   noRoomMatch: (room: string) => `Den Raum „${room}“ kenne ich nicht oder er ist für dich nicht freigegeben.`,
+  sceneDone: (scene: string, room: string | null) =>
+    room ? `Szene „${scene}“ im Raum ${room} aktiviert.` : `Szene „${scene}“ aktiviert.`,
+  sceneUnknown: (scene: string, room: string | null, available: string[]) =>
+    (room ? `Die Szene „${scene}“ gibt es im Raum ${room} nicht.` : `Die Szene „${scene}“ kenne ich nicht.`) +
+    (available.length > 0 ? ` Zur Auswahl: ${list(available.slice(0, 6))}.` : ''),
+  sceneAmbiguous: (scene: string, rooms: string[]) =>
+    `Die Szene „${scene}“ gibt es in mehreren Räumen: ${list(rooms.slice(0, 6))}. In welchem Raum?`,
+  noScenes: 'Es sind keine Szenen verfügbar, die ich schalten darf.',
   noTargets: (what: string) => `Ich habe keine ${what} gefunden, die ich steuern darf.`,
   noSmartHomeRight: 'Smart Home darfst du mit diesem Profil nicht steuern.',
   noTransitRight: 'Den Nahverkehr kann ich für dieses Profil nicht abfragen.',

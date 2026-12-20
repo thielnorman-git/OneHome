@@ -67,6 +67,8 @@ export type AgentIntent =
   | { type: 'set_light'; room: string | null; on?: boolean; brightness?: number }
   | { type: 'set_heating'; room: string | null; temperature: number }
   | { type: 'play_radio'; station: string | null }
+  /** Hue scene (rule stage: ACTIVATE_SCENE). `room` null = the scene name alone must be unique among the allowed rooms. */
+  | { type: 'activate_scene'; room: string | null; scene: string }
   | { type: 'transit_delay'; line: string | null; stop: string | null }
   | { type: 'daily_briefing' }
   | {
@@ -85,6 +87,7 @@ export const AGENT_INTENT_TYPES: readonly AgentIntentType[] = [
   'set_light',
   'set_heating',
   'play_radio',
+  'activate_scene',
   'transit_delay',
   'daily_briefing',
   'create_calendar_event',
@@ -119,6 +122,13 @@ export function parseAgentIntent(value: unknown): AgentIntent | null {
       const t = typeof o.temperature === 'number' ? o.temperature : Number.NaN;
       if (!isValidHeatingTemperature(t)) return null;
       return { type: 'set_heating', room: room ? room.slice(0, 80) : null, temperature: t };
+    }
+    case 'activate_scene': {
+      const room = o.room === undefined ? null : o.room;
+      if (!isNullableString(room)) return null;
+      const scene = typeof o.scene === 'string' ? o.scene.trim().slice(0, 80) : '';
+      if (!scene) return null;
+      return { type: 'activate_scene', room: room && room.trim() ? room.trim().slice(0, 80) : null, scene };
     }
     case 'play_radio': {
       const station = o.station === undefined ? null : o.station;

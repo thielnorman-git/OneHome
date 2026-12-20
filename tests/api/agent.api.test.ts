@@ -102,7 +102,10 @@ describe('KI agent API', () => {
           entity('lamp-kz', 'Kinderzimmer', 'light', 'on'),
           entity('heat-bad', 'Bad', 'climate', 'off'),
         ],
-        hueScenes: [],
+        hueScenes: [
+          { id: 'scene-abend', name: 'Abend', groupId: '1', room: 'Wohnzimmer' },
+          { id: 'scene-nacht', name: 'Nachtlicht', groupId: '2', room: 'Kinderzimmer' },
+        ],
       })
     );
     const profiles = createFeedbackProfiles();
@@ -328,6 +331,71 @@ describe('KI agent API', () => {
 
   });
 
+  describe('scenes', () => {
+    const activated = /^Szene „(.+)“ im Raum (.+) aktiviert\.$/;
+
+    test('rule stage: admin, quotes or not, no model call', async () => {
+      const before = ollama.requests.length + gemini.requests.length;
+      for (const text of ['Aktiviere Szene "Abend" im Raum "Wohnzimmer"', 'aktiviere szene abend im raum wohnzimmer', 'Schalte im Wohnzimmer auf Szene Abend']) {
+        const res = await chat(text, admin);
+        expect(res.status, text).toBe(200);
+        expect(res.body, text).toMatchObject({ stage: 'local', intent: 'activate_scene' });
+        expect(activated.exec(res.body.reply)?.slice(1), text).toEqual(['Abend', 'Wohnzimmer']);
+      }
+      expect(ollama.requests.length + gemini.requests.length).toBe(before);
+    });
+
+    test('unknown scene or room: a clear answer, nothing is switched', async () => {
+      const unknownScene = await chat('Aktiviere Szene Disco im Raum Wohnzimmer', admin);
+      expect(unknownScene.body).toMatchObject({ stage: 'local', intent: 'activate_scene' });
+      expect(unknownScene.body.reply).toContain('gibt es im Raum Wohnzimmer nicht');
+      expect(unknownScene.body.reply).toContain('Abend');
+      const otherRoom = await chat('Aktiviere Szene Nachtlicht im Raum Wohnzimmer', admin);
+      expect(otherRoom.body.reply).toContain('gibt es im Raum Wohnzimmer nicht');
+      const unknownRoom = await chat('Aktiviere Szene Abend im Raum Garage', admin);
+      expect(unknownRoom.body.reply).toContain('kenne ich nicht');
+    });
+
+    test('a parent with the Smart Home right and the paired wall display may, a child may not', async () => {
+      expect(activated.test((await chat('Aktiviere Szene Abend im Raum Wohnzimmer', parent)).body.reply)).toBe(true);
+      expect(activated.test((await chat('Aktiviere Szene Abend im Raum Wohnzimmer', display)).body.reply)).toBe(true);
+      const kidRes = await chat('Aktiviere Szene Abend im Raum Wohnzimmer', kid);
+      expect(kidRes.status).toBe(200);
+      expect(activated.test(kidRes.body.reply)).toBe(false);
+    });
+
+    test('Ollama: a free sentence becomes activate_scene; a scene of another room is refused', async () => {
+      ollamaReply = () => ({ content: '{"type":"activate_scene","room":"Wohnzimmer","scene":"Abend"}' });
+      const ok = await chat('Ich möchte es im Wohnzimmer abendlich haben', admin);
+      expect(ok.body).toMatchObject({ stage: 'ollama', intent: 'activate_scene' });
+      expect(activated.test(ok.body.reply)).toBe(true);
+      const system = ollama.requests[ollama.requests.length - 1].body.messages![0].content;
+      expect(system).toContain('activate_scene');
+      expect(system).toContain('Wohnzimmer: Abend');
+
+      ollamaReply = () => ({ content: '{"type":"activate_scene","room":"Wohnzimmer","scene":"Nachtlicht"}' });
+      const refused = await chat('Ich möchte es im Wohnzimmer nachtlichtig haben', admin);
+      expect(refused.body.reply).toContain('gibt es im Raum Wohnzimmer nicht');
+    });
+
+    test('Gemini: the room goes out as a placeholder and is mapped back before the scene runs', async () => {
+      ollamaReply = () => ({ status: 500 });
+      geminiReply = (r) => {
+        const userText = r.body.messages!.find((m) => m.role === 'user')!.content;
+        const room = /RAUM_\d+/.exec(userText)![0];
+        return { content: JSON.stringify({ type: 'activate_scene', room, scene: 'Abend' }) };
+      };
+      const before = gemini.requests.length;
+      const res = await chat('Ich möchte es im Wohnzimmer abendlich haben', admin);
+      expect(res.body).toMatchObject({ stage: 'gemini', intent: 'activate_scene' });
+      expect(res.body.reply).toBe('Szene „Abend“ im Raum Wohnzimmer aktiviert.');
+      // Nothing of this household in clear text, the few-shot example included
+      const everything = JSON.stringify(gemini.requests[before].body);
+      for (const real of ['Wohnzimmer', 'Kinderzimmer']) expect(everything, real).not.toContain(real);
+      expect(everything).toMatch(/RAUM_\d+: Abend/);
+      expect(everything).toMatch(/Aktiviere Szene \\"Abend\\" im Raum \\"RAUM_\d+\\"/);
+    });
+  });
   describe('stages and fallbacks', () => {
     test('stage 1 answers without any model call', async () => {
       const before = ollama.requests.length + gemini.requests.length;

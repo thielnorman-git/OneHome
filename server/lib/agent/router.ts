@@ -16,7 +16,7 @@ import {
   type AgentStage,
 } from '../../../shared/agent.js';
 import { geminiBriefing, geminiClassify, isGeminiConfigured } from './gemini.js';
-import { parseLocalIntent } from './intents.js';
+import { parseLocalIntent, type LocalParse, type SceneRef } from './intents.js';
 import { LlmError } from './llmClient.js';
 import { isOllamaConfigured, ollamaBriefing, ollamaClassify } from './ollama.js';
 import type { PromptContext } from './prompts.js';
@@ -35,6 +35,8 @@ export interface AgentToolbox {
     rooms: string[];
     stations: string[];
     stops: string[];
+    /** Scenes the session may activate (name plus room as displayed). */
+    scenes: SceneRef[];
     /** Calendars the session may write to. */
     calendars: string[];
     /** Profile and calendar names (what the cloud sanitizer hides). */
@@ -44,6 +46,7 @@ export interface AgentToolbox {
   setLight(intent: Extract<AgentIntent, { type: 'set_light' }>): Promise<ToolOutcome>;
   setHeating(intent: Extract<AgentIntent, { type: 'set_heating' }>): Promise<ToolOutcome>;
   playRadio(intent: Extract<AgentIntent, { type: 'play_radio' }>): Promise<ToolOutcome>;
+  activateScene(intent: Extract<AgentIntent, { type: 'activate_scene' }>): Promise<ToolOutcome>;
   transitDelay(intent: Extract<AgentIntent, { type: 'transit_delay' }>): Promise<ToolOutcome>;
   collectBriefing(): Promise<BriefingFacts>;
   proposeCalendarEvent(intent: Extract<AgentIntent, { type: 'create_calendar_event' }>): Promise<ToolOutcome>;
@@ -104,6 +107,8 @@ export function restoreIntent(intent: AgentIntent, restore: (s: string) => strin
       return { ...intent, room: intent.room ? restore(intent.room) : null };
     case 'play_radio':
       return { ...intent, station: intent.station ? restore(intent.station) : null };
+    case 'activate_scene':
+      return { ...intent, room: intent.room ? restore(intent.room) : null, scene: restore(intent.scene) };
     case 'transit_delay':
       return { ...intent, line: intent.line, stop: intent.stop ? restore(intent.stop) : null };
     case 'create_calendar_event':
@@ -113,6 +118,19 @@ export function restoreIntent(intent: AgentIntent, restore: (s: string) => strin
   }
 }
 
+/** Answer for a command stage 1 understood but must not or cannot carry out. Nothing was switched. */
+export function localFailure(failure: Extract<LocalParse, { ok: false }>): Pick<AgentChatResponse, 'intent' | 'reply'> {
+  switch (failure.code) {
+    case 'heating_out_of_range':
+      return { intent: 'set_heating', reply: reply.heatingOutOfRange(failure.temperature) };
+    case 'scene_room_unknown':
+      return { intent: 'activate_scene', reply: reply.noRoomMatch(failure.room) };
+    case 'scene_unknown':
+      return { intent: 'activate_scene', reply: reply.sceneUnknown(failure.scene, failure.room, failure.available) };
+    case 'scene_ambiguous':
+      return { intent: 'activate_scene', reply: reply.sceneAmbiguous(failure.scene, failure.rooms) };
+  }
+}
 export interface AgentOrchestrator {
   handle(text: string, toolbox: AgentToolbox, sessionKey: string): Promise<AgentChatResponse>;
   /** Cancels every running model call (the agent was switched off). */
@@ -158,6 +176,8 @@ export function createAgentOrchestrator(deps: { getSettings: () => AgentSettings
         return respond(stage, intent.type, await toolbox.setHeating(intent));
       case 'play_radio':
         return respond(stage, intent.type, await toolbox.playRadio(intent));
+      case 'activate_scene':
+        return respond(stage, intent.type, await toolbox.activateScene(intent));
       case 'transit_delay':
         return respond(stage, intent.type, await toolbox.transitDelay(intent));
       case 'create_calendar_event':
@@ -170,7 +190,13 @@ export function createAgentOrchestrator(deps: { getSettings: () => AgentSettings
   function promptContext(toolbox: AgentToolbox, sanitizer?: CloudSanitizer): PromptContext {
     const s = toolbox.scope;
     const c = (v: string) => (sanitizer ? sanitizer.clean(v) : v);
-    return { nowLabel: s.nowLabel, rooms: s.rooms.map(c), stations: s.stations, calendars: s.calendars.map(c) };
+    return {
+      nowLabel: s.nowLabel,
+      rooms: s.rooms.map(c),
+      stations: s.stations,
+      calendars: s.calendars.map(c),
+      scenes: s.scenes.map((x) => ({ name: c(x.name), room: c(x.room) })),
+    };
   }
 
   async function briefing(toolbox: AgentToolbox, sessionKey: string): Promise<AgentChatResponse> {
@@ -220,11 +246,10 @@ export function createAgentOrchestrator(deps: { getSettings: () => AgentSettings
       rooms: toolbox.scope.rooms,
       stations: toolbox.scope.stations,
       stops: toolbox.scope.stops,
+      scenes: toolbox.scope.scenes,
     });
     if (local) {
-      if (!local.ok) {
-        return { ok: true, stage: 'local', intent: 'set_heating', reply: reply.heatingOutOfRange(local.temperature) };
-      }
+      if (!local.ok) return { ok: true, stage: 'local', ...localFailure(local) };
       if (local.intent.type === 'daily_briefing') return briefing(toolbox, sessionKey);
       return execute(local.intent, toolbox, 'local');
     }
