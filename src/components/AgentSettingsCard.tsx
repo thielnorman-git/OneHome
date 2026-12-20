@@ -134,6 +134,53 @@ export function AgentSettingsCard({ form, onChange, geminiKeyConfigured, envDisa
           </span>
         </span>
       </label>
+
+      <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950 p-3">
+        <h3 className="text-sm font-semibold text-slate-100">Websuche</h3>
+        <label className="flex min-h-[44px] cursor-pointer items-start gap-2 text-sm text-slate-200">
+          <input
+            type="checkbox"
+            data-testid="agent-web-search"
+            className="mt-0.5 h-5 w-5 shrink-0 accent-cyan-500"
+            checked={agent.webSearchEnabled}
+            onChange={(ev) => patch({ webSearchEnabled: ev.target.checked })}
+          />
+          <span>
+            Für allgemeine und aktuelle Fragen im Internet suchen
+            <span className="block text-xs text-slate-400">
+              Nur für Fragen ohne Namen, Räume oder persönliche Angaben; solche Anfragen werden nie gesucht.
+              <code> ONEHOME_AGENT_WEBSEARCH=0</code> am Server schaltet die Suche immer aus.
+            </span>
+          </span>
+        </label>
+        <label className="block space-y-1" htmlFor="agent-searxng-url">
+          <span className={LABEL}>SearXNG-Adresse (funktioniert mit Ollama und Gemini)</span>
+          <UiInput
+            id="agent-searxng-url"
+            data-testid="agent-searxng-url"
+            value={agent.searxngUrl}
+            onChange={(ev) => patch({ searxngUrl: ev.target.value })}
+            placeholder="http://192.168.1.20:8080"
+            className="w-full"
+            autoComplete="off"
+          />
+        </label>
+        <label className="flex min-h-[44px] cursor-pointer items-start gap-2 text-sm text-slate-200">
+          <input
+            type="checkbox"
+            data-testid="agent-gemini-grounding"
+            className="mt-0.5 h-5 w-5 shrink-0 accent-cyan-500"
+            checked={agent.geminiGrounding}
+            onChange={(ev) => patch({ geminiGrounding: ev.target.checked })}
+          />
+          <span>
+            Gemini-Suche nutzen, wenn keine SearXNG-Adresse gesetzt ist
+            <span className="block text-xs text-slate-400">
+              Braucht den Gemini-Schlüssel; die anonymisierte Frage geht an Google und zählt zum Kontingent.
+            </span>
+          </span>
+        </label>
+      </div>
     </section>
   );
 }
