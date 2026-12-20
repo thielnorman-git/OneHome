@@ -154,8 +154,11 @@ export function validateTodoListsWrite(
   if (manages) {
     // Reviews, temporary assignees, paid cycles and import origins are written by the server only, a whole-list save keeps the stored ones
     const storedItems = new Map(existingLists.flatMap((l) => l.items.map((it) => [it.id, it] as const)));
+    const storedCreators = new Map(existingLists.map((l) => [l.id, l.createdByProfileId] as const));
     const normalize = (list: HubData['todoLists'][number]) => ({
       ...list,
+      // Written by the server only: a payload never sets or changes the creator
+      createdByProfileId: storedCreators.get(list.id),
       items: (list.items ?? []).map((it) => ({
         ...sanitizeTodoSchedule(normalizeTodoItemAssignments(it), storedItems.get(it.id)),
         reviews: storedItems.get(it.id)?.reviews,
@@ -165,7 +168,21 @@ export function validateTodoListsWrite(
         origin: storedItems.get(it.id)?.origin,
       })),
     });
-    if (scope === null) return { ok: true, todoLists: incomingLists.map(normalize) };
+    if (scope === null) {
+      // The creator is recorded by the server: it lets a profile assign its own new list to itself later
+      const storedLists = new Map(existingLists.map((l) => [l.id, l]));
+      return {
+        ok: true,
+        todoLists: incomingLists.map((l) => {
+          const prev = storedLists.get(l.id);
+          const creator = prev ? prev.createdByProfileId : (session.profile?.id ?? undefined);
+          const next = normalize(l);
+          if (creator) next.createdByProfileId = creator;
+          else delete next.createdByProfileId;
+          return next;
+        }),
+      };
+    }
 
     const incoming = new Map(incomingLists.map((l) => [l.id, l]));
     const stored = new Set(existingLists.map((l) => l.id));

@@ -416,10 +416,25 @@ export function createProfilesRouter(
     }
     const nextPinHash = target.pinHash;
 
-    // Non-admins may NOT manipulate their assigned task lists via self-service PATCH
+    // Non-admins may NOT manipulate their assigned task lists via self-service PATCH, with one exception: lists the
+    // profile created itself (recorded by the server) can be added to or removed from its own assignment.
+    // Assigning any other list would change which lists the profile may manage.
+    const ownListIds = new Set(
+      state.hub.todoLists.filter((l) => l.createdByProfileId && l.createdByProfileId === target.id).map((l) => l.id)
+    );
+    const assignmentDiff = Array.isArray(body.assignedTodoListIds)
+      ? (() => {
+          const before = new Set(target.assignedTodoListIds ?? []);
+          const after = new Set(body.assignedTodoListIds);
+          return [...before, ...after].filter((x) => before.has(x) !== after.has(x));
+        })()
+      : [];
+    const onlyOwnListsChanged =
+      session.profile?.id === target.id && assignmentDiff.every((x) => ownListIds.has(x));
     if (
       Array.isArray(body.assignedTodoListIds) &&
       !isStrictAdminSession(session) &&
+      !onlyOwnListsChanged &&
       !sameStringList(body.assignedTodoListIds, target.assignedTodoListIds ?? [])
     ) {
       res.status(403).json({
@@ -435,7 +450,7 @@ export function createProfilesRouter(
       ...(target.role === 'member' ? (target.parentOverrides?.enforcedTodoListIds ?? []) : []),
     ];
     const nextTodoIds =
-      Array.isArray(body.assignedTodoListIds) && isStrictAdminSession(session)
+      Array.isArray(body.assignedTodoListIds) && (isStrictAdminSession(session) || onlyOwnListsChanged)
         ? Array.from(new Set([...body.assignedTodoListIds, ...enforcedTodos].filter(Boolean)))
         : target.assignedTodoListIds;
 

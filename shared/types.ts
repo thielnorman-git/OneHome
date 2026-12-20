@@ -1194,6 +1194,8 @@ export interface TodoList {
   name: string;
   color: string;
   items: TodoItem[];
+  /** Profile that created the list; set by the server on creation, never taken from a client payload. */
+  createdByProfileId?: string;
 }
 
 export type RewardRarity = 'common' | 'rare' | 'epic' | 'legendary';
