@@ -121,6 +121,22 @@ describe('KI agent API', () => {
         profiles,
         hub: {
           mediaPresets: [{ id: 'radio-1', kind: 'radio', title: 'Radio Eins', url: 'http://127.0.0.1:9/stream' }],
+          shoppingList: [
+            { id: 's1', name: 'Milch', category: 'Other', checked: false, addedAt: '2026-01-01T00:00:00.000Z' },
+            { id: 's2', name: 'Brot', category: 'Other', checked: false, addedAt: '2026-01-01T00:00:00.000Z' },
+            { id: 's3', name: 'Butter', category: 'Other', checked: true, addedAt: '2026-01-01T00:00:00.000Z' },
+          ],
+          todoLists: [
+            {
+              id: 'list-home',
+              name: 'Haushalt',
+              color: '#06b6d4',
+              items: [
+                { id: 'task-1', title: 'Müll rausbringen', done: false, recurrence: 'once' },
+                { id: 'task-2', title: 'Fenster putzen', done: true, recurrence: 'once' },
+              ],
+            },
+          ],
         },
       },
     });
@@ -396,6 +412,84 @@ describe('KI agent API', () => {
       expect(everything).toMatch(/Aktiviere Szene \\"Abend\\" im Raum \\"RAUM_\d+\\"/);
     });
   });
+  describe('reading and controlling in natural German (stage 1, no model)', () => {
+    const local = async (text: string, cookie?: string) => {
+      const before = ollama.requests.length + gemini.requests.length;
+      const res = await chat(text, cookie);
+      expect(res.status, text).toBe(200);
+      expect(res.body.stage, text).toBe('local');
+      expect(ollama.requests.length + gemini.requests.length, `${text}: no model`).toBe(before);
+      return res.body as { intent: string; reply: string; clientAction?: { type: string } };
+    };
+
+    test('weather, appointments and the help answer without a model, in short sentences', async () => {
+      const weather = await local('Wie wird das Wetter morgen?', admin);
+      expect(weather.intent).toBe('weather');
+      expect(weather.reply.length).toBeGreaterThan(5);
+      const events = await local('Welche Termine stehen morgen an?', admin);
+      expect(events.intent).toBe('list_events');
+      expect(events.reply).toMatch(/^Morgen (stehen keine Termine an|steht ein Termin an|stehen \d+ Termine an)/);
+      const week = await local('Termine diese Woche', admin);
+      expect(week.reply).toMatch(/^In den nächsten sieben Tagen/);
+      const help = await local('Was kannst du?', kid);
+      expect(help.intent).toBe('help');
+      expect(help.reply).toContain('Welche Termine stehen morgen an?');
+      for (const r of [weather.reply, events.reply, week.reply, help.reply]) expect(r).not.toMatch(/[*_`#]|https?:/);
+    });
+
+    test('open tasks and the shopping list are read from the filtered hub', async () => {
+      const todos = await local('Welche Aufgaben sind offen?', admin);
+      expect(todos.intent).toBe('list_todos');
+      expect(todos.reply).toContain('Müll rausbringen');
+      expect(todos.reply).not.toContain('Fenster putzen');
+      const shopping = await local('Was steht auf der Einkaufsliste?', admin);
+      expect(shopping.intent).toBe('list_shopping');
+      expect(shopping.reply).toContain('Milch');
+      expect(shopping.reply).toContain('Brot');
+      expect(shopping.reply).not.toContain('Butter');
+      // The paired wall display has no shopping module
+      expect((await local('Einkaufsliste vorlesen', display)).reply).toBe('Die Einkaufsliste kann ich für dieses Profil nicht vorlesen.');
+    });
+
+    test('media: pause and resume are client actions, also on the wall display', async () => {
+      expect((await local('Musik aus', admin)).clientAction).toEqual({ type: 'pause_media' });
+      expect((await local('Musik weiter', display)).clientAction).toEqual({ type: 'resume_media' });
+    });
+
+    test('scene brightness: same rights as the scene, unknown scenes are refused', async () => {
+      const ok = await local('Szene Abend im Wohnzimmer auf 40 Prozent', admin);
+      expect(ok.intent).toBe('set_scene_brightness');
+      expect(ok.reply).toMatch(/Szene „Abend“ im Raum Wohnzimmer auf 40 Prozent gedimmt\.|konnte nicht gedimmt werden/);
+      expect((await local('Szene Disco im Wohnzimmer auf 40 Prozent', admin)).reply).toContain('gibt es im Raum Wohnzimmer nicht');
+      const kidRes = await local('Szene Abend im Wohnzimmer auf 40 Prozent', kid);
+      expect(kidRes.reply).not.toMatch(/gedimmt\./);
+    });
+
+    test('adding to the shopping list needs the shopping write right: admin yes, child and wall display no', async () => {
+      const kidRes = await local('Setz Eier auf die Einkaufsliste', kid);
+      expect(kidRes.reply).toBe('Mit diesem Profil kann ich die Einkaufsliste nicht ändern.');
+      expect((await local('Setz Eier auf die Einkaufsliste', display)).reply).toBe('Mit diesem Profil kann ich die Einkaufsliste nicht ändern.');
+      const names = async () => ((await api('get', '/api/hub', admin)).body.shoppingList as Array<{ name: string; quantity?: string }>).map((i) => i.name);
+      expect(await names()).not.toContain('Eier');
+
+      const added = await local('Setz Eier und 2 Liter Saft auf die Einkaufsliste', admin);
+      expect(added.intent).toBe('add_shopping_item');
+      expect(added.reply).toBe('Eier und Saft stehen jetzt auf der Einkaufsliste.');
+      const list = (await api('get', '/api/hub', admin)).body.shoppingList as Array<{ name: string; quantity?: string; createdByName?: string }>;
+      expect(list.find((i) => i.name === 'Saft')).toMatchObject({ quantity: '2 Liter' });
+      expect(list.find((i) => i.name === 'Eier')).toBeTruthy();
+      // Twice is not added twice
+      expect((await local('Setz Milch auf die Einkaufsliste', admin)).reply).toBe('Milch stand schon drauf.');
+      expect((await names()).filter((n) => n === 'Milch')).toHaveLength(1);
+    });
+
+    test('an unknown wish gets a helpful answer, not just "not understood"', async () => {
+      const res = await chat('Wie hoch ist der Eiffelturm?', admin);
+      expect(res.body).toMatchObject({ stage: 'fallback', intent: 'unknown' });
+      expect(res.body.reply).toContain('Terminen, Wetter, Aufgaben, Einkaufsliste, Licht oder Szenen');
+    });
+  });
+
   describe('stages and fallbacks', () => {
     test('stage 1 answers without any model call', async () => {
       const before = ollama.requests.length + gemini.requests.length;
@@ -446,7 +540,7 @@ describe('KI agent API', () => {
       const res = await chat('Mach es gemütlich', admin);
       expect(res.status).toBe(200);
       expect(res.body).toMatchObject({ stage: 'fallback', intent: 'unknown' });
-      expect(res.body.reply).toMatch(/Licht im Wohnzimmer aus/);
+      expect(res.body.reply).toMatch(/Das habe ich nicht verstanden.*Terminen, Wetter, Aufgaben, Einkaufsliste, Licht oder Szenen/);
     });
 
     test('briefing: local model writes it; no key leaves the server', async () => {

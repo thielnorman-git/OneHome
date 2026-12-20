@@ -145,6 +145,11 @@ const agent = createAgentRouter(ctx, {
   scheduleHueLiveRefresh,
   activateHueScene: async (sceneId, groupId) =>
     isSeedScene(sceneId) ? { ok: true } : activateHueScene(sceneId, groupId, state.settings),
+  dimHueScene,
+  afterShoppingAdded: () => {
+    broadcastHubChanged();
+    if (isBringConfiguredForAutoSync()) void runBringAutoReconcile();
+  },
   createCalendarEvent: calendarEvents.createEvent,
   requireAdminProfile,
 });

@@ -4,17 +4,21 @@
  * in `scope` contain only what this session may address, and model output is matched against them.
  */
 import { isValidHeatingTemperature, type AgentIntent, type AgentPendingActionView } from '../../../shared/agent.js';
-import { resolveEffectiveProfileModules } from '../../../shared/profilePermissions.js';
+import { canEditDomain, resolveEffectiveProfileModules } from '../../../shared/profilePermissions.js';
 import { resolveRooms, roomKey, type RoomConfig } from '../../../shared/roomName.js';
 import { isTaskDueToday } from '../../../shared/todoSchedule.js';
 import { dayKeyInZone, isValidTimeZone, resolveTimeZone, zonedLocalToUtcMs } from '../../../shared/timeZone.js';
 import type {
   CalendarEvent,
   HueScene,
+  ShoppingItem,
   SmartHomeActionRequest,
   SmartHomeEntity,
+  TodoItem,
 } from '../../../shared/types.js';
 import type { AppContext } from '../../context.js';
+import { saveHubData } from '../../hubStore.js';
+import { learnProductsIntoCatalog, saveProductCatalogStore } from '../../inventoryStore.js';
 import { filterHubForProfile, filterMediaPresetsForProfile, filterSnapshotForProfile } from '../../profileStore.js';
 import { fetchStopDepartures, loadTransitCache } from '../../transitSocial.js';
 import { fetchWeatherForecast } from '../../weather.js';
@@ -22,7 +26,7 @@ import { listWritableCalendars, type RequestSession } from '../calendarEvents.js
 import { findMention, normalizeText } from './intents.js';
 import type { PendingActionStore } from './pendingActions.js';
 import type { AgentToolbox, ToolOutcome } from './router.js';
-import { reply, transitTemplate, type BriefingFacts, type TransitLine } from './templates.js';
+import { reply, transitTemplate, type AgendaEntry, type BriefingFacts, type TransitLine } from './templates.js';
 
 export interface AgentToolDeps {
   performEntityActionOnSnapshot: (
@@ -32,9 +36,22 @@ export interface AgentToolDeps {
   scheduleHueLiveRefresh: (delayMs?: number) => void;
   /** Same path as `POST /api/hue/scenes/:id/activate` (seed scenes are accepted without a bridge). */
   activateHueScene: (sceneId: string, groupId: string | undefined) => Promise<{ ok: boolean; error?: string }>;
+  /** Same path as `POST /api/hue/scenes/:id/brightness` (1 to 100 percent). */
+  dimHueScene: (sceneId: string, percent: number) => Promise<{ ok: boolean; count?: number; error?: string }>;
+  /** After the agent added to the shopping list: tell clients and push to Bring!. */
+  afterShoppingAdded: () => void;
   pending: PendingActionStore;
   now?: () => Date;
 }
+
+/** `YYYY-MM-DD` plus whole days (calendar arithmetic, no DST trap). */
+function addDaysToKey(key: string, days: number): string {
+  const d = new Date(`${key}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+const DAY_WORDS = ['heute', 'morgen', 'übermorgen'] as const;
 
 const MAX_TITLE = 200;
 const DAY_MS = 86_400_000;
@@ -154,6 +171,80 @@ export function createAgentToolbox(
     ...(settings().calendars ?? []).map((c) => c.name),
   ].filter(Boolean);
 
+  /** Model or rule output is matched against what this session may address, never trusted as an id. */
+  function resolveScene(
+    requestedRoom: string | null,
+    requestedScene: string
+  ): { scene: HueScene & { room: string } } | ToolOutcome {
+    if (!smartHome().allowed) return { reply: reply.noSmartHomeRight };
+    const all = scenes();
+    if (all.length === 0) return { reply: reply.noScenes };
+    let pool = all;
+    let room: string | null = null;
+    if (requestedRoom) {
+      room = matchName(requestedRoom, [...new Set(all.map((s) => s.room))]);
+      if (!room) return { reply: reply.noRoomMatch(requestedRoom) };
+      pool = all.filter((s) => roomKey(s.room) === roomKey(room!));
+    }
+    const available = [...new Set(pool.map((s) => s.name))];
+    const name = matchName(requestedScene, available);
+    if (!name) return { reply: reply.sceneUnknown(requestedScene, room, available) };
+    const hits = pool.filter((s) => s.name === name);
+    const hitRooms = [...new Set(hits.map((s) => s.room))];
+    if (hitRooms.length > 1) return { reply: reply.sceneAmbiguous(name, hitRooms) };
+    return { scene: hits[0] };
+  }
+
+  const canViewShopping = (isAdmin || (profile && eff.shopping)) && !isDisplay;
+
+  /** Task titles the session may see, for which `pick` is true (a profile sees its own and unassigned ones). */
+  function tasksWhere(pick: (item: TodoItem) => boolean): string[] {
+    const hub = filterHubForProfile(state.hub, profile, isAdmin, isDisplay);
+    const titles: string[] = [];
+    for (const list of hub.todoLists ?? []) {
+      for (const item of list.items) {
+        if (!pick(item)) continue;
+        const assigned = item.assignedUserIds ?? (item.assignedToProfileId ? [item.assignedToProfileId] : []);
+        if (profile && !isAdmin && assigned.length > 0 && !assigned.includes(profile.id)) continue;
+        titles.push(item.title);
+      }
+    }
+    return titles;
+  }
+
+  /** Appointments between two household-zone day keys (inclusive), sorted. Lessons, homework and notes are not appointments. */
+  function agenda(fromKey: string, toKey: string): Array<AgendaEntry & { dayKey: string; sortMs: number }> {
+    const today = dayKeyInZone(now(), zone);
+    const labelOf = (key: string) =>
+      key === today
+        ? 'heute'
+        : key === addDaysToKey(today, 1)
+          ? 'morgen'
+          : new Intl.DateTimeFormat('de-DE', { timeZone: 'UTC', weekday: 'long' }).format(new Date(`${key}T12:00:00Z`));
+    const snapshot = filterSnapshotForProfile(state.snapshot, profile, isAdmin, roomConfig(), isDisplay);
+    const rows: Array<AgendaEntry & { dayKey: string; sortMs: number }> = [];
+    for (const e of snapshot.calendarEvents ?? []) {
+      const type = e.meta?.entryType;
+      if (type === 'lesson' || type === 'homework' || type === 'message') continue;
+      const startKey = dayKeyInZone(e.start, zone);
+      // An all-day event ends the day before its (exclusive) end date
+      const lastKey = e.allDay ? (dayKeyInZone(e.end, zone) > startKey ? addDaysToKey(dayKeyInZone(e.end, zone), -1) : startKey) : startKey;
+      const shownKey = startKey >= fromKey ? startKey : fromKey;
+      if (shownKey > toKey || lastKey < fromKey) continue;
+      rows.push({
+        dayKey: shownKey,
+        dayLabel: labelOf(shownKey),
+        time: e.allDay ? 'ganztägig' : formatTime(e.start, zone),
+        title: e.title,
+        sortMs: Date.parse(e.start),
+      });
+    }
+    return rows.sort(
+      (a, b) =>
+        a.dayKey.localeCompare(b.dayKey) || Number(a.time !== 'ganztägig') - Number(b.time !== 'ganztägig') || a.sortMs - b.sortMs
+    );
+  }
+
   async function applyToRoom(
     domain: 'light' | 'climate',
     requestedRoom: string | null,
@@ -239,28 +330,136 @@ export function createAgentToolbox(
     },
 
     async activateScene(intent) {
-      if (!smartHome().allowed) return { reply: reply.noSmartHomeRight };
-      const all = scenes();
-      if (all.length === 0) return { reply: reply.noScenes };
-      // Model output is matched against what this session may address, never trusted as an id
-      let pool = all;
-      let room: string | null = null;
-      if (intent.room) {
-        room = matchName(intent.room, [...new Set(all.map((s) => s.room))]);
-        if (!room) return { reply: reply.noRoomMatch(intent.room) };
-        pool = all.filter((s) => roomKey(s.room) === roomKey(room!));
-      }
-      const available = [...new Set(pool.map((s) => s.name))];
-      const name = matchName(intent.scene, available);
-      if (!name) return { reply: reply.sceneUnknown(intent.scene, room, available) };
-      const hits = pool.filter((s) => s.name === name);
-      const hitRooms = [...new Set(hits.map((s) => s.room))];
-      if (hitRooms.length > 1) return { reply: reply.sceneAmbiguous(name, hitRooms) };
-      const scene = hits[0];
-      const result = await deps.activateHueScene(scene.id, scene.groupId);
-      if (!result.ok) return { reply: `Die Szene „${name}“ konnte nicht aktiviert werden.` };
+      const found = resolveScene(intent.room, intent.scene);
+      if ('reply' in found) return found;
+      const result = await deps.activateHueScene(found.scene.id, found.scene.groupId);
+      if (!result.ok) return { reply: `Die Szene „${found.scene.name}“ konnte nicht aktiviert werden.` };
       deps.scheduleHueLiveRefresh(250);
-      return { reply: reply.sceneDone(name, scene.room) };
+      return { reply: reply.sceneDone(found.scene.name, found.scene.room) };
+    },
+
+    async setSceneBrightness(intent) {
+      const found = resolveScene(intent.room, intent.scene);
+      if ('reply' in found) return found;
+      const percent = Math.min(100, Math.max(1, Math.round(intent.brightness)));
+      const result = await deps.dimHueScene(found.scene.id, percent);
+      if (!result.ok) return { reply: `Die Szene „${found.scene.name}“ konnte nicht gedimmt werden.` };
+      deps.scheduleHueLiveRefresh(250);
+      return { reply: reply.sceneBrightnessDone(found.scene.name, found.scene.room, percent) };
+    },
+
+    async pauseMedia() {
+      return { reply: reply.mediaPaused, clientAction: { type: 'pause_media' } };
+    },
+
+    async resumeMedia() {
+      return { reply: reply.mediaResumed, clientAction: { type: 'resume_media' } };
+    },
+
+    async listEvents(intent) {
+      const today = dayKeyInZone(now(), zone);
+      if (intent.range === 'week') return { reply: reply.eventsWeek(agenda(today, addDaysToKey(today, 6))) };
+      if (intent.range === 'next') {
+        const nowMs = now().getTime();
+        const upcoming = agenda(today, addDaysToKey(today, 90)).find((e) =>
+          e.time === 'ganztägig' ? e.dayKey > today : e.sortMs >= nowMs
+        );
+        return { reply: reply.eventNext(upcoming ?? null) };
+      }
+      const key = addDaysToKey(today, intent.dayOffset);
+      return { reply: reply.eventsDay({ when: DAY_WORDS[intent.dayOffset] }, agenda(key, key)) };
+    },
+
+    async listTodos(intent) {
+      const today = dayKeyInZone(now(), zone);
+      if (intent.range === 'open') {
+        return { reply: reply.todosOpen(tasksWhere((item) => !item.done && item.status !== 'done')) };
+      }
+      const key = addDaysToKey(today, intent.dayOffset);
+      const dayOf = (input: string | Date) => dayKeyInZone(input, zone);
+      return {
+        reply: reply.todosDay({ when: DAY_WORDS[intent.dayOffset] }, tasksWhere((item) => isTaskDueToday(item, key, dayOf))),
+      };
+    },
+
+    async listShopping() {
+      if (!canViewShopping) return { reply: reply.noShoppingView };
+      return { reply: reply.shoppingList((state.hub.shoppingList ?? []).filter((i) => !i.checked).map((i) => i.name)) };
+    },
+
+    async addShoppingItems(intent) {
+      // The rights of `POST /api/shopping-list/from-recipe`: shopping module and the shopping write right
+      if (isDisplay || !eff.shopping || !canEditDomain(profile, isAdmin, 'shopping')) {
+        return { reply: reply.noShoppingRight };
+      }
+      const creatorName = profile?.displayName || profile?.name || (isAdmin ? 'Admin' : undefined);
+      const existing = new Set((state.hub.shoppingList ?? []).filter((i) => !i.checked).map((i) => i.name.trim().toLowerCase()));
+      const nowIso = now().toISOString();
+      const additions: ShoppingItem[] = [];
+      const skipped: string[] = [];
+      intent.items.forEach((entry, idx) => {
+        const name = entry.name.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+        const lower = name.toLowerCase();
+        if (!name) return;
+        if (existing.has(lower)) {
+          skipped.push(name);
+          return;
+        }
+        existing.add(lower);
+        const quantity = entry.quantity?.trim().slice(0, 40) || undefined;
+        additions.push({
+          id: `shop-agent-${now().getTime()}-${idx}`,
+          name,
+          quantity,
+          category: 'Other',
+          checked: false,
+          addedAt: nowIso,
+          syncedWithBring: false,
+          bringItemKey: `${lower}${quantity ? `::${quantity.toLowerCase()}` : ''}`,
+          createdByProfileId: profile?.id,
+          createdByName: creatorName,
+        });
+      });
+      if (additions.length > 0) {
+        state.hub = await saveHubData({ ...state.hub, shoppingList: [...(state.hub.shoppingList ?? []), ...additions] });
+        const learned = learnProductsIntoCatalog(
+          state.productCatalog,
+          additions.map((a) => ({
+            name: a.name,
+            quantity: a.quantity,
+            category: a.category,
+            createdByProfileId: a.createdByProfileId,
+            createdByName: a.createdByName,
+          }))
+        );
+        if (learned.addedCount > 0) state.productCatalog = await saveProductCatalogStore(learned.nextCatalog);
+        deps.afterShoppingAdded();
+      }
+      if (additions.length === 0 && skipped.length === 0) return { reply: reply.fallback };
+      return { reply: reply.shoppingAdded(additions.map((a) => a.name), skipped) };
+    },
+
+    async weather(intent) {
+      try {
+        const forecast = await fetchWeatherForecast(settings().weather);
+        if (!forecast) return { reply: reply.noWeather };
+        const today = dayKeyInZone(now(), zone);
+        const index = forecast.daily.findIndex((d) => d.date === today);
+        const day = forecast.daily[(index >= 0 ? index : 0) + intent.dayOffset];
+        if (!day) return { reply: reply.noWeather };
+        return {
+          reply: reply.weather({
+            dayOffset: intent.dayOffset,
+            condition: day.conditionDe ?? (intent.dayOffset === 0 ? forecast.current.conditionDe : undefined) ?? 'wechselhaft',
+            min: day.minTemp,
+            max: day.maxTemp,
+            precipProb: day.precipProb,
+            tempNow: intent.dayOffset === 0 ? forecast.current.temp : undefined,
+          }),
+        };
+      } catch {
+        return { reply: reply.noWeather };
+      }
     },
 
     async transitDelay(intent) {

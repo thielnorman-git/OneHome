@@ -48,6 +48,14 @@ export interface AgentToolbox {
   playRadio(intent: Extract<AgentIntent, { type: 'play_radio' }>): Promise<ToolOutcome>;
   activateScene(intent: Extract<AgentIntent, { type: 'activate_scene' }>): Promise<ToolOutcome>;
   transitDelay(intent: Extract<AgentIntent, { type: 'transit_delay' }>): Promise<ToolOutcome>;
+  weather(intent: Extract<AgentIntent, { type: 'weather' }>): Promise<ToolOutcome>;
+  setSceneBrightness(intent: Extract<AgentIntent, { type: 'set_scene_brightness' }>): Promise<ToolOutcome>;
+  listEvents(intent: Extract<AgentIntent, { type: 'list_events' }>): Promise<ToolOutcome>;
+  listTodos(intent: Extract<AgentIntent, { type: 'list_todos' }>): Promise<ToolOutcome>;
+  listShopping(): Promise<ToolOutcome>;
+  addShoppingItems(intent: Extract<AgentIntent, { type: 'add_shopping_item' }>): Promise<ToolOutcome>;
+  pauseMedia(): Promise<ToolOutcome>;
+  resumeMedia(): Promise<ToolOutcome>;
   collectBriefing(): Promise<BriefingFacts>;
   proposeCalendarEvent(intent: Extract<AgentIntent, { type: 'create_calendar_event' }>): Promise<ToolOutcome>;
 }
@@ -109,6 +117,10 @@ export function restoreIntent(intent: AgentIntent, restore: (s: string) => strin
       return { ...intent, station: intent.station ? restore(intent.station) : null };
     case 'activate_scene':
       return { ...intent, room: intent.room ? restore(intent.room) : null, scene: restore(intent.scene) };
+    case 'set_scene_brightness':
+      return { ...intent, room: intent.room ? restore(intent.room) : null, scene: restore(intent.scene) };
+    case 'add_shopping_item':
+      return { ...intent, items: intent.items.map((i) => ({ name: restore(i.name), quantity: i.quantity })) };
     case 'transit_delay':
       return { ...intent, line: intent.line, stop: intent.stop ? restore(intent.stop) : null };
     case 'create_calendar_event':
@@ -180,6 +192,24 @@ export function createAgentOrchestrator(deps: { getSettings: () => AgentSettings
         return respond(stage, intent.type, await toolbox.activateScene(intent));
       case 'transit_delay':
         return respond(stage, intent.type, await toolbox.transitDelay(intent));
+      case 'weather':
+        return respond(stage, intent.type, await toolbox.weather(intent));
+      case 'set_scene_brightness':
+        return respond(stage, intent.type, await toolbox.setSceneBrightness(intent));
+      case 'list_events':
+        return respond(stage, intent.type, await toolbox.listEvents(intent));
+      case 'list_todos':
+        return respond(stage, intent.type, await toolbox.listTodos(intent));
+      case 'list_shopping':
+        return respond(stage, intent.type, await toolbox.listShopping());
+      case 'add_shopping_item':
+        return respond(stage, intent.type, await toolbox.addShoppingItems(intent));
+      case 'pause_media':
+        return respond(stage, intent.type, await toolbox.pauseMedia());
+      case 'resume_media':
+        return respond(stage, intent.type, await toolbox.resumeMedia());
+      case 'help':
+        return respond(stage, intent.type, { reply: reply.help });
       case 'create_calendar_event':
         return respond(stage, intent.type, await toolbox.proposeCalendarEvent(intent));
       case 'daily_briefing':

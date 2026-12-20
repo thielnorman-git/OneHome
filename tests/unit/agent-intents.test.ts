@@ -66,7 +66,8 @@ describe('stage 1: deterministic intents', () => {
   it('plays radio only on a play command', () => {
     expect(parse('Spiel Radio Eins')).toEqual({ ok: true, intent: { type: 'play_radio', station: 'Radio Eins' } });
     expect(parse('Mach das Radio an')).toEqual({ ok: true, intent: { type: 'play_radio', station: null } });
-    expect(parse('Radio aus')).toBeNull();
+    // "aus" is not a play command: it pauses (see agent-intents-extended)
+    expect(parse('Radio aus')).toEqual({ ok: true, intent: { type: 'pause_media' } });
   });
 
   it('asks for delays of a line and a stop', () => {
