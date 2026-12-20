@@ -5,8 +5,9 @@ import { startMockLlm, type MockLlm } from '../helpers/mockLlm.js';
 import { createParentShoppingProfile, createTestProfilesFixture, createTestSettingsFixture } from '../helpers/fixtures.js';
 
 /**
- * KI agent panel: only present with the flag on; a calendar proposal is written only after "Speichern",
- * with the same rights chain as the calendar (the mock Google receives exactly one event).
+ * KI agent, voice first: one trigger, no chat window. A tap listens, the answer is spoken, a short status label and a
+ * one-line banner show what happens. Writing actions (calendar) need the confirmation card.
+ * The browser's speech recognition and synthesis are replaced by scripted stand-ins (headless Chromium has no microphone).
  */
 const PASSWORD = 'AgentUi!2026';
 const FAMILY = 'family@group.calendar.google.com';
@@ -39,6 +40,79 @@ function settingsWith(agent: Record<string, unknown> | undefined, llm?: MockLlm)
   return settings;
 }
 
+interface Stubs {
+  /** No SpeechRecognition at all (Firefox, some WebViews). */
+  noRecognition?: boolean;
+}
+
+/** Scripted recognition (`__srText` / `__srError`) and synthesis (`__spoken`, `__ttsDelayMs`, `__ttsCancelled`). */
+async function installSpeechStubs(page: Page, stubs: Stubs = {}) {
+  await page.addInitScript((opts) => {
+    const w = window as any;
+    w.__srText = '';
+    w.__srError = '';
+    w.__srStarts = 0;
+    w.__spoken = [];
+    w.__ttsDelayMs = 30;
+    w.__ttsCancelled = 0;
+    if (opts.noRecognition) {
+      Object.defineProperty(window, 'SpeechRecognition', { configurable: true, value: undefined });
+      Object.defineProperty(window, 'webkitSpeechRecognition', { configurable: true, value: undefined });
+    } else {
+      const Fake = class {
+        lang = '';
+        interimResults = false;
+        maxAlternatives = 1;
+        onresult: any = null;
+        onerror: any = null;
+        onend: any = null;
+        start() {
+          w.__srStarts += 1;
+          setTimeout(() => {
+            if (w.__srError) this.onerror?.({ error: w.__srError });
+            else if (w.__srText) this.onresult?.({ results: [[{ transcript: w.__srText }]] });
+            this.onend?.();
+          }, 60);
+        }
+        stop() {
+          this.onend?.();
+        }
+        abort() {
+          this.onend?.();
+        }
+      };
+      // Current Chromium has both names; the app prefers the unprefixed one
+      Object.defineProperty(window, 'SpeechRecognition', { configurable: true, writable: true, value: Fake });
+      Object.defineProperty(window, 'webkitSpeechRecognition', { configurable: true, writable: true, value: Fake });
+    }
+    Object.defineProperty(window, 'SpeechSynthesisUtterance', {
+      configurable: true,
+      value: class {
+        text: string;
+        lang = '';
+        onend: any = null;
+        onerror: any = null;
+        constructor(text: string) {
+          this.text = text;
+        }
+      },
+    });
+    Object.defineProperty(window, 'speechSynthesis', {
+      configurable: true,
+      value: {
+        speak(u: any) {
+          w.__spoken.push(u.text);
+          w.__ttsTimer = setTimeout(() => u.onend?.(), w.__ttsDelayMs);
+        },
+        cancel() {
+          w.__ttsCancelled += 1;
+          clearTimeout(w.__ttsTimer);
+        },
+      },
+    });
+  }, stubs);
+}
+
 async function signIn(page: Page, srv: IsolatedServer, name: string, pin: string) {
   await page.route('**/api/weather**', (route) => route.fulfill({ json: { ok: true, weather: null } }));
   await page.goto(srv.baseUrl, { waitUntil: 'domcontentloaded' });
@@ -48,7 +122,10 @@ async function signIn(page: Page, srv: IsolatedServer, name: string, pin: string
   await expect(page.getByRole('dialog')).toHaveCount(0);
 }
 
-test.describe('KI agent (E2E)', () => {
+const say = (page: Page, text: string) => page.evaluate((t) => ((window as any).__srText = t), text);
+const spoken = (page: Page) => page.evaluate(() => (window as any).__spoken as string[]);
+
+test.describe('KI agent, voice first (E2E)', () => {
   let google: MockGoogleCalendar;
   let llm: MockLlm;
 
@@ -73,9 +150,10 @@ test.describe('KI agent (E2E)', () => {
 
   test.use({ viewport: { width: 1920, height: 1080 } });
 
-  test('flag off: no trigger, no panel, no model call', async ({ page }) => {
+  test('flag off: no trigger, no model call', async ({ page }) => {
     const srv = await start(undefined);
     try {
+      await installSpeechStubs(page);
       const before = llm.requests.length;
       await signIn(page, srv, 'Paula Eltern', '4321');
       await page.waitForTimeout(800);
@@ -86,55 +164,228 @@ test.describe('KI agent (E2E)', () => {
     }
   });
 
-  test('flag on: panel opens, a proposal needs "Speichern", discard writes nothing', async ({ page }) => {
+  test('a tap listens and speaks the answer: no chat window, a status label, a banner, a proposal needs "Speichern"', async ({ page }) => {
     const srv = await start({});
     try {
+      await installSpeechStubs(page);
       await signIn(page, srv, 'Paula Eltern', '4321');
       const trigger = page.getByTestId('agent-trigger');
       await expect(trigger).toBeVisible();
       const box = await trigger.boundingBox();
       expect(box!.width).toBeGreaterThanOrEqual(44);
       expect(box!.height).toBeGreaterThanOrEqual(44);
-      await expect(page.getByTestId('agent-panel')).toHaveCount(0);
-      await trigger.click();
-      await expect(page.getByTestId('agent-panel')).toBeVisible();
 
       google.created.length = 0;
-      await page.getByTestId('agent-input').fill('Trag morgen um 15 Uhr Zahnarzt ein');
-      await page.getByTestId('agent-send').click();
+      await say(page, 'Trag morgen um 15 Uhr Zahnarzt ein');
+      await trigger.click();
+      // Voice first: nothing like a chat opens, not even a text field
+      await expect(page.getByTestId('agent-panel')).toHaveCount(0);
+      await expect(page.getByTestId('agent-input')).toHaveCount(0);
+      await expect(page.getByTestId('agent-status')).toHaveText('Hört zu…');
+
       const card = page.getByTestId('agent-pending');
       await expect(card).toBeVisible();
       await expect(card).toContainText('Zahnarzt');
-      await expect(page.getByTestId('agent-stage').last()).toHaveText('Ollama');
+      await expect(page.getByTestId('agent-stage')).toHaveText('Ollama');
+      // The question is read out, nothing is written yet
+      await expect.poll(async () => (await spoken(page)).length).toBeGreaterThan(0);
+      expect((await spoken(page)).join(' ')).toContain('Zahnarzt');
       expect(google.created).toEqual([]);
+      const confirmBox = await page.getByTestId('agent-confirm').boundingBox();
+      expect(confirmBox!.height).toBeGreaterThanOrEqual(44);
 
       await page.getByTestId('agent-discard').click();
       await expect(card).toHaveCount(0);
       expect(google.created).toEqual([]);
 
-      await page.getByTestId('agent-input').fill('Trag morgen um 15 Uhr Zahnarzt ein');
-      await page.getByTestId('agent-send').click();
+      await trigger.click();
       await expect(card).toBeVisible();
       await page.getByTestId('agent-confirm').click();
       await expect(card).toHaveCount(0);
-      await expect(page.getByTestId('agent-msg-agent').last()).toContainText('Gespeichert');
+      await expect(page.getByTestId('agent-toast-text')).toContainText('Gespeichert');
       expect(google.created).toEqual([FAMILY]);
+      // The one-line banner removes itself after the speech
+      await expect(page.getByTestId('agent-toast')).toHaveCount(0, { timeout: 12_000 });
+      await expect(trigger).toHaveAttribute('data-phase', 'idle');
     } finally {
       await srv.stop();
     }
   });
 
-  test('a briefing request answers and shows a stage badge', async ({ page }) => {
+  test('a second tap while it speaks cuts the voice at once', async ({ page }) => {
     const srv = await start({});
     try {
+      await installSpeechStubs(page);
       await signIn(page, srv, 'Paula Eltern', '4321');
-      await page.getByTestId('agent-trigger').click();
-      await page.getByTestId('agent-input').fill('Tagesbriefing');
-      await page.getByTestId('agent-send').click();
-      await expect(page.getByTestId('agent-msg-agent').last()).toBeVisible();
-      await expect(page.getByTestId('agent-stage').last()).toHaveText(/Lokal|Ollama|Fallback/);
+      await page.evaluate(() => ((window as any).__ttsDelayMs = 60_000));
+      await say(page, 'Tagesbriefing');
+      const trigger = page.getByTestId('agent-trigger');
+      await trigger.click();
+      await expect(trigger).toHaveAttribute('data-phase', 'speaking');
+      await expect(page.getByTestId('agent-status')).toHaveText('Spricht…');
+
+      const cancelled = await page.evaluate(() => (window as any).__ttsCancelled as number);
+      await trigger.click();
+      await expect(trigger).toHaveAttribute('data-phase', 'idle');
+      await expect(page.getByTestId('agent-status')).toHaveCount(0);
+      expect(await page.evaluate(() => (window as any).__ttsCancelled as number)).toBeGreaterThan(cancelled);
     } finally {
       await srv.stop();
     }
   });
+
+  test('microphone refused: a short hint and a one-line field, the answer still arrives and is spoken', async ({ page }) => {
+    const srv = await start({});
+    try {
+      await installSpeechStubs(page);
+      await signIn(page, srv, 'Paula Eltern', '4321');
+      await page.evaluate(() => ((window as any).__srError = 'not-allowed'));
+      const trigger = page.getByTestId('agent-trigger');
+      await trigger.click();
+      await expect(page.getByTestId('agent-voice-hint')).toContainText('Mikrofon blockiert');
+      await expect(page.getByTestId('agent-input')).toBeVisible();
+
+      await page.getByTestId('agent-input').fill('Tagesbriefing');
+      await page.getByTestId('agent-send').click();
+      await expect(page.getByTestId('agent-toast-text')).not.toHaveText('', { timeout: 10_000 });
+      await expect.poll(async () => (await spoken(page)).length).toBeGreaterThan(0);
+    } finally {
+      await srv.stop();
+    }
+  });
+
+  test('no speech recognition in this browser: the trigger opens the one-line field', async ({ page }) => {
+    const srv = await start({});
+    try {
+      await installSpeechStubs(page, { noRecognition: true });
+      await signIn(page, srv, 'Paula Eltern', '4321');
+      await expect(page.getByTestId('agent-input')).toHaveCount(0);
+      await page.getByTestId('agent-trigger').click();
+      await expect(page.getByTestId('agent-input')).toBeVisible();
+      await expect(page.getByTestId('agent-voice-hint')).toContainText('nicht unterstützt');
+      // A second tap closes it again
+      await page.getByTestId('agent-trigger').click();
+      await expect(page.getByTestId('agent-input')).toHaveCount(0);
+    } finally {
+      await srv.stop();
+    }
+  });
+
+  test('screensaver: a quiet trigger (>= 48 px) under the profile pill; a tap there does not end the screensaver', async ({ page }) => {
+    const srv = await start({});
+    try {
+      await page.setViewportSize({ width: 1920, height: 1080 });
+      await installSpeechStubs(page);
+      await signIn(page, srv, 'Paula Eltern', '4321');
+      await expect(page.getByTestId('agent-trigger')).toHaveCount(1);
+      await expect(async () => {
+        if (!(await page.getByTestId('palette-kiosk-action').isVisible())) await page.keyboard.press('Control+k');
+        await page.getByTestId('palette-kiosk-action').click({ timeout: 2_000 });
+      }).toPass({ timeout: 10_000 });
+      const saver = page.getByTestId('screensaver-kiosk');
+      await expect(saver).toBeVisible();
+
+      // Still exactly one trigger, and it is the screensaver's own
+      const trigger = saver.getByTestId('agent-trigger');
+      await expect(trigger).toBeVisible();
+      await expect(page.getByTestId('agent-trigger')).toHaveCount(1);
+      const box = (await trigger.boundingBox())!;
+      expect(box.width).toBeGreaterThanOrEqual(48);
+      expect(box.height).toBeGreaterThanOrEqual(48);
+      const pill = (await saver.getByTestId('screensaver-active-profile').boundingBox())!;
+      expect(box.y, 'under the profile pill').toBeGreaterThanOrEqual(pill.y + pill.height - 1);
+
+      await trigger.click();
+      await expect(saver, 'the screensaver stays open').toBeVisible();
+      await expect(trigger).toHaveAttribute('data-phase', /listening|idle/);
+      expect(await page.evaluate(() => (window as any).__srStarts)).toBe(1);
+    } finally {
+      await srv.stop();
+    }
+  });
+
+  test('screensaver without the agent: no trigger', async ({ page }) => {
+    const srv = await start(undefined);
+    try {
+      await page.setViewportSize({ width: 1920, height: 1080 });
+      await installSpeechStubs(page);
+      await signIn(page, srv, 'Paula Eltern', '4321');
+      await expect(async () => {
+        if (!(await page.getByTestId('palette-kiosk-action').isVisible())) await page.keyboard.press('Control+k');
+        await page.getByTestId('palette-kiosk-action').click({ timeout: 2_000 });
+      }).toPass({ timeout: 10_000 });
+      await expect(page.getByTestId('screensaver-kiosk')).toBeVisible();
+      await expect(page.getByTestId('agent-trigger')).toHaveCount(0);
+    } finally {
+      await srv.stop();
+    }
+  });
+
+  for (const [name, viewport] of [
+    ['wall display 1920x1080', { width: 1920, height: 1080 }],
+    ['desktop 1440x900', { width: 1440, height: 900 }],
+    ['iPad landscape 1180x820', { width: 1180, height: 820 }],
+    ['iPad portrait 820x1180', { width: 820, height: 1180 }],
+    ['iPhone 390x844', { width: 390, height: 844 }],
+    ['short desktop 1280x640', { width: 1280, height: 640 }],
+  ] as const) {
+    test(`the trigger never covers a "+" button or the navigation: ${name}`, async ({ page }) => {
+      const srv = await start({});
+      try {
+        await page.setViewportSize(viewport);
+        await installSpeechStubs(page);
+        await signIn(page, srv, 'Paula Eltern', '4321');
+        const trigger = page.getByTestId('agent-trigger');
+        await expect(trigger).toBeVisible();
+        const t = (await trigger.boundingBox())!;
+        expect(t.width).toBeGreaterThanOrEqual(44);
+        expect(t.height).toBeGreaterThanOrEqual(44);
+
+        // Everything it must keep clear of: the rail with its round "+", the shell's floating "+", the navigation
+        // Exactly one trigger is on screen: in the header from 768 px up (Card Board), otherwise the floating one
+        await expect(page.getByTestId('agent-trigger')).toHaveCount(1);
+        const inHeader = await trigger.evaluate((n) => Boolean(n.closest('[data-testid="shell-header"]')));
+        if (inHeader) {
+          expect(viewport.width, 'header trigger only on wide viewports').toBeGreaterThanOrEqual(768);
+          // Left of "Alle" / the avatars, in the right header group, nothing squeezed or clipped
+          const first = page.locator('[data-testid="shell-profile-all"], [data-testid^="shell-profile-profile"]').first();
+          if (await first.isVisible()) {
+            const f = (await first.boundingBox())!;
+            expect(t.x + t.width, 'trigger left of the first profile button').toBeLessThanOrEqual(f.x);
+          }
+          const gear = (await page.getByTestId('shell-toolbar-trigger').boundingBox())!;
+          expect(gear.width, 'gear keeps its size').toBeGreaterThanOrEqual(44);
+          expect(t.y).toBeGreaterThanOrEqual(0);
+        }
+        const others = page.locator(
+          `.oh-daylight-fab, [data-testid="shell-fab"], [data-testid="classic-rail"], .oh-daylight-rail, [data-testid="shell-rail"], .card-rail${inHeader ? '' : ', [data-testid="shell-header"], [data-testid="shell-topbar"]'}`
+        );
+        const count = await others.count();
+        for (let i = 0; i < count; i += 1) {
+          const el = others.nth(i);
+          if (!(await el.isVisible())) continue;
+          const b = (await el.boundingBox())!;
+          const overlap = t.x < b.x + b.width && t.x + t.width > b.x && t.y < b.y + b.height && t.y + t.height > b.y;
+          expect(overlap, `trigger overlaps ${await el.evaluate((n) => n.className || n.tagName)}`).toBe(false);
+        }
+        // Stacked above the shell's floating "+" with air in between (when that button is on this view)
+        const fab = page.locator('[data-testid="shell-fab"]').first();
+        if (!inHeader && (await fab.isVisible())) {
+          const f = (await fab.boundingBox())!;
+          expect(t.y + t.height, 'trigger sits above the "+" button').toBeLessThanOrEqual(f.y - 8);
+        }
+        // The page's own controls under it stay reachable: a click at the centre of the trigger hits the trigger
+        const hit = await page.evaluate(
+          ([x, y]) => document.elementFromPoint(x, y)?.closest('[data-testid="agent-trigger"]') !== null,
+          [t.x + t.width / 2, t.y + t.height / 2]
+        );
+        expect(hit).toBe(true);
+        // Inside the viewport
+        expect(t.x).toBeGreaterThanOrEqual(0);
+        expect(t.y + t.height).toBeLessThanOrEqual(viewport.height);
+      } finally {
+        await srv.stop();
+      }
+    });
+  }
 });

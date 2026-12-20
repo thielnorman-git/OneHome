@@ -1,9 +1,15 @@
 ﻿/**
- * Audio coordination for spoken agent answers.
+ * Audio coordination for the spoken agent.
  *
- * Speaking pauses whatever the media player plays, speaks through Fully Kiosk's native TTS
- * (`fully.textToSpeech`, Android wall display) or the Web Speech API, and resumes the media only
- * if this coordinator paused it itself (a user who paused earlier stays paused).
+ * One turn (listening, thinking, speaking) holds the media pause as a whole:
+ *   - `holdMediaPause()` pauses the active source at once, before the microphone opens, and remembers that this
+ *     coordinator did it (`pausedByAgent`). A user who had paused earlier stays paused.
+ *   - Nothing resumes between the phases. `releaseMediaPause()` resumes exactly once, after a short guard buffer
+ *     (so the last syllable and the room echo are gone), or at once when the user aborts the turn.
+ *   - `overrideMedia()` drops the claim when the agent itself starts a station or pauses/resumes the media: the old
+ *     source must not overwrite the new state when the turn ends.
+ * Speaking goes through Fully Kiosk's native TTS (`fully.textToSpeech`, Android wall display, no end event, so the
+ * duration is estimated conservatively from the text) or the Web Speech API (real `end`/`error` events plus a net).
  */
 
 export interface AudioCoordinatorDeps {
@@ -18,10 +24,15 @@ interface FullyBridge {
   stopTextToSpeech?: () => void;
 }
 
-/** Fully Kiosk exposes no end event for its TTS; this estimate decides when the media resumes. */
+/** Pause between the end of the speech and the media coming back (last syllable, echo). */
+export const RESUME_GUARD_MS = 500;
+
+/**
+ * Fully Kiosk exposes no end event for its TTS; this estimate decides when the speech counts as over, so it errs
+ * on the long side: at least 2 s, otherwise 75 ms per character.
+ */
 export function estimateSpeechMs(text: string): number {
-  const words = text.trim().split(/\s+/).filter(Boolean).length;
-  return Math.min(60_000, Math.max(1_500, Math.round(words * 420) + 600));
+  return Math.min(90_000, Math.max(2_000, Math.round(text.trim().length * 75)));
 }
 
 function getFully(): FullyBridge | null {
@@ -34,29 +45,65 @@ export function canSpeak(): boolean {
 }
 
 export interface AudioCoordinator {
+  /** Begins (or continues) a turn: pauses the media now. Synchronous, so it runs inside the user's tap. */
+  holdMediaPause: () => void;
+  /** Ends the turn: resumes what this coordinator paused, once, after the guard buffer (`immediate`: at once). */
+  releaseMediaPause: (options?: { immediate?: boolean }) => void;
+  /** The agent changes the media itself: the earlier pause must not be undone any more. */
+  overrideMedia: () => void;
+  /** Speaks; the media stays paused. Resolves when the speech is over (or was cut). Never rejects. */
   speak: (text: string, locale?: string) => Promise<void>;
-  /** Stops speaking and resumes the media if it was paused by `speak`. */
+  /** Stops the voice only; the turn (and the pause) goes on until `releaseMediaPause`. */
   cancel: () => void;
+  /** Stops the voice and ends the turn at once (second tap, agent switched off). */
+  abortTurn: () => void;
   isSpeaking: () => boolean;
+  isTurnActive: () => boolean;
 }
 
 export function createAudioCoordinator(deps: AudioCoordinatorDeps): AudioCoordinator {
   let token = 0;
-  let ownPause = false;
+  let turnActive = false;
+  let pausedByAgent = false;
   let speaking = false;
   let finish: (() => void) | null = null;
-  let timer: ReturnType<typeof setTimeout> | null = null;
+  let speechTimer: ReturnType<typeof setTimeout> | null = null;
+  let releaseTimer: ReturnType<typeof setTimeout> | null = null;
 
-  const settle = (mine: number) => {
-    if (mine !== token) return;
-    if (timer) clearTimeout(timer);
-    timer = null;
-    speaking = false;
-    finish = null;
-    if (ownPause) {
-      ownPause = false;
-      deps.resumeMedia();
-    }
+  const clearSpeechTimer = () => {
+    if (speechTimer) clearTimeout(speechTimer);
+    speechTimer = null;
+  };
+  const clearReleaseTimer = () => {
+    if (releaseTimer) clearTimeout(releaseTimer);
+    releaseTimer = null;
+  };
+
+  const holdMediaPause = () => {
+    // A new turn inside the guard buffer takes the pending resume back: the media never flickers on
+    clearReleaseTimer();
+    if (turnActive) return;
+    turnActive = true;
+    pausedByAgent = deps.pauseMedia();
+  };
+
+  const releaseMediaPause = (options: { immediate?: boolean } = {}) => {
+    if (!turnActive) return;
+    clearReleaseTimer();
+    const run = () => {
+      releaseTimer = null;
+      turnActive = false;
+      if (pausedByAgent) {
+        pausedByAgent = false;
+        deps.resumeMedia();
+      }
+    };
+    if (options.immediate) run();
+    else releaseTimer = setTimeout(run, RESUME_GUARD_MS);
+  };
+
+  const overrideMedia = () => {
+    pausedByAgent = false;
   };
 
   const stopOutput = () => {
@@ -69,35 +116,32 @@ export function createAudioCoordinator(deps: AudioCoordinatorDeps): AudioCoordin
   };
 
   const cancel = () => {
-    const mine = token;
     stopOutput();
     const done = finish;
     token += 1;
-    if (timer) clearTimeout(timer);
-    timer = null;
+    clearSpeechTimer();
     speaking = false;
     finish = null;
-    if (ownPause) {
-      ownPause = false;
-      deps.resumeMedia();
-    }
     done?.();
-    void mine;
+  };
+
+  const abortTurn = () => {
+    cancel();
+    releaseMediaPause({ immediate: true });
   };
 
   const speak = async (text: string, locale = 'de-DE') => {
     const clean = text.trim();
     if (!clean || !canSpeak()) return;
     // A new answer replaces the one being spoken; the media stays paused in between
-    const carriedPause = ownPause;
     if (speaking) {
       stopOutput();
+      clearSpeechTimer();
       finish?.();
-      if (timer) clearTimeout(timer);
     }
     token += 1;
     const mine = token;
-    ownPause = carriedPause || deps.pauseMedia();
+    holdMediaPause();
     speaking = true;
 
     await new Promise<void>((resolve) => {
@@ -106,7 +150,7 @@ export function createAudioCoordinator(deps: AudioCoordinatorDeps): AudioCoordin
       if (fully) {
         try {
           fully.textToSpeech!(clean, locale, '', false);
-          timer = setTimeout(resolve, estimateSpeechMs(clean));
+          speechTimer = setTimeout(resolve, estimateSpeechMs(clean));
           return;
         } catch {
           /* fall through to the browser voice */
@@ -119,14 +163,26 @@ export function createAudioCoordinator(deps: AudioCoordinatorDeps): AudioCoordin
         utterance.onerror = () => resolve();
         window.speechSynthesis.cancel();
         window.speechSynthesis.speak(utterance);
-        // Safety net: a browser that never fires `end` must not keep the media paused
-        timer = setTimeout(resolve, estimateSpeechMs(clean) + 5_000);
+        // Safety net: a browser that never fires `end` must not keep the media paused for ever
+        speechTimer = setTimeout(resolve, estimateSpeechMs(clean) + 5_000);
       } catch {
         resolve();
       }
     });
-    settle(mine);
+    if (mine !== token) return;
+    clearSpeechTimer();
+    speaking = false;
+    finish = null;
   };
 
-  return { speak, cancel, isSpeaking: () => speaking };
+  return {
+    holdMediaPause,
+    releaseMediaPause,
+    overrideMedia,
+    speak,
+    cancel,
+    abortTurn,
+    isSpeaking: () => speaking,
+    isTurnActive: () => turnActive,
+  };
 }

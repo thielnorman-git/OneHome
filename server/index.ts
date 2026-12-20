@@ -22,6 +22,8 @@ import { createEntityActions } from './lib/entityActions.js';
 import { createHomeworkSync } from './lib/homeworkSync.js';
 import { startHttpServer } from './lib/httpServer.js';
 import { createHueLiveMonitor } from './lib/hueLiveMonitor.js';
+import { isSeedScene } from './lib/seedSmartHome.js';
+import { activateHueScene } from './integrations.js';
 import { createLiveRefresh } from './lib/liveRefresh.js';
 import { createProfilePin } from './lib/profilePin.js';
 import { createRewardsAward } from './lib/rewardsAward.js';
@@ -141,6 +143,13 @@ const calendarEvents = createCalendarEventService(ctx, { broadcastSnapshot, sync
 const agent = createAgentRouter(ctx, {
   performEntityActionOnSnapshot,
   scheduleHueLiveRefresh,
+  activateHueScene: async (sceneId, groupId) =>
+    isSeedScene(sceneId) ? { ok: true } : activateHueScene(sceneId, groupId, state.settings),
+  dimHueScene,
+  afterShoppingAdded: () => {
+    broadcastHubChanged();
+    if (isBringConfiguredForAutoSync()) void runBringAutoReconcile();
+  },
   createCalendarEvent: calendarEvents.createEvent,
   requireAdminProfile,
 });

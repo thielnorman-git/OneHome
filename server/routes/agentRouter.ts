@@ -21,6 +21,10 @@ import { extractRequestSession, getAdminCookieToken, getDisplayDeviceToken, getP
 export interface AgentRouterDeps {
   performEntityActionOnSnapshot: AgentToolDeps['performEntityActionOnSnapshot'];
   scheduleHueLiveRefresh: AgentToolDeps['scheduleHueLiveRefresh'];
+  activateHueScene: AgentToolDeps['activateHueScene'];
+  dimHueScene: AgentToolDeps['dimHueScene'];
+  /** Pushes a freshly added shopping item to Bring! (background, like the recipe route). */
+  afterShoppingAdded: AgentToolDeps['afterShoppingAdded'];
   /** The same check chain as `POST /api/calendars/events` (`canWriteCalendar` inside). */
   createCalendarEvent: (
     session: RequestSession,

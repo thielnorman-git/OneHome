@@ -67,7 +67,25 @@ export type AgentIntent =
   | { type: 'set_light'; room: string | null; on?: boolean; brightness?: number }
   | { type: 'set_heating'; room: string | null; temperature: number }
   | { type: 'play_radio'; station: string | null }
+  /** Hue scene (rule stage: ACTIVATE_SCENE). `room` null = the scene name alone must be unique among the allowed rooms. */
+  | { type: 'activate_scene'; room: string | null; scene: string }
   | { type: 'transit_delay'; line: string | null; stop: string | null }
+  /** Dims the lamps of a Hue scene (1 to 100 percent); same room rules as `activate_scene`. */
+  | { type: 'set_scene_brightness'; room: string | null; scene: string; brightness: number }
+  /** Forecast for today (0), tomorrow (1) or the day after (2), read only. */
+  | { type: 'weather'; dayOffset: AgentDayOffset }
+  /** Appointments of a day, the coming week, or just the next one. Read only. */
+  | { type: 'list_events'; dayOffset: AgentDayOffset; range: 'day' | 'week' | 'next' }
+  /** To-dos due on a day, or every open one. Read only. */
+  | { type: 'list_todos'; dayOffset: AgentDayOffset; range: 'day' | 'open' }
+  | { type: 'list_shopping' }
+  /** Adds to the household shopping list with the same right as the route (no right: nothing is written). */
+  | { type: 'add_shopping_item'; items: Array<{ name: string; quantity: string | null }> }
+  /** Pauses / resumes whatever plays on this device. */
+  | { type: 'pause_media' }
+  | { type: 'resume_media' }
+  /** "Was kannst du?": a few example commands. */
+  | { type: 'help' }
   | { type: 'daily_briefing' }
   | {
       type: 'create_calendar_event';
@@ -85,10 +103,32 @@ export const AGENT_INTENT_TYPES: readonly AgentIntentType[] = [
   'set_light',
   'set_heating',
   'play_radio',
+  'activate_scene',
+  'set_scene_brightness',
   'transit_delay',
+  'weather',
+  'list_events',
+  'list_todos',
+  'list_shopping',
+  'add_shopping_item',
+  'pause_media',
+  'resume_media',
+  'help',
   'daily_briefing',
   'create_calendar_event',
 ];
+
+/** 0 = today, 1 = tomorrow, 2 = the day after tomorrow. */
+export type AgentDayOffset = 0 | 1 | 2;
+
+/** A day as a number or in the words a model likes to use; `null` = not one of the three days offered. */
+export function asDayOffset(raw: unknown): AgentDayOffset | null {
+  if (raw === undefined || raw === null || raw === '') return 0;
+  if (raw === 0 || raw === 'today' || raw === 'heute') return 0;
+  if (raw === 1 || raw === 'tomorrow' || raw === 'morgen') return 1;
+  if (raw === 2 || raw === 'day_after_tomorrow' || raw === 'übermorgen' || raw === 'uebermorgen') return 2;
+  return null;
+}
 
 const isNullableString = (v: unknown): v is string | null => v === null || typeof v === 'string';
 
@@ -120,6 +160,13 @@ export function parseAgentIntent(value: unknown): AgentIntent | null {
       if (!isValidHeatingTemperature(t)) return null;
       return { type: 'set_heating', room: room ? room.slice(0, 80) : null, temperature: t };
     }
+    case 'activate_scene': {
+      const room = o.room === undefined ? null : o.room;
+      if (!isNullableString(room)) return null;
+      const scene = typeof o.scene === 'string' ? o.scene.trim().slice(0, 80) : '';
+      if (!scene) return null;
+      return { type: 'activate_scene', room: room && room.trim() ? room.trim().slice(0, 80) : null, scene };
+    }
     case 'play_radio': {
       const station = o.station === undefined ? null : o.station;
       if (!isNullableString(station)) return null;
@@ -131,6 +178,55 @@ export function parseAgentIntent(value: unknown): AgentIntent | null {
       if (!isNullableString(line) || !isNullableString(stop)) return null;
       return { type: 'transit_delay', line: line ? line.slice(0, 30) : null, stop: stop ? stop.slice(0, 80) : null };
     }
+    case 'set_scene_brightness': {
+      const room = o.room === undefined ? null : o.room;
+      if (!isNullableString(room)) return null;
+      const scene = typeof o.scene === 'string' ? o.scene.trim().slice(0, 80) : '';
+      const b = typeof o.brightness === 'number' && Number.isFinite(o.brightness) ? o.brightness : Number.NaN;
+      if (!scene || Number.isNaN(b)) return null;
+      return {
+        type: 'set_scene_brightness',
+        room: room && room.trim() ? room.trim().slice(0, 80) : null,
+        scene,
+        brightness: Math.min(100, Math.max(1, Math.round(b))),
+      };
+    }
+    case 'weather': {
+      const dayOffset = asDayOffset(o.dayOffset ?? o.day);
+      return dayOffset === null ? null : { type: 'weather', dayOffset };
+    }
+    case 'list_events': {
+      const dayOffset = asDayOffset(o.dayOffset ?? o.day);
+      if (dayOffset === null) return null;
+      const range = o.range === 'week' || o.range === 'next' ? o.range : 'day';
+      return { type: 'list_events', dayOffset, range };
+    }
+    case 'list_todos': {
+      const dayOffset = asDayOffset(o.dayOffset ?? o.day);
+      if (dayOffset === null) return null;
+      return { type: 'list_todos', dayOffset, range: o.range === 'open' ? 'open' : 'day' };
+    }
+    case 'list_shopping':
+      return { type: 'list_shopping' };
+    case 'add_shopping_item': {
+      // A model may send one `name` or a list of `items`
+      const raw = Array.isArray(o.items) ? o.items : typeof o.name === 'string' ? [{ name: o.name, quantity: o.quantity }] : [];
+      const items: Array<{ name: string; quantity: string | null }> = [];
+      for (const entry of raw.slice(0, 8)) {
+        const e = (typeof entry === 'string' ? { name: entry } : entry) as Record<string, unknown> | null;
+        const name = e && typeof e.name === 'string' ? e.name.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) : '';
+        if (!name) continue;
+        const q = e && typeof e.quantity === 'string' ? e.quantity.replace(/\s+/g, ' ').trim().slice(0, 40) : '';
+        items.push({ name, quantity: q || null });
+      }
+      return items.length > 0 ? { type: 'add_shopping_item', items } : null;
+    }
+    case 'pause_media':
+      return { type: 'pause_media' };
+    case 'resume_media':
+      return { type: 'resume_media' };
+    case 'help':
+      return { type: 'help' };
     case 'daily_briefing':
       return { type: 'daily_briefing' };
     case 'create_calendar_event': {
@@ -162,6 +258,8 @@ export function isValidHeatingTemperature(t: unknown): t is number {
 /** What a client may do after an answer (the browser plays audio, the server cannot). */
 export type AgentClientAction =
   | { type: 'play_radio'; presetId: string; title: string; url: string }
+  | { type: 'pause_media' }
+  | { type: 'resume_media' }
   | { type: 'speak'; text: string };
 
 export interface AgentPendingActionView {
