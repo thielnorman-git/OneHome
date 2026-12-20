@@ -2,6 +2,7 @@
  * Deterministic German answers. They are the stage-1 replies and the fallback when a model times out,
  * fails or is rate limited (HTTP 429): the agent never answers with nothing.
  */
+import { MAX_TIMER_SECONDS, MIN_TIMER_SECONDS, spokenDuration } from '../../../shared/agent.js';
 
 export interface BriefingFacts {
   /** "Sonntag, 20. Dezember" */
@@ -100,6 +101,12 @@ export const reply = {
   },
   heatingDone: (room: string | null, temperature: number, count: number) =>
     `Heizung${room ? ` ${room}` : ''} auf ${String(temperature).replace('.', ',')} Grad gestellt (${count} ${plural(count, 'Thermostat', 'Thermostate')}).`,
+  timerSet: (seconds: number) => `Okay, Timer auf ${spokenDuration(seconds)} gestellt.`,
+  timerOutOfRange: `Einen Timer kann ich von ${spokenDuration(MIN_TIMER_SECONDS)} bis ${spokenDuration(MAX_TIMER_SECONDS)} stellen.`,
+  timerDurationMissing: 'Für wie lange soll der Timer laufen? Sag zum Beispiel „Timer 5 Minuten“.',
+  /** The browser owns the timers: it answers stop and status from its own list, this is only the fallback text. */
+  timerStop: 'Okay, ich stoppe den Timer.',
+  timerStatus: 'Ich schaue nach dem Timer.',
   heatingOutOfRange: (t: number) => `${String(t).replace('.', ',')} Grad stelle ich nicht ein. Erlaubt sind 5 bis 30 Grad.`,
   askRoom: (rooms: string[]) =>
     rooms.length > 0 ? `Für welchen Raum? Zur Auswahl: ${list(rooms.slice(0, 6))}. Oder sag „alle“.` : 'Für welchen Raum?',
@@ -184,7 +191,7 @@ export const reply = {
   mediaResumed: 'Es geht weiter.',
   /** "Was kannst du?": three or four examples, short enough to be read aloud. */
   help:
-    'Du kannst zum Beispiel fragen: „Welche Termine stehen morgen an?“, „Wie wird das Wetter morgen?“ oder „Was steht auf der Einkaufsliste?“. Steuern kannst du mit „Licht im Wohnzimmer aus“ oder „Aktiviere Szene Abend im Raum Wohnzimmer“.',
+    'Du kannst zum Beispiel fragen: „Welche Termine stehen morgen an?“, „Wie wird das Wetter morgen?“ oder „Was steht auf der Einkaufsliste?“. Steuern kannst du mit „Licht im Wohnzimmer aus“ oder „Aktiviere Szene Abend im Raum Wohnzimmer“. Auch „Timer 5 Minuten“ stelle ich.',
   busy: 'Ich bin gerade beschäftigt, bitte gleich nochmal.',
   /** Nothing understood and no model helped. */
   fallback:

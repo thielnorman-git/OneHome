@@ -7,6 +7,7 @@ import {
   type AgentDayOffset,
   type AgentIntent,
   isValidHeatingTemperature,
+  isValidTimerSeconds,
   MAX_HEATING_C,
   MIN_HEATING_C,
 } from '../../../shared/agent.js';
@@ -34,7 +35,9 @@ export type LocalParse =
   | { ok: false; code: 'heating_out_of_range'; temperature: number }
   | { ok: false; code: 'scene_room_unknown'; room: string }
   | { ok: false; code: 'scene_unknown'; scene: string; room: string | null; available: string[] }
-  | { ok: false; code: 'scene_ambiguous'; scene: string; rooms: string[] };
+  | { ok: false; code: 'scene_ambiguous'; scene: string; rooms: string[] }
+  | { ok: false; code: 'timer_out_of_range'; seconds: number }
+  | { ok: false; code: 'timer_duration_missing' };
 
 /** Lower case, no punctuation noise; umlauts stay (rooms and stops are matched with the same function). */
 export function normalizeText(text: string): string {
@@ -376,6 +379,79 @@ function parseMedia(text: string): AgentIntent | null {
   if (MEDIA_PAUSE.test(text) && !PLAY_VERB_STRICT.test(text)) return { type: 'pause_media' };
   return null;
 }
+// ── Kitchen timer ───────────────────────────────────────────────────────────
+const TIMER_WORD = words('\\p{L}*timer|eieruhr|kurzzeitwecker|countdown');
+const TIMER_STOP = words(
+  'stopp\\p{L}*|stop|abbrech\\p{L}*|brech\\p{L}*|brich\\p{L}*|lösch\\p{L}*|loesch\\p{L}*|beend\\p{L}*|abstell\\p{L}*|ausschalt\\p{L}*|ausmach\\p{L}*|aus|aufhör\\p{L}*|aufhoer\\p{L}*|abschalt\\p{L}*|cancel|entfern\\p{L}*|vergiss'
+);
+const TIMER_STATUS = words('wie lange|wie viel|wieviel|wie viele|restzeit|verbleibend\\p{L}*|übrig|uebrig|wann|läuft|laeuft|noch|steht');
+const TIMER_SET_VERB = words('stell\\p{L}*|setz\\p{L}*|start\\p{L}*|mach\\p{L}*|erstell\\p{L}*|leg|aktivier\\p{L}*|lass');
+
+const NUMBER_UNITS: Record<string, number> = {
+  ein: 1, eins: 1, eine: 1, einen: 1, einem: 1, einer: 1, zwei: 2, zwo: 2, drei: 3, vier: 4, fünf: 5, fuenf: 5,
+  sechs: 6, sieben: 7, acht: 8, neun: 9, zehn: 10, elf: 11, zwölf: 12, zwoelf: 12, dreizehn: 13, vierzehn: 14,
+  fünfzehn: 15, fuenfzehn: 15, sechzehn: 16, siebzehn: 17, achtzehn: 18, neunzehn: 19, zwanzig: 20,
+  dreissig: 30, vierzig: 40, fünfzig: 50, fuenfzig: 50, sechzig: 60, siebzig: 70, achtzig: 80, neunzig: 90, hundert: 100,
+};
+
+/** "fünf" -> 5, "fünfundzwanzig" -> 25; null for anything that is not a number word. */
+function numberWord(w: string): number | null {
+  if (w in NUMBER_UNITS) return NUMBER_UNITS[w];
+  const m = /^(ein|zwei|drei|vier|fünf|fuenf|sechs|sieben|acht|neun)und(zwanzig|dreissig|vierzig|fünfzig|fuenfzig|sechzig|siebzig|achtzig|neunzig)$/u.exec(w);
+  return m ? NUMBER_UNITS[m[1]] + NUMBER_UNITS[m[2]] : null;
+}
+
+const UNIT_SECONDS = (unit: string): number => (unit.startsWith('st') || unit === 'h' ? 3600 : unit.startsWith('m') ? 60 : 1);
+
+/** The duration in a sentence ("1 Stunde 30 Minuten", "fünf Minuten", "eine halbe Stunde", "45 Sekunden"); null if there is none. */
+export function parseTimerSeconds(text: string): number | null {
+  let seconds = 0;
+  let found = false;
+  const rest = text.replace(/(\d)\s*[.,]\s*(\d)/gu, '$1.$2');
+  let work = rest;
+  // Fixed fractions of an hour
+  const fixed: Array<[RegExp, number]> = [
+    [/(?<![\p{L}\p{N}])dreiviertel\s*stunde/u, 2700],
+    [/(?<![\p{L}\p{N}])(?:eine?\s+)?viertel\s*stunde/u, 900],
+    [/(?<![\p{L}\p{N}])(?:eine?\s+)?halbe\s+stunde/u, 1800],
+    [/(?<![\p{L}\p{N}])(?:anderthalb|eineinhalb)\s+stunden?/u, 5400],
+  ];
+  for (const [re, value] of fixed) {
+    if (re.test(work)) {
+      seconds += value;
+      found = true;
+      work = work.replace(re, ' ');
+    }
+  }
+  const re = /(?<![\p{L}\p{N}.])(\d+(?:\.\d+)?|\p{L}+)\s*(stunden?|std|h|minuten?|min|sekunden?|sek)(?![\p{L}\p{N}])/gu;
+  for (const m of work.matchAll(re)) {
+    const n = /^\d/.test(m[1]) ? Number(m[1]) : numberWord(m[1]);
+    if (n === null || !Number.isFinite(n)) continue;
+    seconds += Math.round(n * UNIT_SECONDS(m[2]));
+    found = true;
+  }
+  // "Timer 5" / "Timer auf zehn": a bare number after the word counts as minutes
+  if (!found) {
+    const bare = /(?:timer|eieruhr|countdown)\s+(?:auf\s+|für\s+|fuer\s+|von\s+)?(\d+|\p{L}+)\s*$/u.exec(work);
+    const n = bare ? (/^\d/.test(bare[1]) ? Number(bare[1]) : numberWord(bare[1])) : null;
+    if (n !== null && Number.isFinite(n)) return n * 60;
+  }
+  return found ? seconds : null;
+}
+
+function parseTimer(text: string): LocalParse | null {
+  if (!TIMER_WORD.test(text)) return null;
+  if (TIMER_STOP.test(text)) return { ok: true, intent: { type: 'stop_timer' } };
+  const seconds = parseTimerSeconds(text);
+  if (seconds !== null) {
+    if (!isValidTimerSeconds(seconds)) return { ok: false, code: 'timer_out_of_range', seconds };
+    return { ok: true, intent: { type: 'set_timer', seconds } };
+  }
+  if (TIMER_STATUS.test(text)) return { ok: true, intent: { type: 'timer_status' } };
+  if (TIMER_SET_VERB.test(text) || /^\p{L}*timer$/u.test(text)) return { ok: false, code: 'timer_duration_missing' };
+  return null;
+}
+
 /** "Spiel Radio aus"-style mixes are not a pause. */
 const PLAY_VERB_STRICT = words('spiel|spiele|spielen|abspielen|starte|starten|hör|höre|hören|hoer|hoere|hoeren');
 
@@ -391,6 +467,9 @@ export function parseLocalIntent(rawText: string, ctx: IntentContext): LocalPars
   if (scene) return scene;
 
   if (HELP.test(text)) return { ok: true, intent: { type: 'help' } };
+
+  const timer = parseTimer(text);
+  if (timer) return timer;
 
   const day = parseDay(text);
   // Reading rules come before the light/heating/radio rules; each one steps aside for write verbs
