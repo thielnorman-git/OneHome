@@ -24,7 +24,7 @@ import type {
   TransitSeverity,
   WeatherForecastData,
 } from '@shared/types';
-import type { AgentChatResponse, AgentStatusResponse } from '@shared/agent';
+import type { AgentChatResponse, AgentHistoryTurn, AgentStatusResponse } from '@shared/agent';
 import type { UpdateProgress } from './updateProgress';
 
 // ── Unified Session Binding (Single Source of Truth: Cookie + X-Active-Profile-Id) ──
@@ -2388,11 +2388,15 @@ async function agentFailure(res: Response | null): Promise<AgentApiFailure> {
   return { ok: false, status: res.status, code: body?.code, error: body?.error };
 }
 
-export async function sendAgentChatApi(text: string): Promise<{ ok: true; data: AgentChatResponse } | AgentApiFailure> {
+export async function sendAgentChatApi(
+  text: string,
+  history: AgentHistoryTurn[] = []
+): Promise<{ ok: true; data: AgentChatResponse } | AgentApiFailure> {
   const res = await fetch('/api/agent/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text }),
+    // The last turns of a running conversation (context for a follow-up); the server keeps nothing of it
+    body: JSON.stringify(history.length > 0 ? { text, history } : { text }),
   }).catch(() => null);
   if (!res || !res.ok) return agentFailure(res);
   return { ok: true, data: (await res.json()) as AgentChatResponse };

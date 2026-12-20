@@ -68,9 +68,17 @@ async function installSpeechStubs(page: Page, stubs: Stubs = {}) {
         onend: any = null;
         start() {
           w.__srStarts += 1;
+          w.__srActive = this;
+          // __srHold: stay open while nobody speaks, like a real recognizer, until stop() or abort()
+          if (w.__srHold && !w.__srText && !w.__srError) return;
           setTimeout(() => {
             if (w.__srError) this.onerror?.({ error: w.__srError });
-            else if (w.__srText) this.onresult?.({ results: [[{ transcript: w.__srText }]] });
+            else if (w.__srText) {
+              // One utterance per `say`: the follow-up window that opens after an answer hears silence unless told otherwise
+              const t = w.__srText;
+              w.__srText = '';
+              this.onresult?.({ results: [[{ transcript: t }]] });
+            }
             this.onend?.();
           }, 60);
         }
@@ -198,6 +206,7 @@ test.describe('KI agent, voice first (E2E)', () => {
       await expect(card).toHaveCount(0);
       expect(google.created).toEqual([]);
 
+      await say(page, 'Trag morgen um 15 Uhr Zahnarzt ein');
       await trigger.click();
       await expect(card).toBeVisible();
       await page.getByTestId('agent-confirm').click();
@@ -229,6 +238,34 @@ test.describe('KI agent, voice first (E2E)', () => {
       await expect(trigger).toHaveAttribute('data-phase', 'idle');
       await expect(page.getByTestId('agent-status')).toHaveCount(0);
       expect(await page.evaluate(() => (window as any).__ttsCancelled as number)).toBeGreaterThan(cancelled);
+    } finally {
+      await srv.stop();
+    }
+  });
+
+  test('follow-up window: the microphone opens again after the answer, a question continues, silence ends it after 5 s', async ({ page }) => {
+    const srv = await start({});
+    try {
+      await installSpeechStubs(page);
+      await signIn(page, srv, 'Paula Eltern', '4321');
+      const trigger = page.getByTestId('agent-trigger');
+      // Holds the recognizer open while nobody speaks (like a real one); the first turn still gets its say
+      await page.evaluate(() => ((window as any).__srHold = true));
+      await say(page, 'Was kannst du?');
+      await trigger.click();
+      await expect.poll(async () => (await spoken(page)).length).toBeGreaterThan(0);
+      // After the voice the window opens (second start, no tap) and the label reads 'Hört zu…'
+      await expect.poll(() => page.evaluate(() => (window as any).__srStarts as number)).toBeGreaterThanOrEqual(2);
+      await expect(trigger).toHaveAttribute('data-phase', 'listening');
+      await expect(page.getByTestId('agent-status')).toHaveText('Hört zu…');
+
+      // A question inside the window continues the conversation, spoken as the second answer
+      await page.evaluate(() => { const r = (window as any).__srActive; r.onresult({ results: [[{ transcript: 'Was kannst du?' }]] }); r.onend(); });
+      await expect.poll(async () => (await spoken(page)).length, { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
+
+      // Nothing said in the next window: after 5 s the turn ends cleanly
+      await expect(trigger).toHaveAttribute('data-phase', 'listening');
+      await expect(trigger).toHaveAttribute('data-phase', 'idle', { timeout: 9_000 });
     } finally {
       await srv.stop();
     }

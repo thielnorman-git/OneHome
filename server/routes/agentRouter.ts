@@ -3,6 +3,7 @@ import express from 'express';
 import {
   AGENT_MAX_INPUT_CHARS,
   normalizeAgentSettings,
+  sanitizeAgentHistory,
   type AgentPendingActionView,
   type AgentStatusResponse,
 } from '../../shared/agent.js';
@@ -130,7 +131,8 @@ export function createAgentRouter(ctx: AppContext, deps: AgentRouterDeps) {
     }
     try {
       const toolbox = createAgentToolbox(ctx, { ...deps, pending }, g.session, g.key);
-      const answer = await orchestrator.handle(text, toolbox, g.key);
+      // Short context of a running conversation: validated, bounded, used for this one call and never stored
+      const answer = await orchestrator.handle(text, toolbox, g.key, sanitizeAgentHistory(req.body?.history));
       // Switched off while the answer was being made: nothing of it may survive
       if (!enabled()) {
         onSettingsSaved();

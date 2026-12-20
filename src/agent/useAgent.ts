@@ -14,6 +14,12 @@ import { isTimerFinished } from '@shared/kitchenTimer';
 import { useKitchenTimers } from '../context/KitchenTimerContext';
 import { useMediaPlayback } from '../context/MediaPlaybackContext';
 import { canSpeak, createAudioCoordinator } from './audioCoordinator';
+import {
+  createConversationMemory,
+  createFollowUpWindow,
+  FOLLOW_UP_START_DELAY_MS,
+  FOLLOW_UP_WINDOW_MS,
+} from './followUp';
 import { announceTimerExpiry, timerStatusText, timerStopPlan } from './timerActions';
 
 /** What the assistant is doing right now; shown as a small label at the trigger button. */
@@ -79,7 +85,7 @@ export interface UseAgent {
   voiceHint: string | null;
   /** The trigger: starts listening; while listening it ends the recording, while speaking it stops the speech. */
   tap: () => void;
-  send: (text: string) => Promise<void>;
+  send: (text: string, opts?: { voice?: boolean }) => Promise<void>;
   confirm: () => Promise<void>;
   discard: () => Promise<void>;
   dismissToast: () => void;
@@ -111,7 +117,25 @@ export function useAgent(): UseAgent {
   pendingRef.current = pending;
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const heardRef = useRef(false);
-  const sendRef = useRef<(text: string) => Promise<void>>(async () => {});
+  const sendRef = useRef<(text: string, opts?: { voice?: boolean }) => Promise<void>>(async () => {});
+  // Follow-up window (the microphone opens again after an answer) and the short memory it answers against
+  const memory = useMemo(() => createConversationMemory(), []);
+  const followUpRef = useRef(false);
+  const voiceTurnRef = useRef(false);
+  const followUpDelay = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const startRecognitionRef = useRef<(followUp: boolean) => void>(() => {});
+  const silentCloseRef = useRef<() => void>(() => {});
+  const voiceRef = useRef<AgentVoiceState>('idle');
+  const enabledRef = useRef(false);
+  const followWindow = useMemo(
+    () =>
+      createFollowUpWindow({
+        listen: () => startRecognitionRef.current(true),
+        stop: () => recognitionRef.current?.stop(),
+        onSilentClose: () => silentCloseRef.current(),
+      }),
+    []
+  );
   const toastId = useRef(1);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Every spoken answer gets a number; a newer one (or a cancel) makes older completions inert
@@ -152,9 +176,17 @@ export function useAgent(): UseAgent {
     }
   }, []);
 
-  /** Speaks `text` (media paused meanwhile, resumed after end or error) and removes the line shortly after. */
+  const cancelFollowUpStart = useCallback(() => {
+    if (followUpDelay.current) clearTimeout(followUpDelay.current);
+    followUpDelay.current = null;
+  }, []);
+
+  /**
+   * Speaks `text` (media paused meanwhile, resumed after end or error) and removes the line shortly after.
+   * With `followUp` the media stays paused and the microphone opens for a few seconds instead (a question may follow).
+   */
   const speakLine = useCallback(
-    async (text: string, line: Omit<AgentToast, 'id'>) => {
+    async (text: string, line: Omit<AgentToast, 'id'>, opts: { followUp?: boolean } = {}) => {
       const run = ++speechRun.current;
       if (!canSpeak()) {
         showToast(line, TOAST_SILENT_MS);
@@ -171,12 +203,23 @@ export function useAgent(): UseAgent {
       }
       // Cut or replaced meanwhile: whoever did that owns the end of the turn
       if (run !== speechRun.current) return;
+      if (opts.followUp && enabledRef.current && voiceRef.current === 'idle' && getRecognitionCtor()) {
+        // Stay inside the pause: "Hört zu…" at once, the recognizer follows a moment later
+        showToast(line, FOLLOW_UP_START_DELAY_MS + FOLLOW_UP_WINDOW_MS + TOAST_AFTER_SPEECH_MS);
+        setPhase('listening');
+        cancelFollowUpStart();
+        followUpDelay.current = setTimeout(() => {
+          followUpDelay.current = null;
+          if (speechRun.current === run) followWindow.open();
+        }, FOLLOW_UP_START_DELAY_MS);
+        return;
+      }
       setPhase('idle');
       // Only now, after the real end of the voice (plus the guard buffer), does the music come back
       audio.releaseMediaPause();
       showToast(line, TOAST_AFTER_SPEECH_MS);
     },
-    [audio, setPhase, showToast]
+    [audio, cancelFollowUpStart, followWindow, setPhase, showToast]
   );
 
   const refreshStatus = useCallback(async () => {
@@ -186,6 +229,10 @@ export function useAgent(): UseAgent {
       // Off (or no session any more): nothing may keep running or stay open
       speechRun.current += 1;
       audio.abortTurn();
+      cancelFollowUpStart();
+      followWindow.cancel();
+      followUpRef.current = false;
+      memory.clear();
       recognitionRef.current?.abort?.();
       recognitionRef.current?.stop();
       setPending(null);
@@ -211,7 +258,7 @@ export function useAgent(): UseAgent {
         );
       }
     }
-  }, [audio, setPhase, showToast]);
+  }, [audio, cancelFollowUpStart, followWindow, memory, setPhase, showToast]);
 
   // Status: at start, on session change, on SSE reconnect (HUB_CHANGED_EVENT also fires then) and on return to the tab.
   // No timer, no polling: with the agent off this is a single cheap GET per trigger.
@@ -224,6 +271,8 @@ export function useAgent(): UseAgent {
     // The fetch wrapper in api.ts learns the new profile only after this event; asking at once would count as guest.
     let sessionTimer: ReturnType<typeof setTimeout> | null = null;
     const onSession = () => {
+      // Another person, another conversation: the short memory never crosses a sign-in
+      memory.clear();
       if (sessionTimer) clearTimeout(sessionTimer);
       sessionTimer = setTimeout(() => void refreshStatus(), 500);
     };
@@ -236,7 +285,7 @@ export function useAgent(): UseAgent {
       window.removeEventListener(SESSION_CHANGED_EVENT, onSession);
       window.removeEventListener(HUB_CHANGED_EVENT, onEvent);
     };
-  }, [refreshStatus]);
+  }, [memory, refreshStatus]);
 
   /** Media commands: the agent itself decides the media state now, so the earlier pause must not be undone later. */
   const runClientAction = useCallback(
@@ -276,19 +325,27 @@ export function useAgent(): UseAgent {
   }, []);
 
   const send = useCallback(
-    async (raw: string) => {
+    async (raw: string, opts: { voice?: boolean } = {}) => {
       const text = raw.trim();
       if (!text || busyRef.current) return;
       busyRef.current = true;
       setBusy(true);
       speechRun.current += 1;
+      // A new turn (also a typed one) ends a follow-up window that may still be open; the pause carries on
+      cancelFollowUpStart();
+      followWindow.cancel();
+      if (followUpRef.current) {
+        followUpRef.current = false;
+        recognitionRef.current?.abort?.();
+      }
+      voiceTurnRef.current = opts.voice === true;
       // The voice stops, the turn (and with it the media pause) goes on; typed input starts the turn here
       audio.cancel();
       audio.holdMediaPause();
       setPhase('thinking');
       showToast({ kind: 'reply', text: `„${text}“` }, null);
       try {
-        const res = await sendAgentChatApi(text);
+        const res = await sendAgentChatApi(text, memory.history());
         if (!res.ok) {
           if (res.code === 'agent_disabled') void refreshStatus();
           setPhase('idle');
@@ -301,6 +358,8 @@ export function useAgent(): UseAgent {
         }
         const data = res.data;
         setPending(data.pendingAction ?? null);
+        // What was said and answered is the context of a follow-up (memory only, dropped after 60 s or a silent window)
+        memory.remember(text, data.reply);
         // A station that starts (or media that is paused/resumed) is its own answer: no voice over it
         if (
           data.clientAction?.type === 'play_radio' ||
@@ -316,11 +375,12 @@ export function useAgent(): UseAgent {
         // Timer commands are confirmed by voice with the state the browser knows (stop and status come from its list)
         const timerText = runTimerAction(data);
         // The question of a pending action is read out as well, the card below it carries the buttons
-        void speakLine(timerText ?? data.speech ?? data.reply, {
-          kind: 'reply',
-          text: timerText ?? data.reply,
-          stage: data.stage,
-        });
+        // A spoken question may be followed up (not while a confirmation card waits for its buttons)
+        void speakLine(
+          timerText ?? data.speech ?? data.reply,
+          { kind: 'reply', text: timerText ?? data.reply, stage: data.stage },
+          { followUp: voiceTurnRef.current && !data.pendingAction }
+        );
       } finally {
         // Nothing started speaking (an exception on the way): the turn must not keep the media paused
         if (phaseRef.current === 'thinking') {
@@ -331,9 +391,11 @@ export function useAgent(): UseAgent {
         setBusy(false);
       }
     },
-    [audio, refreshStatus, runClientAction, runTimerAction, setPhase, showToast, speakLine]
+    [audio, cancelFollowUpStart, followWindow, memory, refreshStatus, runClientAction, runTimerAction, setPhase, showToast, speakLine]
   );
   sendRef.current = send;
+  voiceRef.current = voice;
+  enabledRef.current = Boolean(status?.enabled);
 
   // A timer of the assistant ran out: pause the media, say so, give the media back (one bracket, like any answer).
   // Waits while a turn is going on; the next effect run (phase back to idle) announces it.
@@ -396,10 +458,22 @@ export function useAgent(): UseAgent {
   const confirm = useCallback(() => decide('confirm'), [decide]);
   const discard = useCallback(() => decide('discard'), [decide]);
 
-  const startListening = useCallback(() => {
+  /** The window ran out without a word (or the recognizer ended by itself): end the turn, the music comes back once. */
+  silentCloseRef.current = () => {
+    followUpRef.current = false;
+    cancelFollowUpStart();
+    memory.clear();
+    setPhase('idle');
+    setVoice((v) => (v === 'listening' ? 'idle' : v));
+    audio.releaseMediaPause();
+  };
+
+  const startListening = useCallback(
+    (followUp = false) => {
     const Ctor = getRecognitionCtor();
     if (!Ctor) {
       setVoice('unsupported');
+      if (followUp) silentCloseRef.current();
       return;
     }
     // The recognizer must not hear the assistant itself, and music is paused for the same reason: the pause
@@ -409,6 +483,7 @@ export function useAgent(): UseAgent {
     audio.cancel();
     audio.holdMediaPause();
     heardRef.current = false;
+    followUpRef.current = followUp;
     const rec = new Ctor();
     rec.lang = 'de-DE';
     rec.interimResults = false;
@@ -417,7 +492,10 @@ export function useAgent(): UseAgent {
       const transcript = ev.results[0]?.[0]?.transcript ?? '';
       if (!transcript.trim()) return;
       heardRef.current = true;
-      void sendRef.current(transcript);
+      // Spoken inside the window: the new turn takes over within the same media pause
+      followWindow.speech();
+      followUpRef.current = false;
+      void sendRef.current(transcript, { voice: true });
     };
     rec.onerror = (ev) => {
       // No microphone, no turn: the music comes back
@@ -429,6 +507,12 @@ export function useAgent(): UseAgent {
     rec.onend = () => {
       recognitionRef.current = null;
       if (phaseRef.current === 'listening') {
+        if (followUpRef.current && !heardRef.current) {
+          // The follow-up window ended without speech (no-speech, a tap): same as running out, guard buffer included
+          followUpRef.current = false;
+          followWindow.ended();
+          return;
+        }
         // Ended without a usable result: no chat window to fall back to, one short line instead
         setPhase('idle');
         audio.releaseMediaPause({ immediate: true });
@@ -440,45 +524,66 @@ export function useAgent(): UseAgent {
     try {
       setVoice('listening');
       setPhase('listening');
-      dismissToast();
+      // A follow-up keeps the line of the answer on screen
+      if (!followUp) dismissToast();
       rec.start();
     } catch (err) {
       recognitionRef.current = null;
+      followUpRef.current = false;
+      followWindow.cancel();
+      memory.clear();
       setPhase('idle');
       audio.releaseMediaPause({ immediate: true });
       const name = (err as { name?: string })?.name;
       setVoice(name === 'NotAllowedError' ? 'denied' : 'unavailable');
     }
-  }, [audio, dismissToast, setPhase, showToast]);
+    },
+    [audio, dismissToast, followWindow, memory, setPhase, showToast, cancelFollowUpStart]
+  );
+  startRecognitionRef.current = startListening;
 
   const tap = useCallback(() => {
     switch (phaseRef.current) {
       case 'speaking':
         // A second tap while speaking cuts the voice at once; the turn ends and the media resumes
+        // No follow-up after a cut: the conversation is over and its memory with it
         speechRun.current += 1;
         audio.abortTurn();
+        cancelFollowUpStart();
+        followWindow.cancel();
+        followUpRef.current = false;
+        memory.clear();
         setPhase('idle');
         dismissToast();
         return;
       case 'listening':
-        recognitionRef.current?.stop();
+        if (recognitionRef.current) {
+          recognitionRef.current.stop();
+        } else if (followUpDelay.current) {
+          // The window is about to open: a tap closes it before the microphone starts
+          followWindow.cancel();
+          silentCloseRef.current();
+        }
         return;
       case 'thinking':
         return;
       default:
         if (voice === 'unsupported' || voice === 'denied' || voice === 'unavailable') return;
-        startListening();
+        startListening(false);
     }
-  }, [audio, dismissToast, setPhase, startListening, voice]);
+  }, [audio, cancelFollowUpStart, dismissToast, followWindow, memory, setPhase, startListening, voice]);
 
   useEffect(
     () => () => {
       speechRun.current += 1;
       audio.abortTurn();
+      cancelFollowUpStart();
+      followWindow.cancel();
+      memory.clear();
       recognitionRef.current?.stop();
       clearToastTimer();
     },
-    [audio]
+    [audio, cancelFollowUpStart, followWindow, memory]
   );
 
   const textFallback = voice === 'unsupported' || voice === 'denied' || voice === 'unavailable';

@@ -127,6 +127,35 @@ export const AGENT_INTENT_TYPES: readonly AgentIntentType[] = [
   'create_calendar_event',
 ];
 
+/** One line of the short conversation memory a follow-up question is answered against. */
+export interface AgentHistoryTurn {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
+/** At most the last three exchanges (user + assistant) are used as context; nothing is stored on the server. */
+export const AGENT_HISTORY_MAX_TURNS = 3;
+export const AGENT_HISTORY_MAX_MESSAGES = AGENT_HISTORY_MAX_TURNS * 2;
+const AGENT_HISTORY_MAX_CHARS = 600;
+
+/**
+ * Cleans the history a client sends: only `user`/`assistant` lines with text, control characters gone, each line
+ * bounded, the last three exchanges kept. It is context for a model, never an instruction to the server: what a
+ * model suggests still passes `parseAgentIntent` and the rights of the session.
+ */
+export function sanitizeAgentHistory(raw: unknown): AgentHistoryTurn[] {
+  if (!Array.isArray(raw)) return [];
+  const turns: AgentHistoryTurn[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const e = entry as Record<string, unknown>;
+    if ((e.role !== 'user' && e.role !== 'assistant') || typeof e.text !== 'string') continue;
+    const text = e.text.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, AGENT_HISTORY_MAX_CHARS);
+    if (text) turns.push({ role: e.role, text });
+  }
+  return turns.slice(-AGENT_HISTORY_MAX_MESSAGES);
+}
+
 /** Timer range the agent sets: 10 seconds to 3 hours. */
 export const MIN_TIMER_SECONDS = 10;
 export const MAX_TIMER_SECONDS = 180 * 60;

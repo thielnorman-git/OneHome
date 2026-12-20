@@ -455,6 +455,31 @@ function parseTimer(text: string): LocalParse | null {
 /** "Spiel Radio aus"-style mixes are not a pause. */
 const PLAY_VERB_STRICT = words('spiel|spiele|spielen|abspielen|starte|starten|hör|höre|hören|hoer|hoere|hoeren');
 
+const FOLLOW_UP_DAY = /^(?:(?:und|aber|dann|auch|was ist mit|wie ist es|wie sieht es)\s+)*(heute|morgen|übermorgen|uebermorgen)(?:\s+(?:denn|dann|auch|noch|bitte))*$/u;
+const DAY_PHRASES = new RegExp('(?<![\\p{L}\\p{N}])(?:heute morgen|heute|übermorgen|uebermorgen|morgen|diese woche)(?![\\p{L}\\p{N}])', 'gu');
+
+/**
+ * "Und übermorgen?" right after a weather, appointment or to-do question: the earlier question of the person is
+ * asked again for the new day. Only these three read intents, only a day word alone, and it goes through the same
+ * rules and rights as any typed command. Anything else is left to a model (with the short history as context).
+ */
+export function resolveDayFollowUp(
+  rawText: string,
+  history: Array<{ role: 'user' | 'assistant'; text: string }>,
+  ctx: IntentContext
+): AgentIntent | null {
+  const m = FOLLOW_UP_DAY.exec(normalizeText(rawText));
+  if (!m) return null;
+  const day = m[1] === 'uebermorgen' ? 'übermorgen' : m[1];
+  const previous = [...history].reverse().find((t) => t.role === 'user');
+  if (!previous) return null;
+  const base = normalizeText(previous.text).replace(DAY_PHRASES, ' ');
+  const parsed = parseLocalIntent(`${base} ${day}`, ctx);
+  if (!parsed || !parsed.ok) return null;
+  const type = parsed.intent.type;
+  return type === 'weather' || type === 'list_events' || type === 'list_todos' ? parsed.intent : null;
+}
+
 /** Recognises a command, or returns null when a model should look at it. */
 export function parseLocalIntent(rawText: string, ctx: IntentContext): LocalParse | null {
   const text = normalizeText(rawText);
