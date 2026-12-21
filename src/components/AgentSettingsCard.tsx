@@ -150,8 +150,25 @@ export function AgentSettingsCard({ form, onChange, geminiKeyConfigured, envDisa
             <span className="block text-xs text-slate-400">
               Nur am Wanddisplay. Das Mikrofon hört dort dauerhaft zu, solange der Bildschirm an ist; die Erkennung läuft auf dem Gerät.
               Erst nach dem Wort geht Ton an die normale Spracherkennung des Browsers. Ein Hinweis zeigt, solange das Mikrofon offen ist.
-              Ohne hinterlegtes Modell passiert nichts.
+              Ohne die Modell-Dateien auf dem Server passiert nichts (Ablage siehe README im Ordner models/wake-word).
             </span>
+          </span>
+        </label>
+        <label className="block space-y-1" htmlFor="agent-wake-threshold">
+          <span className={LABEL}>Empfindlichkeit (Schwellenwert 0,1 bis 0,95)</span>
+          <UiInput
+            id="agent-wake-threshold"
+            data-testid="agent-wake-threshold"
+            type="number"
+            min={0.1}
+            max={0.95}
+            step={0.05}
+            value={agent.wakeWordThreshold}
+            onChange={(ev) => patch({ wakeWordThreshold: Number(ev.target.value) })}
+            className="w-full max-w-[160px]"
+          />
+          <span className="block text-xs text-slate-400">
+            Niedriger = reagiert leichter, aber öfter fälschlich. Zu hoch = das Wort wird überhört. Am Wanddisplay in 0,05er-Schritten einstellen.
           </span>
         </label>
       </div>

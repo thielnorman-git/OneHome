@@ -1,4 +1,5 @@
 import { isFullyKioskUserAgent } from '@shared/wallDisplay';
+import { createOpenWakeWordFactory, DEFAULT_THRESHOLD } from './openWakeWordAdapter';
 import type { WakeWordDetectorFactory } from './wakeWord';
 
 /** The spoken word the detector listens for (the model is trained for exactly this phrase). */
@@ -20,11 +21,12 @@ export function isWakeWordDevice(input: { kiosk: boolean; userAgent?: string }):
 }
 
 /**
- * The engine of this build. The Porcupine adapter (trained "Hey OneHome" model, access key) plugs in here; until it
- * exists the factory has no detector, and the controller reports `no_model` instead of listening.
+ * The engine of this build: openWakeWord (ONNX models run by onnxruntime-web in the browser, completely local, no key).
+ * Without the model files on the server the detector says so (`WakeWordNoModelError`) and the controller reports
+ * `no_model` instead of listening. `getThreshold` is read for every chunk (admin setting `wakeWordThreshold`).
  */
-export function resolveWakeWordFactory(): WakeWordDetectorFactory {
+export function resolveWakeWordFactory(options: { getThreshold?: () => number } = {}): WakeWordDetectorFactory {
   const override = typeof window === 'undefined' ? undefined : window.__ONEHOME_WAKE_WORD__;
   if (typeof override === 'function') return override;
-  return () => null;
+  return createOpenWakeWordFactory({ getThreshold: options.getThreshold ?? (() => DEFAULT_THRESHOLD) });
 }

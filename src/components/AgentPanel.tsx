@@ -91,6 +91,7 @@ export function AgentPanel({
     allowed: available && agent.status?.wakeWordEnabled === true && !agent.textFallback && isWakeWordDevice({ kiosk }),
     phase: agent.phase,
     onWake: agent.tap,
+    threshold: agent.status?.wakeWordThreshold,
   });
   // Header and screensaver triggers read this and call back into the one instance owned here
   useEffect(() => {

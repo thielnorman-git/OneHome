@@ -459,6 +459,37 @@ test.describe('KI agent, voice first (E2E)', () => {
     }
   });
 
+  test('real engine without model files: it asks for them once, stays silent (no notice, no runtime download), the tap still works', async ({ page }) => {
+    const srv = await start({ wakeWordEnabled: true });
+    try {
+      const requested: string[] = [];
+      page.on('request', (r) => requested.push(new URL(r.url()).pathname));
+      const errors: string[] = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      await installSpeechStubs(page);
+      // The wall display, but NO stand-in: the engine of the build runs
+      await page.addInitScript(() => {
+        const ua = navigator.userAgent;
+        Object.defineProperty(navigator, 'userAgent', { configurable: true, get: () => `${ua} FullyKioskBrowser/1.57` });
+      });
+      await signIn(page, srv, 'Paula Eltern', '4321');
+      const trigger = page.getByTestId('agent-trigger');
+      await expect(trigger).toBeVisible();
+      await expect.poll(() => requested.some((p) => p.endsWith('/models/wake-word/melspectrogram.onnx'))).toBe(true);
+      await page.waitForTimeout(2_500);
+      // No model, no retry loop, no 14 MB runtime
+      expect(requested.filter((p) => p.endsWith('/models/wake-word/melspectrogram.onnx'))).toHaveLength(1);
+      expect(requested.some((p) => p.includes('/models/wake-word/ort/'))).toBe(false);
+      await expect(page.getByTestId('agent-wake-hint')).toHaveCount(0);
+      await say(page, 'Was kannst du?');
+      await trigger.click();
+      await expect.poll(async () => (await spoken(page)).length).toBeGreaterThan(0);
+      expect(errors).toEqual([]);
+    } finally {
+      await srv.stop();
+    }
+  });
+
   test('microphone refused: a short hint and a one-line field, the answer still arrives and is spoken', async ({ page }) => {
     const srv = await start({});
     try {

@@ -268,8 +268,10 @@ describe('wake word device and engine seam', () => {
     expect(isWakeWordDevice({ kiosk: false, userAgent: 'Mozilla/5.0 (Windows NT 10.0) Chrome/120' })).toBe(false);
   });
 
-  it('without an engine in this build there is no detector', () => {
-    expect(resolveWakeWordFactory()({ onWake() {}, onFailure() {} })).toBeNull();
+  it('the engine of this build is openWakeWord: it always builds a detector (a missing model shows up at start)', () => {
+    const d = resolveWakeWordFactory()({ onWake() {}, onFailure() {} });
+    expect(d).not.toBeNull();
+    expect(typeof d!.start).toBe('function');
   });
 });
 

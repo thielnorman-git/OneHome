@@ -41,6 +41,18 @@ export interface WakeWordCallbacks {
   onFailure(error: unknown): void;
 }
 
+/**
+ * start() rejects with this when the model files of the engine are not there. That is not a fault to retry:
+ * the controller goes to 
+o_model at once and stays there until it is switched off and on again.
+ */
+export class WakeWordNoModelError extends Error {
+  constructor(message = 'Wake word model files are missing') {
+    super(message);
+    this.name = 'WakeWordNoModelError';
+  }
+}
+
 /** Builds a detector, or returns `null` when there is no engine or model for the word. */
 export type WakeWordDetectorFactory = (callbacks: WakeWordCallbacks) => WakeWordDetector | null;
 
@@ -126,8 +138,11 @@ export function createWakeWordController(options: WakeWordControllerOptions): Wa
   };
 
   const fail = (error: unknown) => {
-    void error;
     stopDetector();
+    if (error instanceof WakeWordNoModelError) {
+      setState('no_model');
+      return;
+    }
     failures += 1;
     if (failures >= WAKE_WORD_MAX_FAILURES) {
       setState('error');
