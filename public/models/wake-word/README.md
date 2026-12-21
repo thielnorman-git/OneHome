@@ -16,6 +16,14 @@ Dieser Ordner wird unter `/models/wake-word/` ausgeliefert. Die Erkennung läuft
 Trainings-Notebook von openWakeWord für den Satz „Hey OneHome“ erzeugt (synthetische Stimmen, kein eigenes
 Aufnehmen nötig). Ein anderes Modell geht über denselben Dateinamen oder `modelFile` im Adapter.
 
+## Prüfung der Pipeline mit den echten Modellen (Offline, Windows-Stimmen)
+
+Die Merkmals-Pipeline (`src/agent/openWakeWord.ts`) wurde mit diesen drei Dateien gegen Sprachausgabe getestet
+(je 2 s Stille davor und danach, größter Score): englisch ausgesprochenes „Hey OneHome“ (Zira) etwa 0,79 bis 0,81;
+andere Sätze und deutsche Aussprache (Hedda: „Hey OneHome“ 0,006 bis 0,16) deutlich darunter, „Wie wird das Wetter“
+und „Hey Google“ etwa 0,001. Heißt: das Modell erkennt die englische Aussprache („Hey Ohn-Hohm“); ein deutsch
+ausgesprochenes „Hey Wan-Home“ schlägt kaum an. Das echte Verhalten am Mikrofon des Wanddisplays ist damit nicht belegt.
+
 ## Was nicht hier liegt
 
 Die Laufzeitdateien von onnxruntime-web (`ort/ort-wasm-simd-threaded.mjs` und `.wasm`) legt der Build aus

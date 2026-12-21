@@ -466,6 +466,8 @@ test.describe('KI agent, voice first (E2E)', () => {
       page.on('request', (r) => requested.push(new URL(r.url()).pathname));
       const errors: string[] = [];
       page.on('pageerror', (e) => errors.push(e.message));
+      // The build ships the files; this test is about the case that they are missing
+      await page.route('**/models/wake-word/*.onnx', (route) => route.fulfill({ status: 404, body: 'not found' }));
       await installSpeechStubs(page);
       // The wall display, but NO stand-in: the engine of the build runs
       await page.addInitScript(() => {
@@ -490,6 +492,38 @@ test.describe('KI agent, voice first (E2E)', () => {
     }
   });
 
+  test('real engine, model files present: loads the three models and the runtime once, shows the listening notice, no error', async ({ page }) => {
+    const srv = await start({ wakeWordEnabled: true });
+    try {
+      const requested: string[] = [];
+      page.on('request', (r) => requested.push(new URL(r.url()).pathname));
+      const errors: string[] = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      await installSpeechStubs(page);
+      await page.addInitScript(() => {
+        const ua = navigator.userAgent;
+        Object.defineProperty(navigator, 'userAgent', { configurable: true, get: () => `${ua} FullyKioskBrowser/1.57` });
+        // A silent software microphone: no flags, no permission dialog
+        navigator.mediaDevices.getUserMedia = async () => {
+          const ctx = new AudioContext();
+          return ctx.createMediaStreamDestination().stream;
+        };
+      });
+      await signIn(page, srv, 'Paula Eltern', '4321');
+      await expect(page.getByTestId('agent-trigger')).toBeVisible();
+      await expect(page.getByTestId('agent-wake-hint')).toBeVisible({ timeout: 30_000 });
+      for (const f of ['melspectrogram', 'embedding_model', 'hey_onehome']) {
+        expect(requested.filter((p) => p.endsWith(`/models/wake-word/${f}.onnx`))).toHaveLength(1);
+      }
+      expect(requested.some((p) => p.includes('/models/wake-word/ort/') && p.endsWith('.wasm'))).toBe(true);
+      // Silence never counts as the word
+      await page.waitForTimeout(3_000);
+      await expect(page.getByTestId('agent-trigger')).toHaveAttribute('data-phase', 'idle');
+      expect(errors).toEqual([]);
+    } finally {
+      await srv.stop();
+    }
+  });
   test('microphone refused: a short hint and a one-line field, the answer still arrives and is spoken', async ({ page }) => {
     const srv = await start({});
     try {
