@@ -19,7 +19,17 @@ export interface AgentSettings {
   searxngUrl: string;
   /** Gemini's own Google-Search grounding as the backend when no SearXNG is set (needs the key; question sanitized). */
   geminiGrounding: boolean;
+  /**
+   * Hands-free start by the wake word on the wall display (off by default). The microphone then listens on the device
+   * all the time; sound leaves it only after the word was recognized. Other devices keep the tap.
+   */
+  wakeWordEnabled: boolean;
+  /** Score (0.1 to 0.95) from which the detector counts a hit; lower = more sensitive, more false alarms. Tuned on the device. */
+  wakeWordThreshold: number;
 }
+
+export const WAKE_WORD_MIN_THRESHOLD = 0.1;
+export const WAKE_WORD_MAX_THRESHOLD = 0.95;
 
 export const DEFAULT_AGENT_SETTINGS: AgentSettings = {
   enabled: false,
@@ -34,6 +44,8 @@ export const DEFAULT_AGENT_SETTINGS: AgentSettings = {
   webSearchEnabled: false,
   searxngUrl: '',
   geminiGrounding: false,
+  wakeWordEnabled: false,
+  wakeWordThreshold: 0.5,
 };
 
 export const AGENT_MIN_TIMEOUT_MS = 500;
@@ -47,6 +59,12 @@ function timeout(value: unknown, fallback: number): number {
   const n = typeof value === 'number' ? value : Number(value);
   if (!Number.isFinite(n)) return fallback;
   return Math.min(AGENT_MAX_TIMEOUT_MS, Math.max(AGENT_MIN_TIMEOUT_MS, Math.round(n)));
+}
+
+function wakeThreshold(value: unknown, fallback: number): number {
+  const n = typeof value === 'number' ? value : Number(value);
+  if (value === '' || value === null || value === undefined || !Number.isFinite(n)) return fallback;
+  return Math.min(WAKE_WORD_MAX_THRESHOLD, Math.max(WAKE_WORD_MIN_THRESHOLD, Math.round(n * 100) / 100));
 }
 
 /** Any stored or incoming value as complete, valid settings (defaults fill the gaps). */
@@ -66,6 +84,8 @@ export function normalizeAgentSettings(input: unknown): AgentSettings {
     webSearchEnabled: o.webSearchEnabled === true,
     searxngUrl: typeof o.searxngUrl === 'string' ? o.searxngUrl.trim().slice(0, 300) : '',
     geminiGrounding: o.geminiGrounding === true,
+    wakeWordEnabled: o.wakeWordEnabled === true,
+    wakeWordThreshold: wakeThreshold(o.wakeWordThreshold, d.wakeWordThreshold),
   };
 }
 
@@ -421,6 +441,10 @@ export interface AgentStatusResponse {
   enabled: boolean;
   ollamaConfigured: boolean;
   geminiConfigured: boolean;
+  /** The admin allows the wake word; the device still decides whether it is a wall display (never true while the agent is off). */
+  wakeWordEnabled: boolean;
+  /** Detector threshold for the wall display (not a secret). */
+  wakeWordThreshold: number;
 }
 
 export const AGENT_MAX_INPUT_CHARS = 500;

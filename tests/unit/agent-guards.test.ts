@@ -28,6 +28,9 @@ describe('agent settings', () => {
       webSearchEnabled: false,
       searxngUrl: '',
       geminiGrounding: false,
+      // The wake word listens all the time: off until an admin turns it on
+      wakeWordEnabled: false,
+      wakeWordThreshold: 0.5,
     });
   });
 

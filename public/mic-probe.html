@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>OneHome Mikrofon-Messung</title>
+<!--
+  Messversuch vor dem Wake-Word (feat/agent-wake-word). Kein Teil der App, keine Erkennung.
+  Misst nur, ob und wie gut das Dauer-Mikrofon im Browser dieses Geräts (z. B. Fully Kiosk) läuft.
+  Das Audio wird nie gespeichert und nie gesendet: Es entstehen nur Pegelwerte im Speicher dieser Seite.
+  Aufruf: https://<onehome-host>:3100/mic-probe.html
+-->
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; padding: 16px; font: 16px/1.4 system-ui, sans-serif; background: #0f172a; color: #e2e8f0; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p, label { margin: 6px 0; }
+  .muted { color: #94a3b8; font-size: 14px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+  button { min-height: 48px; min-width: 48px; padding: 0 16px; border-radius: 8px; border: 1px solid #475569; background: #1e293b; color: #f1f5f9; font: inherit; }
+  button.primary { background: #0e7490; border-color: #22d3ee; }
+  button:disabled { opacity: .45; }
+  .meter { height: 28px; border-radius: 6px; background: #1e293b; overflow: hidden; border: 1px solid #334155; }
+  .meter > div { height: 100%; width: 0; background: #22d3ee; }
+  pre { white-space: pre-wrap; word-break: break-word; background: #020617; border: 1px solid #334155; border-radius: 8px; padding: 12px; font-size: 13px; }
+  .opt { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+  .opt input { width: 22px; height: 22px; }
+</style>
+</head>
+<body>
+<h1>Mikrofon-Messung (Wake-Word Vorversuch)</h1>
+<p class="muted">Läuft nur in dieser Seite. Kein Ton wird gespeichert oder gesendet, es entstehen nur Pegelwerte. Nach „Bericht kopieren“ den Text an Claude schicken.</p>
+
+<div class="opt"><input id="ec" type="checkbox" checked><label for="ec">Echo-Unterdrückung (echoCancellation)</label></div>
+<div class="opt"><input id="ns" type="checkbox" checked><label for="ns">Rauschunterdrückung (noiseSuppression)</label></div>
+<div class="opt"><input id="agc" type="checkbox" checked><label for="agc">Automatische Verstärkung (autoGainControl)</label></div>
+
+<div class="row">
+  <button id="start" class="primary" type="button">1. Mikrofon starten</button>
+  <button id="quiet" type="button" disabled>2. Ruhe messen (10 s)</button>
+  <button id="speech" type="button" disabled>3. Sprechen messen (10 s)</button>
+  <button id="echo" type="button" disabled>4. Echo-Test (Stimme abspielen, 10 s)</button>
+  <button id="stop" type="button" disabled>Beenden</button>
+  <button id="copy" type="button">Bericht kopieren</button>
+</div>
+<p id="status" class="muted">Noch nicht gestartet.</p>
+<div class="meter"><div id="bar"></div></div>
+<p class="muted">Schritt 3: in normaler Lautstärke aus 2 bis 3 Metern Abstand „Hey OneHome“ sagen, mehrmals. Schritt 4: vorher das Radio pausieren.</p>
+<pre id="report">Bericht erscheint hier.</pre>
+
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var log = [];            // timestamped events (track, audio context, visibility, gaps)
+  var t0 = 0;
+  var stream = null, ctx = null, analyser = null, timer = 0;
+  var lastTick = 0, maxGapMs = 0, gapsOver1s = 0;
+  var samples = [];        // { t, db } every 100 ms
+  var phases = {};         // name -> { db: number[] }
+  var phase = 'idle';
+  var info = {};
+
+  function now() { return Math.round((performance.now() - t0) / 100) / 10; }
+  function note(msg) { log.push(now() + ' s  ' + msg); if (log.length > 80) log.shift(); render(); }
+  function db(x) { return x > 1e-9 ? 20 * Math.log10(x) : -120; }
+  function pct(arr, p) { if (!arr.length) return null; var s = arr.slice().sort(function (a, b) { return a - b; }); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; }
+  function fmt(v) { return v === null || v === undefined ? 'n/a' : (Math.round(v * 10) / 10) + ' dBFS'; }
+
+  function environment() {
+    var fully = window.fully || null;
+    var methods = [];
+    if (fully) { for (var k in fully) { if (typeof fully[k] === 'function' && /speech|mic|audio|volume|tts|text/i.test(k)) methods.push(k); } }
+    info.secure = window.isSecureContext;
+    info.ua = navigator.userAgent;
+    info.mediaDevices = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+    info.speechRecognition = !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+    info.fully = fully ? 'ja (' + (methods.join(', ') || 'keine Audio-Methoden gefunden') + ')' : 'nein';
+    info.wasm = typeof WebAssembly === 'object';
+  }
+
+  function stats(arr) {
+    if (!arr.length) return 'keine Werte';
+    var digital = arr.filter(function (v) { return v <= -100; }).length;
+    return 'Median ' + fmt(pct(arr, 0.5)) + ', 95 % ' + fmt(pct(arr, 0.95)) + ', Spitze ' + fmt(Math.max.apply(null, arr)) +
+      ', digitale Stille ' + Math.round(100 * digital / arr.length) + ' % (' + arr.length + ' Werte)';
+  }
+
+  function verdict() {
+    var q = phases.quiet && phases.quiet.db, s = phases.speech && phases.speech.db;
+    var out = [];
+    var all = samples.map(function (x) { return x.db; });
+    if (!stream && !all.length) out.push('Mikrofon wurde nicht gestartet oder verweigert.');
+    if (!stream && all.length) out.push('Mikrofon wurde beendet, die Werte stammen aus dem Lauf davor.');
+    if (all.length > 50 && all.every(function (v) { return v <= -100; })) out.push('Nur digitale Stille: Das Mikrofon liefert keine Daten (gesperrt, stumm oder nicht vorhanden).');
+    if (q && s && q.length > 20 && s.length > 20) {
+      var snr = pct(s, 0.95) - pct(q, 0.5);
+      out.push('Abstand Sprechen zu Ruhe: ' + (Math.round(snr * 10) / 10) + ' dB (unter 10 dB ist für ein Wake-Word zu wenig, ab 20 dB gut).');
+    } else out.push('Für einen Abstand fehlen Schritt 2 und 3.');
+    if (s && s.length > 20) {
+      var gated = s.filter(function (v) { return v <= -100; }).length / s.length;
+      if (gated >= 0.3) out.push('Beim Sprechen ' + Math.round(gated * 100) + ' % digitale Stille: Rauschfilter oder Gate des Geräts schneidet Signal ab, Wortanfänge können fehlen.');
+    }
+    if (gapsOver1s > 0) out.push('Die Seite wurde ' + gapsOver1s + 'x länger als 1 s angehalten (größte Lücke ' + Math.round(maxGapMs) + ' ms): Der Browser drosselt im Dauerbetrieb.');
+    return out;
+  }
+
+  function render() {
+    var lines = [];
+    lines.push('OneHome Mikrofon-Messung, ' + new Date().toISOString());
+    lines.push('Sicherer Kontext (HTTPS): ' + info.secure);
+    lines.push('getUserMedia: ' + info.mediaDevices + ', SpeechRecognition: ' + info.speechRecognition + ', WebAssembly: ' + info.wasm);
+    lines.push('Fully-Bridge: ' + info.fully);
+    lines.push('Browser: ' + info.ua);
+    if (info.track) lines.push('Aufnahme: ' + info.track);
+    if (info.devices) lines.push('Eingänge: ' + info.devices);
+    if (t0) lines.push('Laufzeit: ' + now() + ' s, Zustand AudioContext: ' + (ctx ? ctx.state : 'n/a') + ', Spur: ' + (stream && stream.getAudioTracks()[0] ? stream.getAudioTracks()[0].readyState + (stream.getAudioTracks()[0].muted ? ' (stumm)' : '') : 'n/a'));
+    lines.push('Gesamt: ' + stats(samples.map(function (x) { return x.db; })));
+    ['quiet', 'speech', 'echo'].forEach(function (k) {
+      if (phases[k]) lines.push({ quiet: 'Ruhe', speech: 'Sprechen', echo: 'Echo' }[k] + ': ' + stats(phases[k].db));
+    });
+    lines.push('Längste Pause der Seite: ' + Math.round(maxGapMs) + ' ms');
+    lines.push('');
+    lines.push('Einschätzung:');
+    verdict().forEach(function (v) { lines.push('- ' + v); });
+    if (log.length) { lines.push(''); lines.push('Ereignisse:'); log.slice(-30).forEach(function (l) { lines.push(l); }); }
+    $('report').textContent = lines.join('\n');
+  }
+
+  function tick() {
+    var t = performance.now();
+    if (lastTick) { var gap = t - lastTick; if (gap > maxGapMs) maxGapMs = gap; if (gap > 1000) { gapsOver1s++; note('Seite war ' + Math.round(gap) + ' ms angehalten'); } }
+    lastTick = t;
+    if (!analyser) return;
+    var buf = new Float32Array(analyser.fftSize);
+    analyser.getFloatTimeDomainData(buf);
+    var sum = 0;
+    for (var i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+    var level = db(Math.sqrt(sum / buf.length));
+    samples.push({ t: now(), db: level });
+    if (samples.length > 36000) samples.shift();
+    if (phases[phase]) phases[phase].db.push(level);
+    $('bar').style.width = Math.max(0, Math.min(100, (level + 90) / 90 * 100)) + '%';
+    if (samples.length % 10 === 0) render();
+  }
+
+  function runPhase(name, label, seconds, before, after) {
+    phases[name] = { db: [] };
+    phase = name;
+    if (before) before();
+    var left = seconds;
+    $('status').textContent = label + ' … ' + left + ' s';
+    var iv = setInterval(function () {
+      left--;
+      $('status').textContent = left > 0 ? label + ' … ' + left + ' s' : 'Fertig.';
+      if (left <= 0) { clearInterval(iv); phase = 'idle'; if (after) after(); render(); }
+    }, 1000);
+  }
+
+  async function start() {
+    environment();
+    t0 = performance.now();
+    $('start').disabled = true;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: $('ec').checked, noiseSuppression: $('ns').checked, autoGainControl: $('agc').checked }
+      });
+    } catch (e) {
+      note('getUserMedia abgelehnt: ' + (e && e.name) + ' ' + (e && e.message));
+      $('status').textContent = 'Mikrofon nicht verfügbar: ' + (e && e.name);
+      $('start').disabled = false;
+      return;
+    }
+    var track = stream.getAudioTracks()[0];
+    var s = track.getSettings ? track.getSettings() : {};
+    info.track = (track.label || 'ohne Name') + ', ' + (s.sampleRate || '?') + ' Hz, Kanäle ' + (s.channelCount || '?') +
+      ', echoCancellation ' + s.echoCancellation + ', noiseSuppression ' + s.noiseSuppression + ', autoGainControl ' + s.autoGainControl;
+    track.addEventListener('ended', function () { note('Spur beendet (Mikrofon weg)'); });
+    track.addEventListener('mute', function () { note('Spur stumm geschaltet'); });
+    track.addEventListener('unmute', function () { note('Spur wieder aktiv'); });
+    try {
+      var devs = await navigator.mediaDevices.enumerateDevices();
+      info.devices = devs.filter(function (d) { return d.kind === 'audioinput'; }).map(function (d) { return d.label || 'unbenannt'; }).join(' | ') || 'keine';
+    } catch (e) { info.devices = 'nicht lesbar'; }
+    var AC = window.AudioContext || window.webkitAudioContext;
+    var audio = new AC();
+    ctx = audio;
+    // Use the local reference: after "Beenden" the shared one is already null when the close event arrives
+    audio.addEventListener('statechange', function () { note('AudioContext: ' + audio.state); });
+    if (ctx.state === 'suspended') { try { await ctx.resume(); } catch (e) { note('AudioContext lässt sich nicht starten'); } }
+    var src = ctx.createMediaStreamSource(stream);
+    analyser = ctx.createAnalyser();
+    analyser.fftSize = 2048;
+    src.connect(analyser); // not connected to the speakers: no feedback
+    timer = setInterval(tick, 100);
+    document.addEventListener('visibilitychange', function () { note('Sichtbarkeit: ' + document.visibilityState); });
+    ['quiet', 'speech', 'echo', 'stop'].forEach(function (id) { $(id).disabled = false; });
+    $('status').textContent = 'Mikrofon läuft. Weiter mit Schritt 2.';
+    note('Mikrofon gestartet');
+  }
+
+  function stop() {
+    clearInterval(timer);
+    if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
+    if (ctx) ctx.close();
+    stream = null; ctx = null; analyser = null;
+    ['quiet', 'speech', 'echo', 'stop'].forEach(function (id) { $(id).disabled = true; });
+    $('start').disabled = false;
+    $('status').textContent = 'Beendet.';
+    note('Mikrofon beendet');
+  }
+
+  function speak() {
+    var text = 'Das ist ein Test. Eins, zwei, drei, vier, fünf.';
+    try {
+      if (window.fully && typeof window.fully.textToSpeech === 'function') { window.fully.textToSpeech(text, 'de_DE', false); note('Ausgabe über Fully'); return; }
+    } catch (e) { note('Fully-Sprachausgabe fehlgeschlagen'); }
+    if (window.speechSynthesis) { var u = new SpeechSynthesisUtterance(text); u.lang = 'de-DE'; window.speechSynthesis.speak(u); note('Ausgabe über speechSynthesis'); }
+    else note('Keine Sprachausgabe verfügbar');
+  }
+
+  $('start').addEventListener('click', start);
+  $('stop').addEventListener('click', stop);
+  $('quiet').addEventListener('click', function () { runPhase('quiet', 'Ruhe messen, bitte still sein', 10); });
+  $('speech').addEventListener('click', function () { runPhase('speech', 'Bitte „Hey OneHome“ sagen', 10); });
+  $('echo').addEventListener('click', function () { runPhase('echo', 'Stimme läuft, bitte still sein', 10, speak); });
+  $('copy').addEventListener('click', function () {
+    var text = $('report').textContent;
+    function fallback() {
+      var r = document.createRange(); r.selectNodeContents($('report'));
+      var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+      $('status').textContent = 'Text ist markiert, bitte kopieren.';
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { $('status').textContent = 'Bericht kopiert.'; }, fallback);
+    } else fallback();
+  });
+
+  environment();
+  render();
+}());
+</script>
+</body>
+</html>

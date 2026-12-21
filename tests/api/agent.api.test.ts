@@ -203,7 +203,7 @@ describe('KI agent API', () => {
     test('status for a profile: enabled and what is configured, no secrets', async () => {
       const res = await api('get', '/api/agent/status', kid);
       expect(res.status).toBe(200);
-      expect(res.body).toEqual({ ok: true, enabled: true, ollamaConfigured: true, geminiConfigured: true });
+      expect(res.body).toEqual({ ok: true, enabled: true, ollamaConfigured: true, geminiConfigured: true, wakeWordEnabled: false, wakeWordThreshold: 0.5 });
     });
 
     test('the paired wall display switches lights and thermostats and plays radio', async () => {
@@ -1058,6 +1058,23 @@ describe('KI agent flag', () => {
     } finally {
       await srv.stop();
     }
+  });
+
+  it('the wake word is reported only while the agent is on, and the environment switch beats the setting', async () => {
+    const run = async (env: Record<string, string>, agent: Record<string, unknown>) => {
+      const srv = await startIsolatedServer({ env, fixtures: { settings: baseSettings({ agent }) } });
+      try {
+        const admin = await loginAsAdmin(srv, PASSWORD);
+        return (await request(srv.baseUrl).get('/api/agent/status').set('Cookie', admin)).body;
+      } finally {
+        await srv.stop();
+      }
+    };
+    expect(await run({}, { enabled: true, wakeWordEnabled: true })).toMatchObject({ enabled: true, wakeWordEnabled: true });
+    expect(await run({}, { enabled: true })).toMatchObject({ wakeWordEnabled: false });
+    // Agent off: nothing may listen
+    expect(await run({}, { enabled: false, wakeWordEnabled: true })).toMatchObject({ enabled: false, wakeWordEnabled: false });
+    expect(await run({ ONEHOME_AGENT_ENABLED: '0' }, { enabled: true, wakeWordEnabled: true })).toMatchObject({ wakeWordEnabled: false });
   });
 
   it('does not touch a model while off: no warm-up, no health check', async () => {

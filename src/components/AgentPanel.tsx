@@ -4,6 +4,8 @@ import type { AgentStage } from '@shared/agent';
 import { AGENT_MAX_INPUT_CHARS } from '@shared/agent';
 import { publishAgent, useAgentUi } from '../agent/agentUiStore';
 import { useAgent, type AgentPhase } from '../agent/useAgent';
+import { useWakeWord } from '../agent/useWakeWord';
+import { isWakeWordDevice, WAKE_WORD_PHRASE } from '../agent/wakeWordEngine';
 import { AgentTriggerButton } from './AgentTrigger';
 import { UiButton, UiInput } from './ui/Primitives';
 
@@ -83,6 +85,14 @@ export function AgentPanel({
 
   onTriggerRef.current = onTrigger;
   const available = agent.available && !hidden;
+  // Hands-free start: only on the wall display, only with the admin's switch, never while the screen is dark or
+  // the microphone is refused. A hit does exactly what a tap on the trigger does (start, or barge into the answer).
+  const wake = useWakeWord({
+    allowed: available && agent.status?.wakeWordEnabled === true && !agent.textFallback && isWakeWordDevice({ kiosk }),
+    phase: agent.phase,
+    onWake: agent.tap,
+    threshold: agent.status?.wakeWordThreshold,
+  });
   // Header and screensaver triggers read this and call back into the one instance owned here
   useEffect(() => {
     publishAgent({ available, phase: agent.phase, screensaver: overScreensaver }, () => onTriggerRef.current());
@@ -221,8 +231,18 @@ export function AgentPanel({
         </form>
       )}
 
-      <div className={`flex flex-row-reverse items-center gap-2 ${floatingTrigger || label ? '' : 'hidden'}`}>
+      <div className={`flex flex-row-reverse items-center gap-2 ${floatingTrigger || label || wake.hearing ? '' : 'hidden'}`}>
         {floatingTrigger && <AgentTriggerButton phase={agent.phase} onClick={onTrigger} size={kiosk ? 'lg' : 'md'} />}
+        {wake.hearing && (
+          <span
+            data-testid="agent-wake-hint"
+            role="status"
+            className="pointer-events-none inline-flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-semibold text-slate-300 shadow-lg"
+          >
+            <span aria-hidden className="h-2 w-2 rounded-full bg-emerald-400" />
+            Ich höre: „{WAKE_WORD_PHRASE}“
+          </span>
+        )}
         {label && (
           <span
             data-testid="agent-status"
