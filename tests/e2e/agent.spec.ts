@@ -111,6 +111,8 @@ async function installSpeechStubs(page: Page, stubs: Stubs = {}) {
       configurable: true,
       value: {
         speak(u: any) {
+          // The silent utterance that unlocks the voice on iOS is no answer
+          if (u.volume === 0) return;
           w.__spoken.push(u.text);
           w.__ttsTimer = setTimeout(() => u.onend?.(), w.__ttsDelayMs);
         },
@@ -454,6 +456,31 @@ test.describe('KI agent, voice first (E2E)', () => {
       await say(page, 'Was kannst du?');
       await trigger.click();
       await expect.poll(async () => (await spoken(page)).length).toBeGreaterThan(0);
+  test('the assistant overheard by its own microphone is no command: the follow-up window ignores its own words and closes', async ({ page }) => {
+    const srv = await start({});
+    try {
+      await installSpeechStubs(page);
+      await signIn(page, srv, 'Paula Eltern', '4321');
+      const chats: string[] = [];
+      page.on('request', (r) => {
+        if (r.url().endsWith('/api/agent/chat')) chats.push(r.url());
+      });
+      const trigger = page.getByTestId('agent-trigger');
+      await page.evaluate(() => ((window as any).__srHold = true));
+      await say(page, 'Was kannst du?');
+      await trigger.click();
+      await expect.poll(async () => (await spoken(page)).length).toBeGreaterThan(0);
+      await expect(trigger).toHaveAttribute('data-phase', 'listening');
+      const own = (await spoken(page))[0];
+      // The recognizer of the window "hears" the assistant's own answer
+      await page.evaluate((t) => {
+        const r = (window as any).__srActive;
+        r.onresult({ results: [[{ transcript: t }]] });
+        r.onend();
+      }, own);
+      await expect(trigger).toHaveAttribute('data-phase', 'idle', { timeout: 9_000 });
+      expect(chats).toHaveLength(1);
+      expect((await spoken(page)).length).toBe(1);
     } finally {
       await srv.stop();
     }

@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Audio coordination for the spoken agent.
  *
  * One turn (listening, thinking, speaking) holds the media pause as a whole:
@@ -50,6 +50,33 @@ function getFully(): FullyBridge | null {
 
 export function canSpeak(): boolean {
   return Boolean(getFully()) || (typeof window !== 'undefined' && 'speechSynthesis' in window);
+}
+
+let speechUnlocked = false;
+
+/**
+ * iOS Safari only lets speechSynthesis speak after the page itself started a (silent) utterance inside a tap.
+ * The answer is spoken after a server round trip, long after the tap, and would stay mute. Call this synchronously
+ * from the tap (or the send button); it runs once per page and does nothing on Fully (native voice) or without Web Speech.
+ */
+export function unlockSpeech(): void {
+  if (speechUnlocked || getFully() || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  // Outside a tap (the follow-up window) the unlock would fail silently and then never be tried again
+  const activation = (globalThis as { navigator?: { userActivation?: { isActive: boolean } } }).navigator?.userActivation;
+  if (activation && !activation.isActive) return;
+  try {
+    const u = new SpeechSynthesisUtterance(' ');
+    u.volume = 0;
+    window.speechSynthesis.speak(u);
+    speechUnlocked = true;
+  } catch {
+    /* no Web Speech here: nothing to unlock */
+  }
+}
+
+/** Tests only. */
+export function resetSpeechUnlockForTests(): void {
+  speechUnlocked = false;
 }
 
 export interface AudioCoordinator {

@@ -13,7 +13,8 @@ import { spokenDuration } from '@shared/agent';
 import { isTimerFinished } from '@shared/kitchenTimer';
 import { useKitchenTimers } from '../context/KitchenTimerContext';
 import { useMediaPlayback } from '../context/MediaPlaybackContext';
-import { canSpeak, createAudioCoordinator } from './audioCoordinator';
+import { canSpeak, createAudioCoordinator, unlockSpeech } from './audioCoordinator';
+import { createOwnSpeechGuard } from './echoGuard';
 import {
   createConversationMemory,
   createFollowUpWindow,
@@ -120,6 +121,8 @@ export function useAgent(): UseAgent {
   const sendRef = useRef<(text: string, opts?: { voice?: boolean }) => Promise<void>>(async () => {});
   // Follow-up window (the microphone opens again after an answer) and the short memory it answers against
   const memory = useMemo(() => createConversationMemory(), []);
+  // What was spoken lately: a transcript that merely repeats it is the assistant overheard by its own microphone
+  const ownSpeech = useMemo(() => createOwnSpeechGuard(), []);
   const followUpRef = useRef(false);
   const voiceTurnRef = useRef(false);
   const bargeInRef = useRef(false);
@@ -197,6 +200,7 @@ export function useAgent(): UseAgent {
         return;
       }
       showToast(line, null);
+      ownSpeech.remember(text);
       setPhase('speaking');
       // Only an answer of the spoken conversation may be barged into (see `tap`)
       bargeInRef.current = Boolean(opts.followUp);
@@ -224,7 +228,7 @@ export function useAgent(): UseAgent {
       audio.releaseMediaPause();
       showToast(line, TOAST_AFTER_SPEECH_MS);
     },
-    [audio, cancelFollowUpStart, followWindow, setPhase, showToast]
+    [audio, cancelFollowUpStart, followWindow, ownSpeech, setPhase, showToast]
   );
 
   const refreshStatus = useCallback(async () => {
@@ -278,6 +282,7 @@ export function useAgent(): UseAgent {
     const onSession = () => {
       // Another person, another conversation: the short memory never crosses a sign-in
       memory.clear();
+      ownSpeech.clear();
       if (sessionTimer) clearTimeout(sessionTimer);
       sessionTimer = setTimeout(() => void refreshStatus(), 500);
     };
@@ -290,7 +295,7 @@ export function useAgent(): UseAgent {
       window.removeEventListener(SESSION_CHANGED_EVENT, onSession);
       window.removeEventListener(HUB_CHANGED_EVENT, onEvent);
     };
-  }, [memory, refreshStatus]);
+  }, [memory, ownSpeech, refreshStatus]);
 
   /** Media commands: the agent itself decides the media state now, so the earlier pause must not be undone later. */
   const runClientAction = useCallback(
@@ -333,6 +338,8 @@ export function useAgent(): UseAgent {
     async (raw: string, opts: { voice?: boolean } = {}) => {
       const text = raw.trim();
       if (!text || busyRef.current) return;
+      // Typed input comes from a tap on Send: the one chance to allow the voice on iOS
+      unlockSpeech();
       busyRef.current = true;
       setBusy(true);
       speechRun.current += 1;
@@ -485,6 +492,8 @@ export function useAgent(): UseAgent {
     // is issued first (synchronously, inside the tap, which iOS needs for the microphone) and holds until the
     // answer was spoken. Nothing resumes between listening, thinking and speaking.
     speechRun.current += 1;
+    // Still inside the tap: iOS only allows Web Speech output after a silent utterance started here
+    unlockSpeech();
     audio.cancel();
     audio.holdMediaPause();
     heardRef.current = false;
@@ -496,6 +505,8 @@ export function useAgent(): UseAgent {
     rec.onresult = (ev) => {
       const transcript = ev.results[0]?.[0]?.transcript ?? '';
       if (!transcript.trim()) return;
+      // The assistant overheard by its own microphone is no command: treated like silence
+      if (ownSpeech.isOwnSpeech(transcript)) return;
       heardRef.current = true;
       // Spoken inside the window: the new turn takes over within the same media pause
       followWindow.speech();
@@ -543,7 +554,7 @@ export function useAgent(): UseAgent {
       setVoice(name === 'NotAllowedError' ? 'denied' : 'unavailable');
     }
     },
-    [audio, dismissToast, followWindow, memory, setPhase, showToast, cancelFollowUpStart]
+    [audio, dismissToast, followWindow, memory, ownSpeech, setPhase, showToast, cancelFollowUpStart]
   );
   startRecognitionRef.current = startListening;
 
