@@ -90,13 +90,18 @@
   function verdict() {
     var q = phases.quiet && phases.quiet.db, s = phases.speech && phases.speech.db;
     var out = [];
-    if (!stream) out.push('Mikrofon wurde nicht gestartet oder verweigert.');
     var all = samples.map(function (x) { return x.db; });
+    if (!stream && !all.length) out.push('Mikrofon wurde nicht gestartet oder verweigert.');
+    if (!stream && all.length) out.push('Mikrofon wurde beendet, die Werte stammen aus dem Lauf davor.');
     if (all.length > 50 && all.every(function (v) { return v <= -100; })) out.push('Nur digitale Stille: Das Mikrofon liefert keine Daten (gesperrt, stumm oder nicht vorhanden).');
     if (q && s && q.length > 20 && s.length > 20) {
       var snr = pct(s, 0.95) - pct(q, 0.5);
       out.push('Abstand Sprechen zu Ruhe: ' + (Math.round(snr * 10) / 10) + ' dB (unter 10 dB ist für ein Wake-Word zu wenig, ab 20 dB gut).');
     } else out.push('Für einen Abstand fehlen Schritt 2 und 3.');
+    if (s && s.length > 20) {
+      var gated = s.filter(function (v) { return v <= -100; }).length / s.length;
+      if (gated >= 0.3) out.push('Beim Sprechen ' + Math.round(gated * 100) + ' % digitale Stille: Rauschfilter oder Gate des Geräts schneidet Signal ab, Wortanfänge können fehlen.');
+    }
     if (gapsOver1s > 0) out.push('Die Seite wurde ' + gapsOver1s + 'x länger als 1 s angehalten (größte Lücke ' + Math.round(maxGapMs) + ' ms): Der Browser drosselt im Dauerbetrieb.');
     return out;
   }
