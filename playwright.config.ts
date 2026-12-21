@@ -8,7 +8,8 @@ export default defineConfig({
   reporter: [['list']],
   use: {
     ignoreHTTPSErrors: true,
-    trace: 'on-first-retry',
+    // Lokal (retries: 0) gäbe 'on-first-retry' nie einen Trace; so liegt bei jedem Fehler einer unter test-results/
+    trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
     locale: 'de-DE',
   },
