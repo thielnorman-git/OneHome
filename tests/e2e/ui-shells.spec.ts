@@ -1001,13 +1001,16 @@ test.describe.serial('3×2×3 Designs, Card Board & Bildschirmschoner (E2E)', ()
     // Über Befehlspalette (Ctrl+K) nach dem externen Dienst suchen und eingebettet öffnen
     const palette = page.getByRole('dialog', { name: /Befehlspalette|Command Palette/i });
     const searchInput = palette.getByRole('textbox');
+    // Der Profilwechsel lädt danach noch Snapshot und Einstellungen nach; das schließt eine schon offene Palette wieder.
+    // Erst warten, bis das Profil in der Kopfzeile steht, und Öffnen, Suchen und Klicken als eine Einheit wiederholen.
+    await expect(page.getByText('Norman Admin').first()).toBeVisible({ timeout: 10_000 });
     await expect(async () => {
       if (!(await searchInput.isVisible())) {
         await page.keyboard.press('Control+k');
       }
       await searchInput.fill('Demo Webportal', { timeout: 2_000 });
-    }).toPass({ timeout: 10_000 });
-    await palette.getByRole('button', { name: /Demo Webportal/ }).first().click();
+      await palette.getByRole('button', { name: /Demo Webportal/ }).first().click({ timeout: 2_000 });
+    }).toPass({ timeout: 20_000 });
 
     const viewer = page.getByTestId('embedded-web-viewer');
     await expect(viewer).toBeVisible();
