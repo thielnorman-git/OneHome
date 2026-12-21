@@ -47,6 +47,16 @@ const INITIAL_STATE: GlobalMediaPlaybackState = {
   volume: 0.85,
 };
 
+/**
+ * Whether pause() may toggle the player. A Spotify embed whose control is not ready reports isPlaying: true as a
+ * guess; toggling then could START a paused player, so the agent must not touch it.
+ */
+export function canPauseNow(s: Pick<GlobalMediaPlaybackState, 'sessionActive' | 'isPlaying' | 'activeSource' | 'spotifyControlReady'>): boolean {
+  if (!s.sessionActive || !s.isPlaying) return false;
+  if (s.activeSource === 'spotify' && !s.spotifyControlReady) return false;
+  return true;
+}
+
 const MediaPlaybackContext = createContext<MediaPlaybackContextValue | null>(null);
 
 export function MediaPlaybackProvider({ children }: { children: ReactNode }) {
@@ -98,7 +108,7 @@ export function MediaPlaybackProvider({ children }: { children: ReactNode }) {
 
   const pause = useCallback(() => {
     const s = stateRef.current;
-    if (!s.sessionActive || !s.isPlaying) return false;
+    if (!canPauseNow(s)) return false;
     controllerRef.current?.togglePlay();
     return true;
   }, []);

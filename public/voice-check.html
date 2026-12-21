@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>OneHome Sprach-Check</title>
+<!--
+  Messseite für Spracheingabe und Sprachausgabe des Assistenten. Kein Teil der App.
+  Sie startet die Spracherkennung und die Sprachausgabe des Browsers und zeigt Zustände und Fehlercodes an.
+  Nichts wird gespeichert oder an OneHome gesendet. Die Spracherkennung selbst läuft im Browser (meist bei Google/Apple).
+  Aufruf: https://<onehome-host>:3100/voice-check.html
+-->
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; padding: 16px; font: 16px/1.4 system-ui, sans-serif; background: #0f172a; color: #e2e8f0; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .muted { color: #94a3b8; font-size: 14px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+  button { min-height: 48px; min-width: 48px; padding: 0 16px; border-radius: 8px; border: 1px solid #475569; background: #1e293b; color: #f1f5f9; font: inherit; }
+  button.primary { background: #0e7490; border-color: #22d3ee; }
+  pre { white-space: pre-wrap; word-break: break-word; background: #020617; border: 1px solid #334155; border-radius: 8px; padding: 12px; font-size: 13px; }
+</style>
+</head>
+<body>
+<h1>Sprach-Check (Assistent)</h1>
+<p class="muted">Nacheinander 1 bis 3 antippen, dann „Bericht kopieren“ und den Text an Claude schicken. Beim ersten Mal fragt der Browser nach dem Mikrofon: erlauben.</p>
+<div class="row">
+  <button id="speak" class="primary" type="button">1. Sprachausgabe testen</button>
+  <button id="listen" class="primary" type="button">2. Spracherkennung testen</button>
+  <button id="both" class="primary" type="button">3. Erst sprechen, dann zuhören</button>
+  <button id="copy" type="button">Bericht kopieren</button>
+</div>
+<p id="status" class="muted">Bereit.</p>
+<pre id="report">Bericht erscheint hier.</pre>
+
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var t0 = performance.now();
+  var log = [];
+  var info = {};
+
+  function now() { return Math.round((performance.now() - t0) / 100) / 10; }
+  function note(msg) { log.push(now() + ' s  ' + msg); if (log.length > 120) log.shift(); render(); }
+
+  function environment() {
+    var Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    info.secure = window.isSecureContext;
+    info.url = location.protocol + '//' + location.host;
+    info.standalone = Boolean(navigator.standalone) || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+    info.ua = navigator.userAgent;
+    info.recognition = Rec ? (window.SpeechRecognition ? 'SpeechRecognition' : 'webkitSpeechRecognition') : 'nicht vorhanden';
+    info.synthesis = 'speechSynthesis' in window ? 'vorhanden' : 'nicht vorhanden';
+    info.fully = window.fully ? 'ja' : 'nein';
+    info.online = navigator.onLine;
+    var voices = 'speechSynthesis' in window ? window.speechSynthesis.getVoices() : [];
+    info.voices = voices.length + ' Stimmen, deutsch: ' + (voices.filter(function (v) { return /^de/i.test(v.lang); }).map(function (v) { return v.name + ' (' + v.lang + ')'; }).join(', ') || 'keine');
+  }
+
+  function render() {
+    environment();
+    var lines = [
+      'OneHome Sprach-Check, ' + new Date().toISOString(),
+      'Adresse: ' + info.url + ', sicherer Kontext (HTTPS oder localhost): ' + info.secure,
+      'Als App auf dem Homescreen (standalone): ' + info.standalone,
+      'Spracherkennung: ' + info.recognition + ', Sprachausgabe: ' + info.synthesis + ', Fully-Bridge: ' + info.fully,
+      'Online: ' + info.online,
+      'Stimmen: ' + info.voices,
+      'Browser: ' + info.ua,
+      '',
+      'Ereignisse:'
+    ].concat(log);
+    $('report').textContent = lines.join('\n');
+  }
+
+  function speak(text, then) {
+    if (!('speechSynthesis' in window)) { note('Sprachausgabe: nicht vorhanden'); if (then) then(); return; }
+    var u = new SpeechSynthesisUtterance(text);
+    u.lang = 'de-DE';
+    var started = false;
+    u.onstart = function () { started = true; note('Sprachausgabe: gestartet'); };
+    u.onend = function () { note('Sprachausgabe: beendet' + (started ? '' : ' (ohne je zu starten, also stumm)')); if (then) then(); };
+    u.onerror = function (e) { note('Sprachausgabe: Fehler ' + (e && e.error)); if (then) then(); };
+    note('Sprachausgabe: speak() aufgerufen, speaking=' + window.speechSynthesis.speaking + ' pending=' + window.speechSynthesis.pending);
+    window.speechSynthesis.speak(u);
+    // A voice that never starts nor ends (blocked): say so after a few seconds
+    setTimeout(function () { if (!started) note('Sprachausgabe: nach 4 s noch nicht gestartet (vermutlich blockiert oder keine Stimme)'); }, 4000);
+  }
+
+  function listen(done) {
+    var Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Rec) { note('Spracherkennung: nicht vorhanden'); if (done) done(); return; }
+    var rec = new Rec();
+    rec.lang = 'de-DE';
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+    var gotResult = false;
+    rec.onstart = function () { note('Spracherkennung: Mikrofon offen, bitte einen Satz sprechen'); };
+    rec.onaudiostart = function () { note('Spracherkennung: Ton wird aufgenommen'); };
+    rec.onspeechstart = function () { note('Spracherkennung: Sprache erkannt'); };
+    rec.onresult = function (ev) {
+      var r = ev.results[ev.results.length - 1];
+      gotResult = true;
+      note('Spracherkennung: ' + (r.isFinal ? 'Ergebnis' : 'Zwischenstand') + ' „' + r[0].transcript + '“ (Sicherheit ' + (Math.round((r[0].confidence || 0) * 100)) + ' %)');
+    };
+    rec.onerror = function (ev) { note('Spracherkennung: Fehler ' + (ev && ev.error) + (ev && ev.message ? ' – ' + ev.message : '')); };
+    rec.onnomatch = function () { note('Spracherkennung: nichts verstanden'); };
+    rec.onend = function () { note('Spracherkennung: beendet' + (gotResult ? '' : ' (ohne Ergebnis)')); if (done) done(); };
+    try { rec.start(); } catch (e) { note('Spracherkennung: start() hat geworfen: ' + (e && e.name) + ' ' + (e && e.message)); if (done) done(); }
+  }
+
+  $('speak').addEventListener('click', function () { $('status').textContent = 'Ausgabe läuft …'; speak('Das ist ein Test der Sprachausgabe. Eins, zwei, drei.'); });
+  $('listen').addEventListener('click', function () { $('status').textContent = 'Zuhören …'; listen(function () { $('status').textContent = 'Fertig.'; }); });
+  $('both').addEventListener('click', function () {
+    $('status').textContent = 'Erst Ausgabe, dann Zuhören …';
+    speak('Sag jetzt bitte etwas.', function () { setTimeout(function () { listen(function () { $('status').textContent = 'Fertig.'; }); }, 300); });
+  });
+  $('copy').addEventListener('click', function () {
+    var text = $('report').textContent;
+    function fallback() {
+      var r = document.createRange(); r.selectNodeContents($('report'));
+      var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+      $('status').textContent = 'Text ist markiert, bitte kopieren.';
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { $('status').textContent = 'Bericht kopiert.'; }, fallback);
+    } else fallback();
+  });
+  if ('speechSynthesis' in window) window.speechSynthesis.onvoiceschanged = render;
+  render();
+}());
+</script>
+</body>
+</html>
