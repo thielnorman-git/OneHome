@@ -19,6 +19,11 @@ export interface AgentSettings {
   searxngUrl: string;
   /** Gemini's own Google-Search grounding as the backend when no SearXNG is set (needs the key; question sanitized). */
   geminiGrounding: boolean;
+  /**
+   * Hands-free start by the wake word on the wall display (off by default). The microphone then listens on the device
+   * all the time; sound leaves it only after the word was recognized. Other devices keep the tap.
+   */
+  wakeWordEnabled: boolean;
 }
 
 export const DEFAULT_AGENT_SETTINGS: AgentSettings = {
@@ -34,6 +39,7 @@ export const DEFAULT_AGENT_SETTINGS: AgentSettings = {
   webSearchEnabled: false,
   searxngUrl: '',
   geminiGrounding: false,
+  wakeWordEnabled: false,
 };
 
 export const AGENT_MIN_TIMEOUT_MS = 500;
@@ -66,6 +72,7 @@ export function normalizeAgentSettings(input: unknown): AgentSettings {
     webSearchEnabled: o.webSearchEnabled === true,
     searxngUrl: typeof o.searxngUrl === 'string' ? o.searxngUrl.trim().slice(0, 300) : '',
     geminiGrounding: o.geminiGrounding === true,
+    wakeWordEnabled: o.wakeWordEnabled === true,
   };
 }
 
@@ -421,6 +428,8 @@ export interface AgentStatusResponse {
   enabled: boolean;
   ollamaConfigured: boolean;
   geminiConfigured: boolean;
+  /** The admin allows the wake word; the device still decides whether it is a wall display (never true while the agent is off). */
+  wakeWordEnabled: boolean;
 }
 
 export const AGENT_MAX_INPUT_CHARS = 500;

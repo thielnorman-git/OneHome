@@ -136,6 +136,27 @@ export function AgentSettingsCard({ form, onChange, geminiKeyConfigured, envDisa
       </label>
 
       <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950 p-3">
+        <h3 className="text-sm font-semibold text-slate-100">Wake-Word „Hey OneHome“</h3>
+        <label className="flex min-h-[44px] cursor-pointer items-start gap-2 text-sm text-slate-200">
+          <input
+            type="checkbox"
+            data-testid="agent-wake-word"
+            className="mt-0.5 h-5 w-5 shrink-0 accent-cyan-500"
+            checked={agent.wakeWordEnabled}
+            onChange={(ev) => patch({ wakeWordEnabled: ev.target.checked })}
+          />
+          <span>
+            Assistent am Wanddisplay per Zuruf starten
+            <span className="block text-xs text-slate-400">
+              Nur am Wanddisplay. Das Mikrofon hört dort dauerhaft zu, solange der Bildschirm an ist; die Erkennung läuft auf dem Gerät.
+              Erst nach dem Wort geht Ton an die normale Spracherkennung des Browsers. Ein Hinweis zeigt, solange das Mikrofon offen ist.
+              Ohne hinterlegtes Modell passiert nichts.
+            </span>
+          </span>
+        </label>
+      </div>
+
+      <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950 p-3">
         <h3 className="text-sm font-semibold text-slate-100">Websuche</h3>
         <label className="flex min-h-[44px] cursor-pointer items-start gap-2 text-sm text-slate-200">
           <input

@@ -76,6 +76,7 @@ export function createAgentRouter(ctx: AppContext, deps: AgentRouterDeps) {
       enabled: enabled(),
       ollamaConfigured: isOllamaConfigured(settings),
       geminiConfigured: isGeminiConfigured(settings),
+      wakeWordEnabled: enabled() && settings.wakeWordEnabled,
     };
   };
 

@@ -68,6 +68,8 @@ async function installSpeechStubs(page: Page, stubs: Stubs = {}) {
         onend: any = null;
         start() {
           w.__srStarts += 1;
+          // Was the wake-word detector still holding the microphone when the recognizer started?
+          w.__wakeAtSr = (w.__wakeAtSr ?? []).concat(Boolean(w.__wake?.running));
           w.__srActive = this;
           // __srHold: stay open while nobody speaks, like a real recognizer, until stop() or abort()
           if (w.__srHold && !w.__srText && !w.__srError) return;
@@ -129,6 +131,37 @@ async function signIn(page: Page, srv: IsolatedServer, name: string, pin: string
   for (const digit of pin) await pad.getByRole('button', { name: digit, exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
 }
+
+/**
+ * Scripted wake-word engine (`window.__ONEHOME_WAKE_WORD__`): `__wake.fire()` is "the word was heard",
+ * `__wake.running` tells whether the detector holds the microphone. `fully` makes this the wall display (user agent).
+ */
+async function installWakeStandIn(page: Page, opts: { fully?: boolean; startFails?: boolean } = {}) {
+  await page.addInitScript((o) => {
+    const w = window as any;
+    w.__wake = { starts: 0, stops: 0, running: false, fire: () => {} };
+    if (o.fully) {
+      const ua = navigator.userAgent;
+      Object.defineProperty(navigator, 'userAgent', { configurable: true, get: () => `${ua} FullyKioskBrowser/1.57` });
+    }
+    w.__ONEHOME_WAKE_WORD__ = (cb: { onWake: () => void }) => ({
+      async start() {
+        w.__wake.starts += 1;
+        if (o.startFails) throw new Error('microphone busy');
+        w.__wake.running = true;
+        w.__wake.fire = () => {
+          if (w.__wake.running) cb.onWake();
+        };
+      },
+      stop() {
+        w.__wake.stops += 1;
+        w.__wake.running = false;
+      },
+    });
+  }, opts);
+}
+const wakeRunning = (page: Page) => page.evaluate(() => Boolean((window as any).__wake.running));
+const fireWake = (page: Page) => page.evaluate(() => (window as any).__wake.fire());
 
 const say = (page: Page, text: string) => page.evaluate((t) => ((window as any).__srText = t), text);
 const spoken = (page: Page) => page.evaluate(() => (window as any).__spoken as string[]);
@@ -317,6 +350,110 @@ test.describe('KI agent, voice first (E2E)', () => {
       // Nothing said in the next window: after 5 s the turn ends cleanly
       await expect(trigger).toHaveAttribute('data-phase', 'listening');
       await expect(trigger).toHaveAttribute('data-phase', 'idle', { timeout: 9_000 });
+    } finally {
+      await srv.stop();
+    }
+  });
+
+  test('wake word on the wall display: the notice shows, the word starts a turn like a tap and the microphone is free for the recognizer', async ({ page }) => {
+    const srv = await start({ wakeWordEnabled: true });
+    try {
+      await installSpeechStubs(page);
+      await installWakeStandIn(page, { fully: true });
+      await signIn(page, srv, 'Paula Eltern', '4321');
+      const trigger = page.getByTestId('agent-trigger');
+      await expect(page.getByTestId('agent-wake-hint')).toHaveText(/Ich höre: „Hey OneHome“/);
+      expect(await wakeRunning(page)).toBe(true);
+
+      await say(page, 'Was kannst du?');
+      await fireWake(page);
+      // Same start as a tap: the recognizer ran, and the detector had let go of the microphone before that
+      await expect.poll(() => page.evaluate(() => (window as any).__srStarts as number)).toBeGreaterThanOrEqual(1);
+      expect((await page.evaluate(() => (window as any).__wakeAtSr as boolean[]))[0]).toBe(false);
+      await expect.poll(async () => (await spoken(page)).length).toBeGreaterThan(0);
+      // At the end of the turn the detector comes back by itself once the assistant is idle
+      await expect(trigger).toHaveAttribute('data-phase', 'idle', { timeout: 20_000 });
+      await expect.poll(() => wakeRunning(page), { timeout: 5_000 }).toBe(true);
+      await expect(page.getByTestId('agent-wake-hint')).toBeVisible();
+    } finally {
+      await srv.stop();
+    }
+  });
+
+  test('wake word during the spoken answer is a barge-in: the voice stops and the window opens', async ({ page }) => {
+    const srv = await start({ wakeWordEnabled: true });
+    try {
+      await installSpeechStubs(page);
+      await installWakeStandIn(page, { fully: true });
+      await signIn(page, srv, 'Paula Eltern', '4321');
+      await page.evaluate(() => {
+        (window as any).__ttsDelayMs = 60_000;
+        (window as any).__srHold = true;
+      });
+      const trigger = page.getByTestId('agent-trigger');
+      await expect.poll(() => wakeRunning(page)).toBe(true);
+      await say(page, 'Tagesbriefing');
+      await fireWake(page);
+      await expect(trigger).toHaveAttribute('data-phase', 'speaking');
+      // Listening again while the answer is spoken (the word is the only trigger, loudness is not)
+      await expect.poll(() => wakeRunning(page), { timeout: 5_000 }).toBe(true);
+      const cancelled = await page.evaluate(() => (window as any).__ttsCancelled as number);
+      await fireWake(page);
+      await expect(trigger).toHaveAttribute('data-phase', 'listening');
+      expect(await page.evaluate(() => (window as any).__ttsCancelled as number)).toBeGreaterThan(cancelled);
+      // The recognizer of the window has the microphone alone
+      expect(await wakeRunning(page)).toBe(false);
+      // Silence closes the window cleanly, as for a tap
+      await expect(trigger).toHaveAttribute('data-phase', 'idle', { timeout: 9_000 });
+    } finally {
+      await srv.stop();
+    }
+  });
+
+  test('wake word stays silent on other devices and with the switch off', async ({ page }) => {
+    const srvOn = await start({ wakeWordEnabled: true });
+    try {
+      // Setting on, but this is a desktop browser: no detector at all
+      await installSpeechStubs(page);
+      await installWakeStandIn(page, { fully: false });
+      await signIn(page, srvOn, 'Paula Eltern', '4321');
+      await expect(page.getByTestId('agent-trigger')).toBeVisible();
+      await page.waitForTimeout(1_000);
+      expect(await page.evaluate(() => (window as any).__wake.starts as number)).toBe(0);
+      await expect(page.getByTestId('agent-wake-hint')).toHaveCount(0);
+    } finally {
+      await srvOn.stop();
+    }
+  });
+
+  test('wake word switched off on the wall display: no detector', async ({ page }) => {
+    const srv = await start({});
+    try {
+      await installSpeechStubs(page);
+      await installWakeStandIn(page, { fully: true });
+      await signIn(page, srv, 'Paula Eltern', '4321');
+      await expect(page.getByTestId('agent-trigger')).toBeVisible();
+      await page.waitForTimeout(1_000);
+      expect(await page.evaluate(() => (window as any).__wake.starts as number)).toBe(0);
+      await expect(page.getByTestId('agent-wake-hint')).toHaveCount(0);
+    } finally {
+      await srv.stop();
+    }
+  });
+
+  test('wake word that cannot open the microphone: no notice, no crash, the tap still works', async ({ page }) => {
+    const srv = await start({ wakeWordEnabled: true });
+    try {
+      await installSpeechStubs(page);
+      await installWakeStandIn(page, { fully: true, startFails: true });
+      await signIn(page, srv, 'Paula Eltern', '4321');
+      const trigger = page.getByTestId('agent-trigger');
+      await expect(trigger).toBeVisible();
+      await expect.poll(() => page.evaluate(() => (window as any).__wake.starts as number)).toBeGreaterThanOrEqual(1);
+      await expect(page.getByTestId('agent-wake-hint')).toHaveCount(0);
+      await say(page, 'Was kannst du?');
+      await trigger.click();
+      await expect.poll(async () => (await spoken(page)).length).toBeGreaterThan(0);
     } finally {
       await srv.stop();
     }
