@@ -6,6 +6,10 @@ import { readStored } from '../helpers/storeReader.js';
 import { resetRecurringTasksForToday } from '../../server/rewardsStore.js';
 import type { TodoItem, TodoList } from '../../shared/types.js';
 
+// The server subprocess runs in Europe/Berlin (testServer.ts); `afterDays` below must count calendar days in the same
+// zone, otherwise the "next reset" differs by a day on machines whose local date is another one around midnight
+process.env.TZ = 'Europe/Berlin';
+
 const PASSWORD = 'ChildFeedback!2026';
 const SUGGESTIONS = '/api/shopping-suggestions';
 
