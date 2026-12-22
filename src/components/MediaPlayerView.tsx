@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { secureMediaUrl } from '../secureMediaUrl';
 import {
   AlertCircle,
   AlertTriangle,
@@ -389,6 +390,9 @@ export function MediaPlayerView({
   const activeTabRef = useRef<'radio' | 'spotify' | 'youtube'>('spotify');
   const radioReconnectTimerRef = useRef<number | null>(null);
   const radioStallTimerRef = useRef<number | null>(null);
+  /** Sender, deren HTTPS-Adresse nicht abspielbar war. */
+  const httpOnlyStreamsRef = useRef(new Set<string>());
+  const streamUrl = (url: string) => (httpOnlyStreamsRef.current.has(url) ? url : secureMediaUrl(url));
   const radioReconnectAttemptsRef = useRef(0);
 
   useEffect(() => {
@@ -1312,7 +1316,7 @@ export function MediaPlayerView({
       setRadioSessionActive(true);
       setTimeout(() => {
         if (audioRef.current) {
-          audioRef.current.src = preset.url;
+          audioRef.current.src = streamUrl(preset.url);
           audioRef.current.volume = volume;
           audioRef.current.muted = muted;
           void audioRef.current
@@ -1380,7 +1384,7 @@ export function MediaPlayerView({
       setEmbedSessionActive(false);
       setRadioSessionActive(true);
       if (currentMedia?.url && !audioRef.current.getAttribute('src')) {
-        audioRef.current.src = currentMedia.url;
+        audioRef.current.src = streamUrl(currentMedia.url);
       }
       void audioRef.current
         .play()
@@ -2182,7 +2186,7 @@ export function MediaPlayerView({
               {currentMedia && (
                 <audio
                   ref={audioRef}
-                  src={currentMedia.url}
+                  src={streamUrl(currentMedia.url)}
                   preload="none"
                   onPlay={() => setPlayingRadio(true)}
                   onPlaying={() => {
@@ -2208,6 +2212,14 @@ export function MediaPlayerView({
                   }}
                   onError={() => {
                     setPlayingRadio(false);
+                    // Der Sender kann kein HTTPS: einmal auf die gespeicherte Adresse zurück
+                    if (streamUrl(currentMedia.url) !== currentMedia.url) {
+                      httpOnlyStreamsRef.current.add(currentMedia.url);
+                      // Das Neu-Rendern setzt `src`; der Reconnect lädt und startet danach
+                      setPlayerError(null);
+                      scheduleRadioReconnect();
+                      return;
+                    }
                     if (radioSessionActiveRef.current && !userPausedRadioRef.current) {
                       scheduleRadioReconnect(
                         lang === 'de'
@@ -2872,7 +2884,7 @@ export function MediaPlayerView({
                       >
                         {res.artwork ? (
                           <img
-                            src={res.artwork}
+                            src={secureMediaUrl(res.artwork)}
                             alt=""
                             className="h-10 w-10 shrink-0 rounded-lg border border-slate-800 object-cover"
                           />
@@ -3107,7 +3119,7 @@ export function MediaPlayerView({
                               >
                                 {item.artwork ? (
                                   <img
-                                    src={item.artwork}
+                                    src={secureMediaUrl(item.artwork)}
                                     alt={item.title}
                                     className="h-11 w-11 shrink-0 rounded-xl object-cover"
                                     loading="lazy"
