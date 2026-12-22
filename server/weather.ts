@@ -292,6 +292,9 @@ export async function fetchWeatherForecast(cfg: WeatherSettings, force = false):
     return cache.data;
   }
 
+  const controller = new AbortController();
+  // Covers headers and body: fetch resolves before the body has arrived
+  const timer = setTimeout(() => controller.abort(), 6500);
   try {
     const unitParam = cfg.units === 'F' ? '&temperature_unit=fahrenheit' : '';
     const forecastUrl =
@@ -301,13 +304,10 @@ export async function fetchWeatherForecast(cfg: WeatherSettings, force = false):
       `&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,daylight_duration,sunshine_duration,uv_index_max,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant` +
       `&timezone=auto&forecast_days=7${unitParam}`;
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 6500);
     const [forecastRes, airQuality] = await Promise.all([
       fetch(forecastUrl, { signal: controller.signal }),
       fetchAirQuality(cfg.latitude, cfg.longitude),
     ]);
-    clearTimeout(timer);
 
     if (!forecastRes.ok) {
       logEvent('warn', 'weather', `Open-Meteo returned HTTP ${forecastRes.status}`);
@@ -440,6 +440,8 @@ export async function fetchWeatherForecast(cfg: WeatherSettings, force = false):
   } catch (err) {
     logEvent('error', 'weather', 'Failed to fetch weather forecast', err instanceof Error ? err.message : String(err));
     return cache?.data ?? null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -448,14 +450,13 @@ export async function searchWeatherLocations(query: string): Promise<
 > {
   const q = query.trim();
   if (q.length < 2) return [];
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
     const res = await fetch(
       `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=6&language=de&format=json`,
       { signal: controller.signal }
     );
-    clearTimeout(timer);
     if (!res.ok) return [];
     const json = (await res.json()) as {
       results?: Array<{ name: string; country?: string; admin1?: string; latitude: number; longitude: number }>;
@@ -463,5 +464,7 @@ export async function searchWeatherLocations(query: string): Promise<
     return json.results ?? [];
   } catch {
     return [];
+  } finally {
+    clearTimeout(timer);
   }
 }
