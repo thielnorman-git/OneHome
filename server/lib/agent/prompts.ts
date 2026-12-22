@@ -1,6 +1,6 @@
 /** Prompts and answer parsing shared by the Ollama and Gemini stages. Model output is untrusted. */
 import { type AgentHistoryTurn, type AgentIntent, parseAgentIntent } from '../../../shared/agent.js';
-import type { LlmMessage } from './llmClient.js';
+import { LlmError, type LlmMessage } from './llmClient.js';
 
 export interface PromptContext {
   /** "2026-12-20 (Sonntag), 14:05, Europe/Berlin" */
@@ -147,6 +147,16 @@ export function parseIntentAnswer(text: string): AgentIntent | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Like `parseIntentAnswer` for the classification stages: `null` only for an honest `{"type":"none"}`. Anything else
+ * that yields no intent (no JSON, unknown or invalid command) throws, so it is logged. The answer itself is not logged.
+ */
+export function requireIntentAnswer(text: string): AgentIntent | null {
+  const intent = parseIntentAnswer(text);
+  if (intent || /"(?:type|intent)"\s*:\s*"none"/.test(text)) return intent;
+  throw new LlmError('bad_response', 'Antwort enthält keinen gültigen Befehl.');
 }
 
 /** A spoken briefing: no markdown, no links, no lists, bounded. Empty when nothing usable is left. */

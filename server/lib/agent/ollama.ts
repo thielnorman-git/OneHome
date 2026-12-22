@@ -1,13 +1,13 @@
 /** Stage 2: the local model (Ollama, OpenAI-compatible). Strict JSON for intents, never a blind write. */
 import type { AgentHistoryTurn, AgentIntent, AgentSettings } from '../../../shared/agent.js';
 import { chatCompletion, LlmError } from './llmClient.js';
-import { buildBriefingMessages, buildIntentMessages, buildSearchAnswerMessages, cleanBriefingText, parseIntentAnswer, type PromptContext } from './prompts.js';
+import { buildBriefingMessages, buildIntentMessages, buildSearchAnswerMessages, cleanBriefingText, requireIntentAnswer, type PromptContext } from './prompts.js';
 
 export function isOllamaConfigured(s: AgentSettings): boolean {
   return Boolean(s.ollamaBaseUrl.trim() && s.ollamaModel.trim());
 }
 
-/** Resolves with the intent or `null` ("none" / unusable); transport problems throw `LlmError`. */
+/** Resolves with the intent or `null` ("none"); transport problems and unusable answers throw `LlmError`. */
 export async function ollamaClassify(
   s: AgentSettings,
   text: string,
@@ -24,7 +24,7 @@ export async function ollamaClassify(
     maxTokens: 250,
     signal,
   });
-  return parseIntentAnswer(answer);
+  return requireIntentAnswer(answer);
 }
 
 /** The answer of a search turn, from the hits only (second call); throws `LlmError`. */
