@@ -89,6 +89,25 @@ export function normalizeAgentSettings(input: unknown): AgentSettings {
   };
 }
 
+/** `ollama`: the local OpenAI-compatible backend (Ollama, LM Studio, …); `gemini`: the cloud backend with a key. */
+export type AgentBackendTarget = 'ollama' | 'gemini';
+
+/** Answer of `POST /api/agent/test`. A failed backend is `ok: false` with HTTP 200. */
+export interface AgentBackendTestResult {
+  ok: boolean;
+  target: AgentBackendTarget;
+  model: string;
+  durationMs: number;
+  /** `plain`: the backend refused `response_format` and was asked without it. */
+  jsonMode: 'json_object' | 'plain';
+  /** The model turned the probe question into the expected command. */
+  intentRecognized?: boolean;
+  errorKind?: string;
+  message?: string;
+  status?: number;
+  detail?: string;
+}
+
 /** Which stage produced the answer. */
 export type AgentStage = 'local' | 'ollama' | 'gemini' | 'fallback';
 

@@ -26,7 +26,7 @@ import type {
   TransitSeverity,
   WeatherForecastData,
 } from '@shared/types';
-import type { AgentChatResponse, AgentHistoryTurn, AgentStatusResponse } from '@shared/agent';
+import type { AgentChatResponse, AgentHistoryTurn, AgentBackendTarget, AgentBackendTestResult, AgentSettings, AgentStatusResponse } from '@shared/agent';
 import type { UpdateProgress } from './updateProgress';
 
 // ── Unified Session Binding (Single Source of Truth: Cookie + X-Active-Profile-Id) ──
@@ -2440,6 +2440,20 @@ export async function checkAgentPendingApi(id: string): Promise<'open' | 'gone' 
   if (res.status === 410 || res.status === 503 || res.status === 403) return 'gone';
   if (res.status === 409) return 'decided';
   return 'unknown';
+}
+
+/** Admin: asks one backend (form values, saved or not) a fixed question. */
+export async function testAgentBackendApi(
+  target: AgentBackendTarget,
+  agent: Partial<AgentSettings>
+): Promise<{ ok: true; result: AgentBackendTestResult } | AgentApiFailure> {
+  const res = await fetch('/api/agent/test', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ target, agent }),
+  }).catch(() => null);
+  if (!res || !res.ok) return agentFailure(res);
+  return { ok: true, result: (await res.json()) as AgentBackendTestResult };
 }
 
 export async function toggleAgentApi(enabled: boolean): Promise<AgentStatusResponse | AgentApiFailure> {

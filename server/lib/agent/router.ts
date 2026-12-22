@@ -7,8 +7,11 @@
  * At most 2 LLM requests run at once globally and 1 per session; stage 1 never waits for a slot.
  * Everything that touches data goes through the `AgentToolbox`, which enforces the session's rights.
  */
+import { logEvent } from '../../logger.js';
 import {
   cleanSpokenAnswer,
+  type AgentBackendTarget,
+  type AgentBackendTestResult,
   type AgentChatResponse,
   type AgentClientAction,
   type AgentHistoryTurn,
@@ -19,9 +22,9 @@ import {
 } from '../../../shared/agent.js';
 import { geminiBriefing, geminiClassify, geminiSearchAnswer, isGeminiConfigured } from './gemini.js';
 import { parseLocalIntent, resolveDayFollowUp, type LocalParse, type SceneRef } from './intents.js';
-import { LlmError } from './llmClient.js';
+import { chatCompletion, LlmError } from './llmClient.js';
 import { isOllamaConfigured, ollamaBriefing, ollamaClassify, ollamaSearchAnswer } from './ollama.js';
-import type { PromptContext } from './prompts.js';
+import { buildIntentMessages, parseIntentAnswer, type PromptContext } from './prompts.js';
 import { checkSearchQuery, geminiGroundedAnswer, searxngSearch, webSearchBackend } from './webSearch.js';
 import { createCloudSanitizer, type CloudSanitizer } from './sanitize.js';
 import { briefingTemplate, reply, type BriefingFacts } from './templates.js';
@@ -77,6 +80,16 @@ export class AgentAbortedError extends Error {
     super('agent aborted');
     this.name = 'AgentAbortedError';
   }
+}
+
+/**
+ * A failed model or search call, in the in-app log and on stdout (`docker logs`): kind, HTTP status and an excerpt of
+ * the error body or network cause. Never the question, never a key.
+ */
+function logLlmFailure(stage: string, e: LlmError): void {
+  const message = `${stage} failed: ${e.kind}${e.status ? ` HTTP ${e.status}` : ''} - ${e.message}`;
+  logEvent('warn', 'agent', message, e.detail || undefined);
+  console.warn(`[agent] ${message}${e.detail ? ` | ${e.detail}` : ''}`);
 }
 
 export const MAX_GLOBAL_LLM = 2;
@@ -156,6 +169,8 @@ export function localFailure(failure: Extract<LocalParse, { ok: false }>): Pick<
 export interface AgentOrchestrator {
   /** `history`: the last turns of a running conversation (context for a follow-up question), memory only. */
   handle(text: string, toolbox: AgentToolbox, sessionKey: string, history?: AgentHistoryTurn[]): Promise<AgentChatResponse>;
+  /** Connection test of one backend with the given (also unsaved) settings; same prompt path as a real question. */
+  testBackend(target: AgentBackendTarget, settings: AgentSettings, sessionKey: string): Promise<AgentBackendTestResult>;
   /** Cancels every running model call (the agent was switched off). */
   abortAll(): number;
   stats(): { running: number };
@@ -276,6 +291,7 @@ export function createAgentOrchestrator(deps: { getSettings: () => AgentSettings
             return done('ollama', await ollamaBriefing(settings, factsToText(facts), signal));
           } catch (e) {
             if (e instanceof LlmError && e.kind === 'aborted') throw e;
+            if (e instanceof LlmError) logLlmFailure('ollama briefing', e);
           }
         }
         if (isGeminiConfigured(settings)) {
@@ -288,6 +304,7 @@ export function createAgentOrchestrator(deps: { getSettings: () => AgentSettings
             return done('gemini', sanitizer.restore(text));
           } catch (e) {
             if (e instanceof LlmError && e.kind === 'aborted') throw e;
+            if (e instanceof LlmError) logLlmFailure('gemini briefing', e);
           }
         }
         return done('fallback', template);
@@ -334,6 +351,7 @@ export function createAgentOrchestrator(deps: { getSettings: () => AgentSettings
             // Timeout, network error, HTTP 429 or a broken answer: the next stage takes over
             if (e instanceof LlmError && e.kind === 'aborted') throw e;
             if (!(e instanceof LlmError)) throw e;
+            logLlmFailure('ollama classify', e);
           }
         }
         if (isGeminiConfigured(settings)) {
@@ -354,6 +372,7 @@ export function createAgentOrchestrator(deps: { getSettings: () => AgentSettings
           } catch (e) {
             if (e instanceof LlmError && e.kind === 'aborted') throw e;
             if (!(e instanceof LlmError)) throw e;
+            logLlmFailure('gemini classify', e);
           }
         }
         return { ok: true, stage: 'fallback', intent: 'unknown', reply: reply.fallback };
@@ -393,6 +412,7 @@ export function createAgentOrchestrator(deps: { getSettings: () => AgentSettings
     const rethrowAbort = (e: unknown) => {
       if (e instanceof LlmError && e.kind === 'aborted') throw e;
       if (!(e instanceof LlmError)) throw e;
+      logLlmFailure('web search', e);
     };
     try {
       if (backend === 'gemini_grounding') return done(await geminiGroundedAnswer(settings, check.query, signal), 'gemini');
@@ -431,8 +451,57 @@ export function createAgentOrchestrator(deps: { getSettings: () => AgentSettings
     return execute(intent, toolbox, stage);
   }
 
+  async function testBackend(
+    target: AgentBackendTarget,
+    settings: AgentSettings,
+    sessionKey: string
+  ): Promise<AgentBackendTestResult> {
+    const gemini = target === 'gemini';
+    const model = gemini ? settings.geminiModel : settings.ollamaModel;
+    let jsonMode: AgentBackendTestResult['jsonMode'] = 'json_object';
+    return withSlot(sessionKey, async (signal) => {
+      const started = Date.now();
+      try {
+        if (gemini && !settings.geminiApiKey) {
+          throw new LlmError('config', 'Kein API-Schlüssel (nach geänderter Basis-URL bitte neu eingeben).');
+        }
+        // A fixed question without any household data, through the real classification prompt
+        const answer = await chatCompletion({
+          baseUrl: gemini ? settings.geminiBaseUrl : settings.ollamaBaseUrl,
+          model,
+          ...(gemini ? { apiKey: settings.geminiApiKey } : {}),
+          timeoutMs: gemini ? settings.geminiTimeoutMs : settings.ollamaTimeoutMs,
+          messages: buildIntentMessages('Wie wird das Wetter morgen?', { nowLabel: new Date().toISOString(), rooms: [], stations: [], calendars: [] }),
+          json: true,
+          maxTokens: 250,
+          signal,
+          onJsonFallback: () => {
+            jsonMode = 'plain';
+          },
+        });
+        const intentRecognized = parseIntentAnswer(answer)?.type === 'weather';
+        return { ok: true, target, model, durationMs: Date.now() - started, jsonMode, intentRecognized };
+      } catch (e) {
+        if (!(e instanceof LlmError) || e.kind === 'aborted') throw e;
+        logLlmFailure(`${target} test`, e);
+        return {
+          ok: false,
+          target,
+          model,
+          durationMs: Date.now() - started,
+          jsonMode,
+          errorKind: e.kind,
+          message: e.message,
+          ...(e.status ? { status: e.status } : {}),
+          ...(e.detail ? { detail: e.detail } : {}),
+        };
+      }
+    });
+  }
+
   return {
     handle,
+    testBackend,
     abortAll() {
       const n = inflight.size;
       for (const controller of inflight) controller.abort();

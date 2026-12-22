@@ -8,7 +8,7 @@ import {
   type AgentPendingActionView,
   type AgentStatusResponse,
 } from '../../shared/agent.js';
-import { saveSettings } from '../configStore.js';
+import { isRedactedOrEmptySecret, saveSettings } from '../configStore.js';
 import type { AppContext } from '../context.js';
 import { isAgentEnabled, isAgentHardDisabled } from '../lib/agent/flag.js';
 import { isGeminiConfigured } from '../lib/agent/gemini.js';
@@ -46,7 +46,7 @@ function sessionKeyOf(req: express.Request, session: RequestSession): string {
 
 /**
  * The KI agent: `GET /api/agent/status`, `POST /api/agent/toggle`, `POST /api/agent/chat`,
- * `POST /api/agent/confirm`, `GET /api/agent/pending/:id`.
+ * `POST /api/agent/confirm`, `GET /api/agent/pending/:id`, `POST /api/agent/test` (admin).
  *
  * Who may use it: admin session, a signed-in profile, or a paired wall display ("Familie", kiosk).
  * Guests get 403 on everything. Switched off (settings or `ONEHOME_AGENT_ENABLED=0`): `status` still
@@ -126,6 +126,46 @@ export function createAgentRouter(ctx: AppContext, deps: AgentRouterDeps) {
     onSettingsSaved();
     logEvent('info', 'agent', `Agent ${next ? 'enabled' : 'disabled'}`);
     res.json(status());
+  });
+
+  /**
+   * Connection test of the admin card, with the form's (also unsaved) values. Admin session only. The stored Gemini
+   * key is only used for the stored base URL, so a typed URL never receives it.
+   */
+  router.post('/api/agent/test', async (req, res) => {
+    const g = gate(req, res);
+    if (!g) return;
+    if (!deps.requireAdminProfile(req, res)) return;
+    const body = (req.body ?? {}) as { target?: unknown; agent?: unknown };
+    if (body.target !== 'ollama' && body.target !== 'gemini') {
+      res.status(400).json({ ok: false, error: 'target muss ollama oder gemini sein.' });
+      return;
+    }
+    const stored = normalizeAgentSettings(state.settings.agent);
+    const form = normalizeAgentSettings({ ...stored, ...(body.agent && typeof body.agent === 'object' ? body.agent : {}) });
+    const typed = (body.agent as { geminiApiKey?: unknown } | undefined)?.geminiApiKey;
+    const geminiApiKey =
+      typeof typed === 'string' && !isRedactedOrEmptySecret(typed)
+        ? typed.trim()
+        : form.geminiBaseUrl === stored.geminiBaseUrl
+          ? stored.geminiApiKey
+          : '';
+    try {
+      const result = await orchestrator.testBackend(body.target, { ...form, geminiApiKey }, g.key);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(result);
+    } catch (e) {
+      if (e instanceof AgentAbortedError) {
+        res.status(503).json({ ok: false, code: 'agent_disabled', error: 'Der Assistent ist ausgeschaltet.' });
+        return;
+      }
+      if (e instanceof AgentBusyError) {
+        res.status(429).json({ ok: false, code: 'agent_busy', error: 'Es läuft schon eine Anfrage, bitte kurz warten.' });
+        return;
+      }
+      logEvent('warn', 'agent', `Agent backend test failed: ${e instanceof Error ? e.message : String(e)}`);
+      res.status(500).json({ ok: false, code: 'agent_error', error: 'Der Test ist fehlgeschlagen.' });
+    }
   });
 
   router.post('/api/agent/chat', async (req, res) => {

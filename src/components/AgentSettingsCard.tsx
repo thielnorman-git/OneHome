@@ -1,7 +1,9 @@
-﻿import { Bot } from 'lucide-react';
-import { DEFAULT_AGENT_SETTINGS, type AgentSettings } from '@shared/agent';
+import { Bot } from 'lucide-react';
+import { useState } from 'react';
+import { DEFAULT_AGENT_SETTINGS, type AgentBackendTarget, type AgentSettings } from '@shared/agent';
 import type { IntegrationSettings } from '@shared/types';
-import { UiInput } from './ui/Primitives';
+import { testAgentBackendApi } from '../api';
+import { UiButton, UiInput } from './ui/Primitives';
 
 interface AgentSettingsCardProps {
   form: IntegrationSettings;
@@ -13,6 +15,63 @@ interface AgentSettingsCardProps {
 }
 
 const LABEL = 'text-[11px] font-semibold uppercase tracking-wide text-slate-400';
+
+const ERROR_LABEL: Record<string, string> = {
+  timeout: 'Zeitlimit überschritten',
+  network: 'Nicht erreichbar',
+  http: 'Fehlerantwort',
+  rate_limited: 'Kontingent erschöpft',
+  bad_response: 'Unbrauchbare Antwort',
+  config: 'Einstellung unvollständig',
+};
+
+/** "Verbindung testen" for one backend: one fixed question with the values of the form, the result below. */
+function BackendTest({ target, agent }: { target: AgentBackendTarget; agent: AgentSettings }) {
+  const [running, setRunning] = useState(false);
+  const [state, setState] = useState<{ tone: 'ok' | 'warn' | 'error'; text: string } | null>(null);
+
+  const run = async () => {
+    setRunning(true);
+    setState(null);
+    const res = await testAgentBackendApi(target, agent);
+    setRunning(false);
+    if (!res.ok) {
+      const text =
+        res.code === 'agent_disabled'
+          ? 'Erst „Assistent aktiv“ einschalten und speichern.'
+          : (res.error ?? 'Der Test ist fehlgeschlagen.');
+      setState({ tone: 'error', text });
+      return;
+    }
+    const r = res.result;
+    const seconds = (r.durationMs / 1000).toFixed(1).replace('.', ',');
+    if (!r.ok) {
+      const parts = [ERROR_LABEL[r.errorKind ?? ''] ?? 'Fehler', r.status ? `HTTP ${r.status}` : '', r.message ?? '', r.detail ?? ''];
+      setState({ tone: 'error', text: `${parts.filter(Boolean).join(' · ')} (nach ${seconds} s)` });
+      return;
+    }
+    const mode = r.jsonMode === 'plain' ? ' Ohne JSON-Modus (vom Backend abgelehnt).' : '';
+    setState(
+      r.intentRecognized
+        ? { tone: 'ok', text: `Verbunden: ${r.model} hat die Testfrage in ${seconds} s verstanden.${mode}` }
+        : { tone: 'warn', text: `${r.model} antwortet (${seconds} s), aber nicht mit dem erwarteten Befehl.${mode}` }
+    );
+  };
+
+  const color = state?.tone === 'ok' ? 'text-emerald-300' : state?.tone === 'warn' ? 'text-amber-300' : 'text-rose-300';
+  return (
+    <div className="space-y-2">
+      <UiButton className="min-h-[44px]" data-testid={`agent-test-${target}`} disabled={running} onClick={() => void run()}>
+        {running ? 'Teste…' : 'Verbindung testen'}
+      </UiButton>
+      {state && (
+        <p className={`break-words text-xs ${color}`} role="status" data-testid={`agent-test-${target}-result`}>
+          {state.text}
+        </p>
+      )}
+    </div>
+  );
+}
 
 /**
  * Admin card for the KI assistant: on/off, local model (Ollama), cloud model (Gemini) and the
@@ -80,7 +139,7 @@ export function AgentSettingsCard({ form, onChange, geminiKeyConfigured, envDisa
 
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950 p-3">
-          <h3 className="text-sm font-semibold text-slate-100">Lokal: Ollama</h3>
+          <h3 className="text-sm font-semibold text-slate-100">Lokal: Ollama oder LM Studio (OpenAI-kompatibel)</h3>
           <label className="block space-y-1" htmlFor="agent-ollama-url">
             <span className={LABEL}>Basis-URL</span>
             <UiInput id="agent-ollama-url" data-testid="agent-ollama-url" value={agent.ollamaBaseUrl} onChange={(ev) => patch({ ollamaBaseUrl: ev.target.value })} className="w-full" autoComplete="off" />
@@ -90,6 +149,7 @@ export function AgentSettingsCard({ form, onChange, geminiKeyConfigured, envDisa
             <UiInput id="agent-ollama-model" value={agent.ollamaModel} onChange={(ev) => patch({ ollamaModel: ev.target.value })} className="w-full" autoComplete="off" />
           </label>
           {timeoutField('agent-ollama-timeout', 'Zeitlimit (Sekunden)', agent.ollamaTimeoutMs, 'ollamaTimeoutMs')}
+          <BackendTest target="ollama" agent={agent} />
         </div>
 
         <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950 p-3">
@@ -116,6 +176,7 @@ export function AgentSettingsCard({ form, onChange, geminiKeyConfigured, envDisa
             />
           </label>
           {timeoutField('agent-gemini-timeout', 'Zeitlimit (Sekunden)', agent.geminiTimeoutMs, 'geminiTimeoutMs')}
+          <BackendTest target="gemini" agent={agent} />
         </div>
       </div>
 

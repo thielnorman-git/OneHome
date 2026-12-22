@@ -199,6 +199,31 @@ test.describe('KI agent, voice first (E2E)', () => {
 
   test.use({ viewport: { width: 1920, height: 1080 } });
 
+  test('admin card: "Verbindung testen" reports the backend of the form values', async ({ page }) => {
+    const model = await startMockLlm(() => ({ content: '{"type":"weather","dayOffset":1}' }));
+    const srv = await start({});
+    try {
+      await page.route('**/api/weather**', (route) => route.fulfill({ json: { ok: true, weather: null } }));
+      await page.goto(srv.baseUrl, { waitUntil: 'domcontentloaded' });
+      const gate = page.getByRole('dialog', { name: /Profil auswählen/ });
+      await gate.getByRole('button', { name: /Verwaltung/ }).first().click();
+      await page.getByLabel(/Administrator-Passwort/).fill(PASSWORD);
+      await page.getByRole('button', { name: /Entsperren/ }).click();
+      await page.getByTestId('admin-tab-integrations').click();
+      await page.getByTestId('system-group-agent').click();
+      // Typed, not saved
+      await page.getByTestId('agent-ollama-url').fill(model.baseUrl);
+      const button = page.getByTestId('agent-test-ollama');
+      expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await button.click();
+      await expect(page.getByTestId('agent-test-ollama-result')).toContainText('Verbunden');
+      expect(model.requests).toHaveLength(1);
+    } finally {
+      await srv.stop();
+      await model.stop();
+    }
+  });
+
   test('flag off: no trigger, no model call', async ({ page }) => {
     const srv = await start(undefined);
     try {

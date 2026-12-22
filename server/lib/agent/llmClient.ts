@@ -6,7 +6,9 @@ export class LlmError extends Error {
   constructor(
     readonly kind: LlmErrorKind,
     message: string,
-    readonly status?: number
+    readonly status?: number,
+    /** Short excerpt of the error body or the network cause, for the log and the connection test; never the key. */
+    readonly detail?: string
   ) {
     super(message);
     this.name = 'LlmError';
@@ -30,6 +32,14 @@ export interface LlmRequest {
   maxTokens?: number;
   /** Aborts the call from outside (agent switched off at runtime). */
   signal?: AbortSignal;
+  /** The backend refused `response_format` and the request was repeated without it. */
+  onJsonFallback?: () => void;
+}
+
+/** One line, bounded, without the key: safe for the log and the admin card. */
+function errorExcerpt(text: string, apiKey?: string): string {
+  const clean = apiKey ? text.split(apiKey).join('***') : text;
+  return clean.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
 }
 
 const PRIVATE_HOST = /^(localhost|127\.\d+\.\d+\.\d+|\[?::1\]?|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|[^.]+)$/i;
@@ -62,8 +72,8 @@ export async function chatCompletion(req: LlmRequest): Promise<string> {
   const timeoutId = setTimeout(() => timer.abort(), req.timeoutMs);
   const signal = req.signal ? AbortSignal.any([timer.signal, req.signal]) : timer.signal;
 
-  try {
-    const res = await fetch(url, {
+  const send = (jsonMode: boolean) =>
+    fetch(url, {
       method: 'POST',
       redirect: 'error',
       signal,
@@ -77,11 +87,23 @@ export async function chatCompletion(req: LlmRequest): Promise<string> {
         temperature: 0.2,
         stream: false,
         ...(req.maxTokens ? { max_tokens: req.maxTokens } : {}),
-        ...(req.json ? { response_format: { type: 'json_object' } } : {}),
+        ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
       }),
     });
-    if (res.status === 429) throw new LlmError('rate_limited', 'Rate limit.', 429);
-    if (!res.ok) throw new LlmError('http', `HTTP ${res.status}`, res.status);
+  const errorBody = async (r: Response) => errorExcerpt(await r.text().catch(() => ''), req.apiKey);
+
+  try {
+    let res = await send(Boolean(req.json));
+    let detail = res.ok ? '' : await errorBody(res);
+    // Some servers (LM Studio) only know `json_schema` or `text`: ask again in plain text, the prompt demands JSON
+    // and the answer is parsed and validated anyway. Same deadline for both attempts.
+    if (req.json && (res.status === 400 || res.status === 422) && /response_format|json_object|json_schema/i.test(detail)) {
+      req.onJsonFallback?.();
+      res = await send(false);
+      detail = res.ok ? '' : await errorBody(res);
+    }
+    if (res.status === 429) throw new LlmError('rate_limited', 'Rate limit.', 429, detail);
+    if (!res.ok) throw new LlmError('http', `HTTP ${res.status}`, res.status, detail);
     const data = (await res.json()) as { choices?: Array<{ message?: { content?: unknown } }> };
     const content = data.choices?.[0]?.message?.content;
     if (typeof content !== 'string' || !content.trim()) throw new LlmError('bad_response', 'Leere Antwort.');
@@ -91,7 +113,14 @@ export async function chatCompletion(req: LlmRequest): Promise<string> {
     if (req.signal?.aborted) throw new LlmError('aborted', 'Abgebrochen.');
     if (timer.signal.aborted) throw new LlmError('timeout', `Zeitüberschreitung nach ${req.timeoutMs} ms.`);
     if (e instanceof SyntaxError) throw new LlmError('bad_response', 'Antwort ist kein JSON.');
-    throw new LlmError('network', e instanceof Error ? e.message : 'Netzwerkfehler.');
+    // `fetch failed` alone says nothing: the cause names ECONNREFUSED, ENOTFOUND, a redirect, a TLS problem
+    const cause = (e as { cause?: { code?: string; message?: string } }).cause;
+    throw new LlmError(
+      'network',
+      e instanceof Error ? e.message : 'Netzwerkfehler.',
+      undefined,
+      errorExcerpt(cause?.code || cause?.message || '', req.apiKey)
+    );
   } finally {
     clearTimeout(timeoutId);
   }

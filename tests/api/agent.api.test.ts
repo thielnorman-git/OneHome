@@ -712,6 +712,42 @@ describe('KI agent API', () => {
     });
   });
 
+  describe('backend connection test', () => {
+    const run = (cookie: string | undefined, body: Record<string, unknown>) => api('post', '/api/agent/test', cookie).send(body);
+
+    test('only the admin session may test', async () => {
+      for (const cookie of [undefined, parent, kid, display]) {
+        expect((await run(cookie, { target: 'ollama' })).status).toBe(403);
+      }
+      expect((await run(admin, { target: 'other' })).status).toBe(400);
+    });
+
+    test('reports success with the unsaved form values', async () => {
+      ollamaReply = () => ({ content: '{"type":"weather","dayOffset":1}' });
+      const res = await run(admin, { target: 'ollama', agent: agent({ ollamaModel: 'typed-model' }) });
+      expect(res.body).toMatchObject({ ok: true, model: 'typed-model', jsonMode: 'json_object', intentRecognized: true });
+      expect(ollama.requests.at(-1)?.body.model).toBe('typed-model');
+    });
+
+    test('names status and error body of a failing backend', async () => {
+      ollamaReply = () => ({ status: 404, errorMessage: 'model "nope" not found' });
+      const res = await run(admin, { target: 'ollama' });
+      expect(res.body).toMatchObject({ ok: false, errorKind: 'http', status: 404 });
+      expect(res.body.detail).toContain('not found');
+    });
+
+    test('the stored Gemini key is never sent to a typed URL', async () => {
+      const before = ollama.requests.length;
+      const res = await run(admin, { target: 'gemini', agent: { geminiBaseUrl: ollama.baseUrl, geminiApiKey: '' } });
+      expect(res.body).toMatchObject({ ok: false, errorKind: 'config' });
+      expect(ollama.requests).toHaveLength(before);
+
+      geminiReply = () => ({ content: '{"type":"weather","dayOffset":1}' });
+      expect((await run(admin, { target: 'gemini', agent: { geminiApiKey: '' } })).body.ok).toBe(true);
+      expect(gemini.requests.at(-1)?.authorization).toBe(`Bearer ${GEMINI_KEY}`);
+    });
+  });
+
   describe('switching off at runtime', () => {
     test('aborts the running model call and drops every pending action', async () => {
       ollamaReply = () => ({ content: EVENT_JSON });

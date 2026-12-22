@@ -9,6 +9,8 @@ export interface MockLlmReply {
   status?: number;
   /** The assistant message. */
   content?: string;
+  /** Message of the error body (status 400 and above). */
+  errorMessage?: string;
 }
 
 export interface MockLlmRequest {
@@ -60,7 +62,7 @@ export async function startMockLlm(handler?: MockLlm['handler']): Promise<MockLl
         res.writeHead(reply.status ?? 200, { 'Content-Type': 'application/json' });
         res.end(
           (reply.status ?? 200) >= 400
-            ? JSON.stringify({ error: { message: 'mock error' } })
+            ? JSON.stringify({ error: { message: reply.errorMessage ?? 'mock error' } })
             : JSON.stringify({ choices: [{ message: { role: 'assistant', content: reply.content ?? '' } }] })
         );
       }, reply.delayMs ?? 0);
