@@ -222,7 +222,10 @@ export function TimeGridView({ days, events, onSelectEvent, onSelectDay }: TimeG
                 {isToday && nowMinutes >= startMinutes && nowMinutes <= endMinutes && (
                   <div
                     className="pointer-events-none absolute right-0 left-0 z-20 flex items-center"
-                    style={{ top: `${((nowMinutes - startMinutes) / 60) * HOUR_HEIGHT}px` }}
+                    // The 10px marker stays inside the grid, else the grid scrolls shortly before its last hour
+                    style={{
+                      top: `${Math.min(((nowMinutes - startMinutes) / 60) * HOUR_HEIGHT, hours.length * HOUR_HEIGHT - 10)}px`,
+                    }}
                   >
                     <span className="-ml-1.5 h-2.5 w-2.5 rounded-full bg-cyan-400 shadow-[0_0_8px_#22d3ee]" />
                     <div className="h-[2px] flex-1 bg-cyan-400 shadow-[0_0_6px_rgba(34,211,238,0.8)]" />
