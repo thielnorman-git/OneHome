@@ -168,6 +168,10 @@ test.describe.serial('Task editing and calendar (E2E)', () => {
     const pinPad = page.getByRole('dialog', { name: /Norman Admin/ });
     for (const digit of '1111') await pinPad.getByRole('button', { name: digit, exact: true }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
+    // The dialog closes before the app has stored the profile session: reading it too early loses the profile
+    await expect
+      .poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem('oh-session-v2') ?? '{}').chosen))
+      .toBe(true);
     await page.evaluate(async (password) => {
       await fetch('/api/admin/auth/unlock', {
         method: 'POST',
