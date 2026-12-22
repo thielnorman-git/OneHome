@@ -660,6 +660,12 @@ export async function runLanDiscovery(
   settings: IntegrationSettings,
   onProgress: (partial: Partial<ScanProgress>) => void
 ): Promise<DiscoveryOutput> {
+  // Test-only: saving settings starts a refresh, which would sweep the real network from an isolated
+  // instance and stall the requests that follow
+  if (process.env.ONEHOME_DISABLE_LAN_SCAN === '1') {
+    return { devices: [], services: [], smartHomeFromLan: [], warnings: [] };
+  }
+
   const warnings: string[] = [];
   const gatewayIp = await detectGatewayIp();
   const netInfo = detectLocalNetwork(gatewayIp);
