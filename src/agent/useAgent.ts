@@ -17,6 +17,13 @@ import { canSpeak, createAudioCoordinator, unlockSpeech } from './audioCoordinat
 import { createOwnSpeechGuard } from './echoGuard';
 import { wakeLog } from './wakeWordDiagnostics';
 import {
+  classifyRecognitionError,
+  createRecognitionFailures,
+  LISTEN_TIMEOUT_MS,
+  recognitionErrorText,
+  STOP_GUARD_MS,
+} from './voicePolicy';
+import {
   createConversationMemory,
   createFollowUpWindow,
   FOLLOW_UP_START_DELAY_MS,
@@ -59,7 +66,7 @@ function getRecognitionCtor(): (new () => SpeechRecognitionLike) | null {
 export const AGENT_VOICE_HINTS: Record<'unsupported' | 'denied' | 'unavailable', string> = {
   unsupported: 'Spracheingabe wird hier nicht unterstützt. Bitte tippen.',
   denied: 'Mikrofon blockiert. Freigabe in den Browser- bzw. Geräte-Einstellungen erteilen oder tippen.',
-  unavailable: 'Mikrofon nicht verfügbar (von einer anderen App belegt?). Bitte tippen.',
+  unavailable: 'Mikrofon gerade gestört, in Kürze wieder verfügbar. Solange bitte tippen.',
 };
 
 const ERROR_TEXT: Record<string, string> = {
@@ -67,6 +74,7 @@ const ERROR_TEXT: Record<string, string> = {
   agent_busy: 'Der Assistent ist gerade ausgelastet. Bitte gleich nochmal versuchen.',
   agent_session_busy: 'Es läuft noch eine Anfrage. Bitte kurz warten.',
   network: 'Keine Verbindung zum Server.',
+  timeout: 'Keine Antwort erhalten. Bitte prüfen, ob der Befehl schon ausgeführt wurde.',
 };
 
 /** How long a line stays after the last word was spoken (or after it was shown, when nothing is spoken). */
@@ -82,6 +90,8 @@ export interface UseAgent {
   pending: AgentPendingActionView | null;
   busy: boolean;
   voice: AgentVoiceState;
+  /** A recognizer exists that has not reported its end: the microphone is not free yet. */
+  recognizing: boolean;
   /** A one-line field replaces the microphone: no recognition here, or the microphone was refused. */
   textFallback: boolean;
   voiceHint: string | null;
@@ -113,6 +123,11 @@ export function useAgent(): UseAgent {
   const [voice, setVoice] = useState<AgentVoiceState>(() =>
     typeof window !== 'undefined' && getRecognitionCtor() ? 'idle' : 'unsupported'
   );
+  const [recognizing, setRecognizing] = useState(false);
+  const failures = useMemo(() => createRecognitionFailures(), []);
+  const listenTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stopGuard = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const unlockTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const phaseRef = useRef<AgentPhase>('idle');
   const busyRef = useRef(false);
   const pendingRef = useRef<AgentPendingActionView | null>(null);
@@ -133,14 +148,50 @@ export function useAgent(): UseAgent {
   const silentCloseRef = useRef<() => void>(() => {});
   const voiceRef = useRef<AgentVoiceState>('idle');
   const enabledRef = useRef(false);
+  const clearRecognitionTimers = useCallback(() => {
+    if (listenTimer.current) clearTimeout(listenTimer.current);
+    if (stopGuard.current) clearTimeout(stopGuard.current);
+    listenTimer.current = null;
+    stopGuard.current = null;
+  }, []);
+  /** `stop()`, and if the recognizer never reports its end, abort it and treat it as ended. */
+  const stopRecognizer = useCallback(() => {
+    const rec = recognitionRef.current;
+    if (!rec) return;
+    try {
+      rec.stop();
+    } catch {
+      /* already gone */
+    }
+    if (stopGuard.current) clearTimeout(stopGuard.current);
+    stopGuard.current = setTimeout(() => {
+      if (recognitionRef.current !== rec) return;
+      wakeLog('voice_end missing, aborted');
+      try {
+        rec.abort?.();
+      } catch {
+        /* already gone */
+      }
+      rec.onend?.();
+    }, STOP_GUARD_MS);
+  }, []);
+  /** A transient failure: ready for the next try, or paused for a while after several in a row. */
+  const noteRecognitionFailure = useCallback(() => {
+    const pause = failures.fail();
+    if (pause === null) return;
+    wakeLog(`voice paused for ${pause / 1000}s`);
+    setVoice('unavailable');
+    if (unlockTimer.current) clearTimeout(unlockTimer.current);
+    unlockTimer.current = setTimeout(() => setVoice((v) => (v === 'unavailable' ? 'idle' : v)), pause);
+  }, [failures]);
   const followWindow = useMemo(
     () =>
       createFollowUpWindow({
         listen: () => startRecognitionRef.current(true),
-        stop: () => recognitionRef.current?.stop(),
+        stop: () => stopRecognizer(),
         onSilentClose: () => silentCloseRef.current(),
       }),
-    []
+    [stopRecognizer]
   );
   const toastId = useRef(1);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -412,7 +463,7 @@ export function useAgent(): UseAgent {
   sendRef.current = send;
   voiceRef.current = voice;
   useEffect(() => {
-    if (voice === 'denied' || voice === 'unavailable') wakeLog(`voice locked until reload: ${voice}`);
+    if (voice === 'denied' || voice === 'unavailable') wakeLog(`voice=${voice}`);
   }, [voice]);
   enabledRef.current = Boolean(status?.enabled);
 
@@ -501,15 +552,22 @@ export function useAgent(): UseAgent {
     speechRun.current += 1;
     // Still inside the tap: iOS only allows Web Speech output after a silent utterance started here
     unlockSpeech();
-    audio.cancel();
+    // The follow-up window opens when the answer counts as spoken: it must not cut a voice that is still finishing
+    // (a tap that interrupts has cancelled before it opens the window)
+    if (!followUp) audio.cancel();
     audio.holdMediaPause();
     heardRef.current = false;
     followUpRef.current = followUp;
+    let failed = false;
+    clearRecognitionTimers();
     const rec = new Ctor();
     rec.lang = 'de-DE';
     rec.interimResults = false;
     rec.maxAlternatives = 1;
     rec.onresult = (ev) => {
+      if (recognitionRef.current !== rec) return;
+      failures.ok();
+      if (listenTimer.current) clearTimeout(listenTimer.current);
       const transcript = ev.results[0]?.[0]?.transcript ?? '';
       wakeLog(`voice_result chars=${transcript.trim().length}`);
       if (!transcript.trim()) return;
@@ -522,17 +580,32 @@ export function useAgent(): UseAgent {
       void sendRef.current(transcript, { voice: true });
     };
     rec.onerror = (ev) => {
+      if (recognitionRef.current !== rec) return;
       wakeLog(`voice_error ${ev.error}`);
-      if (ev.error !== 'aborted' && ev.error !== 'no-speech') console.warn('[agent] speech recognition error:', ev.error);
+      const kind = classifyRecognitionError(ev.error);
+      if (kind === 'silent') {
+        // Nobody spoke: the microphone and the recognizer work
+        if (ev.error === 'no-speech') failures.ok();
+        return;
+      }
+      console.warn('[agent] speech recognition error:', ev.error);
+      failed = true;
       // No microphone, no turn: the music comes back
-      if (ev.error !== 'aborted' && ev.error !== 'no-speech') audio.releaseMediaPause({ immediate: true });
-      if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') setVoice('denied');
-      else if (ev.error === 'audio-capture') setVoice('unavailable');
-      else if (ev.error !== 'no-speech' && ev.error !== 'aborted') setVoice('unavailable');
+      audio.releaseMediaPause({ immediate: true });
+      if (kind === 'denied') setVoice('denied');
+      else if (kind === 'unsupported') setVoice('unsupported');
+      else {
+        showToast({ kind: 'error', text: recognitionErrorText(ev.error) }, TOAST_SILENT_MS);
+        noteRecognitionFailure();
+      }
     };
     rec.onend = () => {
+      // Only the current recognizer ends a turn; a late end of an earlier one is ignored
+      if (recognitionRef.current !== rec) return;
       wakeLog('voice_end');
       recognitionRef.current = null;
+      clearRecognitionTimers();
+      setRecognizing(false);
       if (phaseRef.current === 'listening') {
         if (followUpRef.current && !heardRef.current) {
           // The follow-up window ended without speech (no-speech, a tap): same as running out, guard buffer included
@@ -543,7 +616,7 @@ export function useAgent(): UseAgent {
         // Ended without a usable result: no chat window to fall back to, one short line instead
         setPhase('idle');
         audio.releaseMediaPause({ immediate: true });
-        if (!heardRef.current) showToast({ kind: 'error', text: 'Ich habe nichts gehört.' }, 3_000);
+        if (!heardRef.current && !failed) showToast({ kind: 'error', text: 'Ich habe nichts gehört.' }, 3_000);
       }
       setVoice((v) => (v === 'listening' ? 'idle' : v));
     };
@@ -555,6 +628,9 @@ export function useAgent(): UseAgent {
       if (!followUp) dismissToast();
       wakeLog(`voice_start followUp=${followUp}`);
       rec.start();
+      setRecognizing(true);
+      // The follow-up window has its own, shorter limit
+      if (!followUp) listenTimer.current = setTimeout(stopRecognizer, LISTEN_TIMEOUT_MS);
     } catch (err) {
       wakeLog(`voice_start failed ${(err as { name?: string })?.name}`);
       recognitionRef.current = null;
@@ -564,10 +640,28 @@ export function useAgent(): UseAgent {
       setPhase('idle');
       audio.releaseMediaPause({ immediate: true });
       const name = (err as { name?: string })?.name;
-      setVoice(name === 'NotAllowedError' ? 'denied' : 'unavailable');
+      if (name === 'NotAllowedError') setVoice('denied');
+      else {
+        setVoice('idle');
+        showToast({ kind: 'error', text: recognitionErrorText(undefined) }, TOAST_SILENT_MS);
+        noteRecognitionFailure();
+      }
     }
     },
-    [audio, dismissToast, followWindow, memory, ownSpeech, setPhase, showToast, cancelFollowUpStart]
+    [
+      audio,
+      cancelFollowUpStart,
+      clearRecognitionTimers,
+      dismissToast,
+      failures,
+      followWindow,
+      memory,
+      noteRecognitionFailure,
+      ownSpeech,
+      setPhase,
+      showToast,
+      stopRecognizer,
+    ]
   );
   startRecognitionRef.current = startListening;
 
@@ -602,7 +696,7 @@ export function useAgent(): UseAgent {
         return;
       case 'listening':
         if (recognitionRef.current) {
-          recognitionRef.current.stop();
+          stopRecognizer();
         } else if (followUpDelay.current) {
           // The window is about to open: a tap closes it before the microphone starts
           followWindow.cancel();
@@ -615,7 +709,7 @@ export function useAgent(): UseAgent {
         if (voice === 'unsupported' || voice === 'denied' || voice === 'unavailable') return;
         startListening(false);
     }
-  }, [audio, cancelFollowUpStart, dismissToast, followWindow, memory, setPhase, startListening, voice]);
+  }, [audio, cancelFollowUpStart, dismissToast, followWindow, memory, setPhase, startListening, stopRecognizer, voice]);
 
   useEffect(
     () => () => {
@@ -625,9 +719,11 @@ export function useAgent(): UseAgent {
       followWindow.cancel();
       memory.clear();
       recognitionRef.current?.stop();
+      clearRecognitionTimers();
+      if (unlockTimer.current) clearTimeout(unlockTimer.current);
       clearToastTimer();
     },
-    [audio, cancelFollowUpStart, followWindow, memory]
+    [audio, cancelFollowUpStart, clearRecognitionTimers, followWindow, memory]
   );
 
   const textFallback = voice === 'unsupported' || voice === 'denied' || voice === 'unavailable';
@@ -639,6 +735,7 @@ export function useAgent(): UseAgent {
     pending,
     busy,
     voice,
+    recognizing,
     textFallback,
     voiceHint: textFallback ? AGENT_VOICE_HINTS[voice as 'unsupported' | 'denied' | 'unavailable'] : null,
     tap,

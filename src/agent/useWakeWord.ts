@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   createWakeWordController,
   type WakeWordController,
@@ -14,6 +14,8 @@ export interface UseWakeWord {
   state: WakeWordState;
   /** The microphone is open and hears: show the "Ich höre" notice. */
   hearing: boolean;
+  /** Frees the microphone synchronously (inside a tap). */
+  release: () => void;
   /** The following are for the diagnosis only. */
   visible: boolean;
   step: WakeWordStep | null;
@@ -57,8 +59,8 @@ export function useWakeWord(input: {
         getThreshold: () => thresholdRef.current ?? DEFAULT_WAKE_THRESHOLD,
         debug: readWakeDebug(),
       }),
-      onWake: (during) => {
-        wakeLog(`triggered during=${during}`);
+      onWake: () => {
+        wakeLog('triggered');
         onWakeRef.current();
       },
       onState: (next) => {
@@ -97,5 +99,7 @@ export function useWakeWord(input: {
     return () => clearTimeout(timer);
   }, [state]);
 
-  return { state, hearing: state === 'listening', visible, step, error, stuck };
+  const release = useCallback(() => controllerRef.current?.release(), []);
+
+  return { state, hearing: state === 'listening', release, visible, step, error, stuck };
 }

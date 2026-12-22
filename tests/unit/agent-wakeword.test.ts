@@ -3,6 +3,7 @@ import {
   createWakeWordController,
   WAKE_WORD_HOLD_OFF_MS,
   WAKE_WORD_MAX_FAILURES,
+  WAKE_WORD_RELEASE_REARM_MS,
   WAKE_WORD_RESTART_DELAY_MS,
   WAKE_WORD_RETRY_BASE_MS,
   type WakeWordCallbacks,
@@ -52,7 +53,7 @@ function setup(opts: { startFails?: () => boolean; noModel?: boolean } = {}) {
   const c = clock();
   const detectors: FakeDetector[] = [];
   const states: WakeWordState[] = [];
-  const wakes: Array<'idle' | 'speaking'> = [];
+  const wakes: string[] = [];
   // Order of events as seen by the outside: was the microphone already free when the hit callback ran?
   const runningAtWake: boolean[] = [];
   const factory: WakeWordDetectorFactory = (callbacks) => {
@@ -77,8 +78,8 @@ function setup(opts: { startFails?: () => boolean; noModel?: boolean } = {}) {
   };
   const ctl = createWakeWordController({
     factory,
-    onWake: (during) => {
-      wakes.push(during);
+    onWake: () => {
+      wakes.push('hit');
       runningAtWake.push(detectors.some((d) => d.running));
     },
     onState: (s) => states.push(s),
@@ -110,21 +111,47 @@ describe('wake word controller', () => {
     expect(s.ctl.state()).toBe('listening');
   });
 
-  it('a hit releases the microphone BEFORE the callback (the recognizer needs it) and reports idle', async () => {
+  it('a hit releases the microphone BEFORE the callback (the recognizer needs it) and reports the hit', async () => {
     const s = setup();
     await s.set(true, 'idle');
     s.detectors[0].callbacks.onWake();
-    expect(s.wakes).toEqual(['idle']);
+    expect(s.wakes).toEqual(['hit']);
     expect(s.runningAtWake).toEqual([false]);
     expect(s.detectors[0].stopped).toBe(1);
     expect(s.ctl.state()).toBe('suspended');
   });
 
-  it('a hit while the answer is spoken is a barge-in', async () => {
+  it('the microphone is closed while the answer is spoken', async () => {
     const s = setup();
+    await s.set(true, 'idle');
     await s.set(true, 'speaking');
-    s.detectors[0].callbacks.onWake();
-    expect(s.wakes).toEqual(['speaking']);
+    s.c.advance(10_000);
+    await s.flush();
+    expect(s.live()).toHaveLength(0);
+    expect(s.ctl.state()).toBe('suspended');
+  });
+
+  it('release() frees the microphone at once; without a turn the detector comes back', async () => {
+    const s = setup();
+    await s.set(true, 'idle');
+    s.ctl.release();
+    expect(s.live()).toHaveLength(0);
+    expect(s.detectors[0].stopped).toBe(1);
+    s.c.advance(WAKE_WORD_RELEASE_REARM_MS);
+    await s.flush();
+    expect(s.live()).toHaveLength(1);
+  });
+
+  it('release() cancels a start that is still running, and a turn that follows keeps it closed', async () => {
+    const s = setup();
+    s.ctl.update({ enabled: true, phase: 'idle' });
+    s.ctl.release();
+    await s.flush();
+    expect(s.ctl.state()).toBe('suspended');
+    await s.set(true, 'listening');
+    s.c.advance(10_000);
+    await s.flush();
+    expect(s.detectors).toHaveLength(1);
   });
 
   it('does not run during listening and thinking, and comes back after the pause when idle again', async () => {
@@ -136,6 +163,8 @@ describe('wake word controller', () => {
     await s.set(true, 'thinking');
     expect(s.live()).toHaveLength(0);
     await s.set(true, 'speaking');
+    expect(s.live()).toHaveLength(0);
+    await s.set(true, 'idle');
     // Not at once: the voice / recognizer lets go of the audio device first
     expect(s.live()).toHaveLength(0);
     s.c.advance(WAKE_WORD_RESTART_DELAY_MS);

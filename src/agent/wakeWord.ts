@@ -3,9 +3,9 @@
  * on the device and says "heard it"; this file decides WHEN it may listen and what a hit does.
  *
  * Rules:
- * - It listens only while the assistant is idle (a hit starts a turn, like a tap) or speaking (a hit is a barge-in,
- *   like a tap on the answer). During listening and thinking it is stopped: the speech recognizer needs the microphone
- *   for itself, and there is nothing to wake.
+ * - It listens only while the assistant is idle (a hit starts a turn, like a tap). During listening, thinking and
+ *   speaking it is stopped: the recognizer needs the microphone for itself, and an open microphone disturbed the voice
+ *   of the wall display. A spoken answer is interrupted by a tap.
  * - On a hit the detector is stopped before the callback runs (the microphone is free for the recognizer at once),
  *   and it stays stopped for a short hold-off, so one word never fires twice.
  * - A detector that cannot start (no model, no microphone) is retried a few times with a growing pause, then the
@@ -77,6 +77,8 @@ export const WAKE_WORD_MAX_FAILURES = 3;
 export const WAKE_WORD_RETRY_BASE_MS = 1500;
 /** After a stop caused by a phase change, the microphone is reopened only after this pause (the recognizer lets go first). */
 export const WAKE_WORD_RESTART_DELAY_MS = 400;
+/** After `release()` the detector comes back on its own when no turn started meanwhile. */
+export const WAKE_WORD_RELEASE_REARM_MS = 1000;
 
 export interface WakeWordInput {
   /** The word is allowed here: agent on, setting on, wall display, screen on, tab visible. */
@@ -88,14 +90,16 @@ export interface WakeWordController {
   update(input: WakeWordInput): void;
   /** Gives a controller in state `error` another round of attempts. */
   retry(): void;
+  /** Frees the microphone at once (a tap is about to start the recognizer), before the phase changes. */
+  release(): void;
   state(): WakeWordState;
   dispose(): void;
 }
 
 export interface WakeWordControllerOptions {
   factory: WakeWordDetectorFactory;
-  /** A hit while `phase` was `idle` or `speaking` (barge-in). The detector is already stopped when this runs. */
-  onWake(during: 'idle' | 'speaking'): void;
+  /** A hit while idle. The detector is already stopped when this runs. */
+  onWake(): void;
   onState?(state: WakeWordState): void;
   /** Every failure, including the ones that are retried (diagnosis only). */
   onError?(error: unknown): void;
@@ -129,7 +133,7 @@ export function createWakeWordController(options: WakeWordControllerOptions): Wa
     if (timer !== null) clearTimer(timer);
     timer = null;
   };
-  const wanted = () => input.enabled && (input.phase === 'idle' || input.phase === 'speaking');
+  const wanted = () => input.enabled && input.phase === 'idle';
 
   const stopDetector = () => {
     run += 1;
@@ -178,13 +182,12 @@ export function createWakeWordController(options: WakeWordControllerOptions): Wa
       onWake: () => {
         // Only a running detector counts; a late event of a stopped one is ignored
         if (mine !== run || state !== 'listening' || now() < holdUntil) return;
-        const during = input.phase === 'speaking' ? 'speaking' : 'idle';
         // The microphone is released BEFORE the callback: the recognizer starts inside it
         stopDetector();
         holdUntil = now() + WAKE_WORD_HOLD_OFF_MS;
         setState('suspended');
         scheduleStart(WAKE_WORD_HOLD_OFF_MS);
-        options.onWake(during);
+        options.onWake();
       },
       onFailure: (error) => {
         if (mine === run) fail(error);
@@ -255,6 +258,13 @@ export function createWakeWordController(options: WakeWordControllerOptions): Wa
       state = 'off';
       options.onState?.('off');
       reconcile();
+    },
+    release() {
+      if (disposed || !input.enabled || state === 'error' || state === 'no_model') return;
+      clearPending();
+      stopDetector();
+      setState('suspended');
+      scheduleStart(WAKE_WORD_RELEASE_REARM_MS);
     },
     state: () => state,
     dispose() {

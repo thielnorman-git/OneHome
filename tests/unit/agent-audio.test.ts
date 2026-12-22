@@ -170,8 +170,74 @@ describe('audio coordinator: one pause for the whole turn', () => {
     expect(textToSpeech.mock.calls[0]?.[1]).toBe('de_DE');
   });
 
-  it('estimates at least two seconds, otherwise 75 ms a character', () => {
-    expect(estimateSpeechMs('Ja')).toBe(2_000);
-    expect(estimateSpeechMs('x'.repeat(100))).toBe(7_500);
+  it('estimates generously: start-up, 90 ms a character, punctuation and digits', () => {
+    expect(estimateSpeechMs('Ja')).toBe(2_500);
+    expect(estimateSpeechMs('x'.repeat(100))).toBe(10_200);
+    expect(estimateSpeechMs('Um 10:30, dann.')).toBe(1_200 + 15 * 90 + 400 + 200 + 4 * 150);
+    expect(estimateSpeechMs('x'.repeat(5_000))).toBe(90_000);
+  });
+
+  /** A Fully bridge with events: `emit` does what Fully does with the bound code string. */
+  function installFully() {
+    const bound: string[] = [];
+    const stop = vi.fn();
+    (globalThis as { fully?: unknown }).fully = {
+      textToSpeech: vi.fn(),
+      stopTextToSpeech: stop,
+      bind: (event: string, code: string) => bound.push(`${event} ${code}`),
+    };
+    const emit = (event: 'start' | 'done' | 'error', id: string) =>
+      (globalThis as unknown as { __onehomeTts: (e: string, i: string) => void }).__onehomeTts(event, id);
+    return { bound, stop, emit };
+  }
+  const long = 'Ein Satz, der eine ganze Weile dauert, damit die Schätzung deutlich wird.';
+  const track = (done: Promise<void>) => {
+    const state = { ended: false };
+    void done.then(() => (state.ended = true));
+    return state;
+  };
+
+  it('Fully: the end event of the started utterance ends the speech, not the estimate, and nothing is stopped', async () => {
+    const { audio } = setup();
+    const { bound, stop, emit } = installFully();
+    const state = track(audio.speak(long));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(bound.map((b) => b.split(' ')[0])).toEqual(['ttsUtteranceStart', 'ttsUtteranceDone', 'ttsUtteranceError']);
+    emit('done', 'old'); // a late event of an earlier utterance, before this one started
+    emit('start', 'a');
+    emit('done', 'old');
+    // Longer than the estimate: the voice is running, so the turn waits for it
+    await vi.advanceTimersByTimeAsync(estimateSpeechMs(long) + 1_000);
+    expect(state.ended).toBe(false);
+    emit('done', 'a');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state.ended).toBe(true);
+    expect(stop).not.toHaveBeenCalled();
+  });
+
+  it('Fully: an error event ends the speech, a lost end event is caught by the net', async () => {
+    const { audio } = setup();
+    const { emit } = installFully();
+    const failed = track(audio.speak(long));
+    await vi.advanceTimersByTimeAsync(0);
+    emit('start', 'a');
+    emit('error', 'a');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(failed.ended).toBe(true);
+
+    const lost = track(audio.speak(long));
+    await vi.advanceTimersByTimeAsync(0);
+    emit('start', 'b');
+    await vi.advanceTimersByTimeAsync(estimateSpeechMs(long) * 2 + 5_000);
+    expect(lost.ended).toBe(true);
+  });
+
+  it('Fully: reaching the estimate without any event never stops the voice', async () => {
+    const { audio } = setup();
+    const { stop } = installFully();
+    const state = track(audio.speak(long));
+    await vi.advanceTimersByTimeAsync(estimateSpeechMs(long));
+    expect(state.ended).toBe(true);
+    expect(stop).not.toHaveBeenCalled();
   });
 });

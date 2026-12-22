@@ -8,9 +8,11 @@
  *     (so the last syllable and the room echo are gone), or at once when the user aborts the turn.
  *   - `overrideMedia()` drops the claim when the agent itself starts a station or pauses/resumes the media: the old
  *     source must not overwrite the new state when the turn ends.
- * Speaking goes through Fully Kiosk's native TTS (`fully.textToSpeech`, Android wall display, no end event, so the
- * duration is estimated conservatively from the text) or the Web Speech API (real `end`/`error` events plus a net).
+ * Speaking goes through Fully Kiosk's native TTS (`fully.textToSpeech`, Android wall display) or the Web Speech API
+ * (real `end`/`error` events plus a net). Fully reports the end through `fully.bind('ttsUtteranceDone', …)`; where no
+ * event arrives the duration is estimated generously from the text. Reaching the estimate never stops the voice.
  */
+import { wakeLog } from './wakeWordDiagnostics';
 
 export interface AudioCoordinatorDeps {
   /** Pauses the active source. True only if something was playing and is now paused. */
@@ -22,17 +24,47 @@ export interface AudioCoordinatorDeps {
 interface FullyBridge {
   textToSpeech?: (text: string, locale?: string, engine?: string, queue?: boolean) => void;
   stopTextToSpeech?: () => void;
+  bind?: (event: string, code: string) => void;
+}
+
+type TtsEvent = 'start' | 'done' | 'error';
+/** The one listener of the utterance that is being spoken. */
+let ttsListener: ((event: TtsEvent, id: string) => void) | null = null;
+const boundBridges = new WeakSet<object>();
+
+/** Fully runs the given code string in the page when the event happens; bound once per bridge. */
+function bindTtsEvents(fully: FullyBridge): void {
+  if (typeof fully.bind !== 'function' || boundBridges.has(fully)) return;
+  try {
+    (globalThis as { __onehomeTts?: (event: TtsEvent, id: string) => void }).__onehomeTts = (event, id) =>
+      ttsListener?.(event, id);
+    const events: Array<[string, TtsEvent]> = [
+      ['ttsUtteranceStart', 'start'],
+      ['ttsUtteranceDone', 'done'],
+      ['ttsUtteranceError', 'error'],
+    ];
+    for (const [name, event] of events) {
+      fully.bind(name, `window.__onehomeTts&&window.__onehomeTts('${event}','$id')`);
+    }
+    boundBridges.add(fully);
+  } catch {
+    /* no events: the estimate decides */
+  }
 }
 
 /** Pause between the end of the speech and the media coming back (last syllable, echo). */
 export const RESUME_GUARD_MS = 500;
 
 /**
- * Fully Kiosk exposes no end event for its TTS; this estimate decides when the speech counts as over, so it errs
- * on the long side: at least 2 s, otherwise 75 ms per character.
+ * How long a text takes to speak, erring on the long side: start-up of the engine, 90 ms a character, pauses at
+ * punctuation and extra time for digits ("10:30" is far longer spoken than written).
  */
 export function estimateSpeechMs(text: string): number {
-  return Math.min(90_000, Math.max(2_000, Math.round(text.trim().length * 75)));
+  const clean = text.trim();
+  const count = (pattern: RegExp) => clean.match(pattern)?.length ?? 0;
+  const ms =
+    1_200 + clean.length * 90 + count(/[.!?;:](?=\s|$)/g) * 400 + count(/,(?=\s|$)/g) * 200 + count(/\d/g) * 150;
+  return Math.min(90_000, Math.max(2_500, ms));
 }
 
 /**
@@ -154,6 +186,7 @@ export function createAudioCoordinator(deps: AudioCoordinatorDeps): AudioCoordin
     stopOutput();
     const done = finish;
     token += 1;
+    ttsListener = null;
     clearSpeechTimer();
     speaking = false;
     finish = null;
@@ -184,10 +217,32 @@ export function createAudioCoordinator(deps: AudioCoordinatorDeps): AudioCoordin
       const fully = getFully();
       if (fully) {
         try {
+          bindTtsEvents(fully);
+          const estimate = estimateSpeechMs(clean);
+          // Only the utterance that started after this call may end it: a late event of a stopped one is ignored
+          let id: string | null = null;
+          ttsListener = (event, eventId) => {
+            if (mine !== token) return;
+            wakeLog(`tts_${event}`);
+            if (event === 'start') {
+              if (id !== null) return;
+              id = eventId;
+              // The voice really runs: the estimate is only the net for a lost end event now
+              clearSpeechTimer();
+              speechTimer = setTimeout(resolve, estimate * 2 + 5_000);
+            } else if (eventId === id) {
+              resolve();
+            }
+          };
+          speechTimer = setTimeout(() => {
+            wakeLog('tts_no_event, estimate reached');
+            resolve();
+          }, estimate);
           fully.textToSpeech!(clean, fullyLocale(locale), '', false);
-          speechTimer = setTimeout(resolve, estimateSpeechMs(clean));
           return;
         } catch {
+          clearSpeechTimer();
+          ttsListener = null;
           /* fall through to the browser voice */
         }
       }
@@ -205,6 +260,7 @@ export function createAudioCoordinator(deps: AudioCoordinatorDeps): AudioCoordin
       }
     });
     if (mine !== token) return;
+    ttsListener = null;
     clearSpeechTimer();
     speaking = false;
     finish = null;

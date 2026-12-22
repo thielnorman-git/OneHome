@@ -1,3 +1,4 @@
+import { AGENT_REPLY_TIMEOUT_MS, withDeadline } from './agent/voicePolicy';
 import type {
   CameraMotionSnapshotItem,
   CameraRecordingItem,
@@ -2392,14 +2393,19 @@ export async function sendAgentChatApi(
   text: string,
   history: AgentHistoryTurn[] = []
 ): Promise<{ ok: true; data: AgentChatResponse } | AgentApiFailure> {
-  const res = await fetch('/api/agent/chat', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    // The last turns of a running conversation (context for a follow-up); the server keeps nothing of it
-    body: JSON.stringify(history.length > 0 ? { text, history } : { text }),
-  }).catch(() => null);
-  if (!res || !res.ok) return agentFailure(res);
-  return { ok: true, data: (await res.json()) as AgentChatResponse };
+  // The deadline covers the body as well
+  const result = await withDeadline(AGENT_REPLY_TIMEOUT_MS, async (signal) => {
+    const res = await fetch('/api/agent/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      // The last turns of a running conversation (context for a follow-up); the server keeps nothing of it
+      body: JSON.stringify(history.length > 0 ? { text, history } : { text }),
+      signal,
+    }).catch(() => null);
+    if (!res || !res.ok) return agentFailure(res);
+    return { ok: true as const, data: (await res.json()) as AgentChatResponse };
+  });
+  return result.timedOut ? { ok: false, status: 0, code: 'timeout' } : result.value;
 }
 
 /** `confirm` writes the proposed action, `discard` drops it. 409: already decided, 410: expired or gone. */

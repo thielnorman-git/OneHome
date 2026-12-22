@@ -46,7 +46,7 @@ export interface WakeWordDiagnosis {
 const VOICE_TEXT: Record<string, string> = {
   unsupported: 'Spracherkennung wird hier nicht unterstützt',
   denied: 'Spracherkennung: Mikrofon wurde verweigert (gilt bis zum Neuladen)',
-  unavailable: 'Spracherkennung ist mit einem Fehler ausgestiegen (gilt bis zum Neuladen)',
+  unavailable: 'Spracherkennung mehrfach gescheitert, pausiert und erholt sich selbst',
 };
 
 const STEP_TEXT: Record<WakeWordStep, string> = {

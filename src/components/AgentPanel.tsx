@@ -81,16 +81,19 @@ export function AgentPanel({
       setTyping((v) => !v);
       return;
     }
+    // The detector lets go of the microphone before the recognizer asks for it
+    wake.release();
     agent.tap();
   };
 
   onTriggerRef.current = onTrigger;
   const available = agent.available && !hidden;
   // Hands-free start: only on the wall display, only with the admin's switch, never while the screen is dark or
-  // the microphone is refused. A hit does exactly what a tap on the trigger does (start, or barge into the answer).
+  // the microphone is refused. A hit does exactly what a tap on the trigger does (start a turn).
   const wake = useWakeWord({
     allowed: available && agent.status?.wakeWordEnabled === true && !agent.textFallback && isWakeWordDevice({ kiosk }),
-    phase: agent.phase,
+    // A recognizer that has not ended yet still owns the microphone
+    phase: agent.recognizing ? 'listening' : agent.phase,
     onWake: agent.tap,
     threshold: agent.status?.wakeWordThreshold,
   });

@@ -382,7 +382,7 @@ test.describe('KI agent, voice first (E2E)', () => {
     }
   });
 
-  test('wake word during the spoken answer is a barge-in: the voice stops and the window opens', async ({ page }) => {
+  test('the detector is off while the answer is spoken; a tap interrupts and the detector comes back', async ({ page }) => {
     const srv = await start({ wakeWordEnabled: true });
     try {
       await installSpeechStubs(page);
@@ -396,17 +396,38 @@ test.describe('KI agent, voice first (E2E)', () => {
       await expect.poll(() => wakeRunning(page)).toBe(true);
       await say(page, 'Tagesbriefing');
       await fireWake(page);
-      await expect(trigger).toHaveAttribute('data-phase', 'speaking');
-      // Listening again while the answer is spoken (the word is the only trigger, loudness is not)
-      await expect.poll(() => wakeRunning(page), { timeout: 5_000 }).toBe(true);
-      const cancelled = await page.evaluate(() => (window as any).__ttsCancelled as number);
-      await fireWake(page);
-      await expect(trigger).toHaveAttribute('data-phase', 'listening');
-      expect(await page.evaluate(() => (window as any).__ttsCancelled as number)).toBeGreaterThan(cancelled);
-      // The recognizer of the window has the microphone alone
+      await expect(trigger).toHaveAttribute('data-phase', 'speaking', { timeout: 15_000 });
+      await page.waitForTimeout(1_000);
       expect(await wakeRunning(page)).toBe(false);
-      // Silence closes the window cleanly, as for a tap
-      await expect(trigger).toHaveAttribute('data-phase', 'idle', { timeout: 9_000 });
+      await say(page, '');
+      await trigger.click();
+      await expect(trigger).toHaveAttribute('data-phase', 'listening');
+      // Silence closes the window; then the detector listens again
+      await expect(trigger).toHaveAttribute('data-phase', 'idle', { timeout: 15_000 });
+      await expect.poll(() => wakeRunning(page), { timeout: 5_000 }).toBe(true);
+    } finally {
+      await srv.stop();
+    }
+  });
+
+  test('a tap frees the microphone before the recognizer starts; one network error does not lock the voice', async ({ page }) => {
+    const srv = await start({ wakeWordEnabled: true });
+    try {
+      await installSpeechStubs(page);
+      await installWakeStandIn(page, { fully: true });
+      await signIn(page, srv, 'Paula Eltern', '4321');
+      const trigger = page.getByTestId('agent-trigger');
+      await expect.poll(() => wakeRunning(page)).toBe(true);
+      await page.evaluate(() => ((window as any).__srError = 'network'));
+      await trigger.click();
+      await expect(page.getByTestId('agent-toast-text')).toContainText('ohne Netz');
+      expect((await page.evaluate(() => (window as any).__wakeAtSr as boolean[]))[0]).toBe(false);
+      await expect(page.getByTestId('agent-text-form')).toHaveCount(0);
+      await expect.poll(() => wakeRunning(page), { timeout: 5_000 }).toBe(true);
+      await page.evaluate(() => ((window as any).__srError = ''));
+      await say(page, 'Was kannst du?');
+      await trigger.click();
+      await expect.poll(async () => (await spoken(page)).length).toBeGreaterThan(0);
     } finally {
       await srv.stop();
     }
