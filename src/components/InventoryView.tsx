@@ -37,7 +37,9 @@ import {
   convertIngredientQuantity,
   findBestPantryMatch,
   parseRecipeIngredient,
+  smallMeasureAmount,
 } from '@shared/ingredientMatching';
+import { isIgnoredIngredientLine } from '@shared/shoppingIngredient';
 
 interface InventoryViewProps {
   items: PantryItem[];
@@ -133,6 +135,12 @@ export function evaluateRecipeMatch(
   for (const raw of ingredients) {
     const parsed = parseRecipeIngredient(raw);
     if (!parsed.normalizedKey) continue;
+    // Wasser, Salz und Pfeffer gelten als vorhanden
+    if (isIgnoredIngredientLine(raw)) {
+      matchedCount += 1;
+      perIngredient.push({ raw, name: parsed.name, status: 'available' });
+      continue;
+    }
     const matched = findBestPantryMatch(pantry, parsed.normalizedKey);
     const hit = matched?.item;
     if (!hit) {
@@ -167,6 +175,8 @@ export function evaluateRecipeMatch(
             : 1;
     } else if (parsed.quantity === null) {
       required = Math.round(1 * portionFactor * 100) / 100;
+    } else if (parsed.culinaryUnit === 'zehe' || parsed.culinaryUnit === 'zweig' || parsed.culinaryUnit === 'handvoll') {
+      required = smallMeasureAmount(parsed.culinaryUnit, parsed.quantity * portionFactor, displayUnit);
     } else if (parsed.culinaryUnit === 'el') {
       const base = parsed.quantity * portionFactor * 15;
       required = isWeight

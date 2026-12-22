@@ -1,17 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import { normalizeShoppingIngredient } from '../../shared/shoppingIngredient.js';
 import { planRecipeShoppingItems, normalizeSelectedShoppingItems } from '../../server/lib/recipeShopping.js';
-import { cleanPantryItem } from '../../server/inventoryStore.js';
+import { bookPurchasesIntoPantry, cleanCatalogEntry, cleanPantryItem } from '../../server/inventoryStore.js';
 
 describe('normalizeShoppingIngredient', () => {
   it.each([
     ['2 Scheiben Toast', 'Toastbrot'],
     ['Toast', 'Toastbrot'],
-    ['etwas Salz', 'Salz'],
-    ['1 Prise Salz', 'Salz'],
-    ['1 TL Meersalz', 'Salz'],
-    ['Speisesalz', 'Salz'],
-    ['Jodsalz', 'Salz'],
+    ['1 Löffel Senf', 'Senf'],
+    ['25 Gr Butter', 'Butter'],
+    ['25g Butter', 'Butter'],
+    ['2 EL, gehäuft Mehl', 'Mehl'],
+    ['1 Msp. Muskat', 'Muskat'],
+    ['2 Päckchen Vanillezucker', 'Vanillezucker'],
+    ['1 Würfel Hefe', 'Hefe'],
+    ['Öl zum Braten', 'Öl'],
+    ['3 Zweige Thymian', 'Thymian'],
+    ['100 g Salzgurken', 'Salzgurken'],
+    ['1 TL Zitronenpfeffer', 'Zitronenpfeffer'],
     ['3 EL Olivenöl', 'Olivenöl'],
     ['500 ml Gemüsebrühe', 'Gemüsebrühe'],
     ['2 große Zwiebel(n), rote', 'Zwiebel'],
@@ -19,7 +25,25 @@ describe('normalizeShoppingIngredient', () => {
     expect(normalizeShoppingIngredient(raw)).toBe(expected);
   });
 
-  it.each(['Wasser', 'Salzwasser', 'Leitungswasser', '500 ml Wasser', 'kaltes Wasser', '4 Eiswürfel', ''])(
+  it.each([
+    'Wasser',
+    'Salzwasser',
+    'Leitungswasser',
+    '500 ml Wasser',
+    'kaltes Wasser',
+    '4 Eiswürfel',
+    '',
+    'etwas Salz',
+    '1 Prise Salz',
+    '1 TL Meersalz',
+    'Jodsalz',
+    'n. B. Salz',
+    'Salz und Pfeffer',
+    'etwas Salz und Pfeffer',
+    'Salz, Pfeffer',
+    'Pfeffer aus der Mühle',
+    'schwarzer Pfeffer, frisch gemahlen',
+  ])(
     '%j wird ignoriert',
     (raw) => {
       expect(normalizeShoppingIngredient(raw)).toBeNull();
@@ -40,25 +64,25 @@ describe('planRecipeShoppingItems', () => {
   it('überspringt vorrätige Zutaten, setzt fehlende normalisiert auf die Liste', () => {
     const plan = planRecipeShoppingItems({
       ingredients: ['1 Prise Salz', '2 Scheiben Toast', '3 EL Olivenöl', '1 l Wasser'],
-      pantry: [staple('Salz', true), staple('Olivenöl', false)],
+      pantry: [staple('Olivenöl', false)],
     });
     expect(plan.map((p) => p.name)).toEqual(['Toastbrot', 'Olivenöl']);
   });
 
   it('Basiszutat auf „leer“ kommt einmalig als Produktname auf die Liste', () => {
     const plan = planRecipeShoppingItems({
-      ingredients: ['etwas Salz', '1 Prise Meersalz'],
-      pantry: [staple('Salz', false)],
+      ingredients: ['1 EL Senf', '2 TL Senf'],
+      pantry: [staple('Senf', false)],
     });
-    expect(plan).toEqual([{ name: 'Salz' }]);
+    expect(plan).toEqual([{ name: 'Senf' }]);
   });
 
-  it('Synonym trifft den Vorrat (Meersalz vs. Salz)', () => {
+  it('Salz und Pfeffer kommen auch bei leerem Vorrat nicht auf die Liste, die Beilage schon', () => {
     const plan = planRecipeShoppingItems({
-      ingredients: ['1 TL Meersalz'],
-      pantry: [staple('Salz', true)],
+      ingredients: ['etwas Salz und Pfeffer', 'Salz, Pfeffer und Muskat'],
+      pantry: [staple('Salz', false)],
     });
-    expect(plan).toEqual([]);
+    expect(plan).toEqual([{ name: 'Muskat' }]);
   });
 
   it('knapper Bestand (unter Mindestbestand) wird nachgekauft, ausreichender nicht', () => {
@@ -82,6 +106,37 @@ describe('planRecipeShoppingItems', () => {
     expect(plan).toEqual([{ name: 'Mehl' }]);
   });
 
+  it.each([
+    [['25 g Butter'], undefined],
+    [['600 g Butter'], '3 Packungen'],
+    [['1,5 l Milch'], '2 Packungen'],
+    [['3 Eier'], undefined],
+    [['12 Eier'], '2 Packungen'],
+    [['1 Zwiebel', '2 Zwiebeln'], '3'],
+    [['1/2 Gurke'], undefined],
+    [['3 Zehen Knoblauch'], undefined],
+    [['4 Scheiben Toast'], undefined],
+    [['1 Dose Tomaten'], undefined],
+    [['2 Dosen Tomaten'], '2 Dosen'],
+    [['2 Becher Sahne'], '2 Becher'],
+    [['750 g Hackfleisch'], '2 Packungen'],
+    [['5 Champignons'], undefined],
+    [['2 Hähnchenbrustfilets'], undefined],
+  ])('Einkaufsmenge %j -> %s', (ingredients, quantity) => {
+    const plan = planRecipeShoppingItems({ ingredients, pantry: [] });
+    expect(plan).toHaveLength(1);
+    expect(plan[0].quantity).toBe(quantity);
+  });
+
+  it('rechnet Portionen und den vorhandenen Bestand ein', () => {
+    expect(planRecipeShoppingItems({ ingredients: ['2 Zwiebeln'], pantry: [], portionFactor: 2 })).toEqual([
+      { name: 'Zwiebeln', quantity: '4' },
+    ]);
+    expect(
+      planRecipeShoppingItems({ ingredients: ['5 Zwiebeln'], pantry: [stock('Zwiebeln', 3, 'Stk.')] })
+    ).toEqual([{ name: 'Zwiebeln', quantity: '2' }]);
+  });
+
   it('vermeidet Duplikate (im Rezept und gegen offene Listeneinträge, ohne Groß-/Kleinschreibung)', () => {
     const plan = planRecipeShoppingItems({
       ingredients: ['2 Scheiben Toast', 'Toastbrot', 'Nudeln'],
@@ -96,6 +151,7 @@ describe('normalizeSelectedShoppingItems', () => {
   it('normalisiert, filtert Wasser und Duplikate', () => {
     const out = normalizeSelectedShoppingItems(
       [
+        { name: '2 Dosen Tomaten' },
         { name: 'Toast', quantity: '2 Stk.' },
         { name: 'Salzwasser' },
         { name: 'Toastbrot' },
@@ -103,6 +159,48 @@ describe('normalizeSelectedShoppingItems', () => {
       ],
       ['SALZ']
     );
-    expect(out).toEqual([{ name: 'Toastbrot', quantity: '2 Stk.' }]);
+    expect(out).toEqual([
+      { name: 'Tomaten', quantity: '2 Dosen' },
+      { name: 'Toastbrot', quantity: '2' },
+    ]);
+  });
+});
+
+describe('Auswahl und Katalog', () => {
+  it('die Auswahl zieht den Vorrat von der Menge ab, streicht aber nichts', () => {
+    const pantry = [stock('Zwiebeln', 3, 'Stk.'), staple('Senf', true)];
+    expect(
+      normalizeSelectedShoppingItems([{ name: '5 Zwiebeln' }, { name: '1 EL Senf' }], [], 1, pantry)
+    ).toEqual([{ name: 'Zwiebeln', quantity: '2' }, { name: 'Senf' }]);
+  });
+
+  it('Katalognamen mit „für …“ bleiben unverändert', () => {
+    expect(cleanCatalogEntry({ name: 'Salz für Spülmaschine' }).name).toBe('Salz für Spülmaschine');
+  });
+});
+
+describe('Buchen in den Warenbestand mit gängigen Größen', () => {
+  const book = (name: string, quantity?: string, pantry = [] as ReturnType<typeof cleanPantryItem>[]) =>
+    bookPurchasesIntoPantry(pantry, [{ name, quantity }]).nextItems[0];
+
+  it.each([
+    ['Butter', undefined, 250, 'g'],
+    ['Kartoffeln', '1 kg', 1, 'kg'],
+    ['Eier', '6 Stk.', 6, 'Stk.'],
+    ['Champignons', '5', 5, 'Stk.'],
+    ['Butter', '2', 500, 'g'],
+    ['Butter', '2 Packungen', 500, 'g'],
+    ['Mehl', undefined, 1, 'kg'],
+    ['Eier', undefined, 10, 'Stk.'],
+    ['Zwiebeln', '3', 3, 'Stk.'],
+    ['Hackfleisch', '750 g', 750, 'g'],
+  ])('%s %s -> %s %s', (name, quantity, amount, unit) => {
+    expect(book(name, quantity)).toMatchObject({ quantity: amount, unit });
+  });
+
+  it('bucht Löffelangaben nicht als Stückzahl und Gramm nicht als Packungszahl', () => {
+    expect(book('Tomatenmark', '2 EL')).toMatchObject({ quantity: 200, unit: 'g' });
+    const packs = cleanPantryItem({ name: 'Butter', trackingMode: 'quantity', quantity: 1, unit: 'Packung' });
+    expect(book('Butter', '25 g', [packs])).toMatchObject({ quantity: 2, unit: 'Packung' });
   });
 });
