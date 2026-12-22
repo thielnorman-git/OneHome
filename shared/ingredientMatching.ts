@@ -432,7 +432,7 @@ const UNIT_WORDS = [
   'stück', 'stueck', 'stk\\.?',
   'packung(?:en)?', 'pck\\.?', 'pkg\\.?', 'pkt\\.?', 'päckchen', 'paeckchen', 'tüte(?:n)?', 'tube(?:n)?', 'würfel', 'wuerfel',
   'sack', 'säcke', 'saecke', 'netz(?:e)?', 'beutel', 'dose(?:n)?', 'glas', 'gläser', 'glaeser', 'flasche(?:n)?',
-  'bund', 'kasten', 'becher', 'tasse(?:n)?',
+  'bund', 'kasten', 'kästen', 'kaesten', 'becher', 'tasse(?:n)?',
   'esslöffel', 'essloeffel', 'teelöffel', 'teeloeffel', 'essl\\.?', 'teel\\.?', 'löffel', 'loeffel', 'el\\.?', 'tl\\.?',
   'prise(?:n)?', 'msp\\.?', 'messerspitze(?:n)?', 'spritzer', 'schuss', 'handvoll',
   'zweig(?:e)?', 'blatt', 'blätter', 'blaetter', 'stiel(?:e)?',
@@ -549,7 +549,7 @@ export function parseRecipeIngredient(line: string): ParsedRecipeIngredient {
     else if (/^(glas|gläs|glaes)/.test(uRaw)) unit = 'Glas';
     else if (/^flasch/.test(uRaw)) unit = 'Flasche';
     else if (/^bund/.test(uRaw)) unit = 'Bund';
-    else if (/^kasten/.test(uRaw)) unit = 'Kasten';
+    else if (/^k(a|ä|ae)sten/.test(uRaw)) unit = 'Kasten';
     else if (/^(el\.?|essl\.?|esslöffel|essloeffel|löffel|loeffel)$/.test(uRaw)) {
       unit = null;
       culinaryUnit = 'el';

@@ -86,6 +86,17 @@ const SEASONING_QUALIFIERS = new Set([
   'eventuell',
   'prise',
   'prisen',
+  'zum',
+  'zur',
+  'fuer',
+  'die',
+  'das',
+  'den',
+  'abschmecken',
+  'wuerzen',
+  'bestreuen',
+  'kochwasser',
+  'nudelwasser',
 ]);
 
 /** Kurzformen und Varianten -> kanonischer Produktname. */
@@ -136,12 +147,30 @@ export function isIgnoredIngredientLine(line: string): boolean {
   });
 }
 
-/** „Salz, Pfeffer und Muskat“ -> drei Teile. Getrennt wird nur, wenn die Zeile mit Salz oder Pfeffer beginnt. */
+/** Trennstellen einer Aufzählung; „1,5“ und „1/2“ bleiben ganz. */
+const LIST_SEPARATOR = /(\s*(?:(?<!\d),|,(?!\d)|&|\+|(?<!\d)\/|\/(?!\d)|\bund\b|\boder\b)\s*)/i;
+
+/** True für Teile ohne eigenen Artikel („frisch gemahlen“, „zum Abschmecken“). */
+function isQualifierOnly(part: string): boolean {
+  return words(part).every((t) => SEASONING_QUALIFIERS.has(t));
+}
+
+/**
+ * Trennt Salz und Pfeffer von den übrigen Zutaten einer Zeile. Beginnt die Zeile damit („Salz, Pfeffer und
+ * Muskat“), ist jeder Teil ein eigener Artikel; hängen sie hinten an („Tomaten, passiert, Salz“), bleibt
+ * alles davor zusammen.
+ */
 export function splitIngredientLine(line: string): string[] {
   const text = String(line ?? '').trim();
-  const parts = text.split(/\s*(?:,|&|\+|\/|\bund\b|\boder\b)\s*/i).filter(Boolean);
-  if (parts.length < 2 || !isSeasoningOnly(parseRecipeIngredient(parts[0]).name)) return text ? [text] : [];
-  return parts.filter((part) => words(part).some((t) => !SEASONING_QUALIFIERS.has(t)));
+  if (!text) return [];
+  // Gerade Indizes sind Teile, ungerade die Trennzeichen
+  const tokens = text.split(LIST_SEPARATOR);
+  const seasoning = (part: string) => isSeasoningOnly(parseRecipeIngredient(part).name);
+  const first = tokens.findIndex((t, i) => i % 2 === 0 && seasoning(t));
+  if (first < 0 || tokens.length < 2) return [text];
+  const head = tokens.slice(0, Math.max(0, first - 1)).join('');
+  const tail = tokens.slice(first).filter((t, i) => i % 2 === 0 && !isQualifierOnly(t) && !seasoning(t));
+  return [head, ...tail].filter((part) => part.trim() && !isQualifierOnly(part));
 }
 
 function capitalizeFirst(s: string): string {
@@ -193,17 +222,30 @@ const PACK_LABELS: Array<[RegExp, string, string]> = [
   [/^bund/, 'Bund', 'Bund'],
   [/^netz/, 'Netz', 'Netze'],
   [/^(sack|säck|saeck)/, 'Sack', 'Säcke'],
-  [/^kasten/, 'Kasten', 'Kästen'],
+  [/^k[aä]ste/, 'Kasten', 'Kästen'],
+  [/^tüte/, 'Tüte', 'Tüten'],
+  [/^(päck|paeck)/, 'Päckchen', 'Päckchen'],
   [/^tube/, 'Tube', 'Tuben'],
   [/^(würfel|wuerfel)/, 'Würfel', 'Würfel'],
-  [/^(pack|pck|pkg|pkt|päck|paeck|tüte)/, 'Packung', 'Packungen'],
+  [/^(pack|pck|pkg|pkt)/, 'Packung', 'Packungen'],
 ];
 
+/** Rezeptzeile; `factor` ersetzt für diese Zeile den Portionsfaktor. */
+export type IngredientInput = string | { line: string; factor: number };
+
+function clampFactor(factor: number): number {
+  return Math.max(0.25, Math.min(20, Number.isFinite(factor) ? factor : 1));
+}
+
 /** Rezeptzeilen zu Bedarf je Produkt zusammenfassen; Nicht-Einkaufsartikel entfallen. */
-export function collectShoppingNeeds(lines: string[], portionFactor = 1): ShoppingNeed[] {
-  const factor = Math.max(0.25, Math.min(20, Number.isFinite(portionFactor) ? portionFactor : 1));
+export function collectShoppingNeeds(lines: IngredientInput[], portionFactor = 1): ShoppingNeed[] {
+  const entries = lines.flatMap((input) => {
+    const text = typeof input === 'string' ? input : input?.line;
+    const factor = clampFactor(typeof input === 'string' ? portionFactor : input?.factor);
+    return typeof text === 'string' ? splitIngredientLine(text).map((line) => ({ line, factor })) : [];
+  });
   const needs = new Map<string, ShoppingNeed>();
-  for (const line of lines.flatMap((l) => (typeof l === 'string' ? splitIngredientLine(l) : []))) {
+  for (const { line, factor } of entries) {
     const name = normalizeShoppingIngredient(line);
     if (!name) continue;
     const parsed = parseRecipeIngredient(line);
@@ -252,14 +294,17 @@ export function shoppingQuantityFor(need: ShoppingNeed): string | undefined {
   }
   const packCount = Math.ceil(packs - 0.001);
   const pieceCount = Math.ceil(pieces - 0.001);
+  const word = need.packWord ?? (pack?.unit ?? 'Packung').toLowerCase();
+  const [, one, many] = PACK_LABELS.find(([re]) => re.test(word)) ?? [null, 'Packung', 'Packungen'];
+  const packText = `${packCount} ${packCount === 1 ? one : many}`;
+  // Im Rezept genannte Gebinde UND einzelne Stücke („1 Dose Tomaten“ + „2 Tomaten“): beides nennen
+  if (need.packs > 0 && pieceCount > 0) return `${packText} + ${pieceCount} Stück`;
   if (Math.max(packCount, pieceCount) < 2) return undefined;
-  if (pieceCount >= packCount) return String(pieceCount);
-  const label = PACK_LABELS.find(([re]) => re.test(need.packWord ?? (pack?.unit ?? 'Packung').toLowerCase()));
-  return `${packCount} ${label ? label[2] : 'Packungen'}`;
+  return pieceCount >= packCount ? String(pieceCount) : packText;
 }
 
 /** Einkaufseinträge ohne Vorratsabgleich (z. B. für eine fremde Bring!-Liste). */
-export function shoppingItemsFromLines(lines: string[], portionFactor = 1): Array<{ name: string; quantity?: string }> {
+export function shoppingItemsFromLines(lines: IngredientInput[], portionFactor = 1): Array<{ name: string; quantity?: string }> {
   return collectShoppingNeeds(lines, portionFactor).map((need) => {
     const quantity = shoppingQuantityFor(need);
     return { name: need.name, ...(quantity ? { quantity } : {}) };

@@ -46,7 +46,7 @@ export function normalizeInventoryUnit(raw?: string): InventoryUnit {
   if (low.startsWith('glas') || low.startsWith('gläs')) return 'Glas';
   if (low.startsWith('flasch')) return 'Flasche';
   if (low.startsWith('bund')) return 'Bund';
-  if (low.startsWith('kasten') || low.startsWith('kiste')) return 'Kasten';
+  if (/^(k[aä]ste|kiste)/.test(low)) return 'Kasten';
   return 'Stk.';
 }
 
