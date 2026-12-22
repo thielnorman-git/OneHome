@@ -8,7 +8,7 @@ import {
   OWW_WAKE_EMBED_FRAMES,
   type OpenWakeWordRunners,
 } from './openWakeWord';
-import { wakeLog } from './wakeWordDiagnostics';
+import { readWakeMicOverrides, wakeLog } from './wakeWordDiagnostics';
 import { createWakeWordMeter } from './wakeWordMeter';
 import { WakeWordError, WakeWordNoModelError, type WakeWordDetectorFactory, type WakeWordStep } from './wakeWord';
 
@@ -38,8 +38,8 @@ export interface OpenWakeWordOptions {
   /** Read at every chunk, so a changed setting applies without restarting the microphone. */
   getThreshold?: () => number;
   /**
-   * The browser's own noise suppression and gain control can gate quiet speech (the wall display gates hard); the
-   * detector wants the raw voice. Echo cancellation stays on: the answer is spoken while it listens.
+   * Gain control is on: without it the wall display's microphone clipped speech. Echo cancellation stays on, the
+   * detector listens while the display may be playing radio. Noise suppression is off (it can gate quiet speech).
    */
   constraints?: MediaTrackConstraints;
   /** Every score, for tuning the threshold on the device. */
@@ -53,7 +53,7 @@ const DEBUG_INTERVAL_MS = 2000;
 const DEFAULT_CONSTRAINTS: MediaTrackConstraints = {
   echoCancellation: true,
   noiseSuppression: false,
-  autoGainControl: false,
+  autoGainControl: true,
 };
 
 /** Runs inside the AudioWorklet thread: collects the 128-sample blocks into chunks of 1280 samples. */
@@ -159,7 +159,7 @@ function loadModels(baseUrl: string, wakeFile: string, onStep: (step: WakeWordSt
 export function createOpenWakeWordFactory(options: OpenWakeWordOptions = {}): WakeWordDetectorFactory {
   const baseUrl = options.baseUrl ?? MODEL_BASE_URL;
   const wakeFile = options.modelFile ?? DEFAULT_WAKE_MODEL_FILE;
-  const constraints = options.constraints ?? DEFAULT_CONSTRAINTS;
+  const constraints = options.constraints ?? { ...DEFAULT_CONSTRAINTS, ...readWakeMicOverrides() };
   const getThreshold = options.getThreshold ?? (() => DEFAULT_THRESHOLD);
 
   return (callbacks) => {

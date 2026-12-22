@@ -131,6 +131,7 @@ export function createAgentRouter(ctx: AppContext, deps: AgentRouterDeps) {
       res.status(400).json({ ok: false, error: `Bitte Text mit 1 bis ${AGENT_MAX_INPUT_CHARS} Zeichen senden.` });
       return;
     }
+    const started = Date.now();
     try {
       const toolbox = createAgentToolbox(ctx, { ...deps, pending }, g.session, g.key);
       // Short context of a running conversation: validated, bounded, used for this one call and never stored
@@ -142,6 +143,7 @@ export function createAgentRouter(ctx: AppContext, deps: AgentRouterDeps) {
         return;
       }
       res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Server-Timing', `agent;dur=${Date.now() - started}`);
       res.json(answer);
     } catch (e) {
       if (e instanceof AgentAbortedError) {

@@ -123,9 +123,12 @@ export function AgentPanel({
     if (diagnosis.normal) console.info(`[wake-word] ${diagnosisLine}`);
     else console.warn(`[wake-word] ${diagnosisLine}`);
   }, [reportDiagnosis, diagnosisLine, diagnosis.normal]);
+  // Once per stuck start: the steps that follow a slow one must not repeat the line
+  const wakeStepRef = useRef(wake.step);
+  wakeStepRef.current = wake.step;
   useEffect(() => {
-    if (reportDiagnosis && wake.stuck) console.warn(`[wake-word] still starting after 10 s, step: ${wake.step ?? 'models'}`);
-  }, [reportDiagnosis, wake.stuck, wake.step]);
+    if (reportDiagnosis && wake.stuck) console.warn(`[wake-word] still starting after 10 s, step: ${wakeStepRef.current ?? 'models'}`);
+  }, [reportDiagnosis, wake.stuck]);
   // A short start is normal (it happens after every turn); only a slow or failed one shows without the debug flag
   const shortStart = wake.state === 'starting' && !wake.stuck && !wake.error && diagnosis.code.startsWith('starting');
   const showDiagnosis =

@@ -87,3 +87,29 @@ export function diagnoseWakeWord(input: WakeWordDiagnosisInput): WakeWordDiagnos
   }
   return result(input.state, input.state === 'listening' ? 'Hört zu' : 'Pausiert', true);
 }
+
+const WAKE_MIC_KEY = 'onehome_wake_mic';
+
+/**
+ * A/B test of the detector's microphone on the device: `?wakeDebug=1&wakeAgc=0&wakeEcho=0`. Only with wakeDebug; a URL
+ * with `wakeDebug=1` sets exactly what it names (nothing named: the defaults), kept for the browser session.
+ */
+export function readWakeMicOverrides(): { autoGainControl?: boolean; echoCancellation?: boolean } {
+  try {
+    if (!readWakeDebug()) return {};
+    const query = new URLSearchParams(window.location.search);
+    if (query.get('wakeDebug') === '1') {
+      sessionStorage.setItem(WAKE_MIC_KEY, `agc=${query.get('wakeAgc') ?? ''}&echo=${query.get('wakeEcho') ?? ''}`);
+    }
+    const stored = new URLSearchParams(sessionStorage.getItem(WAKE_MIC_KEY) ?? '');
+    const flag = (name: string) => (stored.get(name) === '1' ? true : stored.get(name) === '0' ? false : undefined);
+    const agc = flag('agc');
+    const echo = flag('echo');
+    return {
+      ...(agc === undefined ? {} : { autoGainControl: agc }),
+      ...(echo === undefined ? {} : { echoCancellation: echo }),
+    };
+  } catch {
+    return {};
+  }
+}

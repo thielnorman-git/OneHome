@@ -1,4 +1,5 @@
 import { AGENT_REPLY_TIMEOUT_MS, withDeadline } from './agent/voicePolicy';
+import { wakeLog } from './agent/wakeWordDiagnostics';
 import type {
   CameraMotionSnapshotItem,
   CameraRecordingItem,
@@ -2393,6 +2394,10 @@ export async function sendAgentChatApi(
   text: string,
   history: AgentHistoryTurn[] = []
 ): Promise<{ ok: true; data: AgentChatResponse } | AgentApiFailure> {
+  // ?wakeDebug=1: how long "thinking" took and how much of it the server needed (never the text)
+  const started = Date.now();
+  let server = '?';
+  let status = 0;
   // The deadline covers the body as well
   const result = await withDeadline(AGENT_REPLY_TIMEOUT_MS, async (signal) => {
     const res = await fetch('/api/agent/chat', {
@@ -2402,9 +2407,13 @@ export async function sendAgentChatApi(
       body: JSON.stringify(history.length > 0 ? { text, history } : { text }),
       signal,
     }).catch(() => null);
+    status = res?.status ?? 0;
+    server = /dur=(\d+)/.exec(res?.headers?.get('server-timing') ?? '')?.[1] ?? '?';
     if (!res || !res.ok) return agentFailure(res);
     return { ok: true as const, data: (await res.json()) as AgentChatResponse };
   });
+  const stage = !result.timedOut && result.value.ok ? result.value.data.stage : 'none';
+  wakeLog(`chat ms=${Date.now() - started} serverMs=${server} status=${status} stage=${stage}${result.timedOut ? ' timeout' : ''}`);
   return result.timedOut ? { ok: false, status: 0, code: 'timeout' } : result.value;
 }
 

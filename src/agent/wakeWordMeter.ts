@@ -12,7 +12,11 @@ export interface WakeWordMeter {
   flush(): string;
 }
 
+/** From this level on a sample counts as clipped. */
+const CLIPPED_AT = 0.99;
+
 export function createWakeWordMeter(): WakeWordMeter {
+  let clipped = 0;
   let chunks = 0;
   let samples = 0;
   let squares = 0;
@@ -32,6 +36,7 @@ export function createWakeWordMeter(): WakeWordMeter {
         const v = Math.abs(chunk[i]);
         squares += v * v;
         if (v > peak) peak = v;
+        if (v >= CLIPPED_AT) clipped += 1;
       }
       samples += chunk.length;
     },
@@ -49,10 +54,10 @@ export function createWakeWordMeter(): WakeWordMeter {
     flush() {
       const rms = samples ? Math.sqrt(squares / samples) : 0;
       const line =
-        `rms=${rms.toFixed(4)} peak=${peak.toFixed(4)} score=${last.toFixed(4)} scoreMax=${max.toFixed(4)}` +
+        `rms=${rms.toFixed(4)} peak=${peak.toFixed(4)} clipped=${clipped} score=${last.toFixed(4)} scoreMax=${max.toFixed(4)}` +
         ` chunks=${chunks} processed=${done} warmup=${warm} dropped=${lost}` +
         ` pushMs=${done ? Math.round(msSum / done) : 0}/${Math.round(msMax)}`;
-      chunks = samples = squares = peak = lost = done = warm = last = max = msSum = msMax = 0;
+      clipped = chunks = samples = squares = peak = lost = done = warm = last = max = msSum = msMax = 0;
       return line;
     },
   };

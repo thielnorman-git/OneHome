@@ -41,9 +41,9 @@ describe('wake word device and meter', () => {
     meter.scored(0.3, 10, true);
     meter.scored(0.1, 30, false);
     expect(meter.flush()).toBe(
-      'rms=0.5000 peak=0.5000 score=0.1000 scoreMax=0.3000 chunks=2 processed=2 warmup=1 dropped=1 pushMs=20/30'
+      'rms=0.5000 peak=0.5000 clipped=0 score=0.1000 scoreMax=0.3000 chunks=2 processed=2 warmup=1 dropped=1 pushMs=20/30'
     );
-    expect(meter.flush()).toContain('rms=0.0000 peak=0.0000 score=0.0000 scoreMax=0.0000 chunks=0');
+    expect(meter.flush()).toContain('rms=0.0000 peak=0.0000 clipped=0 score=0.0000 scoreMax=0.0000 chunks=0');
   });
 });
 
