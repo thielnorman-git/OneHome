@@ -4,6 +4,7 @@ import {
   type WakeWordController,
   type WakeWordPhase,
   type WakeWordState,
+  type WakeWordStep,
 } from './wakeWord';
 import { DEFAULT_THRESHOLD as DEFAULT_WAKE_THRESHOLD } from './openWakeWordAdapter';
 import { resolveWakeWordFactory } from './wakeWordEngine';
@@ -12,7 +13,15 @@ export interface UseWakeWord {
   state: WakeWordState;
   /** The microphone is open and hears: show the "Ich höre" notice. */
   hearing: boolean;
+  /** The following are for the diagnosis only. */
+  visible: boolean;
+  step: WakeWordStep | null;
+  error: unknown;
+  /** The start takes so long that something is waiting or hanging. */
+  stuck: boolean;
 }
+
+const STUCK_AFTER_MS = 10_000;
 
 /**
  * Connects the wake-word controller to the assistant. `allowed` already contains every reason to stay silent
@@ -28,6 +37,9 @@ export function useWakeWord(input: {
 }): UseWakeWord {
   const [state, setState] = useState<WakeWordState>('off');
   const [visible, setVisible] = useState(() => typeof document === 'undefined' || document.visibilityState === 'visible');
+  const [step, setStep] = useState<WakeWordStep | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [stuck, setStuck] = useState(false);
   const onWakeRef = useRef(input.onWake);
   onWakeRef.current = input.onWake;
   const thresholdRef = useRef(input.threshold);
@@ -42,7 +54,15 @@ export function useWakeWord(input: {
     const c = createWakeWordController({
       factory: resolveWakeWordFactory({ getThreshold: () => thresholdRef.current ?? DEFAULT_WAKE_THRESHOLD }),
       onWake: () => onWakeRef.current(),
-      onState: setState,
+      onState: (next) => {
+        if (next === 'listening' || next === 'off') setError(null);
+        setState(next);
+      },
+      onStep: setStep,
+      onError: (e) => {
+        console.warn('[wake-word] start or microphone failed:', e);
+        setError(e);
+      },
     });
     controllerRef.current = c;
     c.update(inputRef.current);
@@ -62,5 +82,12 @@ export function useWakeWord(input: {
     controllerRef.current?.update({ enabled: input.allowed && visible, phase: input.phase });
   }, [input.allowed, input.phase, visible]);
 
-  return { state, hearing: state === 'listening' };
+  useEffect(() => {
+    setStuck(false);
+    if (state !== 'starting') return;
+    const timer = setTimeout(() => setStuck(true), STUCK_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [state]);
+
+  return { state, hearing: state === 'listening', visible, step, error, stuck };
 }

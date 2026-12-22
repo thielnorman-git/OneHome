@@ -514,6 +514,7 @@ export function useAgent(): UseAgent {
       void sendRef.current(transcript, { voice: true });
     };
     rec.onerror = (ev) => {
+      if (ev.error !== 'aborted' && ev.error !== 'no-speech') console.warn('[agent] speech recognition error:', ev.error);
       // No microphone, no turn: the music comes back
       if (ev.error !== 'aborted' && ev.error !== 'no-speech') audio.releaseMediaPause({ immediate: true });
       if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') setVoice('denied');

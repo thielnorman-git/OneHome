@@ -5,9 +5,21 @@ import { AGENT_MAX_INPUT_CHARS } from '@shared/agent';
 import { publishAgent, useAgentUi } from '../agent/agentUiStore';
 import { useAgent, type AgentPhase } from '../agent/useAgent';
 import { useWakeWord } from '../agent/useWakeWord';
+import { diagnoseWakeWord } from '../agent/wakeWordDiagnostics';
 import { isWakeWordDevice, WAKE_WORD_PHRASE } from '../agent/wakeWordEngine';
 import { AgentTriggerButton } from './AgentTrigger';
 import { UiButton, UiInput } from './ui/Primitives';
+
+/** `?wakeDebug=1` shows the wake-word diagnosis on any device; remembered for the browser session. */
+function readWakeDebug(): boolean {
+  try {
+    const param = new URLSearchParams(window.location.search).get('wakeDebug');
+    if (param !== null) sessionStorage.setItem('onehome_wake_debug', param);
+    return sessionStorage.getItem('onehome_wake_debug') === '1';
+  } catch {
+    return false;
+  }
+}
 
 const STAGE_LABEL: Record<AgentStage, string> = {
   local: 'Lokal',
@@ -93,13 +105,57 @@ export function AgentPanel({
     onWake: agent.tap,
     threshold: agent.status?.wakeWordThreshold,
   });
+  // Diagnosis: names the closed gate or the failing step; console always, on screen only where it helps
+  const [wakeDebug] = useState(readWakeDebug);
+  const fullyApi = typeof window !== 'undefined' && 'fully' in window;
+  const wallDevice = isWakeWordDevice({ kiosk });
+  const settingOn = agent.status?.wakeWordEnabled === true;
+  const diagnosis = diagnoseWakeWord({
+    available: agent.available,
+    screenDark: hidden,
+    settingOn,
+    voice: agent.voice,
+    wallDevice,
+    tabVisible: wake.visible,
+    state: wake.state,
+    step: wake.step,
+    error: wake.error,
+    kiosk,
+    fullyApi,
+    userAgent: navigator.userAgent,
+  });
+  const reportDiagnosis = settingOn || wakeDebug;
+  const diagnosisLine = `Wake-Word: ${diagnosis.code} · ${diagnosis.text}`;
+  useEffect(() => {
+    if (!reportDiagnosis) return;
+    if (diagnosis.normal) console.info(`[wake-word] ${diagnosisLine}`);
+    else console.warn(`[wake-word] ${diagnosisLine}`);
+  }, [reportDiagnosis, diagnosisLine, diagnosis.normal]);
+  useEffect(() => {
+    if (reportDiagnosis && wake.stuck) console.warn(`[wake-word] still starting after 10 s, step: ${wake.step ?? 'models'}`);
+  }, [reportDiagnosis, wake.stuck, wake.step]);
+  // A short start is normal (it happens after every turn); only a slow or failed one shows without the debug flag
+  const shortStart = wake.state === 'starting' && !wake.stuck && !wake.error && diagnosis.code.startsWith('starting');
+  const showDiagnosis =
+    !hidden && (wakeDebug || (settingOn && (wallDevice || fullyApi) && !diagnosis.normal && !shortStart));
+  const diagnosisView = showDiagnosis ? (
+    <p
+      data-testid="agent-wake-diagnosis"
+      className="pointer-events-none max-w-[min(420px,calc(100vw-1.5rem))] break-words rounded-xl border border-amber-500/40 bg-slate-900 px-2.5 py-1 text-xs text-amber-300 shadow-lg"
+    >
+      {diagnosisLine}
+    </p>
+  ) : null;
+
   // Header and screensaver triggers read this and call back into the one instance owned here
   useEffect(() => {
     publishAgent({ available, phase: agent.phase, screensaver: overScreensaver }, () => onTriggerRef.current());
   }, [available, agent.phase, overScreensaver]);
   useEffect(() => () => publishAgent({ available: false, phase: 'idle', screensaver: false }, null), []);
 
-  if (!available) return null;
+  if (!available) {
+    return diagnosisView && <div className="pointer-events-none fixed bottom-2 left-2 z-[66]">{diagnosisView}</div>;
+  }
 
   const submit = (ev: FormEvent) => {
     ev.preventDefault();
@@ -126,6 +182,8 @@ export function AgentPanel({
       data-testid="agent-root"
       className={`pointer-events-none fixed ${position} flex max-w-[calc(100vw-1.5rem)] flex-col gap-2 ${overScreensaver ? 'items-center' : 'items-end'}`}
     >
+      {diagnosisView}
+
       {agent.pending && (
         <div
           data-testid="agent-pending"

@@ -428,6 +428,23 @@ test.describe('KI agent, voice first (E2E)', () => {
     }
   });
 
+  test('wake word diagnosis: silent on other devices, with ?wakeDebug=1 it names the closed gate', async ({ page }) => {
+    const srv = await start({ wakeWordEnabled: true });
+    try {
+      await installSpeechStubs(page);
+      await installWakeStandIn(page, { fully: false });
+      await signIn(page, srv, 'Paula Eltern', '4321');
+      await expect(page.getByTestId('agent-trigger')).toBeVisible();
+      await expect(page.getByTestId('agent-wake-diagnosis')).toHaveCount(0);
+      const url = new URL(page.url());
+      url.searchParams.set('wakeDebug', '1');
+      await page.goto(url.toString());
+      await expect(page.getByTestId('agent-wake-diagnosis')).toContainText('not_kiosk');
+    } finally {
+      await srv.stop();
+    }
+  });
+
   test('wake word switched off on the wall display: no detector', async ({ page }) => {
     const srv = await start({});
     try {
@@ -453,6 +470,9 @@ test.describe('KI agent, voice first (E2E)', () => {
       await expect(trigger).toBeVisible();
       await expect.poll(() => page.evaluate(() => (window as any).__wake.starts as number)).toBeGreaterThanOrEqual(1);
       await expect(page.getByTestId('agent-wake-hint')).toHaveCount(0);
+      // The retries and the reason are visible on the wall display
+      await expect(page.getByTestId('agent-wake-diagnosis')).toContainText('microphone busy');
+      await expect(page.getByTestId('agent-wake-diagnosis')).toContainText('engine_error', { timeout: 15_000 });
       await say(page, 'Was kannst du?');
       await trigger.click();
       await expect.poll(async () => (await spoken(page)).length).toBeGreaterThan(0);

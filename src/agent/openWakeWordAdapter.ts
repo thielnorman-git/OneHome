@@ -8,7 +8,7 @@ import {
   OWW_WAKE_EMBED_FRAMES,
   type OpenWakeWordRunners,
 } from './openWakeWord';
-import { WakeWordNoModelError, type WakeWordDetectorFactory } from './wakeWord';
+import { WakeWordError, WakeWordNoModelError, type WakeWordDetectorFactory, type WakeWordStep } from './wakeWord';
 
 /**
  * openWakeWord in the browser: onnxruntime-web (WASM, single thread) runs the three ONNX models, an AudioWorklet
@@ -80,25 +80,48 @@ interface LoadedModels {
   runners: OpenWakeWordRunners;
 }
 
-const loaded = new Map<string, Promise<LoadedModels>>();
+interface Loading {
+  promise: Promise<LoadedModels>;
+  step: WakeWordStep;
+  listeners: Set<(step: WakeWordStep) => void>;
+}
+
+const loaded = new Map<string, Loading>();
 
 /** Loads and caches the three models per page (a restart of the microphone must not decode them again). */
-function loadModels(baseUrl: string, wakeFile: string): Promise<LoadedModels> {
+function loadModels(baseUrl: string, wakeFile: string, onStep: (step: WakeWordStep) => void): Promise<LoadedModels> {
   const key = `${baseUrl}|${wakeFile}`;
   const cached = loaded.get(key);
-  if (cached) return cached;
-  const promise = (async () => {
+  if (cached) {
+    onStep(cached.step);
+    cached.listeners.add(onStep);
+    return cached.promise;
+  }
+  const entry = { step: 'models', listeners: new Set([onStep]) } as Loading;
+  const at = (step: WakeWordStep) => {
+    entry.step = step;
+    entry.listeners.forEach((l) => l(step));
+  };
+  const wasmError = (error: unknown): never => {
+    throw new WakeWordError('wasm_error', error);
+  };
+  entry.promise = (async () => {
+    at('models');
     // The files first: without them the 10 MB runtime is not even loaded
     const [mel, embed, wake] = await Promise.all([
       fetchModel(baseUrl + MEL_MODEL_FILE),
       fetchModel(baseUrl + EMBEDDING_MODEL_FILE),
       fetchModel(baseUrl + wakeFile),
     ]);
-    const ort = await import('onnxruntime-web/wasm');
+    at('runtime');
+    const ort = await import('onnxruntime-web/wasm').catch(wasmError);
     ort.env.wasm.wasmPaths = `${baseUrl}ort/`;
     ort.env.wasm.numThreads = 1;
     const create = (bytes: ArrayBuffer) => ort.InferenceSession.create(new Uint8Array(bytes), { executionProviders: ['wasm'] });
-    const [melSession, embedSession, wakeSession] = await Promise.all([create(mel), create(embed), create(wake)]);
+    at('session');
+    const [melSession, embedSession, wakeSession] = await Promise.all([create(mel), create(embed), create(wake)]).catch(
+      wasmError
+    );
     const run = async (session: typeof melSession, data: Float32Array, dims: number[]) => {
       const out = await session.run({ [session.inputNames[0]]: new ort.Tensor('float32', data, dims) });
       return out[session.outputNames[0]].data as Float32Array;
@@ -110,10 +133,10 @@ function loadModels(baseUrl: string, wakeFile: string): Promise<LoadedModels> {
     };
     return { runners };
   })();
-  loaded.set(key, promise);
+  loaded.set(key, entry);
   // A failed load must not stick: the next start tries again (e.g. the files were added meanwhile)
-  promise.catch(() => loaded.delete(key));
-  return promise;
+  entry.promise.catch(() => loaded.delete(key));
+  return entry.promise;
 }
 
 /** The factory the app uses on the wall display: a detector per microphone session, models shared. */
@@ -170,6 +193,7 @@ export function createOpenWakeWordFactory(options: OpenWakeWordOptions = {}): Wa
     const waitUntilRunning = async (ctx: AudioContext) => {
       await Promise.race([ctx.resume().catch(() => {}), new Promise((r) => setTimeout(r, RESUME_WAIT_MS))]);
       if (ctx.state === 'running') return;
+      callbacks.onStep?.('waiting_for_touch');
       await new Promise<void>((resolve) => {
         const go = () => {
           void ctx.resume().then(() => {
@@ -191,8 +215,16 @@ export function createOpenWakeWordFactory(options: OpenWakeWordOptions = {}): Wa
 
     return {
       async start() {
-        const { runners } = await loadModels(baseUrl, wakeFile);
+        const { runners } = await loadModels(baseUrl, wakeFile, (step) => callbacks.onStep?.(step));
         if (stopped) return;
+        if (
+          !window.isSecureContext ||
+          !navigator.mediaDevices?.getUserMedia ||
+          typeof AudioContext === 'undefined' ||
+          typeof AudioWorkletNode === 'undefined'
+        ) {
+          throw new WakeWordError('unsupported', 'No secure context, getUserMedia, AudioContext or AudioWorklet');
+        }
         const pipeline = createOpenWakeWordPipeline(runners);
 
         const pump = async () => {
@@ -211,32 +243,42 @@ export function createOpenWakeWordFactory(options: OpenWakeWordOptions = {}): Wa
               }
             }
           } catch (error) {
-            fail(error);
+            fail(new WakeWordError('wasm_error', error));
           } finally {
             busy = false;
           }
         };
 
-        stream = await navigator.mediaDevices.getUserMedia({ audio: constraints });
+        callbacks.onStep?.('mic');
+        stream = await navigator.mediaDevices.getUserMedia({ audio: constraints }).catch((error: unknown) => {
+          throw new WakeWordError('mic_error', error);
+        });
         if (stopped) {
           release();
           return;
         }
-        stream.getAudioTracks()[0]?.addEventListener('ended', () => fail(new Error('Microphone track ended')));
+        stream.getAudioTracks()[0]?.addEventListener('ended', () => fail(new WakeWordError('mic_error', 'Microphone track ended')));
 
-        context = new AudioContext({ sampleRate: OWW_SAMPLE_RATE });
-        const url = URL.createObjectURL(new Blob([WORKLET_SOURCE], { type: 'text/javascript' }));
+        callbacks.onStep?.('audio_context');
         try {
-          await context.audioWorklet.addModule(url);
-        } finally {
-          URL.revokeObjectURL(url);
+          context = new AudioContext({ sampleRate: OWW_SAMPLE_RATE });
+          callbacks.onStep?.('worklet');
+          const url = URL.createObjectURL(new Blob([WORKLET_SOURCE], { type: 'text/javascript' }));
+          try {
+            await context.audioWorklet.addModule(url);
+          } finally {
+            URL.revokeObjectURL(url);
+          }
+          if (stopped) {
+            release();
+            return;
+          }
+          source = context.createMediaStreamSource(stream);
+          node = new AudioWorkletNode(context, 'onehome-wake-capture');
+        } catch (error) {
+          throw new WakeWordError('audio_error', error);
         }
-        if (stopped) {
-          release();
-          return;
-        }
-        source = context.createMediaStreamSource(stream);
-        node = new AudioWorkletNode(context, 'onehome-wake-capture');
+        node.onprocessorerror = () => fail(new WakeWordError('audio_error', 'AudioWorklet processor failed'));
         // Silent sink: some engines only pull a node that ends in the destination; nothing audible comes out
         sink = context.createGain();
         sink.gain.value = 0;
@@ -244,7 +286,7 @@ export function createOpenWakeWordFactory(options: OpenWakeWordOptions = {}): Wa
           if (stopped) return;
           if (queue.length >= MAX_QUEUE) {
             dropped += 1;
-            if (dropped >= MAX_DROPPED) fail(new Error('Device too slow for the wake word model'));
+            if (dropped >= MAX_DROPPED) fail(new WakeWordError('too_slow', 'Device too slow for the wake word model'));
             return;
           }
           dropped = 0;

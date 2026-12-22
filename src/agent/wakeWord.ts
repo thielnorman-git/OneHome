@@ -39,6 +39,22 @@ export interface WakeWordCallbacks {
   onWake(): void;
   /** The microphone or the engine failed after a successful start (e.g. the track ended). */
   onFailure(error: unknown): void;
+  /** Where the start currently is (diagnosis only: a start that hangs names its step). */
+  onStep?(step: WakeWordStep): void;
+}
+
+export type WakeWordStep = 'models' | 'runtime' | 'session' | 'mic' | 'audio_context' | 'worklet' | 'waiting_for_touch';
+
+export type WakeWordErrorCode = 'unsupported' | 'wasm_error' | 'mic_error' | 'audio_error' | 'too_slow';
+
+/** A failure of the engine with the kind of place it happened; for the controller it is any other error. */
+export class WakeWordError extends Error {
+  readonly code: WakeWordErrorCode;
+  constructor(code: WakeWordErrorCode, cause: unknown) {
+    super(cause instanceof Error ? `${cause.name}: ${cause.message}` : String(cause));
+    this.name = 'WakeWordError';
+    this.code = code;
+  }
 }
 
 /**
@@ -81,6 +97,9 @@ export interface WakeWordControllerOptions {
   /** A hit while `phase` was `idle` or `speaking` (barge-in). The detector is already stopped when this runs. */
   onWake(during: 'idle' | 'speaking'): void;
   onState?(state: WakeWordState): void;
+  /** Every failure, including the ones that are retried (diagnosis only). */
+  onError?(error: unknown): void;
+  onStep?(step: WakeWordStep): void;
   now?(): number;
   setTimer?(fn: () => void, ms: number): unknown;
   clearTimer?(handle: unknown): void;
@@ -139,6 +158,7 @@ export function createWakeWordController(options: WakeWordControllerOptions): Wa
 
   const fail = (error: unknown) => {
     stopDetector();
+    options.onError?.(error);
     if (error instanceof WakeWordNoModelError) {
       setState('no_model');
       return;
@@ -168,6 +188,9 @@ export function createWakeWordController(options: WakeWordControllerOptions): Wa
       },
       onFailure: (error) => {
         if (mine === run) fail(error);
+      },
+      onStep: (step) => {
+        if (mine === run) options.onStep?.(step);
       },
     });
     if (!created) {
