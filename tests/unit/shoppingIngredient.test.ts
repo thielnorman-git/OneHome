@@ -303,3 +303,18 @@ describe('Auswahl mit und ohne Menge', () => {
     ]);
   });
 });
+
+describe('Salz und Pfeffer in Rezeptschreibweise', () => {
+  it.each([
+    'Pfeffer, schwarzer',
+    'Pfeffer, schwarzer, frisch gemahlen',
+    'Pfeffer, weißer',
+    'Salz, grobes',
+    'Salz, feines',
+    'Meersalz, feines',
+    'Salz und Pfeffer aus der Mühle',
+    'Salz und Pfeffer, nach Geschmack',
+  ])('%j ergibt keinen Artikel', (line) => {
+    expect(shoppingItemsFromLines([line])).toEqual([]);
+  });
+});
