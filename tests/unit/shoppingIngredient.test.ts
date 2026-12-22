@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { normalizeShoppingIngredient } from '../../shared/shoppingIngredient.js';
 import { planRecipeShoppingItems, normalizeSelectedShoppingItems } from '../../server/lib/recipeShopping.js';
-import { bookPurchasesIntoPantry, cleanPantryItem } from '../../server/inventoryStore.js';
+import { bookPurchasesIntoPantry, cleanCatalogEntry, cleanPantryItem } from '../../server/inventoryStore.js';
 
 describe('normalizeShoppingIngredient', () => {
   it.each([
@@ -120,6 +120,8 @@ describe('planRecipeShoppingItems', () => {
     [['2 Dosen Tomaten'], '2 Dosen'],
     [['2 Becher Sahne'], '2 Becher'],
     [['750 g Hackfleisch'], '2 Packungen'],
+    [['5 Champignons'], undefined],
+    [['2 Hähnchenbrustfilets'], undefined],
   ])('Einkaufsmenge %j -> %s', (ingredients, quantity) => {
     const plan = planRecipeShoppingItems({ ingredients, pantry: [] });
     expect(plan).toHaveLength(1);
@@ -164,13 +166,28 @@ describe('normalizeSelectedShoppingItems', () => {
   });
 });
 
+describe('Auswahl und Katalog', () => {
+  it('die Auswahl zieht den Vorrat von der Menge ab, streicht aber nichts', () => {
+    const pantry = [stock('Zwiebeln', 3, 'Stk.'), staple('Senf', true)];
+    expect(
+      normalizeSelectedShoppingItems([{ name: '5 Zwiebeln' }, { name: '1 EL Senf' }], [], 1, pantry)
+    ).toEqual([{ name: 'Zwiebeln', quantity: '2' }, { name: 'Senf' }]);
+  });
+
+  it('Katalognamen mit „für …“ bleiben unverändert', () => {
+    expect(cleanCatalogEntry({ name: 'Salz für Spülmaschine' }).name).toBe('Salz für Spülmaschine');
+  });
+});
+
 describe('Buchen in den Warenbestand mit gängigen Größen', () => {
   const book = (name: string, quantity?: string, pantry = [] as ReturnType<typeof cleanPantryItem>[]) =>
     bookPurchasesIntoPantry(pantry, [{ name, quantity }]).nextItems[0];
 
   it.each([
     ['Butter', undefined, 250, 'g'],
-    ['Butter', '25 g', 250, 'g'],
+    ['Kartoffeln', '1 kg', 1, 'kg'],
+    ['Eier', '6 Stk.', 6, 'Stk.'],
+    ['Champignons', '5', 5, 'Stk.'],
     ['Butter', '2', 500, 'g'],
     ['Butter', '2 Packungen', 500, 'g'],
     ['Mehl', undefined, 1, 'kg'],

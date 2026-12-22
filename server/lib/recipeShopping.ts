@@ -86,13 +86,14 @@ export function planRecipeShoppingItems(params: {
 }
 
 /**
- * Vom Nutzer gewählte Zutaten: wie oben normalisiert, aber ohne Vorratsabgleich.
+ * Vom Nutzer gewählte Zutaten: wie oben normalisiert; der Vorrat mindert nur die Menge, er streicht nichts.
  * `name` darf die ganze Rezeptzeile sein; eine mitgeschickte `quantity` ist bereits skaliert.
  */
 export function normalizeSelectedShoppingItems(
   selected: Array<{ name: string; quantity?: string }>,
   openNames?: Iterable<string>,
-  portionFactor = 1
+  portionFactor = 1,
+  pantry: PantryItem[] = []
 ): RecipeShoppingEntry[] {
   const open = new Set(Array.from(openNames ?? [], shoppingDedupeKey));
   const lines = selected.map((s) => (s.quantity ? `${s.quantity} ${s.name}` : s.name));
@@ -100,7 +101,8 @@ export function normalizeSelectedShoppingItems(
   return collectShoppingNeeds(lines, factor)
     .filter((need) => !open.has(need.dedupeKey))
     .map((need) => {
-      const quantity = shoppingQuantityFor(need);
+      const item = findForNeed(pantry, need);
+      const quantity = shoppingQuantityFor(item && item.trackingMode !== 'staple' ? subtractStock(need, item) : need);
       return { name: need.name, ...(quantity ? { quantity } : {}) };
     });
 }

@@ -515,7 +515,8 @@ export function createShoppingRouter(ctx: AppContext, deps: Deps) {
             quantity: s.quantity ? String(s.quantity).trim() : undefined,
           })),
           openNames,
-          portionFactor
+          portionFactor,
+          state.inventory
         )
       : planRecipeShoppingItems({
           ingredients: ingredients.map((i) => String(i ?? '')),

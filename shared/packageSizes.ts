@@ -12,7 +12,11 @@ export interface PackSize {
   base: InventoryBaseUnit;
   /** Wird auch einzeln gekauft bzw. gezählt: „3 Zwiebeln“ sind drei Stück, nicht drei Netze. */
   countable?: boolean;
+  /** Lose Stücke aus einer Packung: „5 Champignons“ sind keine fünf Packungen. */
+  loose?: boolean;
 }
+
+const LOOSE = new Set(['champignon', 'mandel', 'haehnchenbrust', 'lachs', 'schinken']);
 
 const TABLE: Array<[string, InventoryPackageUnit, number, InventoryBaseUnit, boolean?]> = [
   ['butter|kraeuterbutter', 'Packung', 250, 'g'],
@@ -65,7 +69,17 @@ const TABLE: Array<[string, InventoryPackageUnit, number, InventoryBaseUnit, boo
 
 export const PACK_SIZES: ReadonlyMap<string, PackSize> = new Map(
   TABLE.flatMap(([keys, unit, amount, base, countable]) =>
-    keys.split('|').map((key): [string, PackSize] => [key, { unit, amount, base, ...(countable ? { countable } : {}) }])
+    keys.split('|').map((key): [string, PackSize] => [
+      key,
+      {
+        unit,
+        amount,
+        base,
+        ...(countable ? { countable } : {}),
+        // Gilt für alle Schreibweisen der Zeile
+        ...(LOOSE.has(keys.split('|')[0]) ? { loose: true } : {}),
+      },
+    ])
   )
 );
 

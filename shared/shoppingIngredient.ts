@@ -243,6 +243,7 @@ export function shoppingQuantityFor(need: ShoppingNeed): string | undefined {
   if (pack) {
     const size = pack.base === 'kg' || pack.base === 'l' ? pack.amount * 1000 : pack.amount;
     // Gramm und Milliliter werden gleichgesetzt (Sahne, Öl): es geht nur um die Zahl der Packungen
+    if (pack.loose) pieces = 0;
     if (pack.base !== 'Stk.') packs += (need.grams + need.millilitres) / size;
     else if (pieces > 0) {
       packs += pieces / size;

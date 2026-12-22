@@ -555,19 +555,10 @@ export function bookPurchasesIntoPantry(
     } else if (pack) {
       const contentAmt = catEntry?.packageContentAmount ?? pack.amount;
       const contentUnit = catEntry?.packageContentUnit ?? pack.base;
-      if (parsed.unit === 'Stk.' && contentUnit !== 'Stk.') {
-        // „2“ Butter sind zwei Packungen, „3“ Zwiebeln drei Stück
-        if (!pack.countable) {
-          resolvedQty = Math.round(parsed.quantity * contentAmt * 1000) / 1000;
-          resolvedUnit = contentUnit;
-        }
-      } else {
-        // Weniger als eine Packung („25 g Butter“) kann man nicht kaufen
-        const inContent = convertUnit(parsed.quantity, parsed.unit, contentUnit);
-        if (inContent !== null && inContent < contentAmt) {
-          resolvedQty = contentAmt;
-          resolvedUnit = contentUnit;
-        }
+      // „2“ Butter sind zwei Packungen; „3“ Zwiebeln oder „5“ Champignons bleiben Stück
+      if (parsed.unit === 'Stk.' && contentUnit !== 'Stk.' && !pack.countable && !pack.loose) {
+        resolvedQty = Math.round(parsed.quantity * contentAmt * 1000) / 1000;
+        resolvedUnit = contentUnit;
       }
     }
 

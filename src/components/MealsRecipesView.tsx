@@ -59,6 +59,7 @@ import { useLayoutConfig } from '../context/LayoutConfigContext';
 import { canEditDomain } from '@shared/profilePermissions';
 import { evaluateRecipeMatch } from './InventoryView';
 import { mergeDuplicateIngredients } from '@shared/ingredientMatching';
+import { shoppingItemsFromLines } from '@shared/shoppingIngredient';
 import {
   addMissingRecipeIngredientsApi,
   bookInventoryPurchaseApi,
@@ -4049,8 +4050,11 @@ export function MealsRecipesView({
                                           : 'Add directly to pantry stock'
                                       }
                                       onClick={async () => {
+                                        const [wanted] = shoppingItemsFromLines([row.raw], modalFactor);
+                                        if (!wanted) return;
                                         const booked = await bookInventoryPurchaseApi([
-                                          { name: row.name, quantity: row.missingQty },
+                                          // Ein vorhandener Vorratsartikel (Bestand 0) behält seinen Namen
+                                          { name: row.stockLabel ? row.name : wanted.name, quantity: wanted.quantity },
                                         ]);
                                         if (booked.ok && booked.items) {
                                           onPantryChanged?.(booked.items);

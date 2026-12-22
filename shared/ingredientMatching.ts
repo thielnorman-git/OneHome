@@ -690,7 +690,7 @@ export function findBestPantryMatch<
 export function sanitizeCatalogProductName(raw: string): string {
   let s = (raw.split(',')[0] ?? raw).trim();
   // Strip leading numeric quantity + optional unit (e.g. "150 ml ", "2,5 kg ", "0.5 TL ", "1 Packung (10 Stk.) ")
-  s = stripIngredientQualifiers(s).replace(
+  s = s.replace(
     new RegExp(`^\\d+(?:[.,]\\d+)?\\s*(?:(?:${UNIT_WORDS})(?=\\s|\\()\\s*(?:\\([^)]*\\))?)?\\s+`, 'i'),
     ''
   );
