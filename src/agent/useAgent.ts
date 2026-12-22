@@ -264,6 +264,8 @@ export function useAgent(): UseAgent {
       try {
         wakeLog(`speech_start chars=${text.length}`);
         await audio.speak(text);
+        // The guard's window counts from the end: a long answer must still be known when the microphone opens
+        ownSpeech.remember(text);
         wakeLog('speech_end');
       } catch {
         /* speak() never rejects, but a failing voice must not leave the state stuck either */

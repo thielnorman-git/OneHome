@@ -232,6 +232,22 @@ describe('audio coordinator: one pause for the whole turn', () => {
     expect(lost.ended).toBe(true);
   });
 
+  it('Fully: with ?wakeDebug=1 an event that arrives after the estimate still shows in the console', async () => {
+    const { audio } = setup();
+    Object.assign((globalThis as unknown as { window: object }).window, { location: { search: '?wakeDebug=1' } });
+    vi.stubGlobal('sessionStorage', { setItem: vi.fn(), getItem: () => '1' });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { emit } = installFully();
+    void audio.speak(long);
+    await vi.advanceTimersByTimeAsync(estimateSpeechMs(long));
+    emit('done', 'late');
+    const lines = warn.mock.calls.map((c) => String(c[0]));
+    expect(lines).toContain('[wake-word-diag] tts_bind ok');
+    expect(lines).toContain('[wake-word-diag] tts_no_event, estimate reached');
+    expect(lines).toContain('[wake-word-diag] tts_done id=late');
+    warn.mockRestore();
+  });
+
   it('Fully: reaching the estimate without any event never stops the voice', async () => {
     const { audio } = setup();
     const { stop } = installFully();

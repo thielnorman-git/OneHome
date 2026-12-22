@@ -34,10 +34,16 @@ const boundBridges = new WeakSet<object>();
 
 /** Fully runs the given code string in the page when the event happens; bound once per bridge. */
 function bindTtsEvents(fully: FullyBridge): void {
-  if (typeof fully.bind !== 'function' || boundBridges.has(fully)) return;
+  if (boundBridges.has(fully)) return;
+  if (typeof fully.bind !== 'function') {
+    wakeLog('tts_bind missing');
+    return;
+  }
   try {
-    (globalThis as { __onehomeTts?: (event: TtsEvent, id: string) => void }).__onehomeTts = (event, id) =>
+    (globalThis as { __onehomeTts?: (event: TtsEvent, id: string) => void }).__onehomeTts = (event, id) => {
+      wakeLog(`tts_${event} id=${id}`);
       ttsListener?.(event, id);
+    };
     const events: Array<[string, TtsEvent]> = [
       ['ttsUtteranceStart', 'start'],
       ['ttsUtteranceDone', 'done'],
@@ -47,7 +53,9 @@ function bindTtsEvents(fully: FullyBridge): void {
       fully.bind(name, `window.__onehomeTts&&window.__onehomeTts('${event}','$id')`);
     }
     boundBridges.add(fully);
+    wakeLog('tts_bind ok');
   } catch {
+    wakeLog('tts_bind failed');
     /* no events: the estimate decides */
   }
 }
@@ -223,13 +231,15 @@ export function createAudioCoordinator(deps: AudioCoordinatorDeps): AudioCoordin
           let id: string | null = null;
           ttsListener = (event, eventId) => {
             if (mine !== token) return;
-            wakeLog(`tts_${event}`);
             if (event === 'start') {
               if (id !== null) return;
               id = eventId;
               // The voice really runs: the estimate is only the net for a lost end event now
               clearSpeechTimer();
-              speechTimer = setTimeout(resolve, estimate * 2 + 5_000);
+              speechTimer = setTimeout(() => {
+                wakeLog('tts_done missing, net reached');
+                resolve();
+              }, estimate * 2 + 5_000);
             } else if (eventId === id) {
               resolve();
             }

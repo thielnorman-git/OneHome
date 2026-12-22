@@ -35,7 +35,11 @@ export function createOwnSpeechGuard(now: () => number = () => Date.now()): OwnS
     remember(spoken) {
       const p = pairs(words(spoken));
       if (!p.length) return;
-      lines.push({ at: now(), pairs: new Set(p) });
+      const unique = new Set(p);
+      const key = [...unique].join('|');
+      // The same line again (end of the speech) only moves its time: it must not push out other lines
+      lines = lines.filter((l) => [...l.pairs].join('|') !== key);
+      lines.push({ at: now(), pairs: unique });
       if (lines.length > REMEMBERED_LINES) lines = lines.slice(-REMEMBERED_LINES);
     },
     isOwnSpeech(transcript) {
