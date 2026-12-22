@@ -53,8 +53,8 @@ export const LISTEN_TIMEOUT_MS = 15_000;
 /** A recognizer that does not report its end after `stop()` is aborted and treated as ended. */
 export const STOP_GUARD_MS = 2_000;
 /**
- * Above the server's worst case with the default model timeouts (8 s + 6 s, web search 4 s). Admin timeouts of up to
- * 60 s per stage can exceed it.
+ * Generous against the default model timeouts (8 s and 6 s, web search 4 s, a search turn asks the model twice).
+ * Admin timeouts of up to 60 s per stage can exceed it, so a timeout never means "not done".
  */
 export const AGENT_REPLY_TIMEOUT_MS = 45_000;
 

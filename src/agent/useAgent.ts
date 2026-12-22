@@ -154,15 +154,10 @@ export function useAgent(): UseAgent {
     listenTimer.current = null;
     stopGuard.current = null;
   }, []);
-  /** `stop()`, and if the recognizer never reports its end, abort it and treat it as ended. */
-  const stopRecognizer = useCallback(() => {
+  /** A recognizer that was told to end and never says so is aborted and treated as ended. */
+  const guardRecognizerEnd = useCallback(() => {
     const rec = recognitionRef.current;
     if (!rec) return;
-    try {
-      rec.stop();
-    } catch {
-      /* already gone */
-    }
     if (stopGuard.current) clearTimeout(stopGuard.current);
     stopGuard.current = setTimeout(() => {
       if (recognitionRef.current !== rec) return;
@@ -175,6 +170,14 @@ export function useAgent(): UseAgent {
       rec.onend?.();
     }, STOP_GUARD_MS);
   }, []);
+  const stopRecognizer = useCallback(() => {
+    try {
+      recognitionRef.current?.stop();
+    } catch {
+      /* already gone */
+    }
+    guardRecognizerEnd();
+  }, [guardRecognizerEnd]);
   /** A transient failure: ready for the next try, or paused for a while after several in a row. */
   const noteRecognitionFailure = useCallback(() => {
     const pause = failures.fail();
@@ -298,7 +301,7 @@ export function useAgent(): UseAgent {
       followUpRef.current = false;
       memory.clear();
       recognitionRef.current?.abort?.();
-      recognitionRef.current?.stop();
+      stopRecognizer();
       setPending(null);
       setToast(null);
       clearToastTimer();
@@ -322,7 +325,7 @@ export function useAgent(): UseAgent {
         );
       }
     }
-  }, [audio, cancelFollowUpStart, followWindow, memory, setPhase, showToast]);
+  }, [audio, cancelFollowUpStart, followWindow, memory, setPhase, showToast, stopRecognizer]);
 
   // Status: at start, on session change, on SSE reconnect (HUB_CHANGED_EVENT also fires then) and on return to the tab.
   // No timer, no polling: with the agent off this is a single cheap GET per trigger.
@@ -404,6 +407,7 @@ export function useAgent(): UseAgent {
       if (followUpRef.current) {
         followUpRef.current = false;
         recognitionRef.current?.abort?.();
+        guardRecognizerEnd();
       }
       voiceTurnRef.current = opts.voice === true;
       // The voice stops, the turn (and with it the media pause) goes on; typed input starts the turn here
@@ -458,7 +462,19 @@ export function useAgent(): UseAgent {
         setBusy(false);
       }
     },
-    [audio, cancelFollowUpStart, followWindow, memory, refreshStatus, runClientAction, runTimerAction, setPhase, showToast, speakLine]
+    [
+      audio,
+      cancelFollowUpStart,
+      followWindow,
+      guardRecognizerEnd,
+      memory,
+      refreshStatus,
+      runClientAction,
+      runTimerAction,
+      setPhase,
+      showToast,
+      speakLine,
+    ]
   );
   sendRef.current = send;
   voiceRef.current = voice;
@@ -568,6 +584,9 @@ export function useAgent(): UseAgent {
       if (recognitionRef.current !== rec) return;
       failures.ok();
       if (listenTimer.current) clearTimeout(listenTimer.current);
+      // The recognizer ends by itself after a result; should the WebView never say so, the guard does. Not `stop()`
+      // here: an end reported before the result is handled would close the turn as silent
+      guardRecognizerEnd();
       const transcript = ev.results[0]?.[0]?.transcript ?? '';
       wakeLog(`voice_result chars=${transcript.trim().length}`);
       if (!transcript.trim()) return;
@@ -634,6 +653,8 @@ export function useAgent(): UseAgent {
     } catch (err) {
       wakeLog(`voice_start failed ${(err as { name?: string })?.name}`);
       recognitionRef.current = null;
+      clearRecognitionTimers();
+      setRecognizing(false);
       followUpRef.current = false;
       followWindow.cancel();
       memory.clear();
@@ -655,6 +676,7 @@ export function useAgent(): UseAgent {
       dismissToast,
       failures,
       followWindow,
+      guardRecognizerEnd,
       memory,
       noteRecognitionFailure,
       ownSpeech,

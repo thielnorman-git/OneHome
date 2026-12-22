@@ -81,14 +81,15 @@ async function installSpeechStubs(page: Page, stubs: Stubs = {}) {
               w.__srText = '';
               this.onresult?.({ results: [[{ transcript: t }]] });
             }
-            this.onend?.();
-          }, 60);
+            if (!w.__srNoEnd) this.onend?.();
+          }, w.__srDelayMs ?? 60);
         }
         stop() {
-          this.onend?.();
+          // __srNoEnd: a WebView that never reports the end
+          if (!w.__srNoEnd) this.onend?.();
         }
         abort() {
-          this.onend?.();
+          if (!w.__srNoEnd) this.onend?.();
         }
       };
       // Current Chromium has both names; the app prefers the unprefixed one
@@ -220,6 +221,7 @@ test.describe('KI agent, voice first (E2E)', () => {
 
       google.created.length = 0;
       await say(page, 'Trag morgen um 15 Uhr Zahnarzt ein');
+      await page.evaluate(() => ((window as any).__srDelayMs = 1_500));
       await trigger.click();
       // Voice first: nothing like a chat opens, not even a text field
       await expect(page.getByTestId('agent-panel')).toHaveCount(0);
@@ -428,6 +430,23 @@ test.describe('KI agent, voice first (E2E)', () => {
       await say(page, 'Was kannst du?');
       await trigger.click();
       await expect.poll(async () => (await spoken(page)).length).toBeGreaterThan(0);
+    } finally {
+      await srv.stop();
+    }
+  });
+
+  test('a recognizer that delivers a result but never ends does not keep the detector off', async ({ page }) => {
+    const srv = await start({ wakeWordEnabled: true });
+    try {
+      await installSpeechStubs(page);
+      await installWakeStandIn(page, { fully: true });
+      await signIn(page, srv, 'Paula Eltern', '4321');
+      await expect.poll(() => wakeRunning(page)).toBe(true);
+      await page.evaluate(() => ((window as any).__srNoEnd = true));
+      await say(page, 'Was kannst du?');
+      await page.getByTestId('agent-trigger').click();
+      await expect.poll(async () => (await spoken(page)).length).toBeGreaterThan(0);
+      await expect.poll(() => wakeRunning(page), { timeout: 20_000 }).toBe(true);
     } finally {
       await srv.stop();
     }
