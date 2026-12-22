@@ -50,6 +50,9 @@ interface SpeechRecognitionLike {
   onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
   onerror: ((ev: { error?: string }) => void) | null;
   onend: (() => void) | null;
+  /** Not every WebView fires these two. */
+  onaudiostart?: (() => void) | null;
+  onspeechstart?: (() => void) | null;
   start: () => void;
   stop: () => void;
   abort?: () => void;
@@ -62,6 +65,9 @@ function getRecognitionCtor(): (new () => SpeechRecognitionLike) | null {
   };
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
+
+/** Without `audiostart` the "Hört zu…" label shows after this time. */
+const AUDIO_START_FALLBACK_MS = 1_500;
 
 export const AGENT_VOICE_HINTS: Record<'unsupported' | 'denied' | 'unavailable', string> = {
   unsupported: 'Spracheingabe wird hier nicht unterstützt. Bitte tippen.',
@@ -97,6 +103,8 @@ export interface UseAgent {
   voiceHint: string | null;
   /** The trigger: starts listening; while listening it ends the recording, while speaking it stops the speech. */
   tap: () => void;
+  /** The recognizer really records: only then the label says "Hört zu…". */
+  micLive: boolean;
   send: (text: string, opts?: { voice?: boolean }) => Promise<void>;
   confirm: () => Promise<void>;
   discard: () => Promise<void>;
@@ -124,6 +132,10 @@ export function useAgent(): UseAgent {
     typeof window !== 'undefined' && getRecognitionCtor() ? 'idle' : 'unsupported'
   );
   const [recognizing, setRecognizing] = useState(false);
+  const [micLive, setMicLive] = useState(false);
+  const audioTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const replyTimeoutRef = useRef<number | undefined>(undefined);
+  replyTimeoutRef.current = status?.replyTimeoutMs;
   const failures = useMemo(() => createRecognitionFailures(), []);
   const listenTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stopGuard = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -153,6 +165,8 @@ export function useAgent(): UseAgent {
     if (stopGuard.current) clearTimeout(stopGuard.current);
     listenTimer.current = null;
     stopGuard.current = null;
+    if (audioTimer.current) clearTimeout(audioTimer.current);
+    audioTimer.current = null;
   }, []);
   /** A recognizer that was told to end and never says so is aborted and treated as ended. */
   const guardRecognizerEnd = useCallback(() => {
@@ -418,7 +432,7 @@ export function useAgent(): UseAgent {
       setPhase('thinking');
       showToast({ kind: 'reply', text: `„${text}“` }, null);
       try {
-        const res = await sendAgentChatApi(text, memory.history());
+        const res = await sendAgentChatApi(text, memory.history(), replyTimeoutRef.current);
         if (!res.ok) {
           if (res.code === 'agent_disabled') void refreshStatus();
           setPhase('idle');
@@ -578,6 +592,8 @@ export function useAgent(): UseAgent {
     followUpRef.current = followUp;
     let failed = false;
     clearRecognitionTimers();
+    setMicLive(false);
+    let startedAt = 0;
     const rec = new Ctor();
     rec.lang = 'de-DE';
     rec.interimResults = false;
@@ -589,6 +605,11 @@ export function useAgent(): UseAgent {
       // The recognizer ends by itself after a result; should the WebView never say so, the guard does. Not `stop()`
       // here: an end reported before the result is handled would close the turn as silent
       guardRecognizerEnd();
+      // The window has run out: what arrives now is too late (the music already has its turn back)
+      if (followUp && !followWindow.isOpen()) {
+        wakeLog('voice_result ignored, window closed');
+        return;
+      }
       const transcript = ev.results[0]?.[0]?.transcript ?? '';
       wakeLog(`voice_result chars=${transcript.trim().length}`);
       if (!transcript.trim()) return;
@@ -599,6 +620,22 @@ export function useAgent(): UseAgent {
       followWindow.speech();
       followUpRef.current = false;
       void sendRef.current(transcript, { voice: true });
+    };
+    rec.onaudiostart = () => {
+      if (recognitionRef.current !== rec) return;
+      if (audioTimer.current) clearTimeout(audioTimer.current);
+      audioTimer.current = null;
+      wakeLog(`voice_audio ms=${Date.now() - startedAt}`);
+      setMicLive(true);
+    };
+    rec.onspeechstart = () => {
+      if (recognitionRef.current !== rec) return;
+      wakeLog('voice_speech');
+      if (!followUp || !followWindow.isOpen()) return;
+      // Somebody is speaking: the window's deadline is off, the listening limit still holds
+      followWindow.hold();
+      if (listenTimer.current) clearTimeout(listenTimer.current);
+      listenTimer.current = setTimeout(stopRecognizer, LISTEN_TIMEOUT_MS);
     };
     rec.onerror = (ev) => {
       if (recognitionRef.current !== rec) return;
@@ -627,6 +664,7 @@ export function useAgent(): UseAgent {
       recognitionRef.current = null;
       clearRecognitionTimers();
       setRecognizing(false);
+      setMicLive(false);
       if (phaseRef.current === 'listening') {
         if (followUpRef.current && !heardRef.current) {
           // The follow-up window ended without speech (no-speech, a tap): same as running out, guard buffer included
@@ -648,8 +686,15 @@ export function useAgent(): UseAgent {
       // A follow-up keeps the line of the answer on screen
       if (!followUp) dismissToast();
       wakeLog(`voice_start followUp=${followUp}`);
+      startedAt = Date.now();
       rec.start();
       setRecognizing(true);
+      audioTimer.current = setTimeout(() => {
+        audioTimer.current = null;
+        if (recognitionRef.current !== rec) return;
+        wakeLog('voice_audio missing, fallback');
+        setMicLive(true);
+      }, AUDIO_START_FALLBACK_MS);
       // The follow-up window has its own, shorter limit
       if (!followUp) listenTimer.current = setTimeout(stopRecognizer, LISTEN_TIMEOUT_MS);
     } catch (err) {
@@ -760,6 +805,7 @@ export function useAgent(): UseAgent {
     busy,
     voice,
     recognizing,
+    micLive,
     textFallback,
     voiceHint: textFallback ? AGENT_VOICE_HINTS[voice as 'unsupported' | 'denied' | 'unavailable'] : null,
     tap,

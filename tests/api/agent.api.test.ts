@@ -203,7 +203,7 @@ describe('KI agent API', () => {
     test('status for a profile: enabled and what is configured, no secrets', async () => {
       const res = await api('get', '/api/agent/status', kid);
       expect(res.status).toBe(200);
-      expect(res.body).toEqual({ ok: true, enabled: true, ollamaConfigured: true, geminiConfigured: true, wakeWordEnabled: false, wakeWordThreshold: 0.5 });
+      expect(res.body).toEqual({ ok: true, enabled: true, ollamaConfigured: true, geminiConfigured: true, wakeWordEnabled: false, wakeWordThreshold: 0.5, replyTimeoutMs: expect.any(Number) });
     });
 
     test('the paired wall display switches lights and thermostats and plays radio', async () => {

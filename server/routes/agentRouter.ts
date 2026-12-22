@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import express from 'express';
 import {
+  agentReplyTimeoutMs,
   AGENT_MAX_INPUT_CHARS,
   normalizeAgentSettings,
   sanitizeAgentHistory,
@@ -78,6 +79,10 @@ export function createAgentRouter(ctx: AppContext, deps: AgentRouterDeps) {
       geminiConfigured: isGeminiConfigured(settings),
       wakeWordEnabled: enabled() && settings.wakeWordEnabled,
       wakeWordThreshold: settings.wakeWordThreshold,
+      replyTimeoutMs: agentReplyTimeoutMs(
+        isOllamaConfigured(settings) ? settings.ollamaTimeoutMs : 0,
+        isGeminiConfigured(settings) ? settings.geminiTimeoutMs : 0
+      ),
     };
   };
 

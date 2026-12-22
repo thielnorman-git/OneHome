@@ -38,8 +38,8 @@ export interface OpenWakeWordOptions {
   /** Read at every chunk, so a changed setting applies without restarting the microphone. */
   getThreshold?: () => number;
   /**
-   * Gain control is on: without it the wall display's microphone clipped speech. Echo cancellation stays on, the
-   * detector listens while the display may be playing radio. Noise suppression is off (it can gate quiet speech).
+   * Gain control is off: on the wall display it clipped more with it, not less. Echo cancellation stays on until the
+   * comparison with radio is done (`?wakeDebug=1&wakeEcho=0`). Noise suppression is off (it can gate quiet speech).
    */
   constraints?: MediaTrackConstraints;
   /** Every score, for tuning the threshold on the device. */
@@ -53,7 +53,7 @@ const DEBUG_INTERVAL_MS = 2000;
 const DEFAULT_CONSTRAINTS: MediaTrackConstraints = {
   echoCancellation: true,
   noiseSuppression: false,
-  autoGainControl: true,
+  autoGainControl: false,
 };
 
 /** Runs inside the AudioWorklet thread: collects the 128-sample blocks into chunks of 1280 samples. */
@@ -274,6 +274,8 @@ export function createOpenWakeWordFactory(options: OpenWakeWordOptions = {}): Wa
               const score = await pipeline.push(chunk);
               if (stopped) return;
               pushed += 1;
+              // The first scored chunk: before it nothing can be heard
+              if (pushed === OWW_WAKE_EMBED_FRAMES) callbacks.onReady?.();
               meter?.scored(score, performance.now() - before, pushed < OWW_WAKE_EMBED_FRAMES);
               options.onScore?.(score);
               if (score >= getThreshold()) {

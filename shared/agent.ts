@@ -445,6 +445,18 @@ export interface AgentStatusResponse {
   wakeWordEnabled: boolean;
   /** Detector threshold for the wall display (not a secret). */
   wakeWordThreshold: number;
+  /** How long to wait for an answer, from the configured model limits. */
+  replyTimeoutMs?: number;
+}
+
+export const AGENT_MIN_REPLY_TIMEOUT_MS = 25_000;
+
+/**
+ * How long a client waits for an answer: the longest server path (classify on both models, search, answer by one of
+ * them) plus a buffer. A model that is not configured counts as 0.
+ */
+export function agentReplyTimeoutMs(ollamaMs: number, geminiMs: number): number {
+  return Math.max(AGENT_MIN_REPLY_TIMEOUT_MS, Math.max(2 * ollamaMs, ollamaMs + 2 * geminiMs) + 5_000);
 }
 
 export const AGENT_MAX_INPUT_CHARS = 500;

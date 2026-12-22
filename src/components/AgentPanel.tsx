@@ -161,7 +161,8 @@ export function AgentPanel({
   };
 
   const floatingTrigger = !overScreensaver && !ui.headerSlot;
-  const label = agent.phase === 'idle' ? null : PHASE_LABEL[agent.phase];
+  // "Hört zu…" only once the recognizer records: whoever speaks before that loses the start of the sentence
+  const label = agent.phase === 'idle' || (agent.phase === 'listening' && !agent.micLive) ? null : PHASE_LABEL[agent.phase];
   // Stacked right above the floating "+" button of the shells (52 px, 16 px from the edge, 12 px air in between);
   // with the mini player open (bottom right as well, up to about 110 px tall) above that
   const bottom = liftForMiniPlayer

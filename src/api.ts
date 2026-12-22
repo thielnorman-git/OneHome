@@ -2392,14 +2392,15 @@ async function agentFailure(res: Response | null): Promise<AgentApiFailure> {
 
 export async function sendAgentChatApi(
   text: string,
-  history: AgentHistoryTurn[] = []
+  history: AgentHistoryTurn[] = [],
+  timeoutMs: number = AGENT_REPLY_TIMEOUT_MS
 ): Promise<{ ok: true; data: AgentChatResponse } | AgentApiFailure> {
   // ?wakeDebug=1: how long "thinking" took and how much of it the server needed (never the text)
   const started = Date.now();
   let server = '?';
   let status = 0;
   // The deadline covers the body as well
-  const result = await withDeadline(AGENT_REPLY_TIMEOUT_MS, async (signal) => {
+  const result = await withDeadline(timeoutMs, async (signal) => {
     const res = await fetch('/api/agent/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

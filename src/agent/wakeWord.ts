@@ -39,6 +39,8 @@ export interface WakeWordCallbacks {
   onWake(): void;
   /** The microphone or the engine failed after a successful start (e.g. the track ended). */
   onFailure(error: unknown): void;
+  /** The detector scores from now on (it needs a run-up after every start). */
+  onReady?(): void;
   /** Where the start currently is (diagnosis only: a start that hangs names its step). */
   onStep?(step: WakeWordStep): void;
 }
@@ -101,6 +103,7 @@ export interface WakeWordControllerOptions {
   /** A hit while idle. The detector is already stopped when this runs. */
   onWake(): void;
   onState?(state: WakeWordState): void;
+  onReady?(): void;
   /** Every failure, including the ones that are retried (diagnosis only). */
   onError?(error: unknown): void;
   onStep?(step: WakeWordStep): void;
@@ -191,6 +194,9 @@ export function createWakeWordController(options: WakeWordControllerOptions): Wa
       },
       onFailure: (error) => {
         if (mine === run) fail(error);
+      },
+      onReady: () => {
+        if (mine === run) options.onReady?.();
       },
       onStep: (step) => {
         if (mine === run) options.onStep?.(step);

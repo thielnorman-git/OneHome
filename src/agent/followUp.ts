@@ -61,6 +61,8 @@ export interface FollowUpWindow {
   open: () => void;
   /** Speech was recognised: the new turn takes over, the window is done. */
   speech: () => void;
+  /** Somebody started to speak: the deadline is off, the recognizer's end or result decides. */
+  hold: () => void;
   /** The recognizer ended by itself without speech (`no-speech`, a tap): same as running out. */
   ended: () => void;
   /** Closed from outside (cut turn, switched off): no callback. */
@@ -93,6 +95,9 @@ export function createFollowUpWindow(deps: FollowUpWindowDeps): FollowUpWindow {
       if (!open) return;
       open = false;
       clear();
+    },
+    hold() {
+      if (open) clear();
     },
     ended: () => closeSilently(false),
     cancel() {

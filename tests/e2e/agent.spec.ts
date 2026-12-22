@@ -66,8 +66,12 @@ async function installSpeechStubs(page: Page, stubs: Stubs = {}) {
         onresult: any = null;
         onerror: any = null;
         onend: any = null;
+        onaudiostart: any = null;
+        onspeechstart: any = null;
         start() {
           w.__srStarts += 1;
+          // __srNoAudioEvent: a WebView that never says it records
+          if (!w.__srNoAudioEvent) setTimeout(() => this.onaudiostart?.(), 0);
           // Was the wake-word detector still holding the microphone when the recognizer started?
           w.__wakeAtSr = (w.__wakeAtSr ?? []).concat(Boolean(w.__wake?.running));
           w.__srActive = this;
@@ -147,11 +151,12 @@ async function installWakeStandIn(page: Page, opts: { fully?: boolean; startFail
       const ua = navigator.userAgent;
       Object.defineProperty(navigator, 'userAgent', { configurable: true, get: () => `${ua} FullyKioskBrowser/1.57` });
     }
-    w.__ONEHOME_WAKE_WORD__ = (cb: { onWake: () => void }) => ({
+    w.__ONEHOME_WAKE_WORD__ = (cb: { onWake: () => void; onReady?: () => void }) => ({
       async start() {
         w.__wake.starts += 1;
         if (o.startFails) throw new Error('microphone busy');
         w.__wake.running = true;
+        cb.onReady?.();
         w.__wake.fire = () => {
           if (w.__wake.running) cb.onWake();
         };
@@ -626,6 +631,51 @@ test.describe('KI agent, voice first (E2E)', () => {
       await expect(trigger).toHaveAttribute('data-phase', 'idle', { timeout: 9_000 });
       expect(chats).toHaveLength(1);
       expect((await spoken(page)).length).toBe(1);
+    } finally {
+      await srv.stop();
+    }
+  });
+
+  test('follow-up window: a result that arrives after the window ran out is dropped', async ({ page }) => {
+    const srv = await start({});
+    try {
+      await installSpeechStubs(page);
+      await signIn(page, srv, 'Paula Eltern', '4321');
+      const chats: string[] = [];
+      page.on('request', (r) => {
+        if (r.url().endsWith('/api/agent/chat')) chats.push(r.url());
+      });
+      const trigger = page.getByTestId('agent-trigger');
+      await page.evaluate(() => ((window as any).__srHold = true));
+      await say(page, 'Was kannst du?');
+      await trigger.click();
+      await expect.poll(() => page.evaluate(() => (window as any).__srStarts as number)).toBeGreaterThanOrEqual(2);
+      // From here on the recognizer does not end when told to, so its result can still come in late
+      await page.evaluate(() => ((window as any).__srNoEnd = true));
+      await expect(trigger).toHaveAttribute('data-phase', 'idle', { timeout: 9_000 });
+      await page.evaluate(() => (window as any).__srActive.onresult({ results: [[{ transcript: 'Tagesbriefing' }]] }));
+      await page.waitForTimeout(500);
+      expect(chats).toHaveLength(1);
+      await expect(trigger).toHaveAttribute('data-phase', 'idle');
+    } finally {
+      await srv.stop();
+    }
+  });
+
+  test('"Hört zu…" waits for the microphone, and shows anyway where the browser never reports it', async ({ page }) => {
+    const srv = await start({});
+    try {
+      await installSpeechStubs(page);
+      await signIn(page, srv, 'Paula Eltern', '4321');
+      await page.evaluate(() => {
+        (window as any).__srHold = true;
+        (window as any).__srNoAudioEvent = true;
+      });
+      const trigger = page.getByTestId('agent-trigger');
+      await trigger.click();
+      await expect(trigger).toHaveAttribute('data-phase', 'listening');
+      await expect(page.getByTestId('agent-status')).toHaveCount(0);
+      await expect(page.getByTestId('agent-status')).toHaveText('Hört zu…', { timeout: 4_000 });
     } finally {
       await srv.stop();
     }

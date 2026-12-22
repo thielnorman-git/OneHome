@@ -12,7 +12,7 @@ import { resolveWakeWordFactory } from './wakeWordEngine';
 
 export interface UseWakeWord {
   state: WakeWordState;
-  /** The microphone is open and hears: show the "Ich höre" notice. */
+  /** The microphone is open and the detector scores: show the "Ich höre" notice. */
   hearing: boolean;
   /** Frees the microphone synchronously (inside a tap). */
   release: () => void;
@@ -43,6 +43,7 @@ export function useWakeWord(input: {
   const [step, setStep] = useState<WakeWordStep | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [stuck, setStuck] = useState(false);
+  const [ready, setReady] = useState(false);
   const onWakeRef = useRef(input.onWake);
   onWakeRef.current = input.onWake;
   const thresholdRef = useRef(input.threshold);
@@ -66,7 +67,13 @@ export function useWakeWord(input: {
       onState: (next) => {
         wakeLog(next === 'starting' ? 'detector=rearming' : `detector=${next}`);
         if (next === 'listening' || next === 'off') setError(null);
+        // Every stop needs a new run-up; the detector may report ready before its start has resolved
+        if (next !== 'listening') setReady(false);
         setState(next);
+      },
+      onReady: () => {
+        wakeLog('detector=ready');
+        setReady(true);
       },
       onStep: setStep,
       onError: (e) => {
@@ -101,5 +108,5 @@ export function useWakeWord(input: {
 
   const release = useCallback(() => controllerRef.current?.release(), []);
 
-  return { state, hearing: state === 'listening', release, visible, step, error, stuck };
+  return { state, hearing: state === 'listening' && ready, release, visible, step, error, stuck };
 }
