@@ -2213,13 +2213,11 @@ export function MediaPlayerView({
                   onError={() => {
                     setPlayingRadio(false);
                     // Der Sender kann kein HTTPS: einmal auf die gespeicherte Adresse zurück
-                    const audio = audioRef.current;
-                    if (audio && streamUrl(currentMedia.url) !== currentMedia.url) {
+                    if (streamUrl(currentMedia.url) !== currentMedia.url) {
                       httpOnlyStreamsRef.current.add(currentMedia.url);
-                      audio.src = currentMedia.url;
-                      if (radioSessionActiveRef.current && !userPausedRadioRef.current) {
-                        void audio.play().catch(() => undefined);
-                      }
+                      // Das Neu-Rendern setzt `src`; der Reconnect lädt und startet danach
+                      setPlayerError(null);
+                      scheduleRadioReconnect();
                       return;
                     }
                     if (radioSessionActiveRef.current && !userPausedRadioRef.current) {
