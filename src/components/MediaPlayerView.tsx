@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { secureMediaUrl } from '../secureMediaUrl';
 import {
   AlertCircle,
   AlertTriangle,
@@ -1312,7 +1313,7 @@ export function MediaPlayerView({
       setRadioSessionActive(true);
       setTimeout(() => {
         if (audioRef.current) {
-          audioRef.current.src = preset.url;
+          audioRef.current.src = secureMediaUrl(preset.url);
           audioRef.current.volume = volume;
           audioRef.current.muted = muted;
           void audioRef.current
@@ -1380,7 +1381,7 @@ export function MediaPlayerView({
       setEmbedSessionActive(false);
       setRadioSessionActive(true);
       if (currentMedia?.url && !audioRef.current.getAttribute('src')) {
-        audioRef.current.src = currentMedia.url;
+        audioRef.current.src = secureMediaUrl(currentMedia.url);
       }
       void audioRef.current
         .play()
@@ -2182,7 +2183,7 @@ export function MediaPlayerView({
               {currentMedia && (
                 <audio
                   ref={audioRef}
-                  src={currentMedia.url}
+                  src={secureMediaUrl(currentMedia.url)}
                   preload="none"
                   onPlay={() => setPlayingRadio(true)}
                   onPlaying={() => {
@@ -2872,7 +2873,7 @@ export function MediaPlayerView({
                       >
                         {res.artwork ? (
                           <img
-                            src={res.artwork}
+                            src={secureMediaUrl(res.artwork)}
                             alt=""
                             className="h-10 w-10 shrink-0 rounded-lg border border-slate-800 object-cover"
                           />
@@ -3107,7 +3108,7 @@ export function MediaPlayerView({
                               >
                                 {item.artwork ? (
                                   <img
-                                    src={item.artwork}
+                                    src={secureMediaUrl(item.artwork)}
                                     alt={item.title}
                                     className="h-11 w-11 shrink-0 rounded-xl object-cover"
                                     loading="lazy"
