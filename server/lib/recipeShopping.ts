@@ -5,8 +5,14 @@ import {
   shoppingQuantityFor,
   type ShoppingNeed,
 } from '../../shared/shoppingIngredient.js';
+import { lookupPackSize } from '../../shared/packageSizes.js';
 import type { PantryItem } from '../../shared/types.js';
-import { evaluateRecipeAgainstPantry, requiredPantryAmount } from '../inventoryStore.js';
+import {
+  evaluateRecipeAgainstPantry,
+  isPackageUnit,
+  normalizeInventoryUnit,
+  requiredPantryAmount,
+} from '../inventoryStore.js';
 
 export interface RecipeShoppingEntry {
   name: string;
@@ -29,16 +35,37 @@ function findForNeed(pantry: PantryItem[], need: ShoppingNeed): PantryItem | und
   return findBestPantryMatch(pantry, normalizeIngredientKey(need.name))?.item;
 }
 
-/** Zieht den Vorrat vom Bedarf ab, soweit die Einheiten zueinander passen. */
+/**
+ * Zieht den Vorrat vom Bedarf ab, soweit die Einheiten zueinander passen. Alle Mengenarten teilen sich
+ * denselben Restbestand: 3 Zwiebeln im Vorrat decken nicht zugleich „200 g“ und „3 Stück“.
+ */
 function subtractStock(need: ShoppingNeed, item: PantryItem): ShoppingNeed {
   const rest = { ...need };
+  let left = item.quantity;
+
   const take = (field: 'grams' | 'millilitres' | 'pieces', unit: 'g' | 'ml' | 'Stk.') => {
-    const stock = convertIngredientQuantity(item.quantity, item.unit, unit, need.key);
-    if (stock !== null) rest[field] = Math.max(0, rest[field] - stock);
+    const stock = convertIngredientQuantity(left, item.unit, unit, need.key);
+    if (stock === null || stock <= 0 || rest[field] <= 0) return;
+    const used = Math.min(rest[field], stock);
+    rest[field] -= used;
+    left *= 1 - used / stock;
   };
   take('grams', 'g');
   take('millilitres', 'ml');
   take('pieces', 'Stk.');
+
+  if (rest.packs > 0) {
+    // Vorrat in Gebinden („1 Dose“) oder in der Inhaltseinheit eines bekannten Gebindes („400 g“)
+    const pack = lookupPackSize(need.key);
+    let stockPacks = 0;
+    if (isPackageUnit(item.unit)) {
+      if (!need.packWord || normalizeInventoryUnit(need.packWord) === item.unit) stockPacks = left;
+    } else if (pack && pack.base !== 'Stk.') {
+      const inBase = convertIngredientQuantity(left, item.unit, pack.base, need.key);
+      if (inBase !== null) stockPacks = inBase / pack.amount;
+    }
+    rest.packs = Math.max(0, rest.packs - stockPacks);
+  }
   return rest;
 }
 
@@ -87,7 +114,8 @@ export function planRecipeShoppingItems(params: {
 
 /**
  * Vom Nutzer gewählte Zutaten: wie oben normalisiert; der Vorrat mindert nur die Menge, er streicht nichts.
- * `name` darf die ganze Rezeptzeile sein; eine mitgeschickte `quantity` ist bereits skaliert.
+ * `name` darf die ganze Rezeptzeile sein. Eine mitgeschickte `quantity` ist bereits skaliert und ersetzt eine
+ * Mengenangabe im Namen; Zeilen ohne `quantity` werden mit dem Portionsfaktor gerechnet.
  */
 export function normalizeSelectedShoppingItems(
   selected: Array<{ name: string; quantity?: string }>,
@@ -96,9 +124,12 @@ export function normalizeSelectedShoppingItems(
   pantry: PantryItem[] = []
 ): RecipeShoppingEntry[] {
   const open = new Set(Array.from(openNames ?? [], shoppingDedupeKey));
-  const lines = selected.map((s) => (s.quantity ? `${s.quantity} ${s.name}` : s.name));
-  const factor = selected.some((s) => s.quantity) ? 1 : portionFactor;
-  return collectShoppingNeeds(lines, factor)
+  const lines = selected.map((s) => {
+    if (!s.quantity) return s.name;
+    const name = /^\s*(\d|[½¼¾⅓⅔])/.test(s.name) ? parseRecipeIngredient(s.name).name : s.name;
+    return { line: `${s.quantity} ${name}`, factor: 1 };
+  });
+  return collectShoppingNeeds(lines, portionFactor)
     .filter((need) => !open.has(need.dedupeKey))
     .map((need) => {
       const item = findForNeed(pantry, need);
