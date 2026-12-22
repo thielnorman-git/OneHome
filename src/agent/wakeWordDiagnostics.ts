@@ -4,6 +4,22 @@
  */
 import { WakeWordError, type WakeWordState, type WakeWordStep } from './wakeWord';
 
+/** `?wakeDebug=1` shows the wake-word diagnosis on any device; remembered for the browser session. */
+export function readWakeDebug(): boolean {
+  try {
+    const param = new URLSearchParams(window.location.search).get('wakeDebug');
+    if (param !== null) sessionStorage.setItem('onehome_wake_debug', param);
+    return sessionStorage.getItem('onehome_wake_debug') === '1';
+  } catch {
+    return false;
+  }
+}
+
+/** One event of the wake word / voice chain, only with `?wakeDebug=1`. Never the words that were said. */
+export function wakeLog(message: string): void {
+  if (readWakeDebug()) console.warn(`[wake-word-diag] ${message}`);
+}
+
 export interface WakeWordDiagnosisInput {
   available: boolean;
   screenDark: boolean;
@@ -52,7 +68,7 @@ export function diagnoseWakeWord(input: WakeWordDiagnosisInput): WakeWordDiagnos
   if (!input.wallDevice) {
     return result(
       'not_kiosk',
-      `Kein Wanddisplay erkannt: Kiosk-Modus ${input.kiosk ? 'an' : 'aus'}, window.fully ${input.fullyApi ? 'da' : 'fehlt'}, User-Agent ohne „Fully“: ${input.userAgent}`
+      `Kein Wanddisplay erkannt: Kiosk-Modus ${input.kiosk ? 'an' : 'aus'}, window.fully ${input.fullyApi ? 'da' : 'fehlt (JavaScript-Interface in Fully)'}, User-Agent ohne „Fully“: ${input.userAgent}`
     );
   }
   if (!input.tabVisible) return result('tab_hidden', 'Seite gilt als nicht sichtbar', true);

@@ -5,21 +5,10 @@ import { AGENT_MAX_INPUT_CHARS } from '@shared/agent';
 import { publishAgent, useAgentUi } from '../agent/agentUiStore';
 import { useAgent, type AgentPhase } from '../agent/useAgent';
 import { useWakeWord } from '../agent/useWakeWord';
-import { diagnoseWakeWord } from '../agent/wakeWordDiagnostics';
+import { diagnoseWakeWord, readWakeDebug } from '../agent/wakeWordDiagnostics';
 import { isWakeWordDevice, WAKE_WORD_PHRASE } from '../agent/wakeWordEngine';
 import { AgentTriggerButton } from './AgentTrigger';
 import { UiButton, UiInput } from './ui/Primitives';
-
-/** `?wakeDebug=1` shows the wake-word diagnosis on any device; remembered for the browser session. */
-function readWakeDebug(): boolean {
-  try {
-    const param = new URLSearchParams(window.location.search).get('wakeDebug');
-    if (param !== null) sessionStorage.setItem('onehome_wake_debug', param);
-    return sessionStorage.getItem('onehome_wake_debug') === '1';
-  } catch {
-    return false;
-  }
-}
 
 const STAGE_LABEL: Record<AgentStage, string> = {
   local: 'Lokal',

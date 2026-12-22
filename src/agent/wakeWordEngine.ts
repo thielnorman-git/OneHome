@@ -15,9 +15,19 @@ declare global {
   }
 }
 
+/** Fully's JavaScript interface; there even when the user agent does not name Fully. Grants nothing but listening. */
+function hasFullyApi(): boolean {
+  const fully = typeof window === 'undefined' ? undefined : (window as { fully?: unknown }).fully;
+  return typeof fully === 'object' && fully !== null;
+}
+
 /** Only the wall display listens for the word; iPad, iPhone and a desktop browser keep the tap. */
 export function isWakeWordDevice(input: { kiosk: boolean; userAgent?: string }): boolean {
-  return input.kiosk || isFullyKioskUserAgent(input.userAgent ?? (typeof navigator === 'undefined' ? '' : navigator.userAgent));
+  return (
+    input.kiosk ||
+    hasFullyApi() ||
+    isFullyKioskUserAgent(input.userAgent ?? (typeof navigator === 'undefined' ? '' : navigator.userAgent))
+  );
 }
 
 /**
@@ -25,8 +35,8 @@ export function isWakeWordDevice(input: { kiosk: boolean; userAgent?: string }):
  * Without the model files on the server the detector says so (`WakeWordNoModelError`) and the controller reports
  * `no_model` instead of listening. `getThreshold` is read for every chunk (admin setting `wakeWordThreshold`).
  */
-export function resolveWakeWordFactory(options: { getThreshold?: () => number } = {}): WakeWordDetectorFactory {
+export function resolveWakeWordFactory(options: { getThreshold?: () => number; debug?: boolean } = {}): WakeWordDetectorFactory {
   const override = typeof window === 'undefined' ? undefined : window.__ONEHOME_WAKE_WORD__;
   if (typeof override === 'function') return override;
-  return createOpenWakeWordFactory({ getThreshold: options.getThreshold ?? (() => DEFAULT_THRESHOLD) });
+  return createOpenWakeWordFactory({ getThreshold: options.getThreshold ?? (() => DEFAULT_THRESHOLD), debug: options.debug });
 }

@@ -542,6 +542,21 @@ test.describe('KI agent, voice first (E2E)', () => {
       await page.waitForTimeout(3_000);
       await expect(page.getByTestId('agent-trigger')).toHaveAttribute('data-phase', 'idle');
       expect(errors).toEqual([]);
+      // Measuring lines only with the debug flag
+      const lines: string[] = [];
+      page.on('console', (m) => {
+        if (m.text().startsWith('[wake-word-diag]')) lines.push(m.text());
+      });
+      await page.waitForTimeout(2_500);
+      expect(lines).toEqual([]);
+      const url = new URL(page.url());
+      url.searchParams.set('wakeDebug', '1');
+      await page.goto(url.toString());
+      // State changes carry the same prefix; the measuring line is the one with the context
+      const measured = () => lines.filter((l) => l.includes(' ctx=running@'));
+      await expect.poll(() => measured().length, { timeout: 30_000 }).toBeGreaterThanOrEqual(2);
+      expect(lines.some((l) => l.includes('detector=listening'))).toBe(true);
+      expect(measured().at(-1)).toMatch(/ctx=running@16000 track=live .*rms=\d\.\d{4} .*scoreMax=\d\.\d{4} chunks=[1-9]/);
     } finally {
       await srv.stop();
     }

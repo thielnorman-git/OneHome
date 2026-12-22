@@ -7,6 +7,7 @@ import {
   type WakeWordStep,
 } from './wakeWord';
 import { DEFAULT_THRESHOLD as DEFAULT_WAKE_THRESHOLD } from './openWakeWordAdapter';
+import { readWakeDebug, wakeLog } from './wakeWordDiagnostics';
 import { resolveWakeWordFactory } from './wakeWordEngine';
 
 export interface UseWakeWord {
@@ -52,9 +53,16 @@ export function useWakeWord(input: {
   // Created in an effect (not during render): a disposed controller must never be reused, e.g. by StrictMode remounts
   useEffect(() => {
     const c = createWakeWordController({
-      factory: resolveWakeWordFactory({ getThreshold: () => thresholdRef.current ?? DEFAULT_WAKE_THRESHOLD }),
-      onWake: () => onWakeRef.current(),
+      factory: resolveWakeWordFactory({
+        getThreshold: () => thresholdRef.current ?? DEFAULT_WAKE_THRESHOLD,
+        debug: readWakeDebug(),
+      }),
+      onWake: (during) => {
+        wakeLog(`triggered during=${during}`);
+        onWakeRef.current();
+      },
       onState: (next) => {
+        wakeLog(next === 'starting' ? 'detector=rearming' : `detector=${next}`);
         if (next === 'listening' || next === 'off') setError(null);
         setState(next);
       },

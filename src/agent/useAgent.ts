@@ -15,6 +15,7 @@ import { useKitchenTimers } from '../context/KitchenTimerContext';
 import { useMediaPlayback } from '../context/MediaPlaybackContext';
 import { canSpeak, createAudioCoordinator, unlockSpeech } from './audioCoordinator';
 import { createOwnSpeechGuard } from './echoGuard';
+import { wakeLog } from './wakeWordDiagnostics';
 import {
   createConversationMemory,
   createFollowUpWindow,
@@ -147,6 +148,7 @@ export function useAgent(): UseAgent {
   const speechRun = useRef(0);
 
   const setPhase = useCallback((next: AgentPhase) => {
+    if (phaseRef.current !== next) wakeLog(`phase=${next}`);
     phaseRef.current = next;
     setPhaseState(next);
   }, []);
@@ -206,7 +208,9 @@ export function useAgent(): UseAgent {
       bargeInRef.current = Boolean(opts.followUp);
       lastLineRef.current = line;
       try {
+        wakeLog(`speech_start chars=${text.length}`);
         await audio.speak(text);
+        wakeLog('speech_end');
       } catch {
         /* speak() never rejects, but a failing voice must not leave the state stuck either */
       }
@@ -407,6 +411,9 @@ export function useAgent(): UseAgent {
   );
   sendRef.current = send;
   voiceRef.current = voice;
+  useEffect(() => {
+    if (voice === 'denied' || voice === 'unavailable') wakeLog(`voice locked until reload: ${voice}`);
+  }, [voice]);
   enabledRef.current = Boolean(status?.enabled);
 
   // A timer of the assistant ran out: pause the media, say so, give the media back (one bracket, like any answer).
@@ -504,6 +511,7 @@ export function useAgent(): UseAgent {
     rec.maxAlternatives = 1;
     rec.onresult = (ev) => {
       const transcript = ev.results[0]?.[0]?.transcript ?? '';
+      wakeLog(`voice_result chars=${transcript.trim().length}`);
       if (!transcript.trim()) return;
       // The assistant overheard by its own microphone is no command: treated like silence
       if (ownSpeech.isOwnSpeech(transcript)) return;
@@ -514,6 +522,7 @@ export function useAgent(): UseAgent {
       void sendRef.current(transcript, { voice: true });
     };
     rec.onerror = (ev) => {
+      wakeLog(`voice_error ${ev.error}`);
       if (ev.error !== 'aborted' && ev.error !== 'no-speech') console.warn('[agent] speech recognition error:', ev.error);
       // No microphone, no turn: the music comes back
       if (ev.error !== 'aborted' && ev.error !== 'no-speech') audio.releaseMediaPause({ immediate: true });
@@ -522,6 +531,7 @@ export function useAgent(): UseAgent {
       else if (ev.error !== 'no-speech' && ev.error !== 'aborted') setVoice('unavailable');
     };
     rec.onend = () => {
+      wakeLog('voice_end');
       recognitionRef.current = null;
       if (phaseRef.current === 'listening') {
         if (followUpRef.current && !heardRef.current) {
@@ -543,8 +553,10 @@ export function useAgent(): UseAgent {
       setPhase('listening');
       // A follow-up keeps the line of the answer on screen
       if (!followUp) dismissToast();
+      wakeLog(`voice_start followUp=${followUp}`);
       rec.start();
     } catch (err) {
+      wakeLog(`voice_start failed ${(err as { name?: string })?.name}`);
       recognitionRef.current = null;
       followUpRef.current = false;
       followWindow.cancel();

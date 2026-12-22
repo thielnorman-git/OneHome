@@ -8,6 +8,8 @@ import {
   OWW_WAKE_EMBED_FRAMES,
   type OpenWakeWordRunners,
 } from './openWakeWord';
+import { wakeLog } from './wakeWordDiagnostics';
+import { createWakeWordMeter } from './wakeWordMeter';
 import { WakeWordError, WakeWordNoModelError, type WakeWordDetectorFactory, type WakeWordStep } from './wakeWord';
 
 /**
@@ -42,7 +44,11 @@ export interface OpenWakeWordOptions {
   constraints?: MediaTrackConstraints;
   /** Every score, for tuning the threshold on the device. */
   onScore?: (score: number) => void;
+  /** `?wakeDebug=1`: a line about audio and scores every 2 s on the console. */
+  debug?: boolean;
 }
+
+const DEBUG_INTERVAL_MS = 2000;
 
 const DEFAULT_CONSTRAINTS: MediaTrackConstraints = {
   echoCancellation: true,
@@ -84,6 +90,7 @@ interface Loading {
   promise: Promise<LoadedModels>;
   step: WakeWordStep;
   listeners: Set<(step: WakeWordStep) => void>;
+  done: boolean;
 }
 
 const loaded = new Map<string, Loading>();
@@ -93,8 +100,11 @@ function loadModels(baseUrl: string, wakeFile: string, onStep: (step: WakeWordSt
   const key = `${baseUrl}|${wakeFile}`;
   const cached = loaded.get(key);
   if (cached) {
-    onStep(cached.step);
-    cached.listeners.add(onStep);
+    // Nothing to report (and nothing to remember) once the models are there
+    if (!cached.done) {
+      onStep(cached.step);
+      cached.listeners.add(onStep);
+    }
     return cached.promise;
   }
   const entry = { step: 'models', listeners: new Set([onStep]) } as Loading;
@@ -135,7 +145,13 @@ function loadModels(baseUrl: string, wakeFile: string, onStep: (step: WakeWordSt
   })();
   loaded.set(key, entry);
   // A failed load must not stick: the next start tries again (e.g. the files were added meanwhile)
-  entry.promise.catch(() => loaded.delete(key));
+  entry.promise.then(
+    () => {
+      entry.done = true;
+      entry.listeners.clear();
+    },
+    () => loaded.delete(key)
+  );
   return entry.promise;
 }
 
@@ -158,9 +174,25 @@ export function createOpenWakeWordFactory(options: OpenWakeWordOptions = {}): Wa
     let dropped = 0;
     let busy = false;
     let removeGestureListeners: (() => void) | null = null;
+    const meter = options.debug ? createWakeWordMeter() : null;
+    let debugTimer: ReturnType<typeof setInterval> | null = null;
+
+    const logDebug = () => {
+      const track = stream?.getAudioTracks()[0];
+      const s: MediaTrackSettings = track?.getSettings?.() ?? {};
+      const show = (v: unknown) => (v === undefined ? '?' : String(v));
+      console.warn(
+        `[wake-word-diag] ctx=${show(context?.state)}@${show(context?.sampleRate)}` +
+          ` track=${show(track?.readyState)} muted=${show(track?.muted)} trackRate=${show(s.sampleRate)}` +
+          ` channels=${show(s.channelCount)} echo=${show(s.echoCancellation)} noise=${show(s.noiseSuppression)}` +
+          ` agc=${show(s.autoGainControl)} threshold=${getThreshold()} queue=${queue.length} ${meter?.flush()}`
+      );
+    };
 
     const release = () => {
       stopped = true;
+      if (debugTimer !== null) clearInterval(debugTimer);
+      debugTimer = null;
       removeGestureListeners?.();
       removeGestureListeners = null;
       queue = [];
@@ -174,12 +206,16 @@ export function createOpenWakeWordFactory(options: OpenWakeWordOptions = {}): Wa
         /* a node that is already gone */
       }
       stream?.getTracks().forEach((t) => t.stop());
+      if (stream) wakeLog(`mic released track=${stream.getAudioTracks()[0]?.readyState} ctx=${context?.state ?? 'none'}`);
       const ctx = context;
       node = source = sink = null;
       stream = null;
       context = null;
       // close() rejects when it is already closed
-      void ctx?.close().catch(() => {});
+      void ctx?.close().then(
+        () => wakeLog('ctx closed'),
+        () => {}
+      );
     };
 
     const fail = (error: unknown) => {
@@ -226,17 +262,24 @@ export function createOpenWakeWordFactory(options: OpenWakeWordOptions = {}): Wa
           throw new WakeWordError('unsupported', 'No secure context, getUserMedia, AudioContext or AudioWorklet');
         }
         const pipeline = createOpenWakeWordPipeline(runners);
+        // The pipeline scores only once 16 embeddings (one per chunk) are in
+        let pushed = 0;
 
         const pump = async () => {
           if (busy) return;
           busy = true;
           try {
             for (let chunk = queue.shift(); chunk && !stopped; chunk = queue.shift()) {
+              const before = meter ? performance.now() : 0;
               const score = await pipeline.push(chunk);
               if (stopped) return;
+              pushed += 1;
+              meter?.scored(score, performance.now() - before, pushed < OWW_WAKE_EMBED_FRAMES);
               options.onScore?.(score);
               if (score >= getThreshold()) {
+                if (meter) console.warn(`[wake-word-diag] HIT score=${score.toFixed(4)}`);
                 pipeline.reset();
+                pushed = 0;
                 queue = [];
                 callbacks.onWake();
                 return;
@@ -257,11 +300,17 @@ export function createOpenWakeWordFactory(options: OpenWakeWordOptions = {}): Wa
           release();
           return;
         }
-        stream.getAudioTracks()[0]?.addEventListener('ended', () => fail(new WakeWordError('mic_error', 'Microphone track ended')));
+        const track = stream.getAudioTracks()[0];
+        track?.addEventListener('ended', () => fail(new WakeWordError('mic_error', 'Microphone track ended')));
+        track?.addEventListener('mute', () => wakeLog('track muted'));
+        track?.addEventListener('unmute', () => wakeLog('track unmuted'));
+        wakeLog(`mic opened track=${track?.readyState} muted=${track?.muted}`);
 
         callbacks.onStep?.('audio_context');
         try {
           context = new AudioContext({ sampleRate: OWW_SAMPLE_RATE });
+          const opened = context;
+          opened.addEventListener?.('statechange', () => wakeLog(`ctx=${opened.state}`));
           callbacks.onStep?.('worklet');
           const url = URL.createObjectURL(new Blob([WORKLET_SOURCE], { type: 'text/javascript' }));
           try {
@@ -284,7 +333,9 @@ export function createOpenWakeWordFactory(options: OpenWakeWordOptions = {}): Wa
         sink.gain.value = 0;
         node.port.onmessage = (ev: MessageEvent<Float32Array>) => {
           if (stopped) return;
+          meter?.received(ev.data);
           if (queue.length >= MAX_QUEUE) {
+            meter?.dropped();
             dropped += 1;
             if (dropped >= MAX_DROPPED) fail(new WakeWordError('too_slow', 'Device too slow for the wake word model'));
             return;
@@ -296,6 +347,8 @@ export function createOpenWakeWordFactory(options: OpenWakeWordOptions = {}): Wa
         source.connect(node);
         node.connect(sink);
         sink.connect(context.destination);
+        // By time, not by audio: a suspended context or a dead worklet must show up as well
+        if (meter) debugTimer = setInterval(logDebug, DEBUG_INTERVAL_MS);
         await waitUntilRunning(context);
         if (stopped) release();
       },
