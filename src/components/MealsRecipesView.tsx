@@ -35,7 +35,7 @@ import type {
   MealRecipe,
   ShoppingItem,
 } from '@shared/types';
-import { importChefkochApi, previewChefkochApi, searchChefkochApi, syncBringItemsApi } from '../api';
+import { importChefkochApi, previewChefkochApi, searchChefkochApi } from '../api';
 import { Dialog } from './ui/Dialog';
 import { MealThumbnail } from './ui/MealThumbnail';
 import { SurfaceCard } from './ui/Primitives';
@@ -345,20 +345,23 @@ export function MealsRecipesView({
     };
   };
 
+  // Gleiche Zeilen zweier Gerichte bleiben doppelt, damit die Einkaufsmenge stimmt
   const collectDayIngredients = (entry: MealCalendarEntry): string[] => {
-    const set = new Set<string>();
-    for (const ing of entry.ingredients ?? []) {
-      const clean = ing.trim();
-      if (clean) set.add(clean);
-    }
+    const lines: string[] = [];
     for (const slot of ['breakfast', 'lunch', 'dinner'] as const) {
       const rec = resolveSlotRecipe(entry, slot);
       for (const ing of rec?.ingredients ?? []) {
         const clean = ing.trim();
-        if (clean) set.add(clean);
+        if (clean) lines.push(clean);
       }
     }
-    return Array.from(set);
+    // Eigene Zutaten des Tages, soweit nicht schon aus einem Rezept übernommen
+    const fromRecipes = new Set(lines);
+    for (const ing of entry.ingredients ?? []) {
+      const clean = ing.trim();
+      if (clean && !fromRecipes.has(clean)) lines.push(clean);
+    }
+    return lines;
   };
 
   // Aggregate weekly summary & ingredients across the active KW
@@ -366,6 +369,7 @@ export function MealsRecipesView({
     let plannedDays = 0;
     let totalMeals = 0;
     const ingSet = new Set<string>();
+    const lines: string[] = [];
     for (const d of weekDays) {
       const entry = mealCalendar[toLocalDateKey(d)];
       if (!entry) continue;
@@ -374,12 +378,16 @@ export function MealsRecipesView({
         plannedDays += 1;
         totalMeals += slots.length;
       }
-      for (const ing of collectDayIngredients(entry)) ingSet.add(ing);
+      for (const ing of collectDayIngredients(entry)) {
+        ingSet.add(ing);
+        lines.push(ing);
+      }
     }
     return {
       plannedDays,
       totalMeals,
       ingredients: Array.from(ingSet),
+      lines,
     };
   }, [weekDays, mealCalendar, savedRecipes]);
 
@@ -435,33 +443,26 @@ export function MealsRecipesView({
     );
   };
 
+  // Der Server normalisiert die Rezeptzeilen und setzt nur auf die Liste, was im Vorrat fehlt
   const addIngredientsToShoppingList = async (ingredients: string[]) => {
-    const existing = new Set(hub.shoppingList.map((i) => i.name.toLowerCase()));
-    const additions: ShoppingItem[] = ingredients
-      .map((name) => name.trim())
-      .filter((name) => name && !existing.has(name.toLowerCase()))
-      .map((name, idx) => ({
-        id: `shop-${Date.now()}-${idx}`,
-        name,
-        category: 'Pantry',
-        checked: false,
-        addedAt: new Date().toISOString(),
-      }));
-    if (!additions.length) return 0;
-    await onSaveHub({ shoppingList: [...hub.shoppingList, ...additions] });
-    return additions.length;
+    const res = await addMissingRecipeIngredientsApi(ingredients, 1);
+    if (!res.ok || !res.shoppingList) return 0;
+    await onSaveHub({ shoppingList: res.shoppingList });
+    return res.addedCount ?? 0;
   };
 
   const handleSendWeekToBring = async () => {
     if (!weekSummary.ingredients.length) return;
     setWeekBringSending(true);
     try {
-      const res = await syncBringItemsApi(weekSummary.ingredients.map((name) => ({ name })));
+      // Über die Einkaufsliste: der Server gleicht sie danach selbst mit Bring! ab
+      const res = await addMissingRecipeIngredientsApi(weekSummary.lines, 1);
+      if (res.ok && res.shoppingList) await onSaveHub({ shoppingList: res.shoppingList });
       setFeedback(
         res.ok
           ? lang === 'de'
-            ? `${res.sentCount} Wochen-Zutaten direkt an Bring! gesendet.`
-            : `Sent ${res.sentCount} weekly ingredients to Bring!`
+            ? `${res.addedCount ?? 0} Wochen-Zutaten auf die Liste gesetzt und an Bring! übergeben.`
+            : `Added ${res.addedCount ?? 0} weekly ingredients and passed them to Bring!`
           : res.error || 'Bring! sync failed'
       );
     } finally {
@@ -1220,7 +1221,7 @@ export function MealsRecipesView({
                 <button
                   type="button"
                   onClick={async () => {
-                    const count = await addIngredientsToShoppingList(weekSummary.ingredients);
+                    const count = await addIngredientsToShoppingList(weekSummary.lines);
                     setFeedback(
                       lang === 'de'
                         ? `${count} neue Zutat(en) dieser Woche auf die Einkaufsliste gesetzt.`
@@ -1875,7 +1876,7 @@ export function MealsRecipesView({
                   <button
                     type="button"
                     onClick={async () => {
-                      const count = await addIngredientsToShoppingList(weekSummary.ingredients);
+                      const count = await addIngredientsToShoppingList(weekSummary.lines);
                       setFeedback(
                         lang === 'de'
                           ? `${count} neue Zutat(en) dieser Woche auf die Einkaufsliste gesetzt.`
@@ -2270,7 +2271,7 @@ export function MealsRecipesView({
                   <button
                     type="button"
                     onClick={async () => {
-                      const count = await addIngredientsToShoppingList(weekSummary.ingredients);
+                      const count = await addIngredientsToShoppingList(weekSummary.lines);
                       setFeedback(
                         lang === 'de'
                           ? `${count} neue Zutat(en) dieser Woche auf die Einkaufsliste gesetzt.`
@@ -3857,7 +3858,8 @@ export function MealsRecipesView({
                   );
                   const selectedPayload = modalMatch.perIngredient
                     .filter((x) => x.status !== 'available' && recipeSelectedIngs.has(x.raw))
-                    .map((x) => ({ name: x.name, quantity: x.missingQty }));
+                    // Ganze Rezeptzeile: der Server bildet daraus Artikel und Einkaufsmenge
+                    .map((x) => ({ name: x.raw }));
                   const isSlotCooked = Boolean(
                     activeRecipeModal.mode === 'calendar' &&
                       activeRecipeModal.dateKey &&

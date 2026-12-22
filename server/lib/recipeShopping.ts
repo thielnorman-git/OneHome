@@ -1,10 +1,16 @@
-import { findBestPantryMatch, normalizeIngredientKey, parseRecipeIngredient } from '../../shared/ingredientMatching.js';
-import { normalizeShoppingIngredient, shoppingDedupeKey } from '../../shared/shoppingIngredient.js';
+import { convertIngredientQuantity, findBestPantryMatch, normalizeIngredientKey, parseRecipeIngredient } from '../../shared/ingredientMatching.js';
+import {
+  collectShoppingNeeds,
+  shoppingDedupeKey,
+  shoppingQuantityFor,
+  type ShoppingNeed,
+} from '../../shared/shoppingIngredient.js';
 import type { PantryItem } from '../../shared/types.js';
-import { evaluateRecipeAgainstPantry } from '../inventoryStore.js';
+import { evaluateRecipeAgainstPantry, requiredPantryAmount } from '../inventoryStore.js';
 
 export interface RecipeShoppingEntry {
   name: string;
+  quantity?: string;
 }
 
 /** Vorrat „zur Neige“: leer, oder Menge liegt auf/unter dem Mindestbestand. */
@@ -14,10 +20,32 @@ function isPantryLow(item: PantryItem): boolean {
   return typeof item.minQuantity === 'number' && item.minQuantity > 0 && item.quantity <= item.minQuantity;
 }
 
+function findForNeed(pantry: PantryItem[], need: ShoppingNeed): PantryItem | undefined {
+  for (const line of need.lines) {
+    const direct = findBestPantryMatch(pantry, parseRecipeIngredient(line).normalizedKey);
+    if (direct) return direct.item;
+  }
+  // Kein Treffer unter dem Rezeptnamen: unter dem Produktnamen versuchen (Toast -> Toastbrot)
+  return findBestPantryMatch(pantry, normalizeIngredientKey(need.name))?.item;
+}
+
+/** Zieht den Vorrat vom Bedarf ab, soweit die Einheiten zueinander passen. */
+function subtractStock(need: ShoppingNeed, item: PantryItem): ShoppingNeed {
+  const rest = { ...need };
+  const take = (field: 'grams' | 'millilitres' | 'pieces', unit: 'g' | 'ml' | 'Stk.') => {
+    const stock = convertIngredientQuantity(item.quantity, item.unit, unit, need.key);
+    if (stock !== null) rest[field] = Math.max(0, rest[field] - stock);
+  };
+  take('grams', 'g');
+  take('millilitres', 'ml');
+  take('pieces', 'Stk.');
+  return rest;
+}
+
 /**
- * Bestimmt, was von einem Rezept auf die Einkaufsliste kommt: nur normalisierte Produktnamen,
- * ohne Nicht-Einkaufsartikel, ohne ausreichend vorrätige Zutaten und ohne Duplikate
- * (innerhalb des Rezepts und gegen bereits offene Listeneinträge, `openNames`).
+ * Bestimmt, was von einem Rezept auf die Einkaufsliste kommt: nur normalisierte Produktnamen
+ * (Menge nur bei mehreren Stück/Gebinden), ohne Nicht-Einkaufsartikel, ohne ausreichend vorrätige
+ * Zutaten und ohne Duplikate (innerhalb des Rezepts und gegen offene Listeneinträge, `openNames`).
  */
 export function planRecipeShoppingItems(params: {
   ingredients: string[];
@@ -26,57 +54,53 @@ export function planRecipeShoppingItems(params: {
   openNames?: Iterable<string>;
 }): RecipeShoppingEntry[] {
   const { ingredients, pantry, portionFactor = 1 } = params;
-  const seen = new Set<string>();
-  for (const n of params.openNames ?? []) seen.add(shoppingDedupeKey(n));
-
-  const lines = ingredients.filter((l) => typeof l === 'string' && l.trim());
-  // Zeilen, die dem Vorrat genügen (Menge/Basis), brauchen keinen Eintrag, auch wenn der Vorrat knapp wird.
-  const missingKeys = new Set(
-    evaluateRecipeAgainstPantry(lines, pantry, portionFactor).missingIngredients.map((m) => m.normalizedKey)
-  );
+  const open = new Set(Array.from(params.openNames ?? [], shoppingDedupeKey));
 
   const result: RecipeShoppingEntry[] = [];
-  for (const line of lines) {
-    const name = normalizeShoppingIngredient(line);
-    if (!name) continue;
-    const parsedKey = parseRecipeIngredient(line).normalizedKey;
-    if (!parsedKey) continue;
+  for (const need of collectShoppingNeeds(ingredients, portionFactor)) {
+    if (open.has(need.dedupeKey)) continue;
 
-    let needed = false;
-    const direct = findBestPantryMatch(pantry, parsedKey);
-    if (direct) {
-      // Pantry-Treffer: fehlende Menge (evaluate) oder knapper Bestand
-      needed = missingKeys.has(direct.item.normalizedKey) || missingKeys.has(parsedKey) || isPantryLow(direct.item);
-    } else {
-      // Kein Treffer unter dem Rezeptnamen: unter dem Produktnamen versuchen (Meersalz -> Salz)
-      const byName = findBestPantryMatch(pantry, normalizeIngredientKey(name));
-      needed = !byName || isPantryLow(byName.item);
+    let buy = need;
+    const item = findForNeed(pantry, need);
+    if (item) {
+      const low = isPantryLow(item);
+      if (item.trackingMode === 'staple') {
+        if (!low) continue;
+      } else {
+        const required = need.lines.reduce(
+          (sum, line) => sum + requiredPantryAmount(line, item, portionFactor),
+          0
+        );
+        const short =
+          item.quantity < required - 0.001 ||
+          evaluateRecipeAgainstPantry(need.lines, pantry, portionFactor).missingIngredients.length > 0;
+        if (!short && !low) continue;
+        buy = subtractStock(need, item);
+      }
     }
-    if (!needed) continue;
 
-    const dedupe = shoppingDedupeKey(name);
-    if (seen.has(dedupe)) continue;
-    seen.add(dedupe);
-    result.push({ name });
+    const quantity = shoppingQuantityFor(buy);
+    result.push({ name: need.name, ...(quantity ? { quantity } : {}) });
   }
   return result;
 }
 
-/** Vom Nutzer gewählte Einträge: nur normalisieren, Nicht-Einkaufsartikel und Duplikate entfernen. */
+/**
+ * Vom Nutzer gewählte Zutaten: wie oben normalisiert, aber ohne Vorratsabgleich.
+ * `name` darf die ganze Rezeptzeile sein; eine mitgeschickte `quantity` ist bereits skaliert.
+ */
 export function normalizeSelectedShoppingItems(
   selected: Array<{ name: string; quantity?: string }>,
-  openNames?: Iterable<string>
-): Array<{ name: string; quantity?: string }> {
-  const seen = new Set<string>();
-  for (const n of openNames ?? []) seen.add(shoppingDedupeKey(n));
-  const result: Array<{ name: string; quantity?: string }> = [];
-  for (const s of selected) {
-    const name = normalizeShoppingIngredient(s.name);
-    if (!name) continue;
-    const key = shoppingDedupeKey(name);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    result.push({ name, ...(s.quantity ? { quantity: s.quantity } : {}) });
-  }
-  return result;
+  openNames?: Iterable<string>,
+  portionFactor = 1
+): RecipeShoppingEntry[] {
+  const open = new Set(Array.from(openNames ?? [], shoppingDedupeKey));
+  const lines = selected.map((s) => (s.quantity ? `${s.quantity} ${s.name}` : s.name));
+  const factor = selected.some((s) => s.quantity) ? 1 : portionFactor;
+  return collectShoppingNeeds(lines, factor)
+    .filter((need) => !open.has(need.dedupeKey))
+    .map((need) => {
+      const quantity = shoppingQuantityFor(need);
+      return { name: need.name, ...(quantity ? { quantity } : {}) };
+    });
 }

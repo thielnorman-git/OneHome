@@ -38,7 +38,9 @@ import {
   fetchProductCatalogApi,
   reconcileBringApi,
   syncBringItemsApi,
+  addMissingRecipeIngredientsApi,
 } from '../api';
+import { shoppingDedupeKey, shoppingItemsFromLines } from '@shared/shoppingIngredient';
 import { useBringViewList } from '../useBringViewList';
 import { ShoppingSuggestions } from './ShoppingSuggestions';
 import { Dialog } from './ui/Dialog';
@@ -374,53 +376,37 @@ export function ShoppingListView({
   }, [mealCalendar, savedRecipes, locale]);
 
   const addIngredientsBatch = async (
-    ingredients: Array<string | { name: string; quantity?: string }>,
+    ingredients: string[],
     sourceLabel: string
   ) => {
     if (!canEdit) return;
-    const existing = new Set(shownList.filter((i) => !i.checked).map((i) => i.name.trim().toLowerCase()));
-    const additions: ShoppingItem[] = [];
-    ingredients.forEach((raw, idx) => {
-      const name = (typeof raw === 'string' ? raw : raw.name).trim();
-      const quantity = typeof raw === 'string' ? undefined : raw.quantity?.trim() || undefined;
-      if (!name || existing.has(name.toLowerCase())) return;
-      existing.add(name.toLowerCase());
-      additions.push({
-        id: `shop-${Date.now()}-${idx}`,
-        name,
-        quantity,
-        category: inferCategoryFromName(name),
-        checked: false,
-        addedAt: new Date().toISOString(),
-        syncedWithBring: false,
-        bringItemKey: `${name.trim().toLowerCase()}${quantity ? `::${quantity.trim().toLowerCase()}` : ''}`,
-        createdByProfileId: activeProfile?.id,
-        createdByName: activeProfile?.displayName || activeProfile?.name,
-      });
-    });
-
-    if (!additions.length) {
-      setImportFeedback(
-        lang === 'de'
-          ? `Alle Artikel aus „${sourceLabel}“ stehen bereits auf der Liste.`
-          : `All items from "${sourceLabel}" are already on the list.`
-      );
-      return;
-    }
+    let added = 0;
     if (otherListUuid) {
-      if (!(await viewList.add(additions))) return;
+      // Fremde Bring!-Liste: nur normalisieren, ohne Abgleich mit dem eigenen Vorrat
+      const open = new Set(shownList.filter((i) => !i.checked).map((i) => shoppingDedupeKey(i.name)));
+      const additions = shoppingItemsFromLines(ingredients).filter((i) => !open.has(shoppingDedupeKey(i.name)));
+      if (additions.length && !(await viewList.add(additions))) return;
+      added = additions.length;
     } else {
-      await onSaveHub({ shoppingList: [...hub.shoppingList, ...additions] });
-      setSelectedForBring((prev) => {
-        const next = new Set(prev);
-        for (const a of additions) next.add(a.id);
-        return next;
-      });
+      const res = await addMissingRecipeIngredientsApi(ingredients, 1);
+      if (!res.ok || !res.shoppingList) {
+        setImportFeedback(res.error || (lang === 'de' ? 'Übernahme fehlgeschlagen.' : 'Import failed.'));
+        return;
+      }
+      const known = new Set(hub.shoppingList.map((i) => i.id));
+      const fresh = res.shoppingList.filter((i) => !known.has(i.id));
+      added = fresh.length;
+      await onSaveHub({ shoppingList: res.shoppingList });
+      setSelectedForBring((prev) => new Set([...prev, ...fresh.map((i) => i.id)]));
     }
     setImportFeedback(
-      lang === 'de'
-        ? `${additions.length} Artikel aus „${sourceLabel}“ übernommen.`
-        : `Added ${additions.length} item(s) from "${sourceLabel}".`
+      !added
+        ? lang === 'de'
+          ? `Aus „${sourceLabel}“ fehlt nichts: alles steht auf der Liste oder ist vorrätig.`
+          : `Nothing missing from "${sourceLabel}": already listed or in stock.`
+        : lang === 'de'
+          ? `${added} Artikel aus „${sourceLabel}“ übernommen.`
+          : `Added ${added} item(s) from "${sourceLabel}".`
     );
   };
 

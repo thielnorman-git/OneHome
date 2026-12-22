@@ -20,7 +20,14 @@ import { redactBringSettings } from '../lib/settingsSanitize.js';
 import { logEvent } from '../logger.js';
 import type { createSessionGuards } from '../middleware/sessionGuards.js';
 import { extractRequestSession } from '../profileStore.js';
-import { fetchBringListItems, listBringLists, removeItemsFromBring, sendItemsToBring } from '../recipesBring.js';
+import {
+  fetchBringListItems,
+  inferBringItemCategory,
+  listBringLists,
+  removeItemsFromBring,
+  sendItemsToBring,
+} from '../recipesBring.js';
+import { shoppingDedupeKey } from '../../shared/shoppingIngredient.js';
 
 type Deps = Pick<
   ReturnType<typeof createBringSync>,
@@ -507,7 +514,8 @@ export function createShoppingRouter(ctx: AppContext, deps: Deps) {
             name: String(s.name ?? '').trim(),
             quantity: s.quantity ? String(s.quantity).trim() : undefined,
           })),
-          openNames
+          openNames,
+          portionFactor
         )
       : planRecipeShoppingItems({
           ingredients: ingredients.map((i) => String(i ?? '')),
@@ -527,24 +535,21 @@ export function createShoppingRouter(ctx: AppContext, deps: Deps) {
 
     const creatorName =
       session.profile?.displayName || session.profile?.name || (session.isAdmin ? 'Admin' : undefined);
-    const existingOpen = new Set(
-      (state.hub.shoppingList ?? [])
-        .filter((i) => !i.checked)
-        .map((i) => i.name.trim().toLowerCase())
-    );
+    const existingOpen = new Set(openNames.map(shoppingDedupeKey));
     const nowIso = new Date().toISOString();
     const additions: import('../../shared/types.js').ShoppingItem[] = [];
 
     for (let idx = 0; idx < targetList.length; idx++) {
       const m = targetList[idx];
       const lower = m.name.trim().toLowerCase();
-      if (!lower || existingOpen.has(lower)) continue;
-      existingOpen.add(lower);
+      const dedupe = shoppingDedupeKey(m.name);
+      if (!lower || existingOpen.has(dedupe)) continue;
+      existingOpen.add(dedupe);
       additions.push({
         id: `shop-rec-${Date.now()}-${idx}`,
         name: m.name.trim(),
         quantity: m.quantity,
-        category: 'Other',
+        category: inferBringItemCategory(m.name),
         checked: false,
         addedAt: nowIso,
         syncedWithBring: false,

@@ -300,9 +300,7 @@ export function mergeDuplicateIngredients(ingredients: string[]): string[] {
     const line = rawLine.trim().replace(/\s+/g, ' ');
     if (!line) continue;
 
-    const m = line.match(
-      /^(\d+(?:[.,]\d+)?)\s*(kg|g|gr|ml|l|liter|el|tl|prise|prisen|zehe\/n|zehen?|stück|stk\.?|packung(?:en)?|pck\.?|pkg\.?|sack|säcke|netz|beutel|dose[n]?|glas|gläser|flasche[n]?|bund|kasten|becher)?\s+(.+)$/i
-    );
+    const m = line.match(new RegExp(`^(\\d+(?:[.,]\\d+)?)\\s*(${UNIT_WORDS})?\\s+(.+)$`, 'i'));
     const amount = m ? parseFloat(m[1].replace(',', '.')) : null;
     const unitDisplay = m && m[2] ? m[2].trim() : '';
     const unitKey = unitDisplay.toLowerCase().replace(/\/n$/i, '').replace(/n$/i, '');
@@ -396,16 +394,53 @@ const COMPOUND_DIFFERENTIATORS = new Set([
   'essenz',
 ]);
 
-export type CulinaryUnitKind = 'el' | 'tl' | 'becher' | 'prise' | 'scheibe';
+export type CulinaryUnitKind = 'el' | 'tl' | 'becher' | 'prise' | 'scheibe' | 'zehe' | 'zweig' | 'handvoll';
+
+/** Menge eines Kleinmaßes (Zehe, Zweig/Blatt/Stiel, Handvoll) in der Einheit des Vorratsartikels. */
+export function smallMeasureAmount(kind: 'zehe' | 'zweig' | 'handvoll', qty: number, target: InventoryUnit): number {
+  const grams = qty * (kind === 'zehe' ? 5 : kind === 'zweig' ? 2 : 30);
+  if (target === 'g' || target === 'ml') return grams;
+  if (target === 'kg' || target === 'l') return grams / 1000;
+  // Stück: rund zehn Zehen je Knolle bzw. zehn Zweige je Bund
+  return Math.round(qty * (kind === 'handvoll' ? 1 : 0.1) * 100) / 100;
+}
+
+/** Entfernt Mengenzusätze, die sonst den Namen verdecken: „2 EL, gehäuft Mehl“, „n. B. Salz“, „Öl zum Braten“. */
+export function stripIngredientQualifiers(line: string): string {
+  return line
+    .replace(/,?\s*(?<![a-zäöüß])(?:gehäuft|gehaeuft|gestrichen|gestr\.)(?:e[rsmn]?)?(?![a-zäöüß]),?/gi, ' ')
+    .replace(/(?<![a-zäöüß])n\.\s?B\.(?![a-zäöüß])/gi, ' ')
+    .replace(/\s+(?:(?:zum|zur|für)\s+.+|nach\s+(?:belieben|bedarf|geschmack))$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 export interface ParsedRecipeIngredient {
   quantity: number | null;
+  /** Einheit, wie sie im Rezept steht (klein geschrieben), z. B. „dosen“ oder „becher“. */
+  unitWord?: string;
   unit: InventoryUnit | null;
   culinaryUnit?: CulinaryUnitKind;
   isSmallAmount?: boolean;
   name: string;
   normalizedKey: string;
 }
+
+/** Einheiten hinter der Zahl; `sanitizeCatalogProductName` und `mergeDuplicateIngredients` nutzen dieselbe Liste. */
+const UNIT_WORDS = [
+  'kg', 'g', 'gr\\.?', 'gramm', 'ml', 'l', 'liter',
+  'stück', 'stueck', 'stk\\.?',
+  'packung(?:en)?', 'pck\\.?', 'pkg\\.?', 'pkt\\.?', 'päckchen', 'paeckchen', 'tüte(?:n)?', 'tube(?:n)?', 'würfel', 'wuerfel',
+  'sack', 'säcke', 'saecke', 'netz(?:e)?', 'beutel', 'dose(?:n)?', 'glas', 'gläser', 'glaeser', 'flasche(?:n)?',
+  'bund', 'kasten', 'becher', 'tasse(?:n)?',
+  'esslöffel', 'essloeffel', 'teelöffel', 'teeloeffel', 'essl\\.?', 'teel\\.?', 'löffel', 'loeffel', 'el\\.?', 'tl\\.?',
+  'prise(?:n)?', 'msp\\.?', 'messerspitze(?:n)?', 'spritzer', 'schuss', 'handvoll',
+  'zweig(?:e)?', 'blatt', 'blätter', 'blaetter', 'stiel(?:e)?',
+  'zehe(?:\\/n|\\(n\\)|n)?', 'scheibe(?:\\/n|\\(n\\)|n)?', 'stange(?:\\/n|\\(n\\)|n)?', 'kopf', 'köpfe', 'koepfe',
+  'knolle(?:\\/n|\\(n\\)|n)?',
+].join('|');
+
+const UNIT_PREFIX = new RegExp(`^(${UNIT_WORDS})\\s+(.+)$`, 'i');
 
 function parseLeadingAmountToken(raw: string): { value: number; rest: string } | null {
   const s = raw.trim();
@@ -463,7 +498,7 @@ function parseLeadingAmountToken(raw: string): { value: number; rest: string } |
  * and items without a leading number ("Dönerfleisch TK").
  */
 export function parseRecipeIngredient(line: string): ParsedRecipeIngredient {
-  const cleaned = line.trim().replace(/\s+/g, ' ');
+  const cleaned = stripIngredientQualifiers(line);
   if (!cleaned) {
     return { quantity: null, unit: null, name: '', normalizedKey: '' };
   }
@@ -493,9 +528,7 @@ export function parseRecipeIngredient(line: string): ParsedRecipeIngredient {
     };
   }
 
-  const unitMatch = amountParsed.rest.match(
-    /^(kg|g|gr\.?|gramm|ml|l|liter|stück|stueck|stk\.?|packung(?:en)?|pck\.?|pkg\.?|sack|säcke|saecke|netz(?:e)?|beutel|dose(?:n)?|glas|gläser|glaeser|flasche(?:n)?|bund|kasten|becher|el|tl|prise(?:n)?|msp\.?|messerspitze(?:n)?|zehe(?:\/n|\(n\)|n)?|scheibe(?:\/n|\(n\)|n)?|stange(?:\/n|\(n\)|n)?|kopf|köpfe|koepfe|knolle(?:\/n|\(n\)|n)?)\s+(.+)$/i
-  );
+  const unitMatch = amountParsed.rest.match(UNIT_PREFIX);
 
   const uRaw = unitMatch ? unitMatch[1].toLowerCase() : '';
   const restName = unitMatch ? unitMatch[2].trim() : amountParsed.rest;
@@ -508,7 +541,7 @@ export function parseRecipeIngredient(line: string): ParsedRecipeIngredient {
     else if (/^(g|gr\.?|gramm)$/.test(uRaw)) unit = 'g';
     else if (/^(ml)$/.test(uRaw)) unit = 'ml';
     else if (/^(l|liter)$/.test(uRaw)) unit = 'l';
-    else if (/^(pack|pck|pkg)/.test(uRaw)) unit = 'Packung';
+    else if (/^(pack|pck|pkg|pkt|päckchen|paeckchen|tüte|tube|würfel|wuerfel)/.test(uRaw)) unit = 'Packung';
     else if (/^(sack|säck|saeck)/.test(uRaw)) unit = 'Sack';
     else if (/^netz/.test(uRaw)) unit = 'Netz';
     else if (/^beutel/.test(uRaw)) unit = 'Beutel';
@@ -517,21 +550,30 @@ export function parseRecipeIngredient(line: string): ParsedRecipeIngredient {
     else if (/^flasch/.test(uRaw)) unit = 'Flasche';
     else if (/^bund/.test(uRaw)) unit = 'Bund';
     else if (/^kasten/.test(uRaw)) unit = 'Kasten';
-    else if (/^el$/.test(uRaw)) {
+    else if (/^(el\.?|essl\.?|esslöffel|essloeffel|löffel|loeffel)$/.test(uRaw)) {
       unit = null;
       culinaryUnit = 'el';
-    } else if (/^tl$/.test(uRaw)) {
+    } else if (/^(tl\.?|teel\.?|teelöffel|teeloeffel)$/.test(uRaw)) {
       unit = null;
       culinaryUnit = 'tl';
-    } else if (/^becher$/.test(uRaw)) {
+    } else if (/^(becher|tasse)/.test(uRaw)) {
       unit = null;
       culinaryUnit = 'becher';
-    } else if (/^(prise|msp|messerspitze)/.test(uRaw)) {
+    } else if (/^(prise|msp|messerspitze|spritzer|schuss)/.test(uRaw)) {
       unit = null;
       culinaryUnit = 'prise';
     } else if (/^scheibe/.test(uRaw)) {
       unit = 'Stk.';
       culinaryUnit = 'scheibe';
+    } else if (/^zehe/.test(uRaw)) {
+      unit = 'Stk.';
+      culinaryUnit = 'zehe';
+    } else if (/^(zweig|blatt|blätter|blaetter|stiel)/.test(uRaw)) {
+      unit = null;
+      culinaryUnit = 'zweig';
+    } else if (uRaw === 'handvoll') {
+      unit = null;
+      culinaryUnit = 'handvoll';
     } else {
       // Stk., Zehe(n), Stange(n), Kopf, Knolle -> piece
       unit = 'Stk.';
@@ -542,6 +584,7 @@ export function parseRecipeIngredient(line: string): ParsedRecipeIngredient {
     quantity: amountParsed.value,
     unit,
     ...(culinaryUnit ? { culinaryUnit } : {}),
+    ...(uRaw ? { unitWord: uRaw } : {}),
     name: restName,
     normalizedKey: normalizeIngredientKey(restName),
   };
@@ -647,8 +690,8 @@ export function findBestPantryMatch<
 export function sanitizeCatalogProductName(raw: string): string {
   let s = (raw.split(',')[0] ?? raw).trim();
   // Strip leading numeric quantity + optional unit (e.g. "150 ml ", "2,5 kg ", "0.5 TL ", "1 Packung (10 Stk.) ")
-  s = s.replace(
-    /^\d+(?:[.,]\d+)?\s*(?:(?:packung(?:en)?|pck\.?|pkg\.?|sack|säcke|netz|beutel|dose[n]?|glas|gläser|flasche[n]?|bund|kasten|becher)\s*(?:\([^)]*\))?|(?:kg|g|gr|ml|l|liter|el|tl|prise[n]?|msp\.?|messerspitze[n]?|zehe\/n|zehen?|stange\/n|stangen?|scheibe[n]?|stück|stk\.?))?\s+/i,
+  s = stripIngredientQualifiers(s).replace(
+    new RegExp(`^\\d+(?:[.,]\\d+)?\\s*(?:(?:${UNIT_WORDS})(?=\\s|\\()\\s*(?:\\([^)]*\\))?)?\\s+`, 'i'),
     ''
   );
   // Strip leading filler / size / color words

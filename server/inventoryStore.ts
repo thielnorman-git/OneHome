@@ -38,7 +38,7 @@ export function normalizeInventoryUnit(raw?: string): InventoryUnit {
   if (low === 'kg' || low.startsWith('kilo')) return 'kg';
   if (low === 'ml' || low.startsWith('milli')) return 'ml';
   if (low === 'l' || low.startsWith('liter') || low.startsWith('litre')) return 'l';
-  if (low.startsWith('pack') || low.startsWith('pck') || low.startsWith('pkg')) return 'Packung';
+  if (/^(pack|pck|pkg|pkt|päck|paeck|tüte|tube|becher|würfel|wuerfel)/.test(low)) return 'Packung';
   if (low.startsWith('sack') || low.startsWith('säck')) return 'Sack';
   if (low.startsWith('netz')) return 'Netz';
   if (low.startsWith('beutel')) return 'Beutel';
@@ -57,8 +57,11 @@ import {
   normalizeIngredientKey,
   parseRecipeIngredient,
   sanitizeCatalogProductName,
+  smallMeasureAmount,
   type CulinaryUnitKind,
 } from '../shared/ingredientMatching.js';
+import { lookupPackSize } from '../shared/packageSizes.js';
+import { isIgnoredIngredientLine } from '../shared/shoppingIngredient.js';
 import { openDatabase } from './db/connection.js';
 import { readCollection, writeCollection } from './db/repo.js';
 
@@ -98,7 +101,7 @@ export function parseQuantityAndUnit(raw?: string): {
   return { quantity: qty, unit: normalizeInventoryUnit(uRaw) };
 }
 
-export function inferPantryDefaults(name: string): {
+interface PantryDefaults {
   trackingMode: InventoryTrackingMode;
   location: InventoryLocation;
   shelfLifeClass: InventoryShelfLifeClass;
@@ -106,7 +109,17 @@ export function inferPantryDefaults(name: string): {
   packageContentAmount?: number;
   packageContentUnit?: InventoryBaseUnit;
   packageVariants?: PackageVariant[];
-} {
+}
+
+/** Stichwort-Vorgaben, ergänzt um die gängige Handelsgröße aus `PACK_SIZES`. */
+export function inferPantryDefaults(name: string): PantryDefaults {
+  const defaults = inferDefaultsByKeyword(name);
+  const pack = lookupPackSize(normalizeIngredientKey(name));
+  if (!pack) return defaults;
+  return { ...defaults, packageContentAmount: pack.amount, packageContentUnit: pack.base };
+}
+
+function inferDefaultsByKeyword(name: string): PantryDefaults {
   const n = name.toLowerCase();
 
   // Stapled spices & pantry basics (no quantity deduction needed)
@@ -470,7 +483,8 @@ export function learnProductsIntoCatalog(
     additions.push(
       cleanCatalogEntry({
         name: cleanName,
-        defaultUnit: c.defaultUnit ?? (parsedQty ? parsedQty.unit : defaults.defaultUnit),
+        // Nur ein Gebinde sagt etwas aus; Rezeptmengen in Gramm oder Stueck nicht
+        defaultUnit: c.defaultUnit ?? (parsedQty && isPackageUnit(parsedQty.unit) ? parsedQty.unit : defaults.defaultUnit),
         defaultLocation: c.defaultLocation ?? defaults.location,
         defaultShelfLifeClass: c.defaultShelfLifeClass ?? defaults.shelfLifeClass,
         trackingMode: c.trackingMode ?? defaults.trackingMode,
@@ -511,9 +525,13 @@ export function bookPurchasesIntoPantry(
     const trimmedName = p.name.trim();
     if (!trimmedName) continue;
     const key = normalizeInventoryKey(trimmedName);
-    const parsed = parseQuantityAndUnit(p.quantity);
+    // Löffel-, Prisen- und ähnliche Angaben sind keine Kaufmenge: gebucht wird ein Gebinde
+    const kitchenMeasure = /(^|\s|\d)(el|tl|prisen?|msp\.?|(ess|tee)?löffel|zehen?|scheiben?|spritzer|schuss|handvoll|zweige?|blatt|blätter)(\s|\.|$)/i;
+    const quantityText = p.quantity && !kitchenMeasure.test(p.quantity) ? p.quantity : undefined;
+    const parsed = parseQuantityAndUnit(quantityText);
     const catEntry = catalogByKey.get(key);
     const defaults = inferPantryDefaults(trimmedName);
+    const pack = lookupPackSize(key);
 
     // Resolve package / container purchases cleanly into base units (`Stk.`, `g`, `kg`, `ml`, `l`):
     // 1. Explicit package content (e.g. "1 Packung (18 Stk.)" or "1 Sack (5 kg)") -> qty * contentAmount in contentUnit
@@ -525,14 +543,31 @@ export function bookPurchasesIntoPantry(
     if (parsed.explicitContentAmount && parsed.explicitContentUnit) {
       resolvedQty = Math.round(parsed.quantity * parsed.explicitContentAmount * 1000) / 1000;
       resolvedUnit = parsed.explicitContentUnit;
-    } else if (!p.quantity?.trim() || isPackageUnit(parsed.unit)) {
+    } else if (!quantityText?.trim() || isPackageUnit(parsed.unit)) {
       const contentAmt = catEntry?.packageContentAmount ?? defaults.packageContentAmount;
       const contentUnit = catEntry?.packageContentUnit ?? defaults.packageContentUnit;
       if (contentAmt && contentUnit) {
         resolvedQty = Math.round(parsed.quantity * contentAmt * 1000) / 1000;
         resolvedUnit = contentUnit;
-      } else if (!p.quantity?.trim()) {
+      } else if (!quantityText?.trim()) {
         resolvedUnit = catEntry?.defaultUnit ?? defaults.defaultUnit;
+      }
+    } else if (pack) {
+      const contentAmt = catEntry?.packageContentAmount ?? pack.amount;
+      const contentUnit = catEntry?.packageContentUnit ?? pack.base;
+      if (parsed.unit === 'Stk.' && contentUnit !== 'Stk.') {
+        // „2“ Butter sind zwei Packungen, „3“ Zwiebeln drei Stück
+        if (!pack.countable) {
+          resolvedQty = Math.round(parsed.quantity * contentAmt * 1000) / 1000;
+          resolvedUnit = contentUnit;
+        }
+      } else {
+        // Weniger als eine Packung („25 g Butter“) kann man nicht kaufen
+        const inContent = convertUnit(parsed.quantity, parsed.unit, contentUnit);
+        if (inContent !== null && inContent < contentAmt) {
+          resolvedQty = contentAmt;
+          resolvedUnit = contentUnit;
+        }
       }
     }
 
@@ -548,7 +583,14 @@ export function bookPurchasesIntoPantry(
           updatedAt: nowIso,
         };
       } else {
-        const converted = convertUnit(resolvedQty, resolvedUnit, target.unit);
+        let converted = convertUnit(resolvedQty, resolvedUnit, target.unit);
+        // Vorrat zählt Gebinde („2 Packung“), gebucht wird in Gramm/Liter: in Gebinde umrechnen
+        const contentAmt = catEntry?.packageContentAmount ?? defaults.packageContentAmount;
+        const contentUnit = catEntry?.packageContentUnit ?? defaults.packageContentUnit;
+        if (converted === null && isPackageUnit(target.unit) && contentAmt && contentUnit) {
+          const inContent = convertUnit(resolvedQty, resolvedUnit, contentUnit);
+          if (inContent !== null) converted = Math.ceil(inContent / contentAmt - 0.001);
+        }
         const addAmt = converted !== null ? converted : resolvedQty;
         const nextQty = Math.round((Math.max(0, target.quantity) + addAmt) * 100) / 100;
         next[existingIdx] = {
@@ -646,6 +688,11 @@ export function parseRecipeIngredientLine(line: string): {
   return parseRecipeIngredient(line);
 }
 
+/** Bedarf einer Rezeptzeile in der Einheit des Vorratsartikels. */
+export function requiredPantryAmount(line: string, target: PantryItem, portionFactor = 1): number {
+  return resolveRequiredAmountInTargetUnit({ parsed: parseRecipeIngredient(line), target, factor: portionFactor });
+}
+
 function resolveRequiredAmountInTargetUnit(params: {
   parsed: ReturnType<typeof parseRecipeIngredient>;
   target: PantryItem;
@@ -678,8 +725,11 @@ function resolveRequiredAmountInTargetUnit(params: {
 
   const scaledQty = parsed.quantity * factor;
 
-  // 3. Culinary units (EL, TL, Becher, Prise, Scheibe)
+  // 3. Culinary units (EL, TL, Becher, Prise, Scheibe, Zehe, Zweig, Handvoll)
   if (parsed.culinaryUnit) {
+    if (parsed.culinaryUnit === 'zehe' || parsed.culinaryUnit === 'zweig' || parsed.culinaryUnit === 'handvoll') {
+      return smallMeasureAmount(parsed.culinaryUnit, scaledQty, targetUnit);
+    }
     if (parsed.culinaryUnit === 'el') {
       const gramsOrMl = scaledQty * 15;
       if (isWeight) return convertUnit(gramsOrMl, 'g', targetUnit, target.normalizedKey) ?? gramsOrMl;
@@ -766,6 +816,11 @@ export function evaluateRecipeAgainstPantry(
     const parsed = parseRecipeIngredientLine(rawLine);
     if (!parsed.normalizedKey) continue;
     totalCount += 1;
+    // Wasser, Salz und Pfeffer gelten als vorhanden
+    if (isIgnoredIngredientLine(rawLine)) {
+      matchedCount += 1;
+      continue;
+    }
 
     const matched = findBestPantryMatch(pantry, parsed.normalizedKey);
     const hit = matched?.item;
