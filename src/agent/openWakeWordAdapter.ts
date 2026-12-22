@@ -277,7 +277,8 @@ export function createOpenWakeWordFactory(options: OpenWakeWordOptions = {}): Wa
               meter?.scored(score, performance.now() - before, pushed < OWW_WAKE_EMBED_FRAMES);
               options.onScore?.(score);
               if (score >= getThreshold()) {
-                if (meter) console.warn(`[wake-word-diag] HIT score=${score.toFixed(4)}`);
+                // With the running window: the detector stops now, its levels would be lost otherwise
+                if (meter) console.warn(`[wake-word-diag] HIT score=${score.toFixed(4)} ${meter.flush()}`);
                 pipeline.reset();
                 pushed = 0;
                 queue = [];
