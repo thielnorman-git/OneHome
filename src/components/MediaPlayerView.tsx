@@ -390,6 +390,9 @@ export function MediaPlayerView({
   const activeTabRef = useRef<'radio' | 'spotify' | 'youtube'>('spotify');
   const radioReconnectTimerRef = useRef<number | null>(null);
   const radioStallTimerRef = useRef<number | null>(null);
+  /** Sender, deren HTTPS-Adresse nicht abspielbar war. */
+  const httpOnlyStreamsRef = useRef(new Set<string>());
+  const streamUrl = (url: string) => (httpOnlyStreamsRef.current.has(url) ? url : secureMediaUrl(url));
   const radioReconnectAttemptsRef = useRef(0);
 
   useEffect(() => {
@@ -1313,7 +1316,7 @@ export function MediaPlayerView({
       setRadioSessionActive(true);
       setTimeout(() => {
         if (audioRef.current) {
-          audioRef.current.src = secureMediaUrl(preset.url);
+          audioRef.current.src = streamUrl(preset.url);
           audioRef.current.volume = volume;
           audioRef.current.muted = muted;
           void audioRef.current
@@ -1381,7 +1384,7 @@ export function MediaPlayerView({
       setEmbedSessionActive(false);
       setRadioSessionActive(true);
       if (currentMedia?.url && !audioRef.current.getAttribute('src')) {
-        audioRef.current.src = secureMediaUrl(currentMedia.url);
+        audioRef.current.src = streamUrl(currentMedia.url);
       }
       void audioRef.current
         .play()
@@ -2183,7 +2186,7 @@ export function MediaPlayerView({
               {currentMedia && (
                 <audio
                   ref={audioRef}
-                  src={secureMediaUrl(currentMedia.url)}
+                  src={streamUrl(currentMedia.url)}
                   preload="none"
                   onPlay={() => setPlayingRadio(true)}
                   onPlaying={() => {
@@ -2209,6 +2212,16 @@ export function MediaPlayerView({
                   }}
                   onError={() => {
                     setPlayingRadio(false);
+                    // Der Sender kann kein HTTPS: einmal auf die gespeicherte Adresse zurück
+                    const audio = audioRef.current;
+                    if (audio && streamUrl(currentMedia.url) !== currentMedia.url) {
+                      httpOnlyStreamsRef.current.add(currentMedia.url);
+                      audio.src = currentMedia.url;
+                      if (radioSessionActiveRef.current && !userPausedRadioRef.current) {
+                        void audio.play().catch(() => undefined);
+                      }
+                      return;
+                    }
                     if (radioSessionActiveRef.current && !userPausedRadioRef.current) {
                       scheduleRadioReconnect(
                         lang === 'de'
