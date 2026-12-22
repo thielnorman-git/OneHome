@@ -38,8 +38,9 @@ export interface OpenWakeWordOptions {
   /** Read at every chunk, so a changed setting applies without restarting the microphone. */
   getThreshold?: () => number;
   /**
-   * Gain control is off: on the wall display it clipped more with it, not less. Echo cancellation stays on until the
-   * comparison with radio is done (`?wakeDebug=1&wakeEcho=0`). Noise suppression is off (it can gate quiet speech).
+   * Gain control is off: on the wall display it clipped more with it, not less. Echo cancellation is off too: with it,
+   * radio playing left the microphone at silence (rms 0.0000) and none of five calls was recognised
+   * (`?wakeDebug=1&wakeEcho=1` turns it on to compare). Noise suppression is off (it can gate quiet speech).
    */
   constraints?: MediaTrackConstraints;
   /** Every score, for tuning the threshold on the device. */
@@ -51,7 +52,7 @@ export interface OpenWakeWordOptions {
 const DEBUG_INTERVAL_MS = 2000;
 
 const DEFAULT_CONSTRAINTS: MediaTrackConstraints = {
-  echoCancellation: true,
+  echoCancellation: false,
   noiseSuppression: false,
   autoGainControl: false,
 };
