@@ -1250,7 +1250,8 @@ export function OverviewView({
     // 5. CALENDARS
     if (id === 'calendars') {
       content = renderCard(
-        lang === 'de' ? 'Kalender & Termine' : 'Calendars & Schedule',
+        // The small card shares its head with the filter: the short name
+        size === 'sm' ? t('nav.calendars') : lang === 'de' ? 'Kalender & Termine' : 'Calendars & Schedule',
         <Calendar className="h-4 w-4" />,
         <OverviewAgenda
           selfId={taskProfileId}
@@ -1268,7 +1269,7 @@ export function OverviewView({
         {
           noPadding: true,
           action: (
-            <div className="flex items-center gap-2">
+            <div className="oh-widget-controls flex items-center gap-2">
               {nonUntisSources.length > 0 && (
                 <CalendarFilterDropdown
                   rounded

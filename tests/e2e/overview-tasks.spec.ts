@@ -135,4 +135,53 @@ test.describe.serial('Overview tasks widget (E2E)', () => {
       await page.screenshot({ path: `test-results/overview-heads-${width}.png` });
     });
   }
+
+  for (const { width, size } of [
+    { width: 1180, size: 'sm' },
+    { width: 1180, size: 'lg' },
+    { width: 1920, size: 'sm' },
+    { width: 820, size: 'sm' },
+    { width: 820, size: 'md' },
+    { width: 390, size: 'md' },
+  ]) {
+    test(`widget heads keep title and controls at size ${size}, ${width}px, with an alert count`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.route('**/api/transit**', async (route) => {
+        const at = new Date().toISOString();
+        const alerts = Array.from({ length: 81 }, (_, i) => ({
+          id: `a${i}`, channelId: 'c', handle: 'bvg', platform: 'x', channelLabel: 'BVG', lines: [], modes: [], relevanceScore: 1, matchedKeywords: [], severity: 'info', summary: 'Meldung', url: '', publishedAt: at,
+        }));
+        await route.fulfill({
+          json: { updatedAt: at, alerts, departures: [], channelStatuses: [], stats: { totalScanned: 81, relevantCount: 81, filteredOutCount: 0, activeChannels: 1 } },
+        });
+      });
+      await open(page);
+      const ids = ['todos', 'calendars', 'timetables', 'transit', 'meals', 'shopping'];
+      const saved = await page.request.put(`${srv.baseUrl}/api/overview-layout`, {
+        data: { order: ids, hidden: ['rooms', 'stats', 'dashboards', 'cameras'], sizes: Object.fromEntries(ids.map((id) => [id, size])) },
+      });
+      expect(saved.status()).toBe(200);
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      const heads = page.getByTestId('overview-widget-head');
+      await expect(heads).toHaveCount(6);
+      await expect(page.getByText('81', { exact: true })).toBeVisible();
+      const measured = await heads.evaluateAll((nodes) =>
+        nodes.map((node) => {
+          const title = node.querySelector('h2')!;
+          const box = node.getBoundingClientRect();
+          const right = Math.max(...Array.from(node.querySelectorAll('button')).map((b) => b.getBoundingClientRect().right));
+          return {
+            title: title.textContent,
+            height: Math.round(box.height),
+            clipped: title.scrollWidth > title.clientWidth + 1 || title.scrollHeight > title.clientHeight + 1,
+            outside: right > box.right + 1,
+          };
+        })
+      );
+      await page.screenshot({ path: `test-results/overview-heads-${size}-${width}.png` });
+      expect(measured.filter((m) => m.clipped || m.outside)).toEqual([]);
+      // From two columns on the heads never wrap; on a phone they may
+      if (width >= 768) expect(measured.filter((m) => m.height !== 52)).toEqual([]);
+    });
+  }
 });

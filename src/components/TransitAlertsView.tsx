@@ -719,7 +719,7 @@ export function TransitAlertsCompactWidget({
         ? 'Nahverkehr & Störungen (ÖPNV)'
         : 'Public Transit & Disruptions';
   const count = (feed?.alerts.length ?? 0) > 0 && (
-    <span className={`shrink-0 ${rounded ? 'rounded-md' : 'rounded-lg'} bg-rose-500/15 px-2 py-0.5 font-mono text-[10px] leading-none font-bold text-rose-300 tabular-nums`}>
+    <span className={`shrink-0 ${rounded ? 'rounded-md leading-none' : 'rounded-lg'} bg-rose-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-rose-300 tabular-nums`}>
       {feed?.alerts.length}
     </span>
   );

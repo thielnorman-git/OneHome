@@ -33,8 +33,8 @@ export function OverviewWidgetHeader({ icon, title, badge, subtitle, action }: O
 
 export function OverviewHeaderLink({ label, onClick }: { label: string; onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} className="oh-widget-link">
-      {label} <ChevronRight className="h-3.5 w-3.5" aria-hidden />
+    <button type="button" onClick={onClick} className="oh-widget-link" aria-label={label}>
+      <span className="oh-widget-link__label">{label}</span> <ChevronRight className="h-3.5 w-3.5" aria-hidden />
     </button>
   );
 }

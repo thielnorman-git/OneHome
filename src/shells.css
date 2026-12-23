@@ -2386,6 +2386,7 @@
     justify-content: space-between;
     column-gap: 12px;
     min-height: 52px;
+    container-type: inline-size;
     padding: 3px 20px;
     border-bottom: 1px solid var(--color-slate-800);
   }
@@ -2419,8 +2420,36 @@
     font-weight: 500;
     color: var(--oh-widget-accent);
   }
+  /* The hidden labels below are absolute: they stay inside their button, else they stretch the page's scroll area */
+  .oh-widget-link,
+  .oh-widget-controls button[aria-haspopup] {
+    position: relative;
+  }
   .oh-widget-link:hover {
     text-decoration: underline;
+  }
+  /* A narrow card with a filter next to its link: the link is the chevron alone, so the title stays whole */
+  /* Hidden for the eye only, so the buttons keep their names */
+  @media (min-width: 768px) {
+    @container (max-width: 420px) {
+      .oh-widget-controls .oh-widget-link__label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+      }
+    }
+  }
+  @container (max-width: 300px) {
+    .oh-widget-link__label,
+    .oh-widget-controls button[aria-haspopup] .whitespace-nowrap {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
   }
   /* Side by side the controls never wrap; on a phone they may move below the title */
   @media (min-width: 768px) {
