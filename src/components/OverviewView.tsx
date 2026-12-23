@@ -52,7 +52,9 @@ import { SwissBadge, SwissMetricCell, SwissSection } from './ui/SwissLayout';
 import { MealThumbnail } from './ui/MealThumbnail';
 import type { SmartHomeDrillView } from './SmartHomeView';
 import { toLocalDateKey } from './calendar/calendarUtils';
-import { buildTaskEvents, filterTaskEventsForProfile, loadShowCalendarTasks } from '../calendarTasks';
+import { buildTaskEvents, filterTaskEventsForProfile, loadShowCalendarTasks, taskAssigneeIds } from '../calendarTasks';
+import { sortByDue, taskAssignees, taskDueText } from '../overviewTasks';
+import { TaskAssigneeBadges } from './overview/TaskAssigneeBadges';
 import { hideFinishedAndExpired, sortCalendarEntries } from '../calendarOrder';
 import { dayKeyInZone, resolveTimeZone } from '@shared/timeZone';
 import { SHOPPING_CATEGORIES, findCatalogMatch } from '../data/foodCatalog';
@@ -589,7 +591,9 @@ export function OverviewView({
       assignedTodoIds.length > 0 ? todoLists.filter((l) => assignedTodoIds.includes(l.id)) : todoLists;
     const listsToUse = filteredLists.length > 0 ? filteredLists : todoLists;
     return listsToUse.flatMap((list) =>
-      list.items.filter((i) => !i.done).map((item) => ({ ...item, listName: list.name, listColor: list.color }))
+      list.items
+        .filter((i) => !i.done && i.status !== 'done')
+        .map((item) => ({ ...item, listId: list.id, listName: list.name }))
     );
   }, [todoLists, activeProfile, familyAllView]);
 
@@ -1572,11 +1576,14 @@ export function OverviewView({
     // 9. TO-DO LISTS
     if (id === 'todos') {
       const limit = size === 'sm' ? 3 : size === 'md' ? 6 : 10;
-      const items = openTodos.slice(0, limit);
+      const today = dayKeyInZone(Date.now(), zone);
+      // Sorted before cutting, so that nothing overdue drops off the short sizes
+      const rows = sortByDue(openTodos, today, zone).slice(0, limit);
+      const mixedLists = new Set(rows.map((r) => r.item.listName)).size > 1;
       content = renderCard(
         t('nav.todos'),
         <CheckSquare className="h-4 w-4 text-emerald-400" />,
-        items.length === 0 ? (
+        rows.length === 0 ? (
           <p className="p-6 text-center text-xs text-slate-500">
             {lang === 'de' ? 'Alle Aufgaben erledigt.' : 'All tasks done.'}
           </p>
@@ -1588,28 +1595,43 @@ export function OverviewView({
                 : 'divide-y divide-slate-800'
             }
           >
-            {items.map((item) => (
+            {rows.map(({ item, due }) => (
               <div
-                key={item.id}
-                className="flex items-center justify-between gap-3 bg-slate-900 px-5 py-2.5 transition-colors hover:bg-slate-950"
+                key={`${item.listId}:${item.id}`}
+                data-testid="overview-todo-row"
+                className="min-w-0 space-y-1 bg-slate-900 px-5 py-2.5 transition-colors hover:bg-slate-950"
               >
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: item.listColor }} />
+                <div className="flex min-w-0 items-start gap-2">
                   {item.origin?.kind === 'webuntis-homework' && (
                     <span className="shrink-0 rounded-md border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
                       WebUntis{item.origin.subject ? ` · ${item.origin.subject}` : ''}
                     </span>
                   )}
-                  <span className="truncate text-xs font-medium text-slate-200">{item.title}</span>
+                  <span className="line-clamp-2 min-w-0 text-xs font-medium break-words text-slate-200" title={item.title}>
+                    {item.title}
+                  </span>
                 </div>
-                {size !== 'sm' && (
-                  <div className="flex shrink-0 items-center gap-2">
-                    {size === 'lg' && item.dueDate && (
-                      <span className="font-mono text-[10px] text-amber-400">{item.dueDate}</span>
-                    )}
-                    <span className="font-mono text-[10px] text-slate-500 uppercase">{item.listName}</span>
-                  </div>
-                )}
+                <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5">
+                  <TaskAssigneeBadges assignees={taskAssignees(taskAssigneeIds(item), profiles)} lang={lang} />
+                  <span
+                    data-testid="overview-todo-due"
+                    data-state={due.state}
+                    className={`text-[11px] tabular-nums ${
+                      due.state === 'overdue'
+                        ? 'font-semibold text-rose-300'
+                        : due.state === 'today'
+                          ? 'font-semibold text-amber-300'
+                          : due.state === 'none'
+                            ? 'text-slate-500'
+                            : 'text-slate-400'
+                    }`}
+                  >
+                    {taskDueText(due, item, today, lang === 'de' ? 'de' : 'en', locale)}
+                  </span>
+                  {mixedLists && (
+                    <span className="ml-auto min-w-0 truncate font-mono text-[10px] text-slate-500 uppercase">{item.listName}</span>
+                  )}
+                </div>
               </div>
             ))}
           </div>
