@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { FamilyProfile, TodoItem } from '../../shared/types';
-import { nextTaskDay, sortByDue, taskAssignees, taskDue, taskDueText } from '../../src/overviewTasks';
+import type { FamilyProfile, TodoItem, TodoList } from '../../shared/types';
+import { nextTaskDay, openTasksFor, sortByDue, taskAssignees, taskDue, taskDueText } from '../../src/overviewTasks';
 
 const ZONE = 'Europe/Berlin';
 const TODAY = '2026-12-23';
@@ -95,5 +95,35 @@ describe('overview tasks: assignees', () => {
       'Paula',
     ]);
     expect(taskAssignees([], profiles)).toEqual([]);
+  });
+});
+
+describe('overview tasks: profile filter', () => {
+  const list = (id: string, items: TodoItem[]) => ({ id, name: id, color: '#000000', items }) as TodoList;
+  const lists = [
+    list('one', [
+      task('mine', { assignedUserIds: ['a'] }),
+      task('legacy', { assignedToProfileId: 'a' }),
+      task('theirs', { assignedUserIds: ['b'] }),
+      task('open to all'),
+      task('done', { assignedUserIds: ['a'], done: true }),
+    ]),
+    list('two', [
+      task('shared', { assignedUserIds: ['a', 'b'] }),
+      task('my share done', {
+        assignedUserIds: ['a', 'b'],
+        completionsByUser: { a: { status: 'done' } } as unknown as TodoItem['completionsByUser'],
+      }),
+    ]),
+  ];
+  const ids = (profileId: string | null) => openTasksFor(lists, profileId).map((i) => i.id);
+
+  it('shows one profile only its own open tasks, across all lists', () => {
+    expect(ids('a')).toEqual(['mine', 'legacy', 'shared']);
+    expect(ids('nobody')).toEqual([]);
+  });
+
+  it('shows everything open in the family view', () => {
+    expect(ids(null)).toEqual(['mine', 'legacy', 'theirs', 'open to all', 'shared', 'my share done']);
   });
 });

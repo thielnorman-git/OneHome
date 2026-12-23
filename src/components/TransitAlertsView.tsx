@@ -23,6 +23,8 @@ import type {
 } from '@shared/types';
 import { fetchStopDeparturesApi } from '../api';
 import { useI18n } from '../i18n';
+import { CARD_SURFACE_CLASS } from './ui/Primitives';
+import { OverviewHeaderLink, OverviewWidgetHeader } from './overview/OverviewWidgetHeader';
 
 export function lineBadgeStyle(line: string): string {
   if (/^S\d/i.test(line)) return 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300';
@@ -708,37 +710,23 @@ export function TransitAlertsCompactWidget({
   const nextDeps = (feed?.departures ?? []).slice(0, effectiveDepLimit);
   const issues = (feed?.channelStatuses ?? []).filter((s) => s.status !== 'ok' && s.status !== 'cached');
 
-  return (
-    <section className={`np-card h-full space-y-3 ${rounded ? 'rounded-2xl' : 'rounded-3xl'} ${size === 'sm' ? 'p-4' : 'p-5'}`}>
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <TrainFront className="h-4 w-4 text-emerald-400" />
-          <h3 className="text-sm font-semibold text-white">
-            {size === 'sm'
-              ? lang === 'de'
-                ? 'ÖPNV'
-                : 'Transit'
-              : lang === 'de'
-                ? 'Nahverkehr & Störungen (ÖPNV)'
-                : 'Public Transit & Disruptions'}
-          </h3>
-          {(feed?.alerts.length ?? 0) > 0 && (
-            <span className={`${rounded ? 'rounded-md' : 'rounded-lg'} bg-rose-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-rose-300 tabular-nums`}>
-              {feed?.alerts.length}
-            </span>
-          )}
-        </div>
-        {onOpenFull && (
-          <button
-            type="button"
-            onClick={onOpenFull}
-            className="text-xs font-medium text-cyan-400 hover:underline"
-          >
-            {lang === 'de' ? 'Alle' : 'All'}
-          </button>
-        )}
-      </div>
+  const title =
+    size === 'sm'
+      ? lang === 'de'
+        ? 'ÖPNV'
+        : 'Transit'
+      : lang === 'de'
+        ? 'Nahverkehr & Störungen (ÖPNV)'
+        : 'Public Transit & Disruptions';
+  const count = (feed?.alerts.length ?? 0) > 0 && (
+    <span className={`shrink-0 ${rounded ? 'rounded-md' : 'rounded-lg'} bg-rose-500/15 px-2 py-0.5 font-mono text-[10px] leading-none font-bold text-rose-300 tabular-nums`}>
+      {feed?.alerts.length}
+    </span>
+  );
 
+  // The overview (`rounded`) uses its common widget head; the kiosk keeps the card as it was
+  const body = (
+    <>
       {nextDeps.length > 0 && (
         <div
           className={`grid gap-1.5 ${
@@ -825,6 +813,38 @@ export function TransitAlertsCompactWidget({
           })}
         </div>
       )}
+    </>
+  );
+
+  if (rounded) {
+    return (
+      <section className={`${CARD_SURFACE_CLASS} h-full`}>
+        <OverviewWidgetHeader
+          icon={<TrainFront className="h-4 w-4" />}
+          title={title}
+          badge={count}
+          action={onOpenFull && <OverviewHeaderLink label={lang === 'de' ? 'Nahverkehr' : 'Transit'} onClick={onOpenFull} />}
+        />
+        <div className={`space-y-3 ${size === 'sm' ? 'p-4' : 'p-5'}`}>{body}</div>
+      </section>
+    );
+  }
+
+  return (
+    <section className={`np-card h-full space-y-3 rounded-3xl ${size === 'sm' ? 'p-4' : 'p-5'}`}>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <TrainFront className="h-4 w-4 text-emerald-400" />
+          <h3 className="text-sm font-semibold text-white">{title}</h3>
+          {count}
+        </div>
+        {onOpenFull && (
+          <button type="button" onClick={onOpenFull} className="text-xs font-medium text-cyan-400 hover:underline">
+            {lang === 'de' ? 'Alle' : 'All'}
+          </button>
+        )}
+      </div>
+      {body}
     </section>
   );
 }

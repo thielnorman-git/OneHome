@@ -10,6 +10,8 @@ interface SwissSectionProps {
   className?: string;
   bodyClassName?: string;
   noPadding?: boolean;
+  /** Replaces the built-in head (the overview brings its own). */
+  header?: ReactNode;
 }
 
 /**
@@ -25,10 +27,12 @@ export function SwissSection({
   className = '',
   bodyClassName = '',
   noPadding = false,
+  header,
 }: SwissSectionProps) {
   return (
     <section className={`${CARD_SURFACE_CLASS} ${className}`}>
-      {(title || action) && (
+      {header}
+      {!header && (title || action) && (
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-5 py-3">
           <div className="flex min-w-0 items-center gap-2.5">
             {icon && <span className="shrink-0 text-amber-400">{icon}</span>}

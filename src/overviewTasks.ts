@@ -2,11 +2,12 @@
  * The overview's tasks: who a task belongs to, which day it is due next and in which order the rows stand.
  * Days are calendar days of the household zone.
  */
-import type { FamilyProfile, TodoItem } from '@shared/types';
+import type { FamilyProfile, TodoItem, TodoList } from '@shared/types';
 import { addDaysIso, formatRecurrenceLabel, isRecurringRecurrence, needsApproval, parseIsoDateOnly } from '@shared/taskRules';
 import { hasOwnSchedule, scheduleTaskOccurrences } from '@shared/todoSchedule';
 import { calendarDisplayName } from '@shared/calendarDisplayName';
 import { dayKeyInZone } from '@shared/timeZone';
+import { taskAssigneeIds } from './calendarTasks';
 
 /** Far enough for yearly tasks and long "every X days" intervals. */
 const LOOKAHEAD_DAYS = 400;
@@ -17,6 +18,23 @@ export interface TaskDue {
   /** YYYY-MM-DD, `null` without any date */
   dayKey: string | null;
   state: TaskDueState;
+}
+
+/**
+ * Open tasks of all lists. With a profile only the ones assigned to it (as in `filterTaskEventsForProfile`, unassigned
+ * ones show in the family view only), without its own finished share of an 'individual' task.
+ */
+export function openTasksFor(todoLists: TodoList[], profileId: string | null) {
+  return todoLists.flatMap((list) =>
+    list.items
+      .filter((item) => !item.done && item.status !== 'done')
+      .filter(
+        (item) =>
+          !profileId ||
+          (taskAssigneeIds(item).includes(profileId) && item.completionsByUser?.[profileId]?.status !== 'done')
+      )
+      .map((item) => ({ ...item, listId: list.id, listName: list.name }))
+  );
 }
 
 /** The next day that matters for an open task. */

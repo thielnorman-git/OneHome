@@ -3,7 +3,6 @@ import { calendarDisplayName } from '@shared/calendarDisplayName';
 import { dayKeyInZone } from '@shared/timeZone';
 import { buildAgenda, type AgendaDay } from '../../overviewAgenda';
 import { ProfileAvatar } from '../ProfileSwitcher';
-import { taskAssignees } from '../../overviewTasks';
 import { TaskAssigneeBadges } from './TaskAssigneeBadges';
 
 interface OverviewAgendaProps {
@@ -11,6 +10,9 @@ interface OverviewAgendaProps {
   entries: CalendarEvent[];
   sources: CalendarSource[];
   profiles: FamilyProfile[];
+  /** The one selected profile (its name is not repeated on tasks), 
+ull for the family view. */
+  selfId: string | null;
   size: WidgetSize;
   zone: string;
   locale: string;
@@ -35,7 +37,7 @@ function profileFor(ev: CalendarEvent, sources: CalendarSource[], profiles: Fami
 }
 
 export function OverviewAgenda(props: OverviewAgendaProps) {
-  const { entries, sources, profiles, size, zone, locale, lang, onSelectEvent, onOpenTasks, onOpenCalendar } = props;
+  const { entries, sources, profiles, selfId, size, zone, locale, lang, onSelectEvent, onOpenTasks, onOpenCalendar } = props;
   const de = lang === 'de';
   const agenda = buildAgenda(entries, sources, Date.now(), zone);
   const caps = CAPS[size];
@@ -133,7 +135,7 @@ export function OverviewAgenda(props: OverviewAgendaProps) {
             <span className="h-2.5 w-2.5 shrink-0 rounded-xs border border-current" aria-hidden />
             <span className="min-w-0 flex-1 py-1">
               <span className="block truncate">{ev.title}</span>
-              <TaskAssigneeBadges assignees={taskAssignees(ev.meta?.task?.assigneeIds ?? [], profiles)} lang={lang} />
+              <TaskAssigneeBadges ids={ev.meta?.task?.assigneeIds ?? []} selfId={selfId} profiles={profiles} lang={lang} />
             </span>
           </button>
         ))}

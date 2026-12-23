@@ -2376,3 +2376,56 @@
     min-height: calc(100% - 24px - env(safe-area-inset-top));
   }
 }
+/* Overview widget heads: one height, padding and accent. 52px holds a 44px control. */
+@layer components {
+  .oh-widget-head {
+    --oh-widget-accent: var(--color-amber-400);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    column-gap: 12px;
+    min-height: 52px;
+    padding: 3px 20px;
+    border-bottom: 1px solid var(--color-slate-800);
+  }
+  .oh-widget-head__lead {
+    display: flex;
+    min-width: 0;
+    /* Keeps the title off the edge when the controls wrap below it on a phone */
+    min-height: 44px;
+    align-items: center;
+    gap: 10px;
+  }
+  .oh-widget-head__icon {
+    display: inline-flex;
+    flex-shrink: 0;
+    color: var(--oh-widget-accent);
+  }
+  .oh-widget-head__icon > svg {
+    width: 16px;
+    height: 16px;
+  }
+  .oh-widget-link {
+    display: inline-flex;
+    min-height: 44px;
+    min-width: 44px;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+    white-space: nowrap;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--oh-widget-accent);
+  }
+  .oh-widget-link:hover {
+    text-decoration: underline;
+  }
+  /* Side by side the controls never wrap; on a phone they may move below the title */
+  @media (min-width: 768px) {
+    .oh-widget-head {
+      flex-wrap: nowrap;
+    }
+  }
+}
