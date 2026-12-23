@@ -52,7 +52,10 @@ import { SwissBadge, SwissMetricCell, SwissSection } from './ui/SwissLayout';
 import { MealThumbnail } from './ui/MealThumbnail';
 import type { SmartHomeDrillView } from './SmartHomeView';
 import { toLocalDateKey } from './calendar/calendarUtils';
-import { buildTaskEvents, filterTaskEventsForProfile, loadShowCalendarTasks } from '../calendarTasks';
+import { buildTaskEvents, filterTaskEventsForProfile, loadShowCalendarTasks, taskAssigneeIds } from '../calendarTasks';
+import { openTasksFor, sortByDue, taskDueText } from '../overviewTasks';
+import { TaskAssigneeBadges } from './overview/TaskAssigneeBadges';
+import { OverviewHeaderLink, OverviewWidgetHeader } from './overview/OverviewWidgetHeader';
 import { hideFinishedAndExpired, sortCalendarEntries } from '../calendarOrder';
 import { dayKeyInZone, resolveTimeZone } from '@shared/timeZone';
 import { SHOPPING_CATEGORIES, findCatalogMatch } from '../data/foodCatalog';
@@ -583,15 +586,9 @@ export function OverviewView({
       .slice(0, 4);
   }, [webUntisData, enabledUntisIds, todayKey]);
 
-  const openTodos = useMemo(() => {
-    const assignedTodoIds = familyAllView ? [] : (activeProfile?.assignedTodoListIds ?? []);
-    const filteredLists =
-      assignedTodoIds.length > 0 ? todoLists.filter((l) => assignedTodoIds.includes(l.id)) : todoLists;
-    const listsToUse = filteredLists.length > 0 ? filteredLists : todoLists;
-    return listsToUse.flatMap((list) =>
-      list.items.filter((i) => !i.done).map((item) => ({ ...item, listName: list.name, listColor: list.color }))
-    );
-  }, [todoLists, activeProfile, familyAllView]);
+  // One profile selected: only its own tasks. "All" and the view without a profile: everything the server delivers
+  const taskProfileId = familyAllView ? null : (activeProfile?.id ?? null);
+  const openTodos = useMemo(() => openTasksFor(todoLists ?? [], taskProfileId), [todoLists, taskProfileId]);
 
   const todayMeal = useMemo(() => {
     const entry = hub?.mealCalendar?.[todayKey];
@@ -859,10 +856,7 @@ export function OverviewView({
     opts?: { subtitle?: string; action?: React.ReactNode; noPadding?: boolean }
   ) => (
     <SwissSection
-      title={title}
-      subtitle={opts?.subtitle}
-      icon={icon}
-      action={opts?.action}
+      header={<OverviewWidgetHeader title={title} subtitle={opts?.subtitle} icon={icon} action={opts?.action} />}
       noPadding={opts?.noPadding}
       className="h-full"
     >
@@ -1247,13 +1241,7 @@ export function OverviewView({
           subtitle: size === 'sm' ? undefined : t('hub.rooms.subtitle'),
           noPadding: true,
           action: (
-            <button
-              type="button"
-              onClick={() => onOpenSmartHomeDrill({ kind: 'overview' })}
-              className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-amber-400 hover:text-amber-300"
-            >
-              {t('nav.smarthome')} <ChevronRight className="h-3.5 w-3.5" />
-            </button>
+            <OverviewHeaderLink onClick={() => onOpenSmartHomeDrill({ kind: 'overview' })} label={t('nav.smarthome')} />
           ),
         }
       );
@@ -1262,9 +1250,11 @@ export function OverviewView({
     // 5. CALENDARS
     if (id === 'calendars') {
       content = renderCard(
-        lang === 'de' ? 'Kalender & Termine' : 'Calendars & Schedule',
+        // The small card shares its head with the filter: the short name
+        size === 'sm' ? t('nav.calendars') : lang === 'de' ? 'Kalender & Termine' : 'Calendars & Schedule',
         <Calendar className="h-4 w-4" />,
         <OverviewAgenda
+          selfId={taskProfileId}
           entries={upcomingEventsAll}
           sources={calendarSources}
           profiles={profiles}
@@ -1279,7 +1269,7 @@ export function OverviewView({
         {
           noPadding: true,
           action: (
-            <div className="flex items-center gap-2">
+            <div className="oh-widget-controls flex items-center gap-2">
               {nonUntisSources.length > 0 && (
                 <CalendarFilterDropdown
                   rounded
@@ -1290,13 +1280,7 @@ export function OverviewView({
                   onToggleCalendar={onToggleCalendarVisibility}
                 />
               )}
-              <button
-                type="button"
-                onClick={() => onNavigate('calendars')}
-                className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-amber-400 hover:text-amber-300"
-              >
-                {t('nav.calendars')} <ChevronRight className="h-3.5 w-3.5" />
-              </button>
+              <OverviewHeaderLink onClick={() => onNavigate('calendars')} label={t('nav.calendars')} />
             </div>
           ),
         }
@@ -1307,7 +1291,7 @@ export function OverviewView({
     if (id === 'timetables') {
       content = renderCard(
         lessonsTitle(lessonsView, locale, lang),
-        <GraduationCap className="h-4 w-4 text-amber-400" />,
+        <GraduationCap className="h-4 w-4" />,
         <div>
           <OverviewLessons
             view={lessonsView}
@@ -1343,13 +1327,7 @@ export function OverviewView({
         {
           noPadding: true,
           action: (
-            <button
-              type="button"
-              onClick={() => onNavigate('timetables')}
-              className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-amber-400 hover:text-amber-300"
-            >
-              WebUntis <ChevronRight className="h-3.5 w-3.5" />
-            </button>
+            <OverviewHeaderLink onClick={() => onNavigate('timetables')} label="WebUntis" />
           ),
         }
       );
@@ -1410,7 +1388,7 @@ export function OverviewView({
 
       content = renderCard(
         lang === 'de' ? 'Essensplan heute' : 'Today’s Meals',
-        <UtensilsCrossed className="h-4 w-4 text-amber-400" />,
+        <UtensilsCrossed className="h-4 w-4" />,
         !todayMeal ? (
           <p className="text-xs text-slate-500">
             {lang === 'de' ? 'Heute noch nichts im Wochenplan eingetragen.' : 'No meals planned for today.'}
@@ -1483,13 +1461,7 @@ export function OverviewView({
         ),
         {
           action: (
-            <button
-              type="button"
-              onClick={() => onNavigate('meals')}
-              className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-amber-400 hover:text-amber-300"
-            >
-              {lang === 'de' ? 'Wochenplan' : 'Meals'} <ChevronRight className="h-3.5 w-3.5" />
-            </button>
+            <OverviewHeaderLink onClick={() => onNavigate('meals')} label={lang === 'de' ? 'Wochenplan' : 'Meals'} />
           ),
         }
       );
@@ -1507,7 +1479,7 @@ export function OverviewView({
           : lang === 'de'
             ? 'Einkaufsliste'
             : 'Shopping List',
-        <ShoppingCart className="h-4 w-4 text-emerald-400" />,
+        <ShoppingCart className="h-4 w-4" />,
         items.length === 0 ? (
           <p className="text-xs text-slate-500">
             {lang === 'de' ? 'Keine offenen Artikel auf der Einkaufsliste.' : 'No open items on shopping list.'}
@@ -1557,13 +1529,7 @@ export function OverviewView({
         ),
         {
           action: (
-            <button
-              type="button"
-              onClick={() => onNavigate('shopping')}
-              className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-emerald-400 hover:text-emerald-300"
-            >
-              {t('nav.shopping')} <ChevronRight className="h-3.5 w-3.5" />
-            </button>
+            <OverviewHeaderLink onClick={() => onNavigate('shopping')} label={t('nav.shopping')} />
           ),
         }
       );
@@ -1572,13 +1538,22 @@ export function OverviewView({
     // 9. TO-DO LISTS
     if (id === 'todos') {
       const limit = size === 'sm' ? 3 : size === 'md' ? 6 : 10;
-      const items = openTodos.slice(0, limit);
+      const today = dayKeyInZone(Date.now(), zone);
+      // Sorted before cutting, so that nothing overdue drops off the short sizes
+      const rows = sortByDue(openTodos, today, zone).slice(0, limit);
+      const mixedLists = new Set(rows.map((r) => r.item.listName)).size > 1;
       content = renderCard(
         t('nav.todos'),
-        <CheckSquare className="h-4 w-4 text-emerald-400" />,
-        items.length === 0 ? (
+        <CheckSquare className="h-4 w-4" />,
+        rows.length === 0 ? (
           <p className="p-6 text-center text-xs text-slate-500">
-            {lang === 'de' ? 'Alle Aufgaben erledigt.' : 'All tasks done.'}
+            {taskProfileId
+              ? lang === 'de'
+                ? 'Keine offenen eigenen Aufgaben.'
+                : 'No open tasks of your own.'
+              : lang === 'de'
+                ? 'Alle Aufgaben erledigt.'
+                : 'All tasks done.'}
           </p>
         ) : (
           <div
@@ -1588,28 +1563,43 @@ export function OverviewView({
                 : 'divide-y divide-slate-800'
             }
           >
-            {items.map((item) => (
+            {rows.map(({ item, due }) => (
               <div
-                key={item.id}
-                className="flex items-center justify-between gap-3 bg-slate-900 px-5 py-2.5 transition-colors hover:bg-slate-950"
+                key={`${item.listId}:${item.id}`}
+                data-testid="overview-todo-row"
+                className="min-w-0 space-y-1 bg-slate-900 px-5 py-2.5 transition-colors hover:bg-slate-950"
               >
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: item.listColor }} />
+                <div className="flex min-w-0 items-start gap-2">
                   {item.origin?.kind === 'webuntis-homework' && (
                     <span className="shrink-0 rounded-md border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
                       WebUntis{item.origin.subject ? ` · ${item.origin.subject}` : ''}
                     </span>
                   )}
-                  <span className="truncate text-xs font-medium text-slate-200">{item.title}</span>
+                  <span className="line-clamp-2 min-w-0 text-xs font-medium break-words text-slate-200" title={item.title}>
+                    {item.title}
+                  </span>
                 </div>
-                {size !== 'sm' && (
-                  <div className="flex shrink-0 items-center gap-2">
-                    {size === 'lg' && item.dueDate && (
-                      <span className="font-mono text-[10px] text-amber-400">{item.dueDate}</span>
-                    )}
-                    <span className="font-mono text-[10px] text-slate-500 uppercase">{item.listName}</span>
-                  </div>
-                )}
+                <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5">
+                  <TaskAssigneeBadges ids={taskAssigneeIds(item)} selfId={taskProfileId} profiles={profiles} lang={lang} />
+                  <span
+                    data-testid="overview-todo-due"
+                    data-state={due.state}
+                    className={`text-[11px] tabular-nums ${
+                      due.state === 'overdue'
+                        ? 'font-semibold text-rose-300'
+                        : due.state === 'today'
+                          ? 'font-semibold text-amber-300'
+                          : due.state === 'none'
+                            ? 'text-slate-500'
+                            : 'text-slate-400'
+                    }`}
+                  >
+                    {taskDueText(due, item, today, lang === 'de' ? 'de' : 'en', locale)}
+                  </span>
+                  {mixedLists && (
+                    <span className="ml-auto min-w-0 truncate font-mono text-[10px] text-slate-500 uppercase">{item.listName}</span>
+                  )}
+                </div>
               </div>
             ))}
           </div>
@@ -1617,13 +1607,7 @@ export function OverviewView({
         {
           noPadding: true,
           action: (
-            <button
-              type="button"
-              onClick={() => onNavigate('todos')}
-              className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-amber-400 hover:text-amber-300"
-            >
-              {t('nav.todos')} <ChevronRight className="h-3.5 w-3.5" />
-            </button>
+            <OverviewHeaderLink onClick={() => onNavigate('todos')} label={t('nav.todos')} />
           ),
         }
       );
@@ -1710,13 +1694,7 @@ export function OverviewView({
         {
           noPadding: true,
           action: (
-            <button
-              type="button"
-              onClick={() => onNavigate('services')}
-              className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-amber-400 hover:text-amber-300"
-            >
-              {t('nav.services')} <ChevronRight className="h-3.5 w-3.5" />
-            </button>
+            <OverviewHeaderLink onClick={() => onNavigate('services')} label={t('nav.services')} />
           ),
         }
       );
@@ -1727,7 +1705,7 @@ export function OverviewView({
       if (!canViewCameras) return null;
       content = renderCard(
         lang === 'de' ? 'Kameras' : 'Cameras',
-        <Video className="h-4 w-4 text-cyan-400" />,
+        <Video className="h-4 w-4" />,
         <CamerasView
           compact
           isAdmin={isAdmin}

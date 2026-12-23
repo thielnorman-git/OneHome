@@ -3,12 +3,16 @@ import { calendarDisplayName } from '@shared/calendarDisplayName';
 import { dayKeyInZone } from '@shared/timeZone';
 import { buildAgenda, type AgendaDay } from '../../overviewAgenda';
 import { ProfileAvatar } from '../ProfileSwitcher';
+import { TaskAssigneeBadges } from './TaskAssigneeBadges';
 
 interface OverviewAgendaProps {
   /** Filtered entries (visible calendars, nothing finished or over), tasks included. */
   entries: CalendarEvent[];
   sources: CalendarSource[];
   profiles: FamilyProfile[];
+  /** The one selected profile (its name is not repeated on tasks), 
+ull for the family view. */
+  selfId: string | null;
   size: WidgetSize;
   zone: string;
   locale: string;
@@ -33,7 +37,7 @@ function profileFor(ev: CalendarEvent, sources: CalendarSource[], profiles: Fami
 }
 
 export function OverviewAgenda(props: OverviewAgendaProps) {
-  const { entries, sources, profiles, size, zone, locale, lang, onSelectEvent, onOpenTasks, onOpenCalendar } = props;
+  const { entries, sources, profiles, selfId, size, zone, locale, lang, onSelectEvent, onOpenTasks, onOpenCalendar } = props;
   const de = lang === 'de';
   const agenda = buildAgenda(entries, sources, Date.now(), zone);
   const caps = CAPS[size];
@@ -129,7 +133,10 @@ export function OverviewAgenda(props: OverviewAgendaProps) {
             className="flex min-h-[44px] w-full items-center gap-2 px-2 text-left text-[11px] text-slate-400 hover:text-slate-200"
           >
             <span className="h-2.5 w-2.5 shrink-0 rounded-xs border border-current" aria-hidden />
-            <span className="min-w-0 flex-1 truncate">{ev.title}</span>
+            <span className="min-w-0 flex-1 py-1">
+              <span className="block truncate">{ev.title}</span>
+              <TaskAssigneeBadges ids={ev.meta?.task?.assigneeIds ?? []} selfId={selfId} profiles={profiles} lang={lang} />
+            </span>
           </button>
         ))}
         {more(day.tasks.length - cap, onOpenTasks, de ? 'Aufgaben' : 'tasks')}

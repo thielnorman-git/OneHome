@@ -109,4 +109,12 @@ describe('selectLessons', () => {
     ] as unknown as WebUntisSourceExtras[];
     expect(select([at('2027-01-04')], data).holidayTitle).toBe('Weihnachtsferien');
   });
+
+  it('never uses a bare date range as the name of the holidays', () => {
+    const data = (longName: string, name: string) =>
+      [{ sourceId: 'untis', holidays: [{ name, longName, startDate: '2026-12-23', endDate: '2027-01-02' }] }] as unknown as WebUntisSourceExtras[];
+    const range = '23.12.2026-23.12.2026';
+    expect(select([at('2027-01-04')], data(range, range)).holidayTitle).toBeNull();
+    expect(select([at('2027-01-04')], data(range, 'Weihnachtsferien')).holidayTitle).toBe('Weihnachtsferien');
+  });
 });

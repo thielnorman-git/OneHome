@@ -2376,3 +2376,85 @@
     min-height: calc(100% - 24px - env(safe-area-inset-top));
   }
 }
+/* Overview widget heads: one height, padding and accent. 52px holds a 44px control. */
+@layer components {
+  .oh-widget-head {
+    --oh-widget-accent: var(--color-amber-400);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    column-gap: 12px;
+    min-height: 52px;
+    container-type: inline-size;
+    padding: 3px 20px;
+    border-bottom: 1px solid var(--color-slate-800);
+  }
+  .oh-widget-head__lead {
+    display: flex;
+    min-width: 0;
+    /* Keeps the title off the edge when the controls wrap below it on a phone */
+    min-height: 44px;
+    align-items: center;
+    gap: 10px;
+  }
+  .oh-widget-head__icon {
+    display: inline-flex;
+    flex-shrink: 0;
+    color: var(--oh-widget-accent);
+  }
+  .oh-widget-head__icon > svg {
+    width: 16px;
+    height: 16px;
+  }
+  .oh-widget-link {
+    display: inline-flex;
+    min-height: 44px;
+    min-width: 44px;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+    white-space: nowrap;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--oh-widget-accent);
+  }
+  /* The hidden labels below are absolute: they stay inside their button, else they stretch the page's scroll area */
+  .oh-widget-link,
+  .oh-widget-controls button[aria-haspopup] {
+    position: relative;
+  }
+  .oh-widget-link:hover {
+    text-decoration: underline;
+  }
+  /* A narrow card with a filter next to its link: the link is the chevron alone, so the title stays whole */
+  /* Hidden for the eye only, so the buttons keep their names */
+  @media (min-width: 768px) {
+    @container (max-width: 420px) {
+      .oh-widget-controls .oh-widget-link__label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+      }
+    }
+  }
+  @container (max-width: 300px) {
+    .oh-widget-link__label,
+    .oh-widget-controls button[aria-haspopup] .whitespace-nowrap {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+  }
+  /* Side by side the controls never wrap; on a phone they may move below the title */
+  @media (min-width: 768px) {
+    .oh-widget-head {
+      flex-wrap: nowrap;
+    }
+  }
+}

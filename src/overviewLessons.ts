@@ -100,12 +100,20 @@ function dayDistance(from: string, to: string): number {
   return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 }
 
+/** Some schools enter the date range as the holiday's name ("23.12.2026-23.12.2026"); that names nothing. */
+function isHolidayName(name: string | undefined): boolean {
+  return Boolean(name) && !/^[\d.\s\-/\u2013\u2014]*$/.test(name!);
+}
+
 function findHolidayTitle(input: LessonsInput, fromKey: string, toKey: string): string | null {
   const untis = new Set(input.calendarSources.filter((s) => s.type === 'webuntis' && s.enabled).map((s) => s.id));
   for (const data of input.webUntisData) {
     if (!untis.has(data.sourceId)) continue;
-    const hit = (data.holidays ?? []).find((h) => h.startDate < toKey && h.endDate >= fromKey && h.startDate < h.endDate);
-    if (hit) return hit.longName || hit.name;
+    for (const h of data.holidays ?? []) {
+      if (!(h.startDate < toKey && h.endDate >= fromKey && h.startDate < h.endDate)) continue;
+      const name = [h.longName, h.name].find(isHolidayName);
+      if (name) return name;
+    }
   }
   const sourceById = new Map(input.calendarSources.map((s) => [s.id, s]));
   const entry = input.events.find(
