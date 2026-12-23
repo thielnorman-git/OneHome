@@ -56,6 +56,8 @@ import { WeatherWidget } from './WeatherWidget';
 import { TransitAlertsCompactWidget } from './TransitAlertsView';
 import type { MediaPlaybackSnapshot } from './MediaPlayerView';
 import { EventDetailModal } from './calendar/EventDetailModal';
+import { calendarDisplayName } from '@shared/calendarDisplayName';
+import { AgentWakeSlot } from './AgentWakeSlot';
 import { Dialog } from './ui/Dialog';
 import { OneHomeMark, OneHomeWordmark } from './ui/OneHomeLogo';
 import { CalendarFilterDropdown } from './CalendarFilterDropdown';
@@ -553,6 +555,7 @@ export function KioskView({
 
   return (
     <div className="oh-kiosk-shell select-none sm:p-6">
+      <AgentWakeSlot place="kiosk" />
       {/* Kiosk Top Bar */}
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-slate-800/80 pb-4">
         <div className="flex items-center gap-4">
@@ -1121,6 +1124,8 @@ export function KioskView({
                     {enabledNonUntisSources.length > 0 && (
                       <CalendarFilterDropdown
                         sources={enabledNonUntisSources}
+                        profiles={profiles}
+                        allSources={snapshot.calendarSources}
                         visibleCalendarIds={visibleCalendarIds}
                         onToggleCalendar={onToggleCalendarVisibility}
                       />
@@ -1149,8 +1154,7 @@ export function KioskView({
                                 <div className="truncate text-sm font-semibold text-white">{ev.title}</div>
                                 {modSize !== 'sm' && (
                                   <div className="truncate text-xs text-slate-400">
-                                    {ev.sourceName}
-                                    {modSize === 'lg' && ev.location ? ` · ${ev.location}` : ''}
+                                    {[calendarDisplayName(ev.sourceName), modSize === 'lg' ? ev.location : null].filter(Boolean).join(' · ')}
                                   </div>
                                 )}
                               </div>
@@ -1229,7 +1233,7 @@ export function KioskView({
                               </div>
                               {modSize !== 'sm' && (
                                 <div className="truncate text-[10px] text-slate-400">
-                                  {ev.meta?.room ? `${lang === 'de' ? 'Raum' : 'Room'} ${ev.meta.room}` : ev.sourceName}
+                                  {ev.meta?.room ? `${lang === 'de' ? 'Raum' : 'Room'} ${ev.meta.room}` : calendarDisplayName(ev.sourceName)}
                                   {modSize === 'lg' && ev.meta?.teacher ? ` · ${ev.meta.teacher}` : ''}
                                 </div>
                               )}

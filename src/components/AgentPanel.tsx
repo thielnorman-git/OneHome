@@ -2,11 +2,12 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Send, X } from 'lucide-react';
 import type { AgentStage } from '@shared/agent';
 import { AGENT_MAX_INPUT_CHARS } from '@shared/agent';
+import { calendarDisplayName } from '@shared/calendarDisplayName';
 import { publishAgent, useAgentUi } from '../agent/agentUiStore';
 import { useAgent, type AgentPhase } from '../agent/useAgent';
 import { useWakeWord } from '../agent/useWakeWord';
 import { diagnoseWakeWord, readWakeDebug } from '../agent/wakeWordDiagnostics';
-import { isWakeWordDevice, WAKE_WORD_PHRASE } from '../agent/wakeWordEngine';
+import { isWakeWordDevice } from '../agent/wakeWordEngine';
 import { AgentTriggerButton } from './AgentTrigger';
 import { UiButton, UiInput } from './ui/Primitives';
 
@@ -40,7 +41,8 @@ function formatWhen(iso: string, allDay: boolean): string {
  * stacked directly above the contextual "+" button of the shells (`card-fab--floating`) and lifted above the mini
  * player while one is open; on the screensaver it is the quiet one under the profile pill. Exactly one is on screen:
  * the floating one steps aside while the header or the screensaver has its own. Status label, banner and
- * confirmation card never sit in the header; they stay bottom right (top centre over the screensaver).
+ * confirmation card never sit in the header; they stay bottom right (top centre over the screensaver). The passive
+ * wake-word hint and its diagnosis are not drawn here but in `AgentWakeSlot`, inside the layout.
  */
 export function AgentPanel({
   hidden = false,
@@ -133,25 +135,41 @@ export function AgentPanel({
   const shortStart = wake.state === 'starting' && !wake.stuck && !wake.error && diagnosis.code.startsWith('starting');
   const showDiagnosis =
     !hidden && (wakeDebug || (settingOn && (wallDevice || fullyApi) && !diagnosis.normal && !shortStart));
-  const diagnosisView = showDiagnosis ? (
-    <p
-      data-testid="agent-wake-diagnosis"
-      className="pointer-events-none max-w-[min(420px,calc(100vw-1.5rem))] break-words rounded-xl border border-amber-500/40 bg-slate-900 px-2.5 py-1 text-xs text-amber-300 shadow-lg"
-    >
-      {diagnosisLine}
-    </p>
-  ) : null;
-
-  // Header and screensaver triggers read this and call back into the one instance owned here
+  // Header, screensaver and wake-word slot read this and call back into the one instance owned here
+  const wakeArmed = available && settingOn && wallDevice && !agent.textFallback;
+  const shownDiagnosis = showDiagnosis ? diagnosisLine : null;
   useEffect(() => {
-    publishAgent({ available, phase: agent.phase, screensaver: overScreensaver }, () => onTriggerRef.current());
-  }, [available, agent.phase, overScreensaver]);
-  useEffect(() => () => publishAgent({ available: false, phase: 'idle', screensaver: false }, null), []);
+    publishAgent(
+      {
+        available,
+        phase: agent.phase,
+        screensaver: overScreensaver,
+        kiosk,
+        wakeArmed,
+        wakeHearing: wake.hearing,
+        wakeDiagnosis: shownDiagnosis,
+      },
+      () => onTriggerRef.current()
+    );
+  }, [available, agent.phase, overScreensaver, kiosk, wakeArmed, wake.hearing, shownDiagnosis]);
+  useEffect(
+    () => () =>
+      publishAgent(
+        {
+          available: false,
+          phase: 'idle',
+          screensaver: false,
+          kiosk: false,
+          wakeArmed: false,
+          wakeHearing: false,
+          wakeDiagnosis: null,
+        },
+        null
+      ),
+    []
+  );
 
-  if (!available) {
-    return diagnosisView && <div className="pointer-events-none fixed bottom-2 left-2 z-[66]">{diagnosisView}</div>;
-  }
-
+  if (!available) return null;
   const submit = (ev: FormEvent) => {
     ev.preventDefault();
     const value = text.trim();
@@ -178,8 +196,6 @@ export function AgentPanel({
       data-testid="agent-root"
       className={`pointer-events-none fixed ${position} flex max-w-[calc(100vw-1.5rem)] flex-col gap-2 ${overScreensaver ? 'items-center' : 'items-end'}`}
     >
-      {diagnosisView}
-
       {agent.pending && (
         <div
           data-testid="agent-pending"
@@ -190,7 +206,7 @@ export function AgentPanel({
           <p className="text-[11px] font-semibold uppercase tracking-wide text-amber-300">Termin speichern?</p>
           <p className="mt-1 truncate text-sm font-semibold text-slate-100">{agent.pending.title}</p>
           <p className="text-xs text-slate-300">
-            {formatWhen(agent.pending.start, agent.pending.allDay)} · {agent.pending.calendarName}
+            {[formatWhen(agent.pending.start, agent.pending.allDay), calendarDisplayName(agent.pending.calendarName)].filter(Boolean).join(' · ')}
           </p>
           <div className="mt-2 flex gap-2">
             <UiButton
@@ -285,18 +301,8 @@ export function AgentPanel({
         </form>
       )}
 
-      <div className={`flex flex-row-reverse items-center gap-2 ${floatingTrigger || label || wake.hearing ? '' : 'hidden'}`}>
+      <div className={`flex flex-row-reverse items-center gap-2 ${floatingTrigger || label ? '' : 'hidden'}`}>
         {floatingTrigger && <AgentTriggerButton phase={agent.phase} onClick={onTrigger} size={kiosk ? 'lg' : 'md'} />}
-        {wake.hearing && (
-          <span
-            data-testid="agent-wake-hint"
-            role="status"
-            className="pointer-events-none inline-flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-semibold text-slate-300 shadow-lg"
-          >
-            <span aria-hidden className="h-2 w-2 rounded-full bg-emerald-400" />
-            Ich höre: „{WAKE_WORD_PHRASE}“
-          </span>
-        )}
         {label && (
           <span
             data-testid="agent-status"

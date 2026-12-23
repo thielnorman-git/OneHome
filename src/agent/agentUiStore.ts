@@ -14,9 +14,25 @@ export interface AgentUiState {
   screensaver: boolean;
   /** A header trigger is visible right now: the floating one steps aside (exactly one trigger on screen). */
   headerSlot: boolean;
+  /** The kiosk view is on screen. */
+  kiosk: boolean;
+  /** The wake word is on for this device: its place stays reserved (`AgentWakeSlot`). */
+  wakeArmed: boolean;
+  wakeHearing: boolean;
+  /** Diagnosis line of the wake word, `null` while there is nothing to report. */
+  wakeDiagnosis: string | null;
 }
 
-const INITIAL: AgentUiState = { available: false, phase: 'idle', screensaver: false, headerSlot: false };
+const INITIAL: AgentUiState = {
+  available: false,
+  phase: 'idle',
+  screensaver: false,
+  headerSlot: false,
+  kiosk: false,
+  wakeArmed: false,
+  wakeHearing: false,
+  wakeDiagnosis: null,
+};
 
 let state: AgentUiState = INITIAL;
 let onTap: (() => void) | null = null;
@@ -24,17 +40,19 @@ const listeners = new Set<() => void>();
 
 function update(patch: Partial<AgentUiState>): void {
   const next = { ...state, ...patch };
-  if (next.available === state.available && next.phase === state.phase && next.screensaver === state.screensaver && next.headerSlot === state.headerSlot) return;
+  if ((Object.keys(next) as (keyof AgentUiState)[]).every((key) => next[key] === state[key])) return;
   state = next;
   for (const l of listeners) l();
 }
 
-/** Called by `AgentPanel`: what the triggers show and what a tap does. */
-export function publishAgent(next: { available: boolean; phase: AgentPhase; screensaver: boolean }, tap: (() => void) | null): void {
+/** Called by `AgentPanel`: what the triggers and the wake-word slot show and what a tap does. */
+export function publishAgent(
+  next: Omit<AgentUiState, 'headerSlot'>,
+  tap: (() => void) | null
+): void {
   onTap = tap;
   update(next);
 }
-
 /** The header trigger says whether it is on screen (wide enough, agent available). */
 export function setAgentHeaderSlot(visible: boolean): void {
   update({ headerSlot: visible });

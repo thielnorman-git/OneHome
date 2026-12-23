@@ -16,6 +16,7 @@ import {
 import type { CalendarEvent, CalendarSource } from '@shared/types';
 import { formatDuration, formatRelativeCountdown, formatTimeShort } from './calendarUtils';
 import { useI18n } from '../../i18n';
+import { calendarDisplayName } from '@shared/calendarDisplayName';
 import { Dialog } from '../ui/Dialog';
 
 export type EventDeleteScope = 'single' | 'series';
@@ -83,7 +84,7 @@ function EventDeleteDialog({
         {isSeries ? (de ? 'Serientermin löschen' : 'Delete recurring event') : de ? 'Termin wirklich löschen?' : 'Really delete this event?'}
       </h3>
       <p className="mt-1 text-sm text-slate-300">
-        „{event.title}“ · {event.sourceName}
+        „{event.title}“{calendarDisplayName(event.sourceName) ? ` · ${calendarDisplayName(event.sourceName)}` : ''}
       </p>
       {isSeries && (
         <div role="radiogroup" className="mt-3 space-y-2">
@@ -177,10 +178,12 @@ function EventDetailModalSwiss({ event, source, onClose, onDelete }: EventDetail
           {/* Header badges + close */}
           <div className="mb-4 flex items-start justify-between gap-3">
             <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] font-medium tracking-wider uppercase">
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-950 px-2 py-0.5 text-slate-200">
-                <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: event.color }} />
-                {event.sourceName}
-              </span>
+              {calendarDisplayName(event.sourceName) && (
+                <span className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-950 px-2 py-0.5 text-slate-200">
+                  <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: event.color }} />
+                  {calendarDisplayName(event.sourceName)}
+                </span>
+              )}
 
               {event.sourceType === 'webuntis' && (
                 <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-amber-400">

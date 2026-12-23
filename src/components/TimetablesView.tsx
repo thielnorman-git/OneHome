@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { calendarDisplayName } from '@shared/calendarDisplayName';
 import { createPortal } from 'react-dom';
 import {
   Award,
@@ -599,7 +600,7 @@ export function TimetablesView({
       const start = new Date(ev.start);
       const dateText = start.toLocaleDateString(locale, { weekday: 'short', day: '2-digit', month: 'short' });
       const timeText = ev.allDay ? (lang === 'de' ? 'Ganztägig' : 'All day') : formatTimeShort(start);
-      const parts = [dateText, timeText, ev.meta?.room, ev.meta?.teacher, ev.sourceName].filter(Boolean);
+      const parts = [dateText, timeText, ev.meta?.room, ev.meta?.teacher, calendarDisplayName(ev.sourceName)].filter(Boolean);
       hits.push({
         kind: 'lesson',
         id: `lesson-${ev.id}`,

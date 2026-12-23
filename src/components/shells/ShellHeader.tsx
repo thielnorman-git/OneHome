@@ -3,6 +3,7 @@ import { CloudSun, Menu, Settings, Users } from 'lucide-react';
 import type { WeatherForecastData } from '@shared/types';
 import { WeatherGlyph, getConditionLabel } from '../weatherUtils';
 import { AgentHeaderTrigger } from '../AgentTrigger';
+import { AgentWakeSlot } from '../AgentWakeSlot';
 import type { ShellProps } from './shellTypes';
 
 export interface HeaderWeatherPillProps {
@@ -196,6 +197,7 @@ export function CardTabsHeader({
 
       <div className="card-header-right">
         {/* Assistent: links neben „Alle“, ab 768 px; darunter bleibt der eine schwebende Trigger */}
+        <AgentWakeSlot place="header" />
         <AgentHeaderTrigger />
         {profiles && profiles.length > 0 ? (
           <div

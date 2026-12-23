@@ -57,6 +57,7 @@ import { MonthGridView } from './calendar/MonthGridView';
 import { CardBoardWeekGrid } from './calendar/CardBoardWeekGrid';
 import { ProfileColumnsView } from './calendar/ProfileColumnsView';
 import { EventDetailModal } from './calendar/EventDetailModal';
+import { calendarDisplayName, calendarListLabels } from '@shared/calendarDisplayName';
 import { Dialog } from './ui/Dialog';
 import { useI18n } from '../i18n';
 import { ToolbarDrawerPortal, useContextualFab, useToolbarDrawer } from '../context/ToolbarDrawerContext';
@@ -147,6 +148,8 @@ export function CalendarsView({
     [rawSources]
   );
   const enabledSourceIdSet = useMemo(() => new Set(sources.map((s) => s.id)), [sources]);
+  // Calendar names that are e-mail addresses never show; lists need a label all the same
+  const sourceLabels = useMemo(() => calendarListLabels(rawSources, profiles), [rawSources, profiles]);
   const [layout, setLayout] = useState<CalendarLayoutMode>(() => resolveProfileCalendarView(activeProfile));
   const lastProfileLayoutKeyRef = useRef<string>(
     `${activeProfile?.id ?? ''}:${activeProfile?.userPreferences?.defaultCalendarView ?? ''}`
@@ -703,7 +706,7 @@ export function CalendarsView({
                 if (selectedInstanceId !== 'ALL') setSelectedInstanceId('ALL');
                 toggleSource(src.id);
               }}
-              title={visibleInMulti ? `Hide ${src.name} in Multi-Calendar view` : `Show ${src.name} in Multi-Calendar view`}
+              title={visibleInMulti ? `Hide ${sourceLabels.get(src.id)} in Multi-Calendar view` : `Show ${sourceLabels.get(src.id)} in Multi-Calendar view`}
               className="flex min-h-[44px] items-center justify-center py-1.5 pr-1 pl-2.5"
             >
               <span
@@ -721,14 +724,14 @@ export function CalendarsView({
               type="button"
               onClick={() => setSelectedInstanceId(active ? 'ALL' : src.id)}
               className="inline-flex min-h-[44px] items-center gap-1.5 py-1.5 pr-2.5 pl-1"
-              title={active ? 'Back to All Calendars' : `Focus only ${src.name}`}
+              title={active ? 'Back to All Calendars' : `Focus only ${sourceLabels.get(src.id)}`}
             >
               {src.type === 'webuntis' ? (
                 <GraduationCap className="h-3.5 w-3.5 shrink-0 text-amber-300" />
               ) : (
                 <CalendarIcon className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
               )}
-              <span className="max-w-[160px] truncate">{src.name}</span>
+              <span className="max-w-[160px] truncate">{sourceLabels.get(src.id)}</span>
               {src.createdByName && (
                 <span className="text-[10px] text-slate-400">· {src.createdByName}</span>
               )}
@@ -937,7 +940,7 @@ export function CalendarsView({
                       : 'All day'
                     : formatTimeShort(start);
                   const assignedNames = sourceProfileNamesMap.get(ev.sourceId) ?? [];
-                  const personHint = assignedNames[0] || ev.sourceName;
+                  const personHint = assignedNames[0] || calendarDisplayName(ev.sourceName) || '';
                   return (
                     <button
                       key={ev.id}
@@ -1497,7 +1500,7 @@ export function CalendarsView({
                         : `Google Calendar authorization expired (${googleAuthFailed.length} calendars)`}
                     </div>
                     <div className="mt-0.5 text-[11px] opacity-85">
-                      {googleAuthFailed.map((s) => s.name).join(', ')}
+                      {googleAuthFailed.map((s) => sourceLabels.get(s.id)).filter(Boolean).join(', ')}
                     </div>
                   </div>
                 </div>
@@ -1519,7 +1522,7 @@ export function CalendarsView({
               <div key={s.id} className="flex items-center gap-2">
                 <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
                 <span>
-                  <strong>{s.name}:</strong> {s.error}
+                  <strong>{sourceLabels.get(s.id)}:</strong> {s.error}
                 </span>
               </div>
             ))}
@@ -1683,7 +1686,7 @@ export function CalendarsView({
                       </span>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
-                          <span className="truncate text-xs font-medium text-slate-100">{src.name}</span>
+                          <span className="truncate text-xs font-medium text-slate-100">{sourceLabels.get(src.id)}</span>
                           {src.error && <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-400" />}
                         </div>
                         <div className="flex items-center gap-1.5 text-[10px] text-slate-500">
@@ -1925,7 +1928,7 @@ export function CalendarsView({
                               </div>
 
                               <span className="self-start rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-400 sm:self-center">
-                                {ev.sourceName}
+                                {calendarDisplayName(ev.sourceName)}
                               </span>
                             </button>
                           );
@@ -1980,7 +1983,7 @@ export function CalendarsView({
                 >
                   {writableGoogleSources.map((src) => (
                     <option key={src.id} value={src.id}>
-                      {src.name}
+                      {sourceLabels.get(src.id) ?? calendarDisplayName(src.name)}
                       {src.kind === 'family'
                         ? lang === 'de' ? ' (Familienkalender)' : ' (Family calendar)'
                         : lang === 'de' ? ' (eigener Kalender)' : ' (own calendar)'}

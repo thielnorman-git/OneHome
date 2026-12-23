@@ -4,6 +4,7 @@
  * only what the current session received.
  */
 import type { CalendarEvent, CalendarSource, FamilyProfile, WebUntisSourceExtras } from '@shared/types';
+import { classifySpecialDay, type SpecialDayKind } from '@shared/classifyEvent';
 
 export type KioskLessonStatus = 'regular' | 'room_change' | 'substitution' | 'cancelled';
 
@@ -47,7 +48,8 @@ export interface KioskMessage {
 
 export type KioskAppointmentDay = 'today' | 'tomorrow' | 'future';
 
-export type KioskSpecialDayKind = 'holiday' | 'birthday';
+export { classifySpecialDay };
+export type KioskSpecialDayKind = SpecialDayKind;
 
 export interface KioskSpecialDay {
   id: string;
@@ -123,33 +125,6 @@ export interface KioskDayInput {
 }
 
 const DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
-const BIRTHDAY_CALENDAR_RE = /geburtstag|birthdays?|#contacts@group\.v\.calendar\.google\.com/i;
-const HOLIDAY_CALENDAR_RE = /feiertag|holidays?|schulferien|#holiday@group\.v\.calendar\.google\.com/i;
-const BIRTHDAY_EVENT_RE = /\bgeburtstag\b|\bbirthday\b|🎂/i;
-const HOLIDAY_EVENT_RE = /\bfeiertag\b|\bpublic holiday\b|\bbank holiday\b/i;
-
-/**
- * Classifies calendar entries that represent a public holiday or birthday (by calendar name/ID/URL
- * or all-day event wording) so they can be shown separately from regular family appointments.
- */
-export function classifySpecialDay(
-  event: CalendarEvent,
-  source?: CalendarSource
-): KioskSpecialDayKind | null {
-  const sourceHaystack = [source?.name, source?.googleCalendarId, source?.url, event.sourceName]
-    .filter(Boolean)
-    .join(' ');
-  if (BIRTHDAY_CALENDAR_RE.test(sourceHaystack)) return 'birthday';
-  if (HOLIDAY_CALENDAR_RE.test(sourceHaystack)) return 'holiday';
-
-  if (event.allDay) {
-    const eventHaystack = [event.title, event.description].filter(Boolean).join(' ');
-    if (BIRTHDAY_EVENT_RE.test(eventHaystack)) return 'birthday';
-    if (HOLIDAY_EVENT_RE.test(eventHaystack)) return 'holiday';
-  }
-  return null;
-}
-
 export function localDateKey(date: Date): string {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, '0');

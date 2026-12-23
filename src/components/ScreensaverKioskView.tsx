@@ -21,6 +21,7 @@ import {
 import { useKioskDay } from '../hooks/useKioskDay';
 import type { KioskLesson } from '../kioskDay';
 import { AgentScreensaverTrigger } from './AgentTrigger';
+import { AgentWakeSlot } from './AgentWakeSlot';
 import { ProfileAvatar } from './ProfileSwitcher';
 import { WeatherGlyph } from './weatherUtils';
 import { KioskActivityDock } from './KioskActivityDock';
@@ -313,6 +314,7 @@ export function ScreensaverKioskView({
       <div className="oh-screensaver-scrim" aria-hidden="true" />
 
       {/* Ruhiger unterer Bereich: links tagesaktuelle Liste (HEUTE), rechts Wetter + Uhrzeit + Datum + Feiertage/Geburtstage */}
+      <AgentWakeSlot place="screensaver" />
       <div className="oh-screensaver-content">
         <div className="oh-screensaver-events" data-testid="screensaver-events">
           {/* 1. Gemeinsam chronologisch sortierte Termine (Kalender + WebUntis-Highlights): Heute verbleibend, Morgen, sonst Demnächst */}
