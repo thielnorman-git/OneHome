@@ -45,12 +45,15 @@ import { TransitAlertsCompactWidget } from './TransitAlertsView';
 import { CamerasView } from './CamerasView';
 import { EventDetailModal } from './calendar/EventDetailModal';
 import { CalendarFilterDropdown } from './CalendarFilterDropdown';
+import { OverviewAgenda } from './overview/OverviewAgenda';
+import { OverviewLessons, lessonsTitle } from './overview/OverviewLessons';
+import { selectLessons } from '../overviewLessons';
 import { SwissBadge, SwissMetricCell, SwissSection } from './ui/SwissLayout';
 import { MealThumbnail } from './ui/MealThumbnail';
 import type { SmartHomeDrillView } from './SmartHomeView';
 import { toLocalDateKey } from './calendar/calendarUtils';
 import { buildTaskEvents, filterTaskEventsForProfile, loadShowCalendarTasks } from '../calendarTasks';
-import { capKeepingAppointments, hideFinishedAndExpired, sortCalendarEntries } from '../calendarOrder';
+import { hideFinishedAndExpired, sortCalendarEntries } from '../calendarOrder';
 import { dayKeyInZone, resolveTimeZone } from '@shared/timeZone';
 import { SHOPPING_CATEGORIES, findCatalogMatch } from '../data/foodCatalog';
 import { useI18n } from '../i18n';
@@ -327,6 +330,7 @@ interface OverviewViewProps {
   transitFeed?: TransitFeedSnapshot | null;
   hub?: HubData;
   todoLists: TodoList[];
+  profiles: FamilyProfile[];
   activeProfile?: FamilyProfile | null;
   /** True when the user switched to the household-wide "Alle" family view. */
   familyAllView?: boolean;
@@ -358,6 +362,7 @@ export function OverviewView({
   transitFeed,
   hub,
   todoLists,
+  profiles,
   activeProfile,
   familyAllView = false,
   timeZone: timeZoneProp,
@@ -557,25 +562,18 @@ export function OverviewView({
     [calendarSources]
   );
 
-  const todayLessons = useMemo(() => {
-    const assigned =
+  const lessonsView = selectLessons({
+    events: calendarEvents,
+    calendarSources,
+    webUntisData,
+    profiles,
+    assignedIds:
       !familyAllView && activeProfile && activeProfile.assignedTimetableIds.length > 0
         ? new Set(activeProfile.assignedTimetableIds)
-        : null;
-    const allUntis = calendarEvents.filter((ev) => {
-      if (ev.sourceType !== 'webuntis') return false;
-      if (!enabledUntisIds.has(ev.sourceId)) return false;
-      if (assigned && !assigned.has(ev.sourceId)) return false;
-      return true;
-    });
-    const forToday = allUntis.filter((ev) => toLocalDateKey(new Date(ev.start)) === todayKey);
-    if (forToday.length > 0) return { isToday: true, items: forToday };
-    return {
-      isToday: false,
-      items: allUntis.filter((ev) => new Date(ev.end).getTime() >= Date.now()).slice(0, 10),
-    };
-  }, [calendarEvents, enabledUntisIds, activeProfile, familyAllView, todayKey]);
-
+        : null,
+    nowMs: Date.now(),
+    zone,
+  });
   const openHomeworks = useMemo(() => {
     return webUntisData
       .filter((d) => enabledUntisIds.has(d.sourceId))
@@ -1263,63 +1261,21 @@ export function OverviewView({
 
     // 5. CALENDARS
     if (id === 'calendars') {
-      const limit = size === 'sm' ? 3 : size === 'md' ? 6 : 10;
-      const events = capKeepingAppointments(upcomingEventsAll, limit);
       content = renderCard(
         lang === 'de' ? 'Kalender & Termine' : 'Calendars & Schedule',
         <Calendar className="h-4 w-4" />,
-        <div>
-          {events.length === 0 ? (
-            <p className="p-6 text-center text-xs text-slate-500">
-              {lang === 'de' ? 'Keine anstehenden Termine.' : 'No upcoming events.'}
-            </p>
-          ) : (
-            <div
-              className={
-                size === 'lg'
-                  ? 'grid grid-cols-1 gap-px bg-slate-800 md:grid-cols-2'
-                  : 'divide-y divide-slate-800'
-              }
-            >
-              {events.map((ev) => (
-                <button
-                  key={ev.id}
-                  type="button"
-                  onClick={() => (ev.meta?.entryType === 'task' ? onNavigate('todos') : setSelectedEvent(ev))}
-                  data-testid={ev.meta?.entryType === 'task' ? 'overview-task-entry' : undefined}
-                  className="flex w-full items-center justify-between gap-3 bg-slate-900 px-5 py-3 text-left transition-colors focus-visible:-outline-offset-2 hover:bg-slate-950"
-                >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <span className="h-6 w-0.5 shrink-0" style={{ backgroundColor: ev.color }} />
-                    <div className="min-w-0">
-                      <div className="truncate text-xs font-medium text-slate-100">{ev.title}</div>
-                      {size !== 'sm' && (
-                        <div className="truncate text-[11px] text-slate-500">
-                          {ev.sourceName}
-                          {size === 'lg' && ev.location ? ` · ${ev.location}` : ''}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                  <div className="shrink-0 text-right font-mono text-[11px] text-slate-400 tabular-nums">
-                    <div>
-                      {new Date(ev.start).toLocaleDateString(locale, {
-                        weekday: 'short',
-                        day: '2-digit',
-                        month: '2-digit',
-                      })}
-                    </div>
-                    {!ev.allDay && (
-                      <div className="text-[10px] text-amber-400">
-                        {new Date(ev.start).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}
-                      </div>
-                    )}
-                  </div>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>,
+        <OverviewAgenda
+          entries={upcomingEventsAll}
+          sources={calendarSources}
+          profiles={profiles}
+          size={size}
+          zone={zone}
+          locale={locale}
+          lang={lang}
+          onSelectEvent={setSelectedEvent}
+          onOpenTasks={() => onNavigate('todos')}
+          onOpenCalendar={() => onNavigate('calendars')}
+        />,
         {
           noPadding: true,
           action: (
@@ -1328,6 +1284,8 @@ export function OverviewView({
                 <CalendarFilterDropdown
                   rounded
                   sources={nonUntisSources}
+                  profiles={profiles}
+                  allSources={calendarSources}
                   visibleCalendarIds={visibleCalendarIds}
                   onToggleCalendar={onToggleCalendarVisibility}
                 />
@@ -1345,76 +1303,20 @@ export function OverviewView({
       );
     }
 
-    // 6. WEBUNTIS TIMETABLE TODAY
+    // 6. WEBUNTIS LESSONS
     if (id === 'timetables') {
-      const limit = size === 'sm' ? 3 : size === 'md' ? 6 : 12;
-      const items = todayLessons.items.slice(0, limit);
       content = renderCard(
-        todayLessons.isToday
-          ? lang === 'de'
-            ? 'Stundenplan heute'
-            : 'Today’s Timetable'
-          : lang === 'de'
-            ? 'Nächste Schulstunden'
-            : 'Upcoming Lessons',
+        lessonsTitle(lessonsView, locale, lang),
         <GraduationCap className="h-4 w-4 text-amber-400" />,
         <div>
-          {items.length === 0 ? (
-            <p className="p-6 text-center text-xs text-slate-500">
-              {lang === 'de' ? 'Keine aktiven WebUntis-Schulstunden.' : 'No active WebUntis lessons.'}
-            </p>
-          ) : (
-            <div
-              className={
-                size === 'lg'
-                  ? 'grid grid-cols-1 gap-px bg-slate-800 md:grid-cols-2'
-                  : 'divide-y divide-slate-800'
-              }
-            >
-              {items.map((ev) => {
-                const cancelled = ev.meta?.code === 'cancelled';
-                const irregular = ev.meta?.code === 'irregular';
-                return (
-                  <button
-                    key={ev.id}
-                    type="button"
-                    onClick={() => setSelectedEvent(ev)}
-                    className="flex w-full items-center justify-between gap-3 bg-slate-900 px-4 py-2.5 text-left transition focus-visible:-outline-offset-2 hover:bg-slate-950"
-                  >
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <span className="h-7 w-1 shrink-0 rounded-full" style={{ backgroundColor: ev.color }} />
-                      <div className="min-w-0">
-                        <div
-                          className={`truncate text-xs font-semibold ${
-                            cancelled ? 'text-rose-400 line-through' : 'text-slate-100'
-                          }`}
-                        >
-                          {ev.meta?.subject || ev.title}
-                        </div>
-                        {size !== 'sm' && (
-                          <div className="truncate text-[10px] text-slate-500">
-                            {ev.sourceName}
-                            {ev.meta?.room ? ` · R ${ev.meta.room}` : ''}
-                            {size === 'lg' && ev.meta?.teacher ? ` · ${ev.meta.teacher}` : ''}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                    <div className="shrink-0 text-right font-mono text-[11px] tabular-nums">
-                      <span className={cancelled ? 'text-rose-400' : irregular ? 'text-amber-400' : 'text-slate-300'}>
-                        {new Date(ev.start).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}
-                      </span>
-                      {size === 'lg' && (cancelled || irregular) && (
-                        <div className={`text-[10px] uppercase ${cancelled ? 'text-rose-400' : 'text-amber-400'}`}>
-                          {cancelled ? (lang === 'de' ? 'Entfall' : 'Canc.') : lang === 'de' ? 'Änderung' : 'Sub'}
-                        </div>
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
+          <OverviewLessons
+            view={lessonsView}
+            size={size}
+            zone={zone}
+            locale={locale}
+            lang={lang}
+            onSelectEvent={setSelectedEvent}
+          />
 
           {/* Extra details in lg: upcoming homeworks */}
           {size === 'lg' && openHomeworks.length > 0 && (

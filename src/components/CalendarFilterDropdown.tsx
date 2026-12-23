@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
-import type { CalendarSource } from '@shared/types';
+import type { CalendarSource, FamilyProfile } from '@shared/types';
+import { calendarListLabels } from '@shared/calendarDisplayName';
 import { useI18n } from '../i18n';
 import { placePopover } from '../popoverPlacement';
 
@@ -11,6 +12,10 @@ interface CalendarFilterDropdownProps {
   onToggleCalendar: (sourceId: string) => void;
   /** Follow the preset radius tokens (overview); without it the fixed 2px look stays (kiosk). */
   rounded?: boolean;
+  /** For the label of a calendar whose name is an e-mail address. */
+  profiles?: FamilyProfile[];
+  /** All calendars of the household, so that the numbering reads the same everywhere. */
+  allSources?: CalendarSource[];
 }
 
 export function CalendarFilterDropdown({
@@ -18,6 +23,8 @@ export function CalendarFilterDropdown({
   visibleCalendarIds,
   onToggleCalendar,
   rounded = false,
+  profiles,
+  allSources,
 }: CalendarFilterDropdownProps) {
   const { lang } = useI18n();
   const [open, setOpen] = useState(false);
@@ -74,6 +81,8 @@ export function CalendarFilterDropdown({
   }, [open]);
 
   if (sources.length === 0) return null;
+
+  const labels = calendarListLabels(allSources ?? sources, profiles);
 
   const isSourceActive = (id: string) => {
     if (visibleCalendarIds.length === 0) return true;
@@ -163,7 +172,7 @@ export function CalendarFilterDropdown({
                 style={{ backgroundColor: src.color }}
               />
               <span className={`min-w-0 flex-1 truncate ${checked ? 'font-medium text-white' : 'text-slate-400'}`}>
-                {src.name}
+                {labels.get(src.id)}
               </span>
             </button>
           );

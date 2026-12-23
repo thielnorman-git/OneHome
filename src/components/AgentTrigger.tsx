@@ -52,7 +52,7 @@ export function AgentTriggerButton({
 }
 
 /** True from `AGENT_HEADER_MIN_WIDTH` px up. */
-function useWideViewport(): boolean {
+export function useWideViewport(): boolean {
   const query = `(min-width: ${AGENT_HEADER_MIN_WIDTH}px)`;
   const [wide, setWide] = useState(() => typeof window !== 'undefined' && window.matchMedia(query).matches);
   useEffect(() => {

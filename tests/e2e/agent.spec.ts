@@ -374,6 +374,27 @@ test.describe('KI agent, voice first (E2E)', () => {
       await expect(page.getByTestId('agent-wake-hint')).toHaveText(/Ich höre: „Hey OneHome“/);
       expect(await wakeRunning(page)).toBe(true);
 
+      // The notice has a place in the layout (no overlay): in the header when wide, in a row below it when narrow
+      const slot = page.getByTestId('agent-wake-slot');
+      const size = page.viewportSize()!;
+      for (const [width, place] of [
+        [1280, 'header'],
+        [390, 'strip'],
+      ] as const) {
+        await page.setViewportSize({ width, height: 844 });
+        await expect(slot).toHaveAttribute('data-place', place);
+        await expect(slot).toHaveCount(1);
+        await expect(page.getByTestId('agent-wake-hint')).toBeVisible();
+        const [hint, main] = await Promise.all([
+          page.getByTestId('agent-wake-hint').boundingBox(),
+          page.locator('#onehome-main').boundingBox(),
+        ]);
+        expect(hint!.y + hint!.height).toBeLessThanOrEqual(main!.y + 0.5);
+        expect(hint!.x).toBeGreaterThanOrEqual(0);
+        expect(hint!.x + hint!.width).toBeLessThanOrEqual(width + 0.5);
+      }
+      await page.setViewportSize(size);
+
       await say(page, 'Was kannst du?');
       await fireWake(page);
       // Same start as a tap: the recognizer ran, and the detector had let go of the microphone before that

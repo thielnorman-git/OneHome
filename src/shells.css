@@ -2293,3 +2293,86 @@
   }
 }
 }
+
+/* Overview: agenda and school lessons (matte tint, 4px accent bar, time pill, orange "today" head) */
+@layer components {
+  .oh-agenda-head {
+    display: flex;
+    min-height: 36px;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    border-radius: var(--radius-lg);
+    padding: 6px 10px;
+    font-size: 12px;
+    font-weight: 700;
+    background: var(--surface-pill, rgba(148, 163, 184, 0.14));
+  }
+  .oh-agenda-head--today {
+    background: var(--accent-today, #c75320);
+    color: var(--accent-today-fg, #ffffff);
+  }
+  .oh-agenda-card,
+  .oh-agenda-line {
+    border-left: 4px solid;
+  }
+  .oh-agenda-note {
+    border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  }
+  .oh-agenda-note--holiday {
+    background: color-mix(in srgb, #9f1239 14%, transparent);
+  }
+  .oh-agenda-note--info {
+    background: color-mix(in srgb, #64748b 16%, transparent);
+  }
+  .oh-time-pill {
+    flex-shrink: 0;
+    border-radius: var(--radius-md);
+    padding: 2px 6px;
+    font-size: 11px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    background: color-mix(in srgb, currentColor 10%, transparent);
+  }
+}
+/* Wake-word hint: a reserved place inside each layout instead of a floating overlay */
+@layer components {
+  .oh-wake-slot {
+    display: flex;
+    min-height: 24px;
+    min-width: 0;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+  }
+  .oh-wake-slot--header {
+    flex: 0 1 auto;
+    justify-content: flex-end;
+  }
+  .oh-wake-slot--strip,
+  .oh-wake-slot--classic {
+    flex-shrink: 0;
+    padding: 0 12px;
+  }
+  .oh-wake-slot--kiosk {
+    margin-bottom: 8px;
+  }
+  .oh-wake-diagnosis {
+    min-width: 0;
+    max-width: 220px;
+    overflow: hidden;
+    font-size: 11px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .oh-wake-slot--screensaver {
+    position: relative;
+    z-index: 2;
+    flex-shrink: 0;
+    padding-top: env(safe-area-inset-top);
+  }
+  .oh-screensaver:has(.oh-wake-slot) .oh-screensaver-content {
+    min-height: calc(100% - 24px - env(safe-area-inset-top));
+  }
+}

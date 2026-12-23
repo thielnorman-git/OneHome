@@ -138,6 +138,7 @@ import { MediaMiniPlayer } from './components/MediaMiniPlayer';
 import { KitchenTimerDialog, KitchenTimerFloating } from './components/KitchenTimerFloating';
 import { useMediaPlayback } from './context/MediaPlaybackContext';
 import { AgentPanel } from './components/AgentPanel';
+import { AgentWakeSlot } from './components/AgentWakeSlot';
 import { MealsRecipesView } from './components/MealsRecipesView';
 import { MyProfileView } from './components/MyProfileView';
 import { StepUpDialog } from './components/StepUpDialog';
@@ -2186,6 +2187,7 @@ export default function App() {
                     weather={weather}
                     transitFeed={transitFeed}
                     hub={hub}
+                    profiles={familyProfiles}
                     todoLists={hub.todoLists}
                     activeProfile={activeProfile}
                     familyAllView={isFamilyAllActive}
@@ -2766,6 +2768,7 @@ export default function App() {
                 </div>
               </div>
             )}
+            <AgentWakeSlot place="classic" />
           </header>
         ) : (
         <header className="oh-header sticky top-0 z-40 border-b border-slate-800">
@@ -2943,6 +2946,7 @@ export default function App() {
               </div>
             </div>
           </div>
+          <AgentWakeSlot place="classic" />
         </header>
         )}
 

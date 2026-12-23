@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AgentWakeSlot } from '../AgentWakeSlot';
 import { Plus } from 'lucide-react';
 import { OneHomeMark } from '../ui/OneHomeLogo';
 import {
@@ -291,6 +292,7 @@ export function CardTabsShell(props: ShellProps) {
             toolbarBadgeCount={toolbarMeta.badgeCount ?? 0}
             toolbarHasContent={hasViewToolbar}
           />
+          <AgentWakeSlot place="strip" />
           <div ref={mainRef} className="oh-shell-main oh-shell-main--card" data-testid="shell-main">
             {children}
           </div>
