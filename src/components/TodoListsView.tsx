@@ -23,6 +23,8 @@ import {
   Trash2,
   X,
   Settings2,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import type {
   FamilyProfile,
@@ -45,7 +47,6 @@ import {
   fetchRewardsApi,
   HUB_CHANGED_EVENT,
   fulfillVoucherApi,
-  openTreasureChestApi,
   redeemDirectRewardApi,
   rejectTodoItemApi,
   reopenTodoItemApi,
@@ -62,7 +63,13 @@ import { TodoBoardView } from './TodoBoardView';
 import { TodoCalendarView } from './TodoCalendarView';
 import { recentReview, TaskFeedback } from './TaskFeedback';
 import { Confetti } from './Confetti';
-import { ChestOpeningDialog, type ChestReveal } from './ChestOpeningDialog';
+import { ChestOpeningDialog } from './ChestOpeningDialog';
+import { ChestCard } from './ChestCard';
+import { ChestParticles } from './ChestParticles';
+import { ChestPoolDialog } from './ChestPoolDialog';
+import { TreasureChestSvg } from './TreasureChestSvg';
+import { useChestOpening } from '../useChestOpening';
+import { isChestSoundOn, setChestSoundOn } from '../chestSound';
 import { Dialog } from './ui/Dialog';
 import { TaskAssigneePicker } from './TaskAssigneePicker';
 import { TaskRecipientDialog, type RecipientRequest } from './TaskRecipientDialog';
@@ -88,9 +95,6 @@ interface TodoListsViewProps {
   openTaskRequest?: { listId: string; itemId: string } | null;
   onOpenTaskRequestHandled?: () => void;
 }
-
-/** Time to read what was won before the chest dialog closes. */
-const CHEST_REVEAL_MS = 8000;
 
 const ALREADY_AWARDED = {
   de: 'Erledigt. Die Punkte dafür wurden schon gutgeschrieben.',
@@ -273,23 +277,12 @@ export function TodoListsView({
   );
   const [inspectProfileId, setInspectProfileId] = useState<string>(() => activeProfile?.id ?? '');
 
-  // Chest Opening Reveal Modal (no backdrop close!)
-  const [chestReveal, setChestReveal] = useState<ChestReveal | null>(null);
-
   // "Who did it?" before points are paid by a parent or admin
   const [recipientRequest, setRecipientRequest] = useState<RecipientRequest | null>(null);
 
   // Confetti rain: every number is a new one, 0 means none
   const [confettiRun, setConfettiRun] = useState(0);
   const celebrate = () => setConfettiRun((n) => n + 1);
-
-  // The won voucher is stored, so the dialog can close by itself
-  const revealedVoucherId = chestReveal?.voucher?.id;
-  useEffect(() => {
-    if (!revealedVoucherId) return;
-    const timer = window.setTimeout(() => setChestReveal(null), CHEST_REVEAL_MS);
-    return () => window.clearTimeout(timer);
-  }, [revealedVoucherId]);
 
   useEffect(() => {
     if (activeProfile?.id) {
@@ -964,37 +957,6 @@ export function TodoListsView({
     // Only the request itself starts this
   }, [openTaskRequest]);
 
-  const handleOpenChest = async (chest: TreasureChestConfig, bonusChestId?: string) => {
-    if (!currentAccountProfileId) return;
-    setChestReveal({
-      opening: true,
-      chestName: chest.name,
-      accentColor: chest.accentColor,
-    });
-    const [res] = await Promise.all([
-      // A lost connection must not leave the dialog shaking without a way out
-      openTreasureChestApi({
-        chestId: chest.id,
-        bonusChestId,
-        profileId: currentAccountProfileId,
-      }).catch(() => ({ ok: false, error: undefined, voucher: undefined, rewards: undefined })),
-      new Promise((resolve) => window.setTimeout(resolve, 900)),
-    ]);
-    if (!res.ok || !res.voucher) {
-      setChestReveal(null);
-      showToast('err', res.error || (lang === 'de' ? 'Truhe konnte nicht geöffnet werden.' : 'Failed to open chest.'));
-      return;
-    }
-    if (res.rewards) setRewardsData(res.rewards);
-    setChestReveal({
-      opening: false,
-      chestName: chest.name,
-      accentColor: chest.accentColor,
-      voucher: res.voucher,
-    });
-    celebrate();
-  };
-
   const handleRedeemDirect = async (rewardId: string) => {
     if (!currentAccountProfileId) return;
     setBusyId(rewardId);
@@ -1028,6 +990,31 @@ export function TodoListsView({
       setBusyId(null);
     }
   };
+
+  const {
+    opening: chestOpening,
+    reveal: chestReveal,
+    burst: chestBurst,
+    highlight: chestHighlight,
+    openChest,
+    closeReveal,
+    endBurst,
+  } = useChestOpening({
+    onRewards: setRewardsData,
+    onError: (error) =>
+      showToast('err', error || (lang === 'de' ? 'Truhe konnte nicht geöffnet werden.' : 'Failed to open chest.')),
+  });
+  const handleOpenChest = (chest: TreasureChestConfig, bonusChestId?: string) =>
+    openChest(chest, currentAccountProfileId, bonusChestId);
+  const [poolChestId, setPoolChestId] = useState('');
+  const [soundOn, setSoundOn] = useState(isChestSoundOn);
+  const toggleSound = () => {
+    setChestSoundOn(!soundOn);
+    setSoundOn(!soundOn);
+  };
+  const poolOf = (chestId: string) =>
+    (rewardsData?.rewards ?? []).filter((r) => r.active && r.chestIds.includes(chestId));
+  const poolChest = poolChestId ? chestMap.get(poolChestId) : undefined;
 
   const reqStreakDays = rewardsData?.streakRule.requiredDays ?? 5;
   const currentIsoWeekStart = useMemo(() => toLocalDateKey(startOfIsoWeek(new Date())), []);
@@ -1111,7 +1098,11 @@ export function TodoListsView({
           {/* 5-Day Weekly Streak */}
           {rewardsData?.streakRule.enabled !== false && (
             <div className="flex min-h-[52px] items-center gap-2.5 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5">
-              <Flame className="h-5 w-5 shrink-0 text-emerald-400" />
+              {streakProgressInCycle >= reqStreakDays ? (
+                <TreasureChestSvg tier="streak" size="sm" testId="streak-pill-chest" />
+              ) : (
+                <Flame className="h-5 w-5 shrink-0 text-emerald-400" />
+              )}
               <div>
                 <div className="flex items-center gap-1.5 text-[10px] font-medium tracking-wider text-emerald-200 uppercase">
                   <span>{lang === 'de' ? 'Wochen-Streak' : 'Weekly Streak'}</span>
@@ -1135,8 +1126,9 @@ export function TodoListsView({
           {nextChest && (
             <div className="hidden min-w-[180px] flex-col justify-center gap-1.5 rounded-2xl border border-slate-800 bg-slate-950/70 px-3 py-1.5 md:flex">
               <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300">
-                <span className="truncate font-medium text-slate-100">
-                  {nextChest.icon} {nextChest.name}
+                <span className="flex min-w-0 items-center gap-1.5 font-medium text-slate-100">
+                  <TreasureChestSvg tier={nextChest.tier} size="sm" testId="next-chest-art" />
+                  <span className="truncate">{nextChest.name}</span>
                 </span>
                 <span className="font-mono tabular-nums">
                   {Math.min(currentAccount.points, nextChest.cost)}/{nextChest.cost}
@@ -2007,18 +1999,25 @@ export function TodoListsView({
                   return (
                     <div
                       key={b.id}
+                      data-testid="bonus-chest"
                       className="flex items-center justify-between gap-3 rounded-2xl border border-emerald-500/30 bg-slate-950/80 p-3.5"
                     >
-                      <div className="min-w-0">
-                        <div className="text-sm font-semibold text-white">
-                          {cfg.icon || '🎁'} {b.chestName}
-                        </div>
+                      <div data-chest-key={b.id}>
+                        <TreasureChestSvg
+                          tier={cfg.tier}
+                          size="md"
+                          state={chestOpening?.key === b.id ? (chestOpening.open ? 'open' : 'opening') : 'ready'}
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm font-semibold text-white">{b.chestName}</div>
                         <div className="truncate text-[11px] text-emerald-300/80">{b.reason}</div>
                       </div>
                       <button
                         type="button"
+                        disabled={Boolean(chestOpening)}
                         onClick={() => void handleOpenChest(cfg, b.id)}
-                        className="min-h-[44px] shrink-0 rounded-xl bg-emerald-500 px-4 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
+                        className="min-h-[44px] shrink-0 rounded-xl bg-emerald-500 px-4 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
                       >
                         {lang === 'de' ? 'Öffnen' : 'Open'}
                       </button>
@@ -2038,79 +2037,38 @@ export function TodoListsView({
                   {lang === 'de' ? 'Schatztruhen' : 'Treasure Chests'}
                 </h2>
               </div>
-              <span className="hidden text-xs text-slate-400 sm:inline">
-                {lang === 'de' ? 'Punkte gegen eine zufällige Prämie tauschen.' : 'Trade points for a random reward.'}
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="hidden text-xs text-slate-400 sm:inline">
+                  {lang === 'de' ? 'Punkte gegen eine zufällige Prämie tauschen.' : 'Trade points for a random reward.'}
+                </span>
+                <button
+                  type="button"
+                  onClick={toggleSound}
+                  aria-pressed={soundOn}
+                  aria-label={lang === 'de' ? 'Truhen-Ton' : 'Chest sound'}
+                  title={soundOn ? (lang === 'de' ? 'Ton an' : 'Sound on') : lang === 'de' ? 'Ton aus' : 'Sound off'}
+                  className={`flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-lg border ${
+                    soundOn ? 'border-amber-500/50 text-amber-300' : 'border-slate-800 text-slate-400'
+                  }`}
+                >
+                  {soundOn ? <Volume2 className="h-5 w-5" /> : <VolumeX className="h-5 w-5" />}
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-              {purchasableChests.map((chest) => {
-                const canAfford = currentAccount.points >= chest.cost;
-                const pct = Math.min(100, Math.round((currentAccount.points / Math.max(1, chest.cost)) * 100));
-                const pool = (rewardsData?.rewards ?? []).filter(
-                  (r) => r.active && r.chestIds.includes(chest.id)
-                );
-                return (
-                  <div
-                    key={chest.id}
-                    className={`flex flex-col gap-2 rounded-2xl border p-3 ${
-                      canAfford ? 'border-amber-500/50 bg-amber-500/5' : 'border-slate-800 bg-slate-950/75'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <span className="text-3xl leading-none" aria-hidden="true">
-                        {chest.icon || '🎁'}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-base font-bold text-white">{chest.name}</div>
-                        {chest.description && (
-                          <p className="line-clamp-2 text-[11px] text-slate-400">
-                            {chest.description}
-                          </p>
-                        )}
-                      </div>
-                      <span className="shrink-0 rounded-full bg-amber-500/15 px-2.5 py-1 font-mono text-xs font-bold text-amber-300 tabular-nums">
-                        {chest.cost} Pkt.
-                      </span>
-                    </div>
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
-                      <div
-                        className={`h-full rounded-full transition-all ${canAfford ? 'bg-emerald-400' : 'bg-cyan-400'}`}
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                    {pool.length > 0 && (
-                      <details className="text-[11px] text-slate-400">
-                        <summary className="flex min-h-[44px] cursor-pointer items-center hover:text-slate-200">
-                          {pool.length} {lang === 'de' ? 'mögliche Belohnungen' : 'possible rewards'}
-                        </summary>
-                        <ul className="space-y-1 pb-1">
-                          {pool.map((r) => (
-                            <li key={r.id}>
-                              {r.icon || '•'} {r.title}
-                            </li>
-                          ))}
-                        </ul>
-                      </details>
-                    )}
-
-                    <button
-                      type="button"
-                      disabled={!canAfford || pool.length === 0}
-                      onClick={() => void handleOpenChest(chest)}
-                      className="mt-auto min-h-[44px] w-full rounded-xl bg-amber-500 px-3 text-sm font-semibold text-slate-950 transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-400"
-                    >
-                      {canAfford
-                        ? lang === 'de'
-                          ? `Truhe öffnen (${chest.cost} Pkt.)`
-                          : `Open chest (${chest.cost} pts)`
-                        : lang === 'de'
-                          ? `Noch ${chest.cost - currentAccount.points} Pkt. nötig`
-                          : `${chest.cost - currentAccount.points} pts needed`}
-                    </button>
-                  </div>
-                );
-              })}
+              {purchasableChests.map((chest) => (
+                <ChestCard
+                  key={chest.id}
+                  chest={chest}
+                  points={currentAccount.points}
+                  pool={poolOf(chest.id)}
+                  opening={chestOpening?.key === chest.id ? chestOpening : null}
+                  busy={Boolean(chestOpening)}
+                  onOpen={() => void handleOpenChest(chest)}
+                  onShowPool={() => setPoolChestId(chest.id)}
+                />
+              ))}
             </div>
           </div>
 
@@ -2140,7 +2098,8 @@ export function TodoListsView({
                   {memberVouchers.map((v) => (
                     <div
                       key={v.id}
-                      className={`flex items-center justify-between gap-2.5 rounded-2xl border p-3 ${
+                      data-highlight={chestHighlight?.voucherId === v.id || undefined}
+                      className={`oh-new-entry flex items-center justify-between gap-2.5 rounded-2xl border p-3 ${
                         v.redeemed
                           ? 'border-slate-800/60 bg-slate-950/40 opacity-65'
                           : 'border-emerald-500/30 bg-emerald-500/5'
@@ -2239,7 +2198,8 @@ export function TodoListsView({
                   {memberLedger.map((entry) => (
                     <div
                       key={entry.id}
-                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-950/60 px-3 py-2 text-xs"
+                      data-highlight={chestHighlight?.ledgerId === entry.id || undefined}
+                      className="oh-new-entry flex items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-950/60 px-3 py-2 text-xs"
                     >
                       <div className="min-w-0">
                         <div className="truncate text-slate-200">{entry.reason}</div>
@@ -2723,7 +2683,19 @@ export function TodoListsView({
         />
       )}
 
-      {chestReveal && <ChestOpeningDialog reveal={chestReveal} onClose={() => setChestReveal(null)} />}
+      {chestReveal && (
+        <ChestOpeningDialog
+          reveal={chestReveal}
+          memberName={profileNameMap.get(chestReveal.voucher.profileId)}
+          onClose={closeReveal}
+        />
+      )}
+
+      {chestBurst && <ChestParticles key={chestBurst.run} x={chestBurst.x} y={chestBurst.y} onDone={endBurst} />}
+
+      {poolChest && (
+        <ChestPoolDialog chest={poolChest} pool={poolOf(poolChest.id)} onClose={() => setPoolChestId('')} />
+      )}
 
       {confettiRun > 0 && <Confetti key={confettiRun} onDone={() => setConfettiRun(0)} />}
     </div>
